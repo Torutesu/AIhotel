@@ -61,27 +61,30 @@ describe('loginSchema', () => {
 describe('registerSchema', () => {
   const valid = {
     email: 'user@example.com',
-    password: 'Password1',
+    password: 'Password12',
     name: 'テストユーザー',
   }
 
-  it('大文字・小文字・数字を含む8文字以上のパスワードを受け入れる', () => {
+  it('大文字・小文字・数字を含む10文字以上のパスワードを受け入れる（#142）', () => {
     const result = registerSchema.safeParse(valid)
     expect(result.success).toBe(true)
   })
 
-  it('8文字未満のパスワードを拒否する', () => {
-    const result = registerSchema.safeParse({ ...valid, password: 'Pass1' })
-    expect(result.success).toBe(false)
+  it('10文字未満のパスワードを拒否する（以前の下限の8文字・9文字も通さない — #142）', () => {
+    for (const password of ['Pass1', 'Passwor1', 'Password1']) {
+      const result = registerSchema.safeParse({ ...valid, password })
+      expect(result.success).toBe(false)
+      if (!result.success) expect(result.error.issues[0].message).toBe('パスワードは10文字以上である必要があります')
+    }
   })
 
   it('大文字を含まないパスワードを拒否する', () => {
-    const result = registerSchema.safeParse({ ...valid, password: 'password1' })
+    const result = registerSchema.safeParse({ ...valid, password: 'password12' })
     expect(result.success).toBe(false)
   })
 
   it('数字を含まないパスワードを拒否する', () => {
-    const result = registerSchema.safeParse({ ...valid, password: 'Password' })
+    const result = registerSchema.safeParse({ ...valid, password: 'Passwordxx' })
     expect(result.success).toBe(false)
   })
 

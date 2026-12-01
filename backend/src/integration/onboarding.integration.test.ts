@@ -12,7 +12,7 @@ const hasDatabase = Boolean(process.env.DATABASE_URL)
 const describeIntegration = hasDatabase ? describe : describe.skip
 
 const PREFIX = 'otest'
-const PASSWORD = 'Test1234'
+const PASSWORD = 'Test123456'
 const EXISTING_TENANT = `${PREFIX}-existing`
 const EXISTING_HOTEL = `${PREFIX}-existing-hotel`
 const EMAILS = {

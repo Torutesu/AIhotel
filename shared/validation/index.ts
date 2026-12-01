@@ -20,3 +20,11 @@ export const ifFieldsValid = {
   when: (payload: { issues: readonly unknown[] }): boolean =>
     payload.issues.every((issue) => (issue as { params?: Record<string, unknown> }).params?.objectCheck === true),
 }
+
+/**
+ * パスワードの長さ（登録・変更・招待・初期パスワードで共通。backend の passwordSchema と画面のフォームが使う）。
+ * 下限の10文字は、クラウドサービスのチェックシートの審査基準「10桁以上・英数混合を推奨」に合わせる（#142）。
+ * 英数混合は、英大文字・英小文字・数字をそれぞれ1文字以上含めることで満たす
+ */
+export const PASSWORD_MIN_LENGTH = 10
+export const PASSWORD_MAX_LENGTH = 128

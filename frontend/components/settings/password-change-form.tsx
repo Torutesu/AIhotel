@@ -16,14 +16,15 @@ import { FormFieldError } from "@/components/form-field-error"
 import { useAuth } from "@/components/auth-provider"
 import { api, ApiClientError } from "@/lib/api"
 import { ifFieldsValid, zodResolver } from "@/lib/zod-resolver"
+import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH } from "@shared/validation"
 
 const passwordChangeSchema = z
   .object({
     currentPassword: z.string().min(1, "現在のパスワードを入力してください"),
     newPassword: z
       .string()
-      .min(8, "8文字以上で入力してください")
-      .max(128, "128文字以内で入力してください")
+      .min(PASSWORD_MIN_LENGTH, `${PASSWORD_MIN_LENGTH}文字以上で入力してください`)
+      .max(PASSWORD_MAX_LENGTH, `${PASSWORD_MAX_LENGTH}文字以内で入力してください`)
       .regex(/[A-Z]/, "大文字を含めてください")
       .regex(/[a-z]/, "小文字を含めてください")
       .regex(/[0-9]/, "数字を含めてください"),
@@ -85,7 +86,7 @@ export function PasswordChangeForm({ currentLabel = "現在のパスワード" }
       <div className="space-y-2">
         <Label htmlFor="new-password">新しいパスワード</Label>
         <PasswordInput id="new-password" visibilityLabel="新しいパスワード" autoComplete="new-password" {...register("newPassword")} />
-        <p className="text-xs text-muted-foreground">8文字以上で、大文字・小文字・数字をそれぞれ1文字以上含めてください。</p>
+        <p className="text-xs text-muted-foreground">{PASSWORD_MIN_LENGTH}文字以上で、大文字・小文字・数字をそれぞれ1文字以上含めてください。</p>
         <FormFieldError message={errors.newPassword?.message} />
       </div>
       <div className="space-y-2">
