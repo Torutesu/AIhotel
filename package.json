@@ -31,7 +31,8 @@
       "body-parser@1": "^1.20.9",
       "source-map-js": "^1.2.2",
       "proxy-addr": "^2.0.8",
-      "fast-copy": "^4.1.0"
+      "fast-copy": "^4.1.0",
+      "effect@3": "^3.22.1"
     }
   },
   "engines": {

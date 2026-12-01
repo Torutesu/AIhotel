@@ -31,6 +31,7 @@ import {
 } from "@/components/ui/select"
 import { FormFieldError } from "@/components/form-field-error"
 import { zodResolver } from "@/lib/zod-resolver"
+import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH } from "@shared/validation"
 import type { Hotel } from "@/lib/api"
 import type { UserRole } from "@shared/types"
 
@@ -40,7 +41,8 @@ export const NO_HOTEL_VALUE = "__none__"
 /** backend の passwordSchema と同じ制約（backend/src/lib/validators.ts） */
 export const initialPasswordSchema = z
   .string()
-  .min(8, "パスワードは8文字以上で入力してください")
+  .min(PASSWORD_MIN_LENGTH, `パスワードは${PASSWORD_MIN_LENGTH}文字以上で入力してください`)
+  .max(PASSWORD_MAX_LENGTH, `パスワードは${PASSWORD_MAX_LENGTH}文字以内で入力してください`)
   .regex(/[A-Z]/, "大文字を含めてください")
   .regex(/[a-z]/, "小文字を含めてください")
   .regex(/[0-9]/, "数字を含めてください")
@@ -168,7 +170,7 @@ export function UserInviteDialog({
               />
               <p className="text-xs text-muted-foreground">
                 空欄なら一時パスワードを発行します（メール送信が有効な環境では本人にメールで届きます）。
-                指定する場合は8文字以上で、大文字・小文字・数字をそれぞれ1文字以上含めてください。
+                指定する場合は{PASSWORD_MIN_LENGTH}文字以上で、大文字・小文字・数字をそれぞれ1文字以上含めてください。
               </p>
               <FormFieldError message={errors.password?.message} />
             </div>

@@ -10,8 +10,11 @@ describe("inviteFormSchema", () => {
     expect(inviteFormSchema.safeParse({ ...base, password: "" }).success).toBe(true)
   })
 
-  it("入力するなら大文字・小文字・数字を含む8文字以上", () => {
-    expect(inviteFormSchema.safeParse({ ...base, password: "Abcdefg1" }).success).toBe(true)
+  it("入力するなら大文字・小文字・数字を含む10文字以上（#142）", () => {
+    expect(inviteFormSchema.safeParse({ ...base, password: "Abcdefghi1" }).success).toBe(true)
+    // 9文字は通さない（以前の下限の8文字も）
+    expect(inviteFormSchema.safeParse({ ...base, password: "Abcdefgh1" }).success).toBe(false)
+    expect(inviteFormSchema.safeParse({ ...base, password: "Abcdefg1" }).success).toBe(false)
     expect(inviteFormSchema.safeParse({ ...base, password: "abcdefg1" }).success).toBe(false)
     expect(inviteFormSchema.safeParse({ ...base, password: "Abc1" }).success).toBe(false)
   })

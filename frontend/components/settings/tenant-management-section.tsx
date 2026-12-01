@@ -29,6 +29,7 @@ import { ConfirmDialog } from "@/components/confirm-dialog"
 import { ErrorState } from "@/components/error-state"
 import { FormFieldError } from "@/components/form-field-error"
 import { initialPasswordSchema, inviteFormSchema } from "@/components/settings/user-invite-dialog"
+import { PASSWORD_MIN_LENGTH } from "@shared/validation"
 import { TenantProvisionDialog, tenantCodeSchema, tenantNameSchema } from "@/components/settings/tenant-provision-dialog"
 import { api, ApiClientError, type TenantSummary } from "@/lib/api"
 import { zodResolver } from "@/lib/zod-resolver"
@@ -252,7 +253,7 @@ export function TenantManagementSection() {
                 autoComplete="new-password"
                 {...adminForm.register("password")}
               />
-              <p className="text-xs text-muted-foreground">8文字以上で、大文字・小文字・数字をそれぞれ1文字以上含めてください。</p>
+              <p className="text-xs text-muted-foreground">{PASSWORD_MIN_LENGTH}文字以上で、大文字・小文字・数字をそれぞれ1文字以上含めてください。</p>
               <FormFieldError message={adminForm.formState.errors.password?.message} />
             </div>
             <Button type="submit" disabled={saving} className="gap-2">

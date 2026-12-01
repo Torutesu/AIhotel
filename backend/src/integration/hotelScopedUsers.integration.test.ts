@@ -14,7 +14,7 @@ const PREFIX = 'hstest'
 const TENANT = `${PREFIX}-tenant`
 const HOTEL_1 = `${PREFIX}-hotel-1`
 const HOTEL_2 = `${PREFIX}-hotel-2`
-const PASSWORD = 'Test1234'
+const PASSWORD = 'Test123456'
 const EMAILS = {
   manager1: `${PREFIX}-manager1@example.com`,
   operator1: `${PREFIX}-operator1@example.com`,

@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { MAX_IP_ALLOW_ENTRIES, parseCidr } from './ipAllowlist.js'
 import { dateOnly, todayJst } from './date.js'
 // オブジェクト全体のチェックを項目がすべて合格したときだけ動かす（zod 4 — frontend のフォームと共通）
-import { ifFieldsValid } from '@hotel-revenue-system/shared/validation'
+import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH, ifFieldsValid } from '@hotel-revenue-system/shared/validation'
 
 // ======================================
 // Common Validators
@@ -58,11 +58,11 @@ export const loginSchema = z.object({
   password: z.string().min(1, 'パスワードは必須です'),
 })
 
-/** パスワードの強度（登録・変更で共通 — #89） */
+/** パスワードの強度（登録・変更で共通 — #89。長さは shared の定数 — #142） */
 export const passwordSchema = z
   .string()
-  .min(8, 'パスワードは8文字以上である必要があります')
-  .max(128, 'パスワードは128文字以内で入力してください')
+  .min(PASSWORD_MIN_LENGTH, `パスワードは${PASSWORD_MIN_LENGTH}文字以上である必要があります`)
+  .max(PASSWORD_MAX_LENGTH, `パスワードは${PASSWORD_MAX_LENGTH}文字以内で入力してください`)
   .regex(/[A-Z]/, '大文字を含める必要があります')
   .regex(/[a-z]/, '小文字を含める必要があります')
   .regex(/[0-9]/, '数字を含める必要があります')
