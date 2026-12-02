@@ -203,3 +203,19 @@
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
 }
+
+/* Dense working tables retain their context when scrolling, including on touch devices. */
+.data-grid-scroll { max-width: 100%; max-height: min(64vh, 640px); overflow: auto; overscroll-behavior-x: contain; scrollbar-gutter: stable; border-radius: 8px; }
+.data-grid-scroll table { border-collapse: separate; border-spacing: 0; min-width: 720px; width: 100%; font-variant-numeric: tabular-nums; }
+.data-grid-scroll thead { position: sticky; top: 0; z-index: 3; background: var(--card); }
+.data-grid-scroll th, .data-grid-scroll td { padding: 12px; white-space: nowrap; }
+.data-grid-scroll tr > :first-child { position: sticky; left: 0; z-index: 1; background: var(--card); border-right: 1px solid var(--border); }
+.data-grid-scroll thead tr > :first-child { z-index: 4; }
+.data-grid-scroll tfoot { background: var(--card); }
+.data-grid-scroll tbody tr:focus-visible > :first-child, .data-grid-scroll tbody tr:hover > :first-child { background: var(--accent); }
+.pricing-grid table { min-width: 1680px; }
+.data-grid-scroll thead tr:not(:first-child) > :first-child { position: static; }
+
+.comparison-grid table { min-width: 440px; }
+.data-grid-scroll tbody tr:not(:last-child) > * { border-bottom: 1px solid var(--border); }
+.data-grid-scroll thead th { border-bottom: 1px solid var(--border); }

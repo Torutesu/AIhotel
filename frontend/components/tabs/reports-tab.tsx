@@ -20,6 +20,9 @@ import { useAuth } from "@/components/auth-provider"
 import { usePeriod } from "@/components/app-state-provider"
 import { LabeledMonthPicker } from "@/components/month-picker"
 import { api, ApiClientError } from "@/lib/api"
+import { useApiQuery } from "@/hooks/use-api-query"
+import { ErrorState } from "@/components/error-state"
+import { formatYen, formatPercent } from "@/lib/format"
 import { monthLabel } from "@/lib/date"
 
 type ReportFormat = "pdf" | "excel"
@@ -50,6 +53,10 @@ export function ReportsTab() {
   const [downloading, setDownloading] = useState(false)
 
   const canDownload = hotelId != null
+  const { data: preview, loading: previewLoading, error: previewError, reload: reloadPreview } = useApiQuery(
+    hotelId ? () => api.dashboardKpi(hotelId, year, month) : null,
+    [hotelId, year, month], "レポートのプレビューを取得できませんでした",
+  )
 
   const handleDownload = async () => {
     if (!hotelId || downloading) return
@@ -128,6 +135,20 @@ export function ReportsTab() {
             </div>
           </div>
 
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader><CardTitle>月次報告フォーム案</CardTitle><p className="text-sm text-muted-foreground">施設ごとの定型書式を決めるための画面プレビューです。PDF・Excelの出力書式とは異なります。</p></CardHeader>
+        <CardContent className="space-y-5">
+          <p className="text-sm font-medium">{hotel?.name ?? "所属ホテル"} ／ {monthLabel(year, month)}</p>
+          {previewLoading ? <p role="status">読み込んでいます…</p> : previewError ? <ErrorState message={previewError} onRetry={reloadPreview} /> : preview && <>
+            <section><h3 className="mb-3 font-semibold">1. 実績と見通し</h3>
+              <dl className="grid grid-cols-2 gap-4 lg:grid-cols-4">{[["室料売上", formatYen(preview.summary.roomRevenue)], ["ADR",formatYen(preview.summary.adr)], ["稼働率",formatPercent(preview.summary.occupancyRate)], ["着地予測売上",formatYen(preview.simulation?.projectedRevenue)]].map(([label,value]) => <div key={label} className="border-l pl-3"><dt className="text-xs text-muted-foreground">{label}</dt><dd className="mt-2 text-lg font-semibold tabular-nums">{label !== "着地予測売上" && preview.summary.actualDays === 0 ? "未登録" : value}</dd></div>)}</dl>
+            </section>
+            <section className="border-t pt-4"><h3 className="font-semibold">2. 数値から分かること</h3><p className="mt-2 text-sm leading-relaxed">{preview.summary.actualDays > 0 ? `実績は${preview.summary.actualDays}日分です。` : "この月の実績はまだ登録されていません。"}{preview.summary.actualDays > 0 && preview.comparison?.cumulative.budgetRevenueRatio != null ? ` 月間の売上予算に対する到達率は${formatPercent(preview.comparison.cumulative.budgetRevenueRatio)}です。` : " 予算との比較は実績と予算が揃うと表示されます。"} 予約の入り方と残り日数を合わせて判断してください。</p><p className="mt-2 text-xs text-muted-foreground">集計値に基づく説明です。生成AIによる分析文章ではありません。</p></section>
+            <section className="border-t pt-4"><h3 className="font-semibold">3. 次月の対応事項</h3><p className="mt-2 text-sm text-muted-foreground">施設とのヒアリングで、価格対応・販促施策・担当者・期限の記載方法を確定します。</p></section>
+          </>}
         </CardContent>
       </Card>
 
