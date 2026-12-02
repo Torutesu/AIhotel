@@ -109,3 +109,5 @@ export function toRoomTypeDay<
   }
   return { ...day, ...values }
 }
+
+export { rankCellKey, rankChangesError, applyRankApproval } from './rank-approval'

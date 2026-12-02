@@ -42,6 +42,7 @@ model Tenant {
   users                    User[]
   hotels                   Hotel[]
   roomTypes                RoomType[]
+  rankApprovalMonths       RankApprovalMonth[]
   priceRanks               PriceRank[]
   dailyData                DailyData[]
   dailyRoomData            DailyRoomData[]
@@ -201,6 +202,7 @@ model Hotel {
 
   users                    User[]
   roomTypes                RoomType[]
+  rankApprovalMonths       RankApprovalMonth[]
   priceRanks               PriceRank[]
   dailyData                DailyData[]
   campaigns                Campaign[]
@@ -1073,4 +1075,19 @@ model AuditLog {
   @@index([userId])
   @@index([entity, entityId])
   @@index([createdAt])
+}
+
+model RankApprovalMonth {
+  id String @id @default(cuid())
+  tenantId String
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  hotelId String
+  hotel Hotel @relation(fields: [hotelId], references: [id], onDelete: Cascade)
+  year Int
+  month Int
+  version Int @default(0)
+  entries Json @default("[]")
+  updatedAt DateTime @updatedAt
+  @@unique([hotelId, year, month])
+  @@index([tenantId])
 }

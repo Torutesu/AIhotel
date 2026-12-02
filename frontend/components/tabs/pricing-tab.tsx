@@ -216,7 +216,7 @@ export function PricingTab({ focusDate, onFocusDateHandled }: PricingTabProps = 
               document.getElementById(`pricing-tab-${next}`)?.focus()
             }} aria-selected={pricingView === value} className={`min-h-11 px-2 text-sm border-b-2 ${pricingView === value ? 'border-foreground font-semibold' : 'border-transparent text-muted-foreground'}`} onClick={() => setPricingView(value)}>{label}</button>)}
           </div>
-          <div role="tabpanel" id="pricing-panel-review" aria-labelledby="pricing-tab-review" hidden={pricingView !== "review"}><RankReviewSection key={`${hotelId}-${selectedYear}-${selectedMonth}`} hotelId={hotelId} days={calendarData?.year === selectedYear && calendarData.month === selectedMonth ? calendarData.calendar : []} /></div>
+          <div role="tabpanel" id="pricing-panel-review" aria-labelledby="pricing-tab-review" hidden={pricingView !== "review"}><RankReviewSection key={`${hotelId}-${selectedYear}-${selectedMonth}`} hotelId={hotelId} year={selectedYear} month={selectedMonth} days={calendarData?.year === selectedYear && calendarData.month === selectedMonth ? calendarData.calendar : []} /></div>
           <div role="tabpanel" id="pricing-panel-calendar" aria-labelledby="pricing-tab-calendar" hidden={pricingView !== "calendar"}>
           {/* 着地予測（U-2 — GET /pricing/simulation / POST /pricing/recompute） */}
           <LandingForecastSummary

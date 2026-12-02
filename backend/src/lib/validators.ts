@@ -1086,3 +1086,9 @@ export const operationsUsageScopeSchema = z.object({
   tenantIds: z.array(z.string().min(1).max(200)).max(500).optional(),
 }).strict().refine(v => v.role === 'PLATFORM_ADMIN' || v.tenantIds !== undefined, '代理店には担当範囲が必要です')
 export type OperationsUsageScope = z.infer<typeof operationsUsageScopeSchema>
+
+export const approveRanksSchema = monthQuerySchema.extend({
+  expectedVersion: z.number().int().min(0),
+  password: z.string().min(1).max(256),
+  changes: z.array(z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), roomTypeId: entityIdSchema, rank: z.number().int().min(1).max(40) }).strict()).min(1).max(1000),
+}).strict()

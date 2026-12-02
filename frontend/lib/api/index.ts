@@ -137,6 +137,12 @@ async function restoreDemoUser(user: User): Promise<User & { hotel?: Hotel | nul
 }
 
 export const api = {
+  rankApprovals(hotelId: string, year: number, month: number): Promise<import('@shared/types').RankApprovalState> {
+    return isDemoModeEnabled() ? demoShared.rankApprovals(hotelId,year,month) : rawRequest(`/api/v1/pricing/rank-approvals?hotelId=${encodeURIComponent(hotelId)}&year=${year}&month=${month}`)
+  },
+  approveRanks(input: import('@shared/types').ApproveRanksRequest): Promise<import('@shared/types').RankApprovalState> {
+    return isDemoModeEnabled() ? demoShared.approveRanks(input) : rawRequest('/api/v1/pricing/rank-approvals',{method:'POST',body:JSON.stringify(input)})
+  },
   // 運営・管理者向け（取り込み・ホテル・部屋タイプ・テナント・一時パスワード・監査ログ）は admin.ts
   ...adminEndpoints,
   // 分析タブの内訳（チャネル別・部屋タイプ別・曜日別 — #88）は analysis.ts

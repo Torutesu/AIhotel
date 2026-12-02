@@ -20,7 +20,7 @@ import {
   MOCK_HOTEL_ID,
   MOCK_HOTEL,
   MOCK_TENANT_ID,
-} from "./client"
+} from "./demo-identity"
 import {
   ComparisonAxis,
   ActualSummary,

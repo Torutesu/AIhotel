@@ -1,3 +1,5 @@
+import { getRankApprovals, approveRanks } from "../services/rankApprovalService.js"
+import type { ApproveRanksRequest } from "@hotel-revenue-system/shared/types"
 import type { Request, Response } from 'express'
 import { asyncHandler } from '../middlewares/errorHandler.js'
 import { sendDeleted, sendSuccess } from '../utils/response.js'
@@ -233,4 +235,12 @@ export const getDayInsight = asyncHandler(async (req: Request, res: Response) =>
 export const getDaySimulation = asyncHandler(async (req: Request, res: Response) => {
   const { hotelId, date, rank } = req.query as unknown as { hotelId: string; date: Date; rank?: number }
   sendSuccess(res, await getDaySimulationService(hotelId, date, rank))
+})
+
+export const listRankApprovals = asyncHandler(async (req: Request, res: Response) => {
+  const { hotelId, year, month } = req.query as unknown as { hotelId: string; year: number; month: number }
+  sendSuccess(res, await getRankApprovals(hotelId, year, month))
+})
+export const approveRankChanges = asyncHandler(async (req: Request, res: Response) => {
+  sendSuccess(res, await approveRanks(req.body as ApproveRanksRequest, req.user!.userId))
 })

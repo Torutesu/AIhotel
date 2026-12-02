@@ -55,6 +55,8 @@ export function resetDemoSharedStatus() {
 }
 
 export const demoShared = {
+  rankApprovals: (hotelId:string,year:number,month:number) => call<import('@shared/types').RankApprovalState>(`/api/demo/rank-approvals?hotelId=${encodeURIComponent(hotelId)}&year=${year}&month=${month}`),
+  approveRanks: (input:import('@shared/types').ApproveRanksRequest) => call<import('@shared/types').RankApprovalState>('/api/demo/rank-approvals',{method:'POST',body:JSON.stringify(input)}),
   productionUsage: () => call<import('@shared/types').UsageReport>('/api/demo/production-usage'),
   productionTenants: () => call<import('@shared/types').ProductionUsageTenant[]>('/api/demo/production-usage?view=tenants'),
   assignProductionTenant: (tenantId:string, agencyId:string|null) => call('/api/demo/production-usage',{method:'PUT',body:JSON.stringify({tenantId,agencyId})}),

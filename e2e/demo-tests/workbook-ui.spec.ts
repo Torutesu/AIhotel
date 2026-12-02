@@ -30,11 +30,11 @@ test('workbook UI: KPI groups, rank review, report and WebKit mobile dark mode',
   const select=visitor.locator('select[aria-label$="の変更ランク"]').first()
   await expect(select).toBeEnabled()
   await select.selectOption({index:1})
-  await expect(visitor.getByRole('region',{name:'推奨と変更案の比較'})).toBeVisible()
+  await expect(visitor.getByRole('button',{name:'一括承認（1件）',exact:true})).toBeVisible()
   const download=visitor.waitForEvent('download')
   await visitor.getByRole('button',{name:'変更案をCSVで控える'}).click()
-  expect((await download).suggestedFilename()).toContain('料金ランク変更案')
-  await visitor.getByRole('region',{name:'変更案の試算'}).scrollIntoViewIfNeeded()
+  expect((await download).suggestedFilename()).toContain('ランク変更案')
+  await visitor.getByRole('region',{name:'部屋タイプ別ランク変更の表'}).scrollIntoViewIfNeeded()
   await visitor.screenshot({path:'test-results/workbook-rank-review.png',fullPage:true,animations:'disabled'})
   const state=await guest.storageState()
   const safari=await webkit.launch({executablePath:webkit.executablePath()})
@@ -50,10 +50,10 @@ test('workbook UI: KPI groups, rank review, report and WebKit mobile dark mode',
         if(tab==='pricing') {
           await phone.getByRole('tab',{name:'ランク変更案',exact:true}).click()
           await phone.locator('select[aria-label$="の変更ランク"]').first().selectOption({index:2})
-          await expect(phone.getByRole('region',{name:'推奨と変更案の比較'})).toBeVisible()
+          await expect(phone.getByRole('button',{name:'一括承認（1件）',exact:true})).toBeVisible()
         }
         if(tab==='reports') await expect(phone.getByText('月次報告フォーム案',{exact:true})).toBeVisible()
-        await phone.getByText(tab==='dashboard' ? 'KPI進捗状況' : tab==='pricing' ? 'ランク変更案' : '月次報告フォーム案',{exact:true}).last().scrollIntoViewIfNeeded()
+        await phone.getByText(tab==='dashboard' ? 'KPI進捗状況' : tab==='pricing' ? '部屋タイプ別ランク変更' : '月次報告フォーム案',{exact:true}).last().scrollIntoViewIfNeeded()
         expect(await phone.evaluate(()=>document.documentElement.scrollWidth)).toBe(375)
         await phone.screenshot({path:`test-results/workbook-mobile-${theme}-${tab}.png`,fullPage:true,animations:'disabled'})
       }
