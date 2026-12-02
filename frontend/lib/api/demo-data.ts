@@ -715,47 +715,30 @@ export function setMockEvents(next: HotelEvent[]): HotelEvent[] {
 // 構成は seed（backend/prisma/seed.ts）と揃えている（部屋タイプ5種・販売チャネル6種・口コミ5サイト）。
 // 値はダッシュボードのモック（mockDashboardKpi）から導き、画面間で数字が大きく食い違わないようにする。
 
-/** KPIスナップショット。対象月の1日から今日まで1日1件（対象月がまだ先なら直近14日） */
+/** KPIスナップショット。対象月の実績がある日だけ1日1件。未来月の実績を生成しない */
 export function mockKpiSnapshots(hotelId: string, year: number, month: number, baseDate?: string): KpiSnapshot[] {
-  const { simulation } = mockDashboardKpi(hotelId, year, month)
-  const numDays = mockDaysInMonth(year, month)
-  const capacity = MOCK_HOTEL.totalRooms * numDays
-  const today = new Date()
-  const todayStart = new Date(today.getFullYear(), today.getMonth(), today.getDate())
-  const monthStart = new Date(year, month - 1, 1)
-  const monthEnd = new Date(year, month, 0)
-  const last = todayStart < monthEnd ? todayStart : monthEnd
-  const first = todayStart < monthStart
-    ? new Date(todayStart.getFullYear(), todayStart.getMonth(), todayStart.getDate() - 13)
-    : monthStart
-  const rng = createSeededRandom(year * 1000 + month * 7)
-
-  const dates: Date[] = []
-  for (let d = new Date(first); d <= last; d.setDate(d.getDate() + 1)) dates.push(new Date(d))
-
-  const snapshots = dates.map((date, i): KpiSnapshot => {
-    // 月初は控えめな見込みで、日を追うごとに着地見込みへ近づく
-    const progress = dates.length > 1 ? i / (dates.length - 1) : 1
-    const occupancy = Number(((simulation?.projectedOccupancy ?? 0.8) * (0.94 + 0.06 * progress + (rng() - 0.5) * 0.01)).toFixed(3))
-    const adr = Math.round((simulation?.projectedAdr ?? 18000) * (0.98 + 0.02 * progress))
-    const soldRooms = Math.round(occupancy * capacity)
-    const revenue = soldRooms * adr
-    const snapshotDate = toLocalDateStr(date)
+  const { summary, dailyTrend } = mockDashboardKpi(hotelId, year, month)
+  const actual = dailyTrend.filter(day => day.isActual)
+  const snapshots: KpiSnapshot[] = actual.map((day, index) => {
+    const recorded = actual.slice(0, index + 1)
+    const capacity = MOCK_HOTEL.totalRooms * recorded.length
+    const soldRooms = recorded.reduce((sum, d) => sum + Math.round((d.occupancy ?? 0) * MOCK_HOTEL.totalRooms), 0)
+    const revenue = recorded.reduce((sum, d) => sum + Math.round((d.occupancy ?? 0) * MOCK_HOTEL.totalRooms) * (d.adr ?? 0), 0)
+    // 実APIは当日時点の実績を保存する。月末予測を実績と比較しない。
+    // 最新記録は表示中の実績と厳密に一致させる（グラフの丸め誤差を持ち込まない）。
+    const latest = index === actual.length - 1
     return {
-      id: `mock-snapshot-${snapshotDate}`,
-      hotelId,
-      snapshotDate,
-      targetYear: year,
-      targetMonth: month,
-      revenue,
-      soldRooms,
-      adr,
-      occupancy,
-      revPar: Math.round(revenue / capacity),
-      guests: Math.round(soldRooms * 1.45),
+      id: `mock-snapshot-${day.date}`, hotelId, snapshotDate: day.date,
+      targetYear: year, targetMonth: month,
+      revenue: latest ? summary.roomRevenue : revenue,
+      soldRooms: latest ? summary.soldRooms : soldRooms,
+      adr: latest ? summary.adr : soldRooms > 0 ? Math.round(revenue / soldRooms) : 0,
+      occupancy: latest ? summary.occupancyRate : soldRooms / capacity,
+      revPar: latest ? summary.revPar : revenue / capacity,
+      guests: latest ? summary.guests : null,
     }
   })
-  return baseDate ? snapshots.filter((s) => s.snapshotDate === baseDate) : snapshots
+  return baseDate ? snapshots.filter(s => s.snapshotDate === baseDate) : snapshots
 }
 
 /** 月次予算（季節変動つき）と前年実績 */
