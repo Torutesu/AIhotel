@@ -1,19 +1,20 @@
 "use client"
 
-import { useMemo, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog"
 import { PasswordInput } from "@/components/ui/password-input"
 import { ErrorState } from "@/components/error-state"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useApiQuery } from "@/hooks/use-api-query"
+import { useIsMobile } from "@/hooks/use-mobile"
 import { useAuth } from "@/components/auth-provider"
+import { useRankDrafts } from "./rank-draft-provider"
 import { api, ApiClientError, type PricingCalendarDay } from "@/lib/api"
-import { canManage, type RankChange, type RankApprovalState } from "@shared/types"
+import { canManage, type RankApprovalState } from "@shared/types"
 import { rankCellKey } from "@shared/pricing"
-import { toDateStr, startOfToday, parseDateStr, DAY_NAMES } from "@/lib/date"
+import { parseDateStr, DAY_NAMES } from "@/lib/date"
 import { formatYen } from "@/lib/format"
 import { downloadCsv } from "@/lib/csv-export"
 import { holidayNameOf } from "./pricing-constants"
@@ -21,109 +22,161 @@ import { holidayNameOf } from "./pricing-constants"
 export function RankReviewSection({ hotelId, year, month, days }: { hotelId: string; year: number; month: number; days: PricingCalendarDay[] }) {
   const { user } = useAuth()
   const allowed = canManage(user?.role)
-  const [drafts, setDrafts] = useState<Record<string, RankChange>>({})
+  const mobile = useIsMobile()
+  const [drafts, setDrafts] = useRankDrafts(hotelId, year, month)
   const [filter, setFilter] = useState("all")
   const [confirmOpen, setConfirmOpen] = useState(false)
+  const [resetOpen, setResetOpen] = useState(false)
   const [password, setPassword] = useState("")
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
   const query = useApiQuery(async () => {
     const [ranks, roomTypes, approvals] = await Promise.all([api.priceRanks(hotelId), api.roomTypes(hotelId), api.rankApprovals(hotelId, year, month)])
     const types = roomTypes.filter(t => t.isActive)
-    const calendars = await Promise.all(types.map(async t => ({...await api.pricingCalendar(hotelId, year, month, t.id),roomTypeId:t.id})))
-    return { ranks: ranks.filter(r => r.isActive).sort((a,b) => a.rank-b.rank), types, calendars, approvals }
-  }, [hotelId,year,month], "部屋タイプ別の料金情報を取得できませんでした")
+    const calendars = await Promise.all(types.map(async t => ({ ...await api.pricingCalendar(hotelId, year, month, t.id), roomTypeId: t.id })))
+    return { ranks: ranks.filter(r => r.isActive).sort((a, b) => a.rank - b.rank), types, calendars, approvals }
+  }, [hotelId, year, month], "部屋タイプ別の料金情報を取得できませんでした")
   const data = query.data
   const types = data?.types ?? []
   const ranks = data?.ranks ?? []
-  const visibleTypes = types.filter(t => filter === "all" || filter === t.id)
-  const saved = useMemo(() => new Map((data?.approvals.entries ?? []).map(e => [rankCellKey(e),e])),[data?.approvals])
-  const today = toDateStr(startOfToday())
+  const effectiveFilter = mobile && filter === "all" ? types[0]?.id ?? "all" : filter
+  const visibleTypes = types.filter(t => effectiveFilter === "all" || effectiveFilter === t.id)
+  const saved = useMemo(() => new Map((data?.approvals.entries ?? []).map(e => [rankCellKey(e), e])), [data?.approvals])
+  // Approval API uses Japanese calendar dates, regardless of the browser's timezone.
+  const today = new Date(Date.now() + 9 * 60 * 60 * 1000).toISOString().slice(0, 10)
   const futureDays = days.filter(d => d.date >= today)
-  const changes = Object.values(drafts).sort((a,b) => rankCellKey(a).localeCompare(rankCellKey(b)))
+  const changes = Object.values(drafts).sort((a, b) => rankCellKey(a).localeCompare(rankCellKey(b)))
+  const hiddenCount = changes.filter(c => !visibleTypes.some(t => t.id === c.roomTypeId)).length
   const label = (rank: number | undefined) => ranks.find(r => r.rank === rank)?.label ?? "—"
   const typeName = (id: string) => types.find(t => t.id === id)?.name ?? "部屋タイプを再確認してください"
+  const approvedTime = (at: string) => new Date(at).toLocaleString("ja-JP", { timeZone: "Asia/Tokyo", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })
+  const dateLabel = (date: string) => {
+    const d = parseDateStr(date)
+    return <span className={holidayNameOf(d) || d.getDay() === 0 ? "text-negative" : d.getDay() === 6 ? "text-blue-700 dark:text-blue-300" : ""}>{d.getMonth() + 1}/{d.getDate()}（{DAY_NAMES[d.getDay()]}）</span>
+  }
+  // A competing approval may already contain our proposed value. Do not keep a false pending change.
+  useEffect(() => {
+    if (!data) return
+    setDrafts(previous => {
+      const redundant = Object.keys(previous).filter(key => saved.get(key)?.rank === previous[key].rank)
+      if (!redundant.length) return previous
+      const next = { ...previous }
+      for (const key of redundant) delete next[key]
+      return next
+    })
+  }, [data, saved, setDrafts])
   const setRank = (date: string, roomTypeId: string, value: string) => {
-    const key=rankCellKey({date,roomTypeId}), rank=Number(value)
-    setDrafts(old => { const next={...old}; if(!value || saved.get(key)?.rank === rank)delete next[key];else next[key]={date,roomTypeId,rank};return next })
+    const key = rankCellKey({ date, roomTypeId }), rank = Number(value)
+    setDrafts(old => {
+      const next = { ...old }
+      if (!value || saved.get(key)?.rank === rank) delete next[key]
+      else next[key] = { date, roomTypeId, rank }
+      return next
+    })
     setSaveError(null)
   }
-  const exportDraft = () => downloadCsv(`部屋タイプ別ランク変更案_${year}-${month}.csv`,[
-    ["日付","部屋タイプ","承認済みランク","変更案","状態"],
-    ...changes.map(c => [c.date,typeName(c.roomTypeId),saved.get(rankCellKey(c))?.label ?? "未設定",label(c.rank),"未承認・外部未送信"]),
+  const exportDraft = () => downloadCsv(`部屋タイプ別ランク変更案_${year}-${month}.csv`, [
+    ["日付", "部屋タイプ", "承認済みランク", "変更案", "状態"],
+    ...changes.map(c => [c.date, typeName(c.roomTypeId), saved.get(rankCellKey(c))?.label ?? "未設定", label(c.rank), "未承認・外部未送信"]),
   ])
   const approve = async () => {
-    if(!data || !allowed || !password || saving || !changes.length)return
-    setSaving(true);setSaveError(null)
+    if (!data || !allowed || !password || saving || !changes.length) return
+    setSaving(true); setSaveError(null)
     try {
-      const result:RankApprovalState=await api.approveRanks({hotelId,year,month,expectedVersion:data.approvals.version,password,changes})
-      query.setData(old => old ? {...old,approvals:result} : old)
-      setDrafts({});setPassword("");setConfirmOpen(false)
-      toast.success(`${changes.length}件を一括承認しました`,{description:"アプリに保存しました。サイトコントローラーには送信していません。"})
-    } catch(error) {
-      const message=error instanceof ApiClientError ? error.message : "承認に失敗しました。通信状況を確認してください"
-      setSaveError(message)
-      if(error instanceof ApiClientError && error.status === 409) {
-        setConfirmOpen(false);setPassword("");await query.reload()
+      const result: RankApprovalState = await api.approveRanks({ hotelId, year, month, expectedVersion: data.approvals.version, password, changes })
+      query.setData(old => old ? { ...old, approvals: result } : old)
+      setDrafts({}); setPassword(""); setConfirmOpen(false)
+      toast.success(`${changes.length}件を一括承認しました`, { description: "アプリに保存しました。サイトコントローラーには送信していません。" })
+    } catch (error) {
+      setSaveError(error instanceof ApiClientError ? error.message : "承認に失敗しました。通信状況を確認してください")
+      if (error instanceof ApiClientError && error.status === 409) {
+        setConfirmOpen(false); setPassword(""); await query.reload()
       }
-    } finally {setSaving(false)}
+    } finally { setSaving(false) }
   }
-  return <Card>
-    <CardHeader>
-      <CardTitle>部屋タイプ別ランク変更</CardTitle>
-      <p className="text-sm text-muted-foreground">部屋タイプ・宿泊日ごとにランクを選び、変更内容を確認して一括承認します。ランクは人数共通で、料金は人数別マスタに従います。</p>
-      <p className="border-l-2 pl-3 text-sm">承認するとアプリに保存されます。サイトコントローラーは未連携のため、外部の販売料金は変更されません。</p>
+  const rankSelect = (date: string, roomTypeId: string) => {
+    const key = rankCellKey({ date, roomTypeId }), approved = saved.get(key), change = drafts[key]
+    return <select aria-label={`${date} ${typeName(roomTypeId)}の変更ランク`} className={`h-11 w-full min-w-0 rounded-md border bg-background px-2 text-sm md:w-auto md:min-w-24 ${change ? "border-foreground ring-1 ring-foreground" : ""}`} disabled={!allowed || saving} value={change?.rank ?? approved?.rank ?? ""} onChange={e => setRank(date, roomTypeId, e.target.value)}>
+      <option value="">{approved ? `戻す（${approved.label}）` : mobile ? "選択" : "変更なし"}</option>{ranks.map(r => <option key={r.id} value={r.rank}>{r.label}</option>)}
+    </select>
+  }
+  const recommendation = (date: string, id: string) => data?.calendars.find(c => c.roomTypeId === id)?.calendar.find(d => d.date === date)?.rankLabel ?? "—"
+  const latestApproval = data?.approvals.entries.reduce((latest, entry) => entry.approvedAt > latest ? entry.approvedAt : latest, "")
+
+  return <section aria-label="部屋タイプ別ランク変更" className="space-y-4 py-2">
+    <header className="space-y-2">
+      <h2 className="text-base font-semibold">部屋タイプ別ランク変更</h2>
+      <p className="text-sm text-muted-foreground">宿泊日ごとにランクを選び、まとめて承認します。</p>
+      <p className="text-xs text-muted-foreground">アプリ内に保存 · 外部の販売料金には未連携</p>
       {!allowed && <p className="text-sm text-muted-foreground">閲覧のみです。変更・承認は管理者またはマネージャーが行えます。</p>}
-    </CardHeader>
-    <CardContent className="space-y-4">
-      {query.loading ? <Skeleton className="h-64" /> : query.error ? <ErrorState message={query.error} onRetry={query.reload} /> : !types.length || !ranks.length ? <p className="text-sm">設定画面で有効な部屋タイプと料金ランクを登録してください。</p> : <>
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <label className="flex items-center gap-2 text-sm">部屋タイプ
-            <select aria-label="変更する部屋タイプ" className="h-11 max-w-full rounded-md border bg-background px-3" value={filter} onChange={e=>setFilter(e.target.value)} disabled={saving}>
-              <option value="all">すべての部屋タイプ</option>{types.map(t=><option key={t.id} value={t.id}>{t.name}</option>)}
-            </select>
-          </label>
-          <p className="text-sm" role="status">未承認 {changes.length}件{filter !== "all" && changes.some(c=>c.roomTypeId !== filter) ? "（表示外の部屋タイプを含む）" : ""}</p>
+    </header>
+    {query.loading ? <Skeleton className="h-64" /> : query.error ? <ErrorState message={query.error} onRetry={query.reload} /> : !types.length || !ranks.length ? <p className="text-sm">設定画面で有効な部屋タイプと料金ランクを登録してください。</p> : <>
+      <div className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
+        <label className="flex min-w-0 flex-col gap-1.5 text-xs font-medium md:min-w-64">部屋タイプ
+          <select aria-label="変更する部屋タイプ" className="h-11 w-full min-w-0 rounded-md border bg-background px-3 text-sm" value={effectiveFilter} onChange={e => setFilter(e.target.value)} disabled={saving}>
+            {!mobile && <option value="all">すべての部屋タイプ</option>}{types.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+          </select>
+        </label>
+        {latestApproval && <p className="text-xs text-muted-foreground">最終承認 {approvedTime(latestApproval)}（日本時間）</p>}
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-3 border-y py-3">
+        <div className="space-y-1">
+          <p className="text-sm font-medium" role="status">未承認 {changes.length}件{hiddenCount > 0 ? "（表示外の部屋タイプを含む）" : ""}</p>
+          <p className="text-xs text-muted-foreground">{hiddenCount > 0 ? `他の部屋タイプの${hiddenCount}件も確認一覧に含みます。` : changes.length ? "月・画面を切り替えても変更案は保持します。" : "変更する日のランクを選んでください。"}</p>
         </div>
-        <div className="flex flex-wrap gap-2">
-          <Button disabled={!allowed || !changes.length || saving} onClick={()=>{setPassword("");setSaveError(null);setConfirmOpen(true)}}>一括承認（{changes.length}件）</Button>
-          <Button variant="outline" disabled={!changes.length || saving} onClick={exportDraft}>変更案をCSVで控える</Button>
-        </div>
-        {saveError && !confirmOpen && <p role="alert" className="text-sm text-negative">{saveError}</p>}
-        <p className="text-xs text-muted-foreground">表は縦横にスクロールできます。未承認の変更は枠で強調します。部屋タイプで絞っても、一括承認にはすべての変更案が含まれます。</p>
+        <Button className="order-2 w-full md:order-3 md:w-auto" disabled={!allowed || !changes.length || saving} onClick={() => { setPassword(""); setSaveError(null); setConfirmOpen(true) }}>一括承認（{changes.length}件）</Button>
+        {changes.length > 0 && <div className="order-3 flex w-full flex-wrap gap-x-4 gap-y-1 md:order-2 md:ml-auto md:w-auto">
+          <Button variant="link" className="min-h-11 px-0 text-xs" disabled={saving} onClick={exportDraft}>変更案をCSVで控える</Button>
+          <Button variant="link" className="min-h-11 px-0 text-xs text-muted-foreground" disabled={saving} onClick={() => setResetOpen(true)}>この月の変更を取り消す</Button>
+        </div>}
+      </div>
+      {saveError && !confirmOpen && <p role="alert" className="text-sm text-negative">{saveError}</p>}
+      {mobile ? <div className="max-h-[64dvh] overflow-y-auto overscroll-contain rounded-md border" role="region" aria-label="部屋タイプ別ランク変更の表" tabIndex={0}>
+        <div className="divide-y">{futureDays.map(day => {
+          const type = visibleTypes[0]
+          if (!type) return null
+          const key = rankCellKey({ date: day.date, roomTypeId: type.id }), approved = saved.get(key), change = drafts[key]
+          return <article key={day.date} className="space-y-2 p-3" aria-label={`${day.date} ${type.name}`}>
+            <div className="flex items-center justify-between gap-2"><h3 className="text-sm font-semibold">{dateLabel(day.date)}</h3>{change && <span className="rounded border px-1.5 py-0.5 text-xs">変更あり</span>}</div>
+            <div className="grid grid-cols-3 items-end gap-2">
+              <div><p className="text-xs text-muted-foreground">承認済み</p><p className="flex h-11 items-center text-sm tabular-nums">{approved?.label ?? "未設定"}</p></div>
+              <div><p className="text-xs text-muted-foreground">推奨</p><p className="flex h-11 items-center text-sm tabular-nums">{recommendation(day.date, type.id)}</p></div>
+              <div><p className="mb-1 text-xs text-muted-foreground">変更ランク</p>{rankSelect(day.date, type.id)}</div>
+            </div>
+            {approved && <p className="break-words text-xs text-muted-foreground">承認：{approvedTime(approved.approvedAt)} · {approved.approvedBy}</p>}
+          </article>
+        })}</div>
+        {!futureDays.length && <p className="p-4 text-sm">この月には変更できる日がありません。当月以降を選択してください。</p>}
+      </div> : <>
+        <p className="text-xs text-muted-foreground">横スクロールで他の部屋タイプを確認できます。枠の付いた入力欄は未承認の変更です。</p>
         <div className="data-grid-scroll" role="region" aria-label="部屋タイプ別ランク変更の表" tabIndex={0}>
-          <table className="text-sm" style={{minWidth:Math.max(440,visibleTypes.length*310+100)}}>
-            <thead><tr><th rowSpan={2} scope="col" className="text-left">宿泊日</th>{visibleTypes.map(t=><th key={t.id} colSpan={3} scope="colgroup">{t.name}</th>)}</tr><tr>{visibleTypes.flatMap(t=>[<th key={`${t.id}-saved`}>承認済み</th>,<th key={`${t.id}-suggested`}>推奨</th>,<th key={`${t.id}-edit`}>変更ランク</th>])}</tr></thead>
-            <tbody>{futureDays.map(day=>{
-              const date=parseDateStr(day.date)
-              return <tr key={day.date}><th scope="row" className="text-left"><span className={holidayNameOf(date)||date.getDay()===0 ? "text-negative" : date.getDay()===6 ? "text-blue-700 dark:text-blue-300" : ""}>{date.getMonth()+1}/{date.getDate()}（{DAY_NAMES[date.getDay()]}）</span></th>{visibleTypes.map(t=>{
-                const key=rankCellKey({date:day.date,roomTypeId:t.id}), approved=saved.get(key), change=drafts[key]
-                const recommended=data?.calendars.find(c=>c.roomTypeId===t.id)?.calendar.find(d=>d.date===day.date)
-                return <RankCells key={key} saved={approved?.label ?? "未設定"} detail={approved ? `${approved.approvedBy}・${new Date(approved.approvedAt).toLocaleString("ja-JP")}` : "アプリでまだ承認されていません"} recommendation={recommended?.rankLabel ?? "—"}>
-                  <select aria-label={`${day.date} ${t.name}の変更ランク`} className={`h-11 rounded-md border bg-background px-3 ${change ? "border-foreground ring-1 ring-foreground" : ""}`} disabled={!allowed||saving} value={change?.rank ?? approved?.rank ?? ""} onChange={e=>setRank(day.date,t.id,e.target.value)}>
-                    <option value="">{approved ? `変更を取り消す（${approved.label}）` : "変更しない"}</option>{ranks.map(r=><option key={r.id} value={r.rank}>{r.label}</option>)}
-                  </select>
-                </RankCells>
-              })}</tr>
-            })}</tbody>
+          <table className="text-sm" style={{ minWidth: Math.max(440, visibleTypes.length * 290 + 100) }}>
+            <thead><tr><th rowSpan={2} scope="col" className="text-left">宿泊日</th>{visibleTypes.map(t => <th key={t.id} colSpan={3} scope="colgroup">{t.name}</th>)}</tr><tr>{visibleTypes.flatMap(t => [<th key={`${t.id}-saved`} scope="col">承認済み</th>, <th key={`${t.id}-suggested`} scope="col">推奨</th>, <th key={`${t.id}-edit`} scope="col">変更ランク</th>])}</tr></thead>
+            <tbody>{futureDays.map(day => <tr key={day.date}><th scope="row" className="text-left">{dateLabel(day.date)}</th>{visibleTypes.map(t => {
+              const approved = saved.get(rankCellKey({ date: day.date, roomTypeId: t.id }))
+              return <RankCells key={t.id} saved={approved?.label ?? "未設定"} detail={approved ? `${approved.approvedBy}・${approvedTime(approved.approvedAt)}（日本時間）` : "アプリでまだ承認されていません"} recommendation={recommendation(day.date, t.id)}>{rankSelect(day.date, t.id)}</RankCells>
+            })}</tr>)}</tbody>
           </table>
           {!futureDays.length && <p className="p-6 text-sm">この月には変更できる日がありません。当月以降を選択してください。</p>}
         </div>
-        <details className="rounded-lg border p-4"><summary className="cursor-pointer text-sm font-medium">料金マスタ（人数別料金）</summary><div className="data-grid-scroll mt-3" role="region" aria-label="人数別料金マスタ" tabIndex={0}><table className="text-sm"><thead><tr><th>ランク</th><th>1名</th><th>2名</th><th>3名</th><th>4名</th></tr></thead><tbody>{ranks.map(r=><tr key={r.id}><th scope="row">{r.label}</th>{[r.price1P,r.price2P,r.price3P,r.price4P].map((price,i)=><td key={i} className="text-right">{formatYen(price)}</td>)}</tr>)}</tbody></table></div></details>
       </>}
-    </CardContent>
-    <Dialog open={confirmOpen} onOpenChange={open=>{if(!saving){setConfirmOpen(open);setPassword("")}}}>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl" showCloseButton={!saving} onEscapeKeyDown={e=>{if(saving)e.preventDefault()}} onInteractOutside={e=>{if(saving)e.preventDefault()}}>
+      <details className="border-t pt-3"><summary className="min-h-11 cursor-pointer text-sm font-medium">料金マスタ・保存について</summary><p className="pb-3 text-xs leading-relaxed text-muted-foreground">ランクは人数共通、料金は人数別マスタに従います。未承認案はこのブラウザタブ内で一時保持し、ページを閉じると消えます。承認済みランクはサーバーに保存されますが、サイトコントローラーへは送信されません。</p><div className="data-grid-scroll" role="region" aria-label="人数別料金マスタ" tabIndex={0}><table className="text-sm"><thead><tr><th>ランク</th><th>1名</th><th>2名</th><th>3名</th><th>4名</th></tr></thead><tbody>{ranks.map(r => <tr key={r.id}><th scope="row">{r.label}</th>{[r.price1P, r.price2P, r.price3P, r.price4P].map((price, i) => <td key={i} className="text-right">{formatYen(price)}</td>)}</tr>)}</tbody></table></div></details>
+    </>}
+    <Dialog open={confirmOpen} onOpenChange={open => { if (!saving) { setConfirmOpen(open); setPassword("") } }}>
+      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl" showCloseButton={!saving} onEscapeKeyDown={e => { if (saving) e.preventDefault() }} onInteractOutside={e => { if (saving) e.preventDefault() }}>
         <DialogHeader><DialogTitle>部屋タイプ別の変更を一括承認</DialogTitle><DialogDescription>{changes.length}件すべてをアプリに保存します。外部の販売料金は変更されません。</DialogDescription></DialogHeader>
-        <div className="max-h-[35dvh] overflow-auto rounded-md border" role="region" aria-label="承認する変更一覧" tabIndex={0}><table className="w-full text-sm"><thead><tr><th className="p-2">宿泊日</th><th>部屋タイプ</th><th>承認済み → 変更</th></tr></thead><tbody>{changes.map(c=><tr key={rankCellKey(c)} className="border-t"><td className="p-2 whitespace-nowrap">{c.date}</td><td className="p-2">{typeName(c.roomTypeId)}</td><td className="p-2 whitespace-nowrap">{saved.get(rankCellKey(c))?.label ?? "未設定"} → {label(c.rank)}</td></tr>)}</tbody></table></div>
+        <div className="max-h-[35dvh] overflow-auto rounded-md border" role="region" aria-label="承認する変更一覧" tabIndex={0}><table className="w-full text-sm"><thead className="sticky top-0 bg-background"><tr><th scope="col" className="p-2 text-left">宿泊日</th><th scope="col" className="p-2 text-left">部屋タイプ</th><th scope="col" className="p-2 text-left">承認済み → 変更</th></tr></thead><tbody>{changes.map(c => <tr key={rankCellKey(c)} className="border-t"><td className="p-2 whitespace-nowrap">{c.date}</td><td className="p-2 break-words">{typeName(c.roomTypeId)}</td><td className="p-2 whitespace-nowrap">{saved.get(rankCellKey(c))?.label ?? "未設定"} → {label(c.rank)}</td></tr>)}</tbody></table></div>
         <p className="text-sm break-all">承認者：{user?.name}（{user?.email}）</p>
-        <label className="space-y-2 text-sm">ログインパスワード<PasswordInput id="rank-approval-password" autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)} disabled={saving} /></label>
-        {saveError && <p role="alert" className="text-sm text-negative">{saveError}</p>}
-        <div className="flex flex-wrap justify-end gap-2"><Button variant="outline" disabled={saving} onClick={()=>{setConfirmOpen(false);setPassword("")}}>戻る</Button><Button disabled={!password||saving||!changes.length} onClick={()=>void approve()}>{saving ? "承認しています…" : `${changes.length}件を承認して保存`}</Button></div>
+        <form className="space-y-4" onSubmit={e => { e.preventDefault(); void approve() }}>
+          <div className="space-y-2"><label htmlFor="rank-approval-password" className="text-sm">ログインパスワード</label><PasswordInput id="rank-approval-password" autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} disabled={saving} aria-invalid={Boolean(saveError)} aria-describedby={saveError ? "rank-approval-error" : undefined} /></div>
+          {saveError && <p id="rank-approval-error" role="alert" className="text-sm text-negative">{saveError}</p>}
+          <div className="flex flex-wrap justify-end gap-2"><Button type="button" variant="outline" disabled={saving} onClick={() => { setConfirmOpen(false); setPassword("") }}>戻る</Button><Button type="submit" disabled={!password || saving || !changes.length}>{saving ? "承認しています…" : `${changes.length}件を承認して保存`}</Button></div>
+        </form>
       </DialogContent>
     </Dialog>
-  </Card>
+    <Dialog open={resetOpen} onOpenChange={setResetOpen}><DialogContent><DialogHeader><DialogTitle>この月の未承認案を取り消しますか？</DialogTitle><DialogDescription>表示していない部屋タイプを含む{changes.length}件を取り消します。承認済みランクは変わりません。</DialogDescription></DialogHeader><div className="flex justify-end gap-2"><Button variant="outline" onClick={() => setResetOpen(false)}>編集を続ける</Button><Button onClick={() => { setDrafts({}); setSaveError(null); setResetOpen(false) }}>未承認案を取り消す</Button></div></DialogContent></Dialog>
+  </section>
 }
-function RankCells({saved,detail,recommendation,children}:{saved:string;detail:string;recommendation:string;children:React.ReactNode}) {
+function RankCells({ saved, detail, recommendation, children }: { saved: string; detail: string; recommendation: string; children: React.ReactNode }) {
   return <><td className="text-center" title={detail}>{saved}</td><td className="text-center">{recommendation}</td><td>{children}</td></>
 }

@@ -70,6 +70,7 @@ export function MainLayout() {
   // タブ・対象年月・分析ビューは URL（?tab=&year=&month=&view=）が唯一の出所（U-8）
   const { tab: activeTab, setTab, navigate, setPeriodMonth } = useAppState()
   const chatButtonRef = useRef<HTMLButtonElement>(null)
+  const mobileChatButtonRef = useRef<HTMLButtonElement>(null)
   const menuRef = useRef<HTMLButtonElement>(null)
   const mainRef = useRef<HTMLElement>(null)
   useEffect(() => { mainRef.current?.scrollTo({ top: 0 }) }, [activeTab])
@@ -302,7 +303,10 @@ export function MainLayout() {
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-sidebar-border bg-sidebar px-4 py-3 lg:hidden">
           <BrandLogo />
-          <Button ref={menuRef} variant="ghost" size="icon" onClick={() => setMobileNavOpen(true)} aria-label="メニューを開く"><Menu className="h-5 w-5" /></Button>
+          <div className="flex items-center gap-1">
+            <Button ref={mobileChatButtonRef} variant="ghost" size="icon" onClick={() => setChatOpen(true)} aria-label="AIアシスタントを開く" aria-expanded={chatOpen}><MessageCircle className="h-5 w-5" aria-hidden /></Button>
+            <Button ref={menuRef} variant="ghost" size="icon" onClick={() => setMobileNavOpen(true)} aria-label="メニューを開く"><Menu className="h-5 w-5" /></Button>
+          </div>
           {canSwitchHotel && <HotelSwitcher compact className="w-full min-w-0" />}
         </header>
 
@@ -338,7 +342,7 @@ export function MainLayout() {
       <Button
         ref={chatButtonRef}
         size="icon"
-        className={cn("fixed bottom-5 right-5 z-30 h-11 w-auto gap-2 rounded-md border border-border bg-background px-4 text-foreground shadow-xs hover:bg-background hover:border-foreground", chatOpen && "invisible")}
+        className={cn("hidden lg:inline-flex fixed bottom-5 right-5 z-30 h-11 w-auto gap-2 rounded-md border border-border bg-background px-4 text-foreground shadow-xs hover:bg-background hover:border-foreground", chatOpen && "invisible")}
         onClick={() => setChatOpen(!chatOpen)}
         aria-label={chatOpen ? "AIアシスタントを閉じる" : "AIアシスタントを開く"}
         aria-expanded={chatOpen}
@@ -347,7 +351,7 @@ export function MainLayout() {
       </Button>
 
       {/* Chat Interface */}
-      <ChatInterface isOpen={chatOpen} onClose={() => setChatOpen(false)} onRestoreFocus={() => chatButtonRef.current?.focus()} />
+      <ChatInterface isOpen={chatOpen} onClose={() => setChatOpen(false)} onRestoreFocus={() => (window.matchMedia("(min-width: 1024px)").matches ? chatButtonRef : mobileChatButtonRef).current?.focus()} />
 
       {/* ログアウトの確認（F-5） */}
       <ConfirmDialog

@@ -43,13 +43,17 @@ test('workbook UI: KPI groups, rank review, report and WebKit mobile dark mode',
       const context=await safari.newContext({storageState:state,viewport:{width:375,height:812},isMobile:true,hasTouch:true})
       await context.addInitScript(value=>localStorage.setItem('theme',value),theme)
       const phone=await context.newPage()
+      phone.on("dialog", dialog => void dialog.accept())
       for(const tab of ['dashboard','pricing','reports']) {
+        console.info('WebKit check', theme, tab)
         await phone.goto(`http://localhost:3100/?tab=${tab}`)
         await expect(phone.locator('h1')).toBeVisible()
         if(tab==='dashboard') await expect(phone.getByRole('heading',{name:'KPI進捗状況'})).toBeVisible()
         if(tab==='pricing') {
           await phone.getByRole('tab',{name:'ランク変更案',exact:true}).click()
+          await expect(phone.locator('select[aria-label$="の変更ランク"]').first()).toBeEnabled()
           await phone.locator('select[aria-label$="の変更ランク"]').first().selectOption({index:2})
+          console.info('Mobile rank selected')
           await expect(phone.getByRole('button',{name:'一括承認（1件）',exact:true})).toBeVisible()
         }
         if(tab==='reports') await expect(phone.getByText('月次報告フォーム案',{exact:true})).toBeVisible()
@@ -64,6 +68,8 @@ test('workbook UI: KPI groups, rank review, report and WebKit mobile dark mode',
       await expect(phone.getByRole('dialog')).toHaveCSS('opacity','1')
       expect(await phone.getByRole('dialog').evaluate(el=>el.scrollWidth <= el.clientWidth)).toBe(true)
       await phone.screenshot({path:`test-results/workbook-mobile-${theme}-chat.png`,animations:'disabled'})
+      await phone.getByRole('button',{name:'AIアシスタントを閉じる',exact:true}).click()
+      await expect(phone.getByRole('button',{name:'AIアシスタントを開く',exact:true})).toBeFocused()
       await context.close()
     }
   } finally { await safari.close(); await guest.close() }

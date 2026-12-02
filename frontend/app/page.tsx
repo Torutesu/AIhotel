@@ -1,6 +1,7 @@
 import { Suspense } from "react"
 import { AuthProvider } from "@/components/auth-provider"
 import { AppStateProvider } from "@/components/app-state-provider"
+import { RankDraftProvider } from "@/components/pricing/rank-draft-provider"
 import { MainLayout } from "@/components/main-layout"
 
 export default function Page() {
@@ -9,7 +10,7 @@ export default function Page() {
     <Suspense fallback={null}>
       <AppStateProvider>
         <AuthProvider>
-          <MainLayout />
+          <RankDraftProvider><MainLayout /></RankDraftProvider>
         </AuthProvider>
       </AppStateProvider>
     </Suspense>
