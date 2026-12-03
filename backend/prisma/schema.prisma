@@ -178,6 +178,7 @@ model Hotel {
   address          String?
   phone            String?
   email            String?
+  fiscalYearStartMonth Int @default(4)
   totalRooms       Int
   // 週末定義（チェックイン日基準）。デフォルトは金・土（F-DAILY-02）
   weekendDays      Json       @default("[5, 6]")

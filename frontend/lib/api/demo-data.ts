@@ -152,8 +152,9 @@ export function mockDashboardKpi(hotelId: string, year: number, month: number): 
   })
 
   // 年度累計（4月始まり）のモック: 経過月数ぶんを当月実績から外挿する
-  const fiscalStartYear = month >= 4 ? year : year - 1
-  const elapsedFiscalMonths = month >= 4 ? month - 3 : month + 9
+  const fiscalMonth = MOCK_HOTEL.fiscalYearStartMonth ?? 4
+  const fiscalStartYear = month >= fiscalMonth ? year : year - 1
+  const elapsedFiscalMonths = (month - fiscalMonth + 12) % 12 + 1
   const fiscalRevenue = Math.round(totalRevenue * elapsedFiscalMonths * 0.98)
   const fiscalBudgetRevenue = Math.round((budgetRevenueToDate ?? 0) * elapsedFiscalMonths)
   const fiscalLastYearRevenue = Math.round(fiscalBudgetRevenue * 0.95)
@@ -205,7 +206,7 @@ export function mockDashboardKpi(hotelId: string, year: number, month: number): 
               fiscalAdr,
               occupancyRate
             ),
-            fiscalYearLabel: `${fiscalStartYear}年度（4月〜${month}月）`,
+            fiscalYearLabel: `${fiscalStartYear}年度（${fiscalMonth}月〜${month}月）`,
             actualSummary: {
               toDate: monthSummary,
               cumulative: monthSummary,

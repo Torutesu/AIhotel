@@ -105,6 +105,7 @@ export const HOTEL_TYPE_LABELS: Record<HotelType, string> = {
 }
 
 export interface Hotel {
+  fiscalYearStartMonth?: number
   id: string
   tenantId: string
   name: string

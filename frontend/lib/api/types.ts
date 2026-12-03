@@ -683,6 +683,7 @@ export interface CreatePriceRankInput {
 }
 
 export interface UpdateHotelSettingsInput {
+  fiscalYearStartMonth?: number
   name?: string
   address?: string
   phone?: string

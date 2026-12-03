@@ -465,7 +465,7 @@ export function KpiProgressSection({
             ) : spanError || trendError ? (
               <ErrorState message={spanError ?? trendError!} onRetry={() => { retrySpan(); void reloadTrend() }} />
             ) : multiMonthTable ? (
-              <div className="data-grid-scroll" role="region" aria-label="月別推移の表" tabIndex={0}>
+              <div className="data-grid-scroll month-trend-grid" role="region" aria-label="月別推移の表" tabIndex={0}>
                 <table className="w-full text-xs border-collapse">
                   <thead>
                     <tr className="border-b bg-muted/30">

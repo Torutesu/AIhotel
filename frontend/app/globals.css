@@ -219,3 +219,6 @@
 .comparison-grid table { min-width: 440px; }
 .data-grid-scroll tbody tr:not(:last-child) > * { border-bottom: 1px solid var(--border); }
 .data-grid-scroll thead th { border-bottom: 1px solid var(--border); }
+
+/* Keep month columns readable; six/twelve months scroll within the card. */
+.month-trend-grid th, .month-trend-grid td { min-width: 160px; }

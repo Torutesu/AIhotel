@@ -262,9 +262,9 @@ export function KpiComparisonSection({ year: dashboardYear, month: dashboardMont
       <CardHeader className="pb-1">
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div>
-            <CardTitle className="text-base font-medium">月初比較・日付比較</CardTitle>
+            <CardTitle className="text-base font-medium">実績の記録比較</CardTitle>
             <p className="text-xs text-muted-foreground">
-              過去365日以内の記録日と、現在の対象月の実績を比較します。予約の履歴比較は予約データの連携後に対応します。
+              過去365日以内の記録日と、現在の対象月の実績を比較します。予約残高は「過去の予約日との比較」で確認できます。
             </p>
           </div>
           <LabeledMonthPicker

@@ -267,7 +267,7 @@ export async function getDashboardKpiService(hotelId: string, year: number, mont
   const { start, end } = monthRange(year, month)
 
   // 年度累計（F-DASH-02 第3軸）: 年度開始月から当月末までを集計対象にする
-  const fiscalStart = fiscalYearStart(year, month)
+  const fiscalStart = fiscalYearStart(year, month, hotel.fiscalYearStartMonth)
   const fiscalStartDate = new Date(Date.UTC(fiscalStart.year, fiscalStart.month - 1, 1))
 
   // 前年同月（グラフに前年実績カーブを重ねるため — F-DASH-03）
