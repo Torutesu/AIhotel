@@ -105,6 +105,12 @@ function pendingAdminPasswordReset(admin: AdminRecord): { hash: string; id: stri
   return admin.passwordResetId === id ? null : { hash, id }
 }
 
+/** 既存の認証情報を置換せず、運用担当者が明示的に追加したパスワードを受け付ける */
+function extraAdminPasswordHash(): string | null {
+  const hash = process.env.DEMO_ADMIN_EXTRA_PASSWORD_HASH ?? ""
+  return /^s1\$[a-f0-9]{32}\$[a-f0-9]{64}$/.test(hash) ? hash : null
+}
+
 // ---- 運営 ----
 
 export async function adminConfigured(kv: DemoKv): Promise<boolean> {
@@ -132,6 +138,11 @@ export async function adminLogin(kv: DemoKv, password: string, ip: string | null
     rawAdmin = (await kv.get(KEY_ADMIN))!
     admin = JSON.parse(rawAdmin) as AdminRecord
   }
+  const extra = extraAdminPasswordHash()
+  if (extra && await verifyPassword(password, extra)) {
+    const exp = Math.floor(now / 1000) + ADMIN_SESSION_SECONDS
+    return `ap.${exp}.${sign(admin.signingKey, `admin-extra:${exp}:${extra}`)}`
+  }
   const recovery = pendingAdminPasswordReset(admin)
   if (!(await verifyPassword(password, recovery?.hash ?? admin.passwordHash))) {
     await recordFailure(kv, "admin", ip)
@@ -154,6 +165,13 @@ export async function adminLogin(kv: DemoKv, password: string, ip: string | null
 export async function verifyAdminSession(kv: DemoKv, cookie: string | undefined, now = Date.now()): Promise<boolean> {
   if (!cookie) return false
   if (cookie.startsWith("op.")) return verifyAdditionalAdminSession(kv, cookie, now)
+  if (cookie.startsWith("ap.")) {
+    const [, exp, signature, remainder] = cookie.split(".")
+    if (!signature || remainder !== undefined || !Number.isFinite(Number(exp)) || Number(exp) * 1000 <= now) return false
+    const extra = extraAdminPasswordHash()
+    const admin = await readAdmin(kv)
+    return Boolean(extra && admin && sameSignature(signature, sign(admin.signingKey, `admin-extra:${exp}:${extra}`)))
+  }
   const [exp, signature] = cookie.split(".")
   if (!exp || !signature || Number(exp) * 1000 <= now) return false
   const admin = await readAdmin(kv)

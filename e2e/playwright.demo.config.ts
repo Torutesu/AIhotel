@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto"
+import { createHash, scryptSync } from "node:crypto"
 import { defineConfig, devices } from "@playwright/test"
 
 // 実物のNextルート・Cookie・暗号化を通す。保存先だけローカルメモリ。
@@ -19,6 +19,7 @@ export default defineConfig({
       reuseExistingServer: false,
       env: {
         NEXT_PUBLIC_DEMO_MODE: "true", NEXT_PUBLIC_DEMO_ADMIN_CONSOLE: "true",
+        DEMO_ADMIN_EXTRA_PASSWORD_HASH: `s1$${"00".repeat(16)}$${scryptSync("ExtraTest1234", Buffer.alloc(16), 32).toString("hex")}`,
         DEMO_OPERATOR_INVITES: JSON.stringify([{ email: "second@example.test", tokenHash: createHash("sha256").update("a".repeat(64)).digest("hex"), expiresAt: "2099-01-01T00:00:00.000Z" }]),
         DEMO_ADMIN_EMAIL: "owner@example.test", DEMO_PUBLIC_URL: "https://public.example.test",
         DEMO_TRIAL_CREDENTIALS_KEY: "e".repeat(64),

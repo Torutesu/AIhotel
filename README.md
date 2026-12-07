@@ -40,6 +40,8 @@ AIを活用したホテルの収益管理・価格最適化システムです。
   `NEXT_PUBLIC_DEMO_ADMIN_CONSOLE=true`（Config 型）を設定する。その URL でだけ運営としてログインできる。運営 ID はサーバー専用の `DEMO_ADMIN_EMAIL` に設定する。
   管理者では、どちらの URL でも IP 制限を試せる
 
+運営IDに別のパスワードを追加で許可する必要がある場合は、運営用プロジェクトの `DEMO_ADMIN_EXTRA_PASSWORD_HASH` に scrypt ハッシュを Sensitive で設定して再デプロイする。この設定は既存のパスワード・署名鍵・再設定状態・追加運営アカウントを変更しない。追加分を無効化するときはこの環境変数だけを削除して再デプロイする（既存ログインには影響しない）。平文パスワードは設定・記録しない。
+
 ### デモ運営アカウントの追加（既存アカウントを維持）
 
 - 運営用プロジェクトだけに `DEMO_OPERATOR_INVITES` を Sensitive で設定する。値は `{email, tokenHash, expiresAt}` の配列。招待は暗号学的乱数32バイトのhex、`tokenHash` はそのSHA-256、`expiresAt` はISO日時（7日後など）を指定する。既存設定があれば消さずに追加する

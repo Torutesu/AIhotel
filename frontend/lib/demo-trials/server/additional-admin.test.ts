@@ -2,7 +2,7 @@ import { createHash } from "node:crypto"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { NextRequest } from "next/server"
 import { memoryKv } from "./kv"
-import { activateAdditionalAdmin, additionalAdminLogin, adminLogin, verifyAdminSession, createTrial, trialLogin, trialSession } from "./service"
+import { activateAdditionalAdmin, additionalAdminLogin, adminLogin, verifyAdminSession, createTrial, trialLogin, trialSession, hashPassword } from "./service"
 
 let kv = memoryKv()
 vi.mock("./kv", async original => ({ ...await original<typeof import("./kv")>(), kvConfigFromEnv: () => ({}), upstashKv: () => kv }))
@@ -41,6 +41,12 @@ describe("独立した追加運営アカウント", () => {
     const second = await login(new NextRequest("https://admin.example.test/api/demo/admin/session", { method: "POST", body: JSON.stringify({ email: email.toUpperCase(), password: "SecondTest1234" }) }))
     const cookie = second.cookies.get("demo_admin")!.value
     expect(await verifyAdminSession(kv, cookie)).toBe(true)
+    vi.stubEnv("DEMO_ADMIN_EXTRA_PASSWORD_HASH", await hashPassword("ExtraTest1234"))
+    const extraCookie = await adminLogin(kv, "ExtraTest1234", null)
+    expect(await verifyAdminSession(kv, extraCookie)).toBe(true)
+    expect(await verifyAdminSession(kv, cookie)).toBe(true)
+    expect(await verifyAdminSession(kv, primaryCookie)).toBe(true)
+    expect(await kv.get("demo:admin")).toBe(primaryBefore)
     expect(await verifyAdminSession(kv, cookie + "x")).toBe(false)
     expect(await verifyAdminSession(kv, cookie, Date.now() + 13 * 3600000)).toBe(false)
     expect(JSON.stringify(await kv.get(`demo:operator:${id}`))).not.toContain("SecondTest1234")
