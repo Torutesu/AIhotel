@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { NextRequest } from "next/server"
 
 const auth = vi.hoisted(() => vi.fn(async () => "test-session"))
-vi.mock("./service", () => ({ ADMIN_SESSION_SECONDS: 3600, adminLogin: auth }))
+vi.mock("./service", () => ({ ADMIN_SESSION_SECONDS: 3600, adminLogin: auth, additionalAdminLogin: async () => null }))
 vi.mock("./http", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./http")>()
   return { ...actual, handle: async (_request: unknown, _options: unknown, fn: (kv: unknown) => unknown) => fn({}) }

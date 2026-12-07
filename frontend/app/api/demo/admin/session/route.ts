@@ -6,7 +6,7 @@ import { DemoTrialError } from "@/lib/demo-trials/core"
 import {
   ADMIN_COOKIE, clearSessionCookie, clientIp, handle, isAdminConsole, ok, readJson, setSessionCookie,
 } from "@/lib/demo-trials/server/http"
-import { ADMIN_SESSION_SECONDS, adminLogin } from "@/lib/demo-trials/server/service"
+import { ADMIN_SESSION_SECONDS, additionalAdminLogin, adminLogin } from "@/lib/demo-trials/server/service"
 
 export const dynamic = "force-dynamic"
 export const runtime = "nodejs"
@@ -18,13 +18,14 @@ export async function POST(request: NextRequest) {
     // 運営 ID はサーバー専用の環境変数で管理する。公開コードには含めない。
     const adminEmail = process.env.DEMO_ADMIN_EMAIL?.trim().toLowerCase()
     if (!adminEmail) throw new DemoTrialError(503, "運営ログインが設定されていません")
-    if (typeof email !== "string" || email.trim().toLowerCase() !== adminEmail) {
-      return ok({ loggedIn: false })
-    }
+    if (typeof email !== "string" || email.length > 254) return ok({ loggedIn: false })
     if (typeof password !== "string" || password.length === 0 || password.length > 200) {
       throw new DemoTrialError(400, "パスワードを入力してください")
     }
-    const cookie = await adminLogin(kv, password, clientIp(request))
+    const cookie = email.trim().toLowerCase() === adminEmail
+      ? await adminLogin(kv, password, clientIp(request))
+      : await additionalAdminLogin(kv, email, password, clientIp(request))
+    if (!cookie) return ok({ loggedIn: false })
     const response = ok({ loggedIn: true })
     setSessionCookie(response, request, ADMIN_COOKIE, cookie, ADMIN_SESSION_SECONDS)
     return response

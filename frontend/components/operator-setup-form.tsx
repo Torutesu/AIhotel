@@ -1,0 +1,59 @@
+"use client"
+
+import Link from "next/link"
+import { useEffect, useRef, useState, type FormEvent } from "react"
+import { PASSWORD_MIN_LENGTH, PASSWORD_MAX_LENGTH } from "@shared/validation"
+import { Button } from "@/components/ui/button"
+import { Label } from "@/components/ui/label"
+import { PasswordInput } from "@/components/ui/password-input"
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { demoShared } from "@/lib/api/demo-shared"
+import { ApiClientError } from "@/lib/api"
+
+export function OperatorSetupForm() {
+  const initialized = useRef(false)
+  const [invite, setInvite] = useState<{ id: string; token: string } | null>(null)
+  const [password, setPassword] = useState("")
+  const [confirmation, setConfirmation] = useState("")
+  const [email, setEmail] = useState<string | null>(null)
+  const [error, setError] = useState("")
+  const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    if (initialized.current) return
+    initialized.current = true
+    const [id, token, extra] = window.location.hash.slice(1).split(".")
+    if (/^[a-f0-9]{64}$/.test(id ?? "") && /^[a-f0-9]{64}$/.test(token ?? "") && !extra) setInvite({ id, token })
+    else setError("専用の招待リンクから開いてください。再読み込みした場合は招待リンクを開き直してください")
+    // 招待トークンをURLや履歴に残さず、この画面のメモリだけに保持する
+    window.history.replaceState(null, "", window.location.pathname)
+  }, [])
+  async function submit(event: FormEvent) {
+    event.preventDefault()
+    if (!invite) return
+    if (password !== confirmation) { setError("確認用のパスワードが一致しません"); return }
+    setBusy(true); setError("")
+    try {
+      const result = await demoShared.activateOperator({ ...invite, password })
+      setEmail(result.email); setPassword(""); setConfirmation(""); setInvite(null)
+    } catch (err) { setError(err instanceof ApiClientError ? err.message : "設定に失敗しました。もう一度お試しください") }
+    finally { setBusy(false) }
+  }
+  return <main className="flex min-h-screen items-center justify-center bg-background p-4">
+    <Card className="w-full max-w-md">
+      <CardHeader>
+        <CardTitle>運営アカウントの追加</CardTitle>
+        <CardDescription>新しい運営アカウントのパスワードを設定します。既存のアカウントは変更されません。</CardDescription>
+      </CardHeader>
+      <CardContent>
+        {email ? <div className="space-y-4"><p>設定が完了しました。ログインID：{email}</p><Button asChild><Link href="/">ログイン画面へ</Link></Button></div> :
+          <form onSubmit={submit} className="space-y-4">
+            <div className="space-y-2"><Label htmlFor="operator-new-password">新しいパスワード</Label><PasswordInput id="operator-new-password" visibilityLabel="新しいパスワード" autoComplete="new-password" minLength={PASSWORD_MIN_LENGTH} maxLength={PASSWORD_MAX_LENGTH} required value={password} onChange={event => setPassword(event.target.value)} /></div>
+            <p className="text-sm text-muted-foreground">{PASSWORD_MIN_LENGTH}文字以上で英大文字・英小文字・数字を含めてください。</p>
+            <div className="space-y-2"><Label htmlFor="operator-confirm-password">パスワード（確認）</Label><PasswordInput id="operator-confirm-password" visibilityLabel="確認用パスワード" autoComplete="new-password" required value={confirmation} onChange={event => setConfirmation(event.target.value)} /></div>
+            {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+            <Button type="submit" disabled={!invite || busy} className="w-full">{busy ? "設定中…" : "設定して有効にする"}</Button>
+          </form>}
+      </CardContent>
+    </Card>
+  </main>
+}

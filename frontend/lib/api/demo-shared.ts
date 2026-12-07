@@ -50,6 +50,9 @@ export function resetDemoSharedStatus() {
 }
 
 export const demoShared = {
+  activateOperator(input: { id: string; token: string; password: string }): Promise<{ email: string }> {
+    return call("/api/demo/admin/activate", { method: "POST", body: JSON.stringify(input) })
+  },
   adminLogin(email: string, password: string): Promise<{ loggedIn: boolean }> {
     return call("/api/demo/admin/session", { method: "POST", body: JSON.stringify({ email, password }) })
   },

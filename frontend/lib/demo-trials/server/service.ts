@@ -153,6 +153,7 @@ export async function adminLogin(kv: DemoKv, password: string, ip: string | null
 
 export async function verifyAdminSession(kv: DemoKv, cookie: string | undefined, now = Date.now()): Promise<boolean> {
   if (!cookie) return false
+  if (cookie.startsWith("op.")) return verifyAdditionalAdminSession(kv, cookie, now)
   const [exp, signature] = cookie.split(".")
   if (!exp || !signature || Number(exp) * 1000 <= now) return false
   const admin = await readAdmin(kv)
@@ -264,4 +265,59 @@ export async function trialSession(
     return { active: false, message: err instanceof DemoTrialError && err.status === 401 && record.isActive ? err.message : ended.message }
   }
   return { active: true, name: record.name, expiresAt: record.expiresAt }
+}
+
+// ---- 追加の運営アカウント。従来の demo:admin と署名鍵は変更しない ----
+interface AdditionalAdminRecord { email: string; passwordHash: string; signingKey: string }
+interface OperatorInvite { email: string; tokenHash: string; expiresAt: string }
+const operatorId = (email: string) => createHash("sha256").update(email.trim().toLowerCase()).digest("hex")
+const operatorKey = (id: string) => `demo:operator:${id}`
+
+/** 招待トークンによる認証。公開IDを知っているだけでは初回パスワードを登録できない */
+export async function activateAdditionalAdmin(kv: DemoKv, id: string, token: string, password: string, ip: string | null, now = Date.now()): Promise<{ email: string }> {
+  await guardFailures(kv, "operator-activate", ip)
+  let invites: OperatorInvite[]
+  try {
+    invites = JSON.parse(process.env.DEMO_OPERATOR_INVITES ?? "[]") as OperatorInvite[]
+    if (!Array.isArray(invites)) throw new Error("invalid configuration")
+  } catch { throw new DemoTrialError(503, "運営の招待設定を確認してください") }
+  const invite = invites.find((item) => typeof item.email === "string" && operatorId(item.email) === id)
+  const actual = createHash("sha256").update(token).digest("hex")
+  const valid = invite && typeof invite.tokenHash === "string" && sameSignature(actual, invite.tokenHash)
+    && Number.isFinite(Date.parse(invite.expiresAt)) && Date.parse(invite.expiresAt) > now
+    && invite.email.trim().toLowerCase() !== process.env.DEMO_ADMIN_EMAIL?.trim().toLowerCase()
+  if (!valid) {
+    await recordFailure(kv, "operator-activate", ip)
+    throw new DemoTrialError(401, "招待リンクが無効または期限切れです")
+  }
+  const record: AdditionalAdminRecord = {
+    email: invite.email.trim().toLowerCase(), passwordHash: await hashPassword(password), signingKey: randomBytes(32).toString("hex"),
+  }
+  if (!(await kv.setIfAbsent(operatorKey(id), JSON.stringify(record)))) {
+    throw new DemoTrialError(409, "この運営アカウントは設定済みです。ログイン画面からログインしてください")
+  }
+  return { email: record.email }
+}
+
+export async function additionalAdminLogin(kv: DemoKv, email: string, password: string, ip: string | null, now = Date.now()): Promise<string | null> {
+  const id = operatorId(email)
+  await guardFailures(kv, "operator-login", ip)
+  const raw = await kv.get(operatorKey(id))
+  if (!raw) return null
+  const record = JSON.parse(raw) as AdditionalAdminRecord
+  if (!(await verifyPassword(password, record.passwordHash))) {
+    await recordFailure(kv, "operator-login", ip)
+    throw new DemoTrialError(401, LOGIN_FAILED_MESSAGE)
+  }
+  const exp = Math.floor(now / 1000) + ADMIN_SESSION_SECONDS
+  return `op.${id}.${exp}.${sign(record.signingKey, `operator:${id}:${exp}`)}`
+}
+
+async function verifyAdditionalAdminSession(kv: DemoKv, cookie: string, now: number): Promise<boolean> {
+  const [version, id, exp, signature, extra] = cookie.split(".")
+  if (version !== "op" || !/^[a-f0-9]{64}$/.test(id ?? "") || !signature || extra !== undefined || !Number.isFinite(Number(exp)) || Number(exp) * 1000 <= now) return false
+  const raw = await kv.get(operatorKey(id))
+  if (!raw) return false
+  const record = JSON.parse(raw) as AdditionalAdminRecord
+  return sameSignature(signature, sign(record.signingKey, `operator:${id}:${exp}`))
 }
