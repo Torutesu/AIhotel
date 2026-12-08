@@ -14,7 +14,8 @@ import { writeAuditLog } from './auditService.js'
 import { generateTemporaryPassword } from './usersService.js'
 import { logger } from '../utils/logger.js'
 import type { User, UserRole } from '@prisma/client'
-import { PASSWORD_MAX_AGE_DAYS } from '@hotel-revenue-system/shared/validation'
+import { PASSWORD_HISTORY_GENERATIONS, PASSWORD_MAX_AGE_DAYS } from '@hotel-revenue-system/shared/validation'
+import { isPasswordExpired, isReusedPassword, rememberCurrentPassword } from './passwordHistory.js'
 
 // ======================================
 // Types
@@ -66,13 +67,7 @@ export const MAX_FAILED_LOGIN_ATTEMPTS = 5
 /** ロックの長さ（#78） */
 export const ACCOUNT_LOCK_MINUTES = 15
 
-/**
- * パスワードの有効期限切れ（チェックシート 22-5「3か月ごとに更新」）。
- * 最後に変えてから PASSWORD_MAX_AGE_DAYS 日を過ぎたら true
- */
-export function isPasswordExpired(passwordChangedAt: Date, now: Date = new Date()): boolean {
-  return now.getTime() - passwordChangedAt.getTime() >= PASSWORD_MAX_AGE_DAYS * 86_400_000
-}
+export { isPasswordExpired }
 
 /**
  * 期限切れなら変更待ち（mustChangePassword）にする。一度立てたら本人が変えるまで残るので、書き込みは期限が切れた1回だけ。
@@ -714,9 +709,16 @@ export async function changePasswordService(
     ])
   }
 
+  // 直近の世代（今のパスワードを含む）と同じものは使えない（チェックシート 22-5 の更新を形だけにしない）
+  if (await isReusedPassword(user, input.newPassword)) {
+    const message = `直近${PASSWORD_HISTORY_GENERATIONS}回分のパスワードは使えません`
+    throw new BadRequestError(message, [{ field: 'newPassword', message }])
+  }
+
   const hashed = await hashPassword(input.newPassword)
   const tokens = generateTokenPair(user)
   const updated = await prisma.$transaction(async (tx) => {
+    await rememberCurrentPassword(tx, user)
     const next = await tx.user.update({
       where: { id: user.id },
       data: { password: hashed, mustChangePassword: false, passwordChangedAt: new Date() },

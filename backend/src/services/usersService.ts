@@ -4,6 +4,7 @@ import { ApiError, BadRequestError, NotFoundError } from '../middlewares/errorHa
 import type { UpdateUserInput } from '../lib/validators.js'
 import { randomInt } from 'node:crypto'
 import { hashPassword } from '../lib/auth.js'
+import { rememberCurrentPassword } from './passwordHistory.js'
 
 // ユーザー管理（N-3 / #62）。
 //
@@ -217,10 +218,12 @@ export async function resetUserPasswordService(
   const temporaryPassword = generateTemporaryPassword()
   const password = await hashPassword(temporaryPassword)
   const user = await prisma.$transaction(async (tx) => {
+    // 本人のパスワードは履歴に残す（一時パスワードから元のパスワードに戻させない）
+    await rememberCurrentPassword(tx, target)
     const updated = await tx.user.update({
       where: { id },
-      // ロックアウト中の利用者を戻す手段も兼ねる（#78）
-      data: { password, mustChangePassword: true, failedLoginCount: 0, lockedUntil: null },
+      // ロックアウト中の利用者を戻す手段も兼ねる（#78）。一時パスワードの発行時刻を期限の起点にする
+      data: { password, mustChangePassword: true, passwordChangedAt: new Date(), failedLoginCount: 0, lockedUntil: null },
     })
     // 以前のパスワードで作られたセッションはすべて断つ
     await tx.refreshToken.deleteMany({ where: { userId: id } })

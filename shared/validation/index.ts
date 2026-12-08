@@ -34,12 +34,15 @@ export const MAX_PRICE_RANKS = 100
  * - 長さ: 審査基準の「10桁以上・英数混合を推奨」に合わせて10文字以上（回答の8文字より厳しい側 — #142）
  * - 文字の種類: 英大文字・英小文字・数字・記号をそれぞれ1文字以上（PASSWORD_CHAR_RULES）
  * - 有効期限: 最後に変えてから PASSWORD_MAX_AGE_DAYS 日。過ぎたら次のリクエストから変更を求める（backend）
+ * - 履歴: 直近 PASSWORD_HISTORY_GENERATIONS 世代（今のパスワードを含む）と同じものは使えない（backend）
  * - ロック: 5回続けて失敗したら15分（backend の authService）
  */
 export const PASSWORD_MIN_LENGTH = 10
 export const PASSWORD_MAX_LENGTH = 128
 /** パスワードの有効期限（日）。3か月ごとの更新（チェックシート 22-5）を90日とする */
 export const PASSWORD_MAX_AGE_DAYS = 90
+/** 再利用を禁じる世代数（今のパスワードを含む）。3なら今と直前2回のパスワードに戻せない */
+export const PASSWORD_HISTORY_GENERATIONS = 3
 
 /** パスワードに必ず含める文字の種類。記号は ASCII の記号（!"#$%&'()*+,-./:;<=>?@[\]^_`{|}~） */
 export const PASSWORD_CHAR_RULES: ReadonlyArray<{ pattern: RegExp; label: string }> = [

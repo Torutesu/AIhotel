@@ -165,6 +165,61 @@ describeIntegration('アカウント運用（#89）', () => {
     })
   })
 
+  describe('パスワードの履歴（直近3世代）', () => {
+    const EMAIL = `${PREFIX}-history@example.com`
+    let token = ''
+    let userId = ''
+    const change = (currentPassword: string, newPassword: string) =>
+      request(app).put('/api/v1/auth/password').set(auth(token)).send({ currentPassword, newPassword })
+
+    beforeAll(async () => {
+      const user = await prisma.user.create({
+        data: { email: EMAIL, password: await bcrypt.hash('Gen1pass!!', 10), name: '履歴', role: 'OPERATOR', tenantId: TENANT_A, hotelId: HOTEL_A },
+      })
+      userId = user.id
+      token = (await login(EMAIL, 'Gen1pass!!')).body.data.tokens.accessToken
+    })
+
+    it('今と直前2回のパスワードには戻せず、4世代前なら使える', async () => {
+      for (const [from, to] of [['Gen1pass!!', 'Gen2pass!!'], ['Gen2pass!!', 'Gen3pass!!']]) {
+        const res = await change(from, to)
+        expect(res.status, JSON.stringify(res.body)).toBe(200)
+        token = res.body.data.tokens.accessToken
+      }
+      // 今 = Gen3、直前 = Gen2・Gen1
+      for (const reused of ['Gen1pass!!', 'Gen2pass!!']) {
+        const res = await change('Gen3pass!!', reused)
+        expect(res.status).toBe(400)
+        expect(res.body.errors).toEqual([{ field: 'newPassword', message: '直近3回分のパスワードは使えません' }])
+      }
+      const res = await change('Gen3pass!!', 'Gen4pass!!')
+      expect(res.status).toBe(200)
+      token = res.body.data.tokens.accessToken
+      // 今 = Gen4、直前 = Gen3・Gen2。Gen1 は3世代の外なので使える
+      expect(await prisma.passwordHistory.count({ where: { userId } })).toBe(2)
+      const back = await change('Gen4pass!!', 'Gen1pass!!')
+      expect(back.status, JSON.stringify(back.body)).toBe(200)
+      token = back.body.data.tokens.accessToken
+    })
+
+    it('管理者の一時パスワードは世代に数えず、元のパスワードには戻せない', async () => {
+      // 今 = Gen1、直前 = Gen4・Gen3
+      const issued = await request(app).post(`/api/v1/users/${userId}/reset-password`).set(auth(tokens.admin))
+      expect(issued.status, JSON.stringify(issued.body)).toBe(200)
+      const mail = [...mailbox.sent].reverse().find((m) => m.to === EMAIL)
+      const temporary = issued.body.data.temporaryPassword ?? mail!.text.match(/一時パスワード: (\S+)/)![1]
+      token = (await login(EMAIL, temporary)).body.data.tokens.accessToken
+      // 一時パスワードを発行する前の Gen1 は履歴に入っている
+      expect((await change(temporary, 'Gen1pass!!')).status).toBe(400)
+      const ok = await change(temporary, 'Gen5pass!!')
+      expect(ok.status, JSON.stringify(ok.body)).toBe(200)
+      // 履歴は Gen1・Gen4（一時パスワードは入らない）
+      token = ok.body.data.tokens.accessToken
+      expect((await change('Gen5pass!!', 'Gen4pass!!')).status).toBe(400)
+      expect(await prisma.passwordHistory.count({ where: { userId } })).toBe(2)
+    })
+  })
+
   describe('パスワードの有効期限（チェックシート 22-5）', () => {
     it('最後の変更から90日を過ぎたらログインはできるが、変更するまでほかの API は使えない', async () => {
       const email = `${PREFIX}-expired@example.com`

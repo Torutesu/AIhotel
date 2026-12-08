@@ -52,4 +52,16 @@ describe("PasswordChangeForm（#89）", () => {
     await waitFor(() => expect(screen.getByText("現在のパスワードが正しくありません")).toBeTruthy())
     expect(mocks.replaceUser).not.toHaveBeenCalled()
   })
+
+  it("直近の世代と同じパスワードのエラーは新しいパスワードの下に出す", async () => {
+    const { ApiClientError } = await import("@/lib/api")
+    mocks.changePassword.mockRejectedValue(
+      new ApiClientError(400, "直近3回分のパスワードは使えません", false, [
+        { field: "newPassword", message: "直近3回分のパスワードは使えません" },
+      ])
+    )
+    render(<PasswordChangeForm />)
+    fill("Old12345", "OldPass123!", "OldPass123!")
+    await waitFor(() => expect(screen.getByText("直近3回分のパスワードは使えません")).toBeTruthy())
+  })
 })

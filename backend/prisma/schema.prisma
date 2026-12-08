@@ -52,6 +52,7 @@ model Tenant {
   events                   Event[]
   auditLogs                AuditLog[]
   refreshTokens            RefreshToken[]
+  passwordHistories        PasswordHistory[]
   monthlyBudgets           MonthlyBudget[]
   pricingStrategyConfigs   PricingStrategyConfig[]
   pricingLockPeriods       PricingLockPeriod[]
@@ -114,11 +115,27 @@ model User {
   updatedAt          DateTime  @updatedAt
 
   refreshTokens RefreshToken[]
+  passwordHistories PasswordHistory[]
   auditLogs     AuditLog[]
   preferences   UserPreference[]
 
   @@index([tenantId])
   @@index([hotelId])
+}
+
+// 過去のパスワード（ハッシュだけ）。直近 PASSWORD_HISTORY_GENERATIONS 世代（今のパスワードを含む）と同じものに変えさせない。
+// 管理者が発行した一時パスワードは残さない。運営（tenantId が null）の分もあるので tenantId は nullable
+model PasswordHistory {
+  id           String   @id @default(cuid())
+  tenantId     String?
+  tenant       Tenant?  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  userId       String
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  passwordHash String
+  createdAt    DateTime @default(now())
+
+  @@index([tenantId])
+  @@index([userId, createdAt])
 }
 
 model RefreshToken {

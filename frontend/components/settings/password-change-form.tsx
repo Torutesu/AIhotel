@@ -16,7 +16,7 @@ import { FormFieldError } from "@/components/form-field-error"
 import { useAuth } from "@/components/auth-provider"
 import { api, ApiClientError } from "@/lib/api"
 import { ifFieldsValid, zodResolver } from "@/lib/zod-resolver"
-import { PASSWORD_RULE_TEXT } from "@shared/validation"
+import { PASSWORD_HISTORY_GENERATIONS, PASSWORD_RULE_TEXT } from "@shared/validation"
 import { newPasswordSchema } from "@/lib/password-policy"
 
 const passwordChangeSchema = z
@@ -61,8 +61,12 @@ export function PasswordChangeForm({ currentLabel = "現在のパスワード" }
       reset()
       toast.success("パスワードを変更しました", { description: "ほかの端末ではログアウトされました。" })
     } catch (err) {
+      const newPasswordError = err instanceof ApiClientError ? err.fieldErrors.find((e) => e.field === "newPassword") : undefined
       if (err instanceof ApiClientError && err.fieldErrors.some((e) => e.field === "currentPassword")) {
         setError("currentPassword", { message: "現在のパスワードが正しくありません" })
+      } else if (newPasswordError) {
+        // 直近の世代のパスワードを使った（バックエンドの履歴のチェック）
+        setError("newPassword", { message: newPasswordError.message })
       } else {
         toast.error(err instanceof ApiClientError ? err.message : "パスワードの変更に失敗しました")
       }
@@ -81,7 +85,7 @@ export function PasswordChangeForm({ currentLabel = "現在のパスワード" }
       <div className="space-y-2">
         <Label htmlFor="new-password">新しいパスワード</Label>
         <PasswordInput id="new-password" visibilityLabel="新しいパスワード" autoComplete="new-password" {...register("newPassword")} />
-        <p className="text-xs text-muted-foreground">{PASSWORD_RULE_TEXT}。</p>
+        <p className="text-xs text-muted-foreground">{PASSWORD_RULE_TEXT}。直近{PASSWORD_HISTORY_GENERATIONS}回分と同じパスワードは使えません。</p>
         <FormFieldError message={errors.newPassword?.message} />
       </div>
       <div className="space-y-2">

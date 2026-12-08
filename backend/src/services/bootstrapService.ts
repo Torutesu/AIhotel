@@ -29,7 +29,7 @@ export async function createOrResetPlatformAdminService(
     await prisma.$transaction([
       prisma.user.update({
         where: { id: existing.id },
-        data: { password: passwordHash, mustChangePassword: true, isActive: true, failedLoginCount: 0, lockedUntil: null },
+        data: { password: passwordHash, mustChangePassword: true, passwordChangedAt: new Date(), isActive: true, failedLoginCount: 0, lockedUntil: null },
       }),
       prisma.refreshToken.deleteMany({ where: { userId: existing.id } }),
     ])
