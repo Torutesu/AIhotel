@@ -218,6 +218,17 @@ describeIntegration('アカウント運用（#89）', () => {
       expect((await change('Gen5pass!!', 'Gen4pass!!')).status).toBe(400)
       expect(await prisma.passwordHistory.count({ where: { userId } })).toBe(2)
     })
+
+    it('同時に2回変えても片方だけ通り、履歴に同じパスワードが2回入らない', async () => {
+      // 今 = Gen5
+      const results = await Promise.all([change('Gen5pass!!', 'Gen6pass!!'), change('Gen5pass!!', 'Gen7pass!!')])
+      const statuses = results.map((r) => r.status).sort()
+      expect(statuses[0]).toBe(200)
+      // 後の方は「別の操作で変わった」（409）か、今のパスワードが合わない（400）
+      expect([400, 409]).toContain(statuses[1])
+      const history = await prisma.passwordHistory.findMany({ where: { userId } })
+      expect(new Set(history.map((h) => h.passwordHash)).size).toBe(history.length)
+    })
   })
 
   describe('パスワードの有効期限（チェックシート 22-5）', () => {

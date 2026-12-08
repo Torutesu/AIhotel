@@ -1,4 +1,5 @@
 import { prisma } from '../lib/prisma.js'
+import { replacePassword } from './passwordHistory.js'
 import { hashPassword } from '../lib/auth.js'
 import { DEFAULT_WEEKEND_DAYS, todayJst } from '../lib/date.js'
 import { generateTemporaryPassword } from './usersService.js'
@@ -26,13 +27,18 @@ export async function createOrResetPlatformAdminService(
   const password = generateTemporaryPassword()
   const passwordHash = await hashPassword(password)
   if (existing) {
-    await prisma.$transaction([
-      prisma.user.update({
-        where: { id: existing.id },
-        data: { password: passwordHash, mustChangePassword: true, passwordChangedAt: new Date(), isActive: true, failedLoginCount: 0, lockedUntil: null },
-      }),
-      prisma.refreshToken.deleteMany({ where: { userId: existing.id } }),
-    ])
+    // 今のパスワードは履歴に残す（一時パスワードから元のパスワードに戻させない）
+    await prisma.$transaction(async (tx) => {
+      await replacePassword(tx, existing, {
+        password: passwordHash,
+        mustChangePassword: true,
+        passwordChangedAt: new Date(),
+        isActive: true,
+        failedLoginCount: 0,
+        lockedUntil: null,
+      })
+      await tx.refreshToken.deleteMany({ where: { userId: existing.id } })
+    })
     return { created: false, password }
   }
   await prisma.user.create({

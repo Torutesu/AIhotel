@@ -1,6 +1,7 @@
 import type { Prisma } from '@prisma/client'
 import { prisma } from '../lib/prisma.js'
 import { verifyPassword } from '../lib/auth.js'
+import { ConflictError } from '../middlewares/errorHandler.js'
 import { PASSWORD_HISTORY_GENERATIONS, PASSWORD_MAX_AGE_DAYS } from '@hotel-revenue-system/shared/validation'
 
 // パスワードの有効期限と履歴（チェックシート 22-5「3か月ごとに更新」に合わせた方針）。
@@ -16,6 +17,9 @@ interface PasswordOwner {
   mustChangePassword: boolean
   passwordChangedAt: Date
 }
+
+// 同じミリ秒に入った行の順番が決まるよう id（cuid は作った順に並ぶ）でも並べる
+const NEWEST_FIRST: Prisma.PasswordHistoryOrderByWithRelationInput[] = [{ createdAt: 'desc' }, { id: 'desc' }]
 
 /** 最後に変えてから PASSWORD_MAX_AGE_DAYS 日を過ぎたら true */
 export function isPasswordExpired(passwordChangedAt: Date, now: Date = new Date()): boolean {
@@ -35,7 +39,7 @@ export async function isReusedPassword(user: Pick<PasswordOwner, 'id' | 'passwor
   if (await verifyPassword(candidate, user.password)) return true
   const history = await prisma.passwordHistory.findMany({
     where: { userId: user.id },
-    orderBy: { createdAt: 'desc' },
+    orderBy: NEWEST_FIRST,
     take: PASSWORD_HISTORY_GENERATIONS - 1,
     select: { passwordHash: true },
   })
@@ -54,9 +58,20 @@ export async function rememberCurrentPassword(db: Db, user: PasswordOwner): Prom
   await db.passwordHistory.create({ data: { tenantId: user.tenantId, userId: user.id, passwordHash: user.password } })
   const keep = await db.passwordHistory.findMany({
     where: { userId: user.id },
-    orderBy: { createdAt: 'desc' },
+    orderBy: NEWEST_FIRST,
     take: Math.max(0, PASSWORD_HISTORY_GENERATIONS - 1),
     select: { id: true },
   })
   await db.passwordHistory.deleteMany({ where: { userId: user.id, id: { notIn: keep.map((k) => k.id) } } })
+}
+
+/**
+ * パスワードを置き換える（トランザクションの中で呼ぶ）。今のパスワードを履歴に残してから data で更新する。
+ * 読んだ時点のパスワードのままのときだけ更新し、別の変更・発行が先に済んでいたら ConflictError にする
+ * （同時に2回変えると、どちらも世代の確認を通り、履歴に同じ古いパスワードが2回入るのを防ぐ）
+ */
+export async function replacePassword(db: Db, user: PasswordOwner, data: Prisma.UserUpdateManyMutationInput): Promise<void> {
+  const { count } = await db.user.updateMany({ where: { id: user.id, password: user.password }, data })
+  if (count !== 1) throw new ConflictError('別の操作でパスワードが変わりました。画面を読み込み直してからやり直してください')
+  await rememberCurrentPassword(db, user)
 }

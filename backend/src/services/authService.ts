@@ -15,7 +15,7 @@ import { generateTemporaryPassword } from './usersService.js'
 import { logger } from '../utils/logger.js'
 import type { User, UserRole } from '@prisma/client'
 import { PASSWORD_HISTORY_GENERATIONS, PASSWORD_MAX_AGE_DAYS } from '@hotel-revenue-system/shared/validation'
-import { isPasswordExpired, isReusedPassword, rememberCurrentPassword } from './passwordHistory.js'
+import { isPasswordExpired, isReusedPassword, replacePassword } from './passwordHistory.js'
 
 // ======================================
 // Types
@@ -718,11 +718,8 @@ export async function changePasswordService(
   const hashed = await hashPassword(input.newPassword)
   const tokens = generateTokenPair(user)
   const updated = await prisma.$transaction(async (tx) => {
-    await rememberCurrentPassword(tx, user)
-    const next = await tx.user.update({
-      where: { id: user.id },
-      data: { password: hashed, mustChangePassword: false, passwordChangedAt: new Date() },
-    })
+    await replacePassword(tx, user, { password: hashed, mustChangePassword: false, passwordChangedAt: new Date() })
+    const next = await tx.user.findUniqueOrThrow({ where: { id: user.id } })
     await tx.refreshToken.deleteMany({ where: { userId: user.id } })
     await tx.refreshToken.create({
       data: {
