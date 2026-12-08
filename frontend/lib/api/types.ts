@@ -1027,6 +1027,18 @@ export interface BookingWindows {
     avgNights: number | null
     yoy: number | null
   }>
+  /**
+   * 月のキャンセル率とノーショー率（表示ルール A-08。%、分母0は null）。
+   * キャンセル率 = 取消室泊 ÷ 予約室泊、ノーショー率 = ノーショー室数 ÷ 到着予定の室数（今日より前の到着）。この項目を返す前のバックエンドでは undefined
+   */
+  summary?: {
+    bookedRoomNights: number
+    cancelledRoomNights: number
+    cancelRate: number | null
+    expectedArrivalRooms: number
+    noShowRooms: number
+    noShowRate: number | null
+  }
   /** 対象月の泊にかかる予約明細の件数（0 なら未取り込み） */
   reservations: number
 }

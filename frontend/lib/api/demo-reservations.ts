@@ -12,6 +12,7 @@ export function mockBookingWindows(year: number, month: number): BookingWindows 
   return {
     bookings: bookingWindowData.map(({ dayType: _dayType, ...row }) => row),
     cancels: cancelData,
+    summary: { bookedRoomNights: 2600, cancelledRoomNights: 182, cancelRate: 7, expectedArrivalRooms: 1100, noShowRooms: 11, noShowRate: 1 },
     reservations: 1200,
   }
 }

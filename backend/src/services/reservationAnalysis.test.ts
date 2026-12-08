@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { aggregateBookingWindows, aggregateGuestCounts, aggregateStayDateCurve, aggregateStayMonthCurve, type ReservationRecord } from './reservationAnalysis.js'
+import { aggregateBookingWindows, cancelAndNoShowRates, aggregateGuestCounts, aggregateStayDateCurve, aggregateStayMonthCurve, type ReservationRecord } from './reservationAnalysis.js'
 
 // 予約明細の集計（D-13）: 対象月の泊をリードタイム・利用人数で分ける
 const d = (s: string) => new Date(`${s}T00:00:00Z`)
@@ -176,5 +176,28 @@ describe('aggregateStayDateBreakdowns（宿泊日の団体・部屋タイプ別�
     expect(roomType.map((s) => s.label)).toEqual(['ツイン'])
     expect(roomType[0].points.find((p) => p.daysBefore === 0)).toEqual({ daysBefore: 0, roomsBooked: 6, adr: Math.round(130000 / 6) })
     expect(roomType[0].points.find((p) => p.daysBefore === 5)).toMatchObject({ roomsBooked: 5, adr: 20000 })
+  })
+})
+
+describe('cancelAndNoShowRates（表示ルール A-08）', () => {
+  const start = d('2026-12-01')
+  const end = d('2027-01-01')
+  it('キャンセル率は取消室泊 ÷ 予約室泊、ノーショー率はノーショー室数 ÷ 到着予定の室数（今日より前の到着）', () => {
+    const rows = [
+      r({ checkInDate: d('2026-12-05'), nights: 2 }),
+      r({ checkInDate: d('2026-12-06'), noShow: true }),
+      r({ checkInDate: d('2026-12-07'), cancelledDate: d('2026-12-01') }),
+      r({ checkInDate: d('2026-12-20') }), // まだ到着していない
+    ]
+    const res = cancelAndNoShowRates(rows, start, end, d('2026-12-10'))
+    expect(res.bookedRoomNights).toBe(5)
+    expect(res.cancelRate).toBe(20)
+    expect(res.expectedArrivalRooms).toBe(2)
+    expect(res.noShowRate).toBe(50)
+  })
+  it('分母が0のときは null（A-10）', () => {
+    const res = cancelAndNoShowRates([r({ checkInDate: d('2026-12-20') })], start, end, d('2026-12-10'))
+    expect(res.noShowRate).toBeNull()
+    expect(cancelAndNoShowRates([], start, end).cancelRate).toBeNull()
   })
 })

@@ -68,6 +68,22 @@ export function BookingPeriodAnalysisSection(props: AnalysisSectionProps) {
               この月の予約明細がまだ取り込まれていません。設定タブの「予約明細から作る」で PMS・サイトコントローラーの予約明細を取り込むと表示されます。
             </p>
           )}
+          {query.data?.summary && (query.data.reservations ?? 0) > 0 && (
+            <dl className="flex flex-wrap gap-x-6 gap-y-1 text-xs" data-testid="cancel-no-show-summary">
+              <div className="flex gap-2">
+                <dt className="text-muted-foreground">月のキャンセル率</dt>
+                <dd className="tabular-nums">
+                  {pctText(query.data.summary.cancelRate)}（{query.data.summary.cancelledRoomNights.toLocaleString()} / {query.data.summary.bookedRoomNights.toLocaleString()}室泊）
+                </dd>
+              </div>
+              <div className="flex gap-2">
+                <dt className="text-muted-foreground">ノーショー率</dt>
+                <dd className="tabular-nums">
+                  {pctText(query.data.summary.noShowRate)}（{query.data.summary.noShowRooms.toLocaleString()} / 到着予定 {query.data.summary.expectedArrivalRooms.toLocaleString()}室）
+                </dd>
+              </div>
+            </dl>
+          )}
           <div className="space-y-1.5">
             <h3 className="text-sm font-medium">予約</h3>
             <div className="overflow-x-auto">
