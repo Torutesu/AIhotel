@@ -1,5 +1,7 @@
 "use client"
 
+import { DataTableViewport } from "@/components/ui/data-table-viewport"
+
 // KPI進捗状況（U-15 で dashboard-tab.tsx から分割）
 // GET /dashboard/kpi の summary / comparison / simulation を表示する。
 
@@ -381,7 +383,7 @@ export function KpiProgressSection({
       ) : kpi ? (
         <Card>
           <CardContent className="p-0 pt-2 pb-2">
-            <div className="overflow-x-auto">
+            <DataTableViewport label="KPI進捗状況">
               <table className="w-full text-xs border-collapse">
                 <thead>
                   <tr className="border-b bg-muted/30">
@@ -424,7 +426,7 @@ export function KpiProgressSection({
                   ))}
                 </tbody>
               </table>
-            </div>
+            </DataTableViewport>
           </CardContent>
         </Card>
       ) : (

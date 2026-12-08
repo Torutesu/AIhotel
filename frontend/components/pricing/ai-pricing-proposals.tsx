@@ -56,7 +56,7 @@ export function AiPricingProposals({ hotelId }: { hotelId: string | null }) {
         ) : proposals.length === 0 ? (
           <p className="text-sm text-muted-foreground">まだ AI の提案がありません。日次バッチが毎朝、需要予測・予算・アラートをもとに作ります。</p>
         ) : (
-          <div className="space-y-3 text-sm leading-relaxed">
+          <div className="grid gap-3 text-sm leading-relaxed xl:grid-cols-3">
             {proposals.map((proposal, index) => {
               const style = PROPOSAL_LEVEL_STYLE[proposal.level]
               return (

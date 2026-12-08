@@ -4,6 +4,7 @@ import { expect, type Page, type TestInfo } from "@playwright/test"
 export async function checkSharedUI(page: Page, testInfo: TestInfo, theme: "light" | "dark") {
   await page.setViewportSize({ width: 390, height: 844 })
   await expect(page.getByRole("main")).toBeVisible()
+  await expect(page.locator("[data-brand=revest-20261125]:visible svg")).toHaveAttribute("viewBox", "0 0 40 44")
   const menu = page.getByRole("button", { name: "メニューを開く", exact: true })
   await menu.click()
   const drawer = page.getByRole("dialog", { name: "メニュー", exact: true })
@@ -83,7 +84,38 @@ export async function checkSharedUI(page: Page, testInfo: TestInfo, theme: "ligh
       await expect(page.getByRole("main").getByRole("heading", { level: 1 })).toBeVisible()
       await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0)
       await expect.poll(() => page.getByRole("main").evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0)
+      // 別タブのスクロール位置を引き継いで見出しを隠さない。
+      if (label !== "ダッシュボード") {
+        await expect.poll(() => page.getByRole("main").evaluate(el => el.scrollTop)).toBe(0)
+      }
       await page.screenshot({ path: testInfo.outputPath(`screen-${label}-${width}-${theme}.png`) })
+      if (label === "ダイナミックプライシング" && width === 390) {
+        const calendar = page.getByRole("region", { name: "日別価格カレンダー", exact: true }).first()
+        await calendar.scrollIntoViewIfNeeded()
+        await calendar.evaluate(el => { el.scrollTop = 240; el.scrollLeft = 480 })
+        await expect.poll(() => calendar.evaluate(el => el.scrollLeft)).toBeGreaterThan(100)
+        const offsets = await calendar.evaluate(el => {
+          const bounds = el.getBoundingClientRect()
+          return {
+            header: el.querySelector("thead")!.getBoundingClientRect().top - bounds.top,
+            date: el.querySelector("tbody td")!.getBoundingClientRect().left - bounds.left,
+          }
+        })
+        expect(offsets.header).toBeGreaterThanOrEqual(0)
+        expect(offsets.header).toBeLessThanOrEqual(2)
+        expect(offsets.date).toBeGreaterThanOrEqual(0)
+        expect(offsets.date).toBeLessThanOrEqual(2)
+        await page.screenshot({ path: testInfo.outputPath(`calendar-scrolled-${theme}.png`) })
+        await calendar.evaluate(el => { el.scrollTop = 0; el.scrollLeft = 0 })
+        const firstDay = calendar.getByRole("button", { name: /日のAI分析を開く/ }).first()
+        await firstDay.focus()
+        await page.keyboard.press("Enter")
+        const analysisDialog = page.getByRole("dialog")
+        await expect(analysisDialog).toBeVisible()
+        await page.keyboard.press("Escape")
+        await expect(analysisDialog).toBeHidden()
+      }
+      await page.getByRole("main").evaluate(el => { el.scrollTop = 240 })
     }
   }
   await page.setViewportSize({ width: 1440, height: 900 })

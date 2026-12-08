@@ -214,7 +214,7 @@ export function MainLayout() {
                 aria-label={tab.label}
                 aria-current={isActive ? "page" : undefined}
                 className={cn(
-                  "flex w-full items-center gap-3 whitespace-nowrap rounded-lg px-3 py-3 text-[13px] font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring focus-visible:ring-offset-2 focus-visible:ring-offset-sidebar",
+                  "flex w-full items-center gap-3 whitespace-nowrap rounded-lg px-3 py-3 text-sm font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring focus-visible:ring-offset-2 focus-visible:ring-offset-sidebar",
                   collapsed && "md:justify-center md:px-0",
                   isActive
                     ? "bg-sidebar-primary text-sidebar-primary-foreground shadow-xs"
@@ -235,7 +235,7 @@ export function MainLayout() {
             aria-label="設定"
             aria-current={activeTab === "settings" ? "page" : undefined}
             className={cn(
-              "flex w-full items-center gap-3 rounded-lg px-3 py-3 text-[13px] font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring focus-visible:ring-offset-2 focus-visible:ring-offset-sidebar",
+              "flex w-full items-center gap-3 rounded-lg px-3 py-3 text-sm font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring focus-visible:ring-offset-2 focus-visible:ring-offset-sidebar",
               collapsed && "md:justify-center md:px-0",
               activeTab === "settings"
                 ? "bg-sidebar-primary text-sidebar-primary-foreground shadow-xs"
@@ -297,7 +297,7 @@ export function MainLayout() {
 
       <div className="flex min-w-0 flex-1 flex-col">
         {/* モバイル用トップバー */}
-        <div className="flex min-h-16 shrink-0 items-center gap-3 border-b border-sidebar-border bg-sidebar px-3 py-2 md:hidden">
+        <div className="flex min-h-16 shrink-0 flex-wrap items-center gap-x-3 border-b border-sidebar-border bg-sidebar px-3 py-2 md:hidden">
           <Button
             variant="ghost"
             size="icon"
@@ -313,7 +313,7 @@ export function MainLayout() {
           </Button>
           <BrandLockup size="small" />
           {/* ホテル切替（複数ホテルにアクセスできるユーザーのみ表示 — X-5） */}
-          <HotelSwitcher compact className="ml-auto min-w-0 max-w-[55%]" />
+          <HotelSwitcher compact className="w-full min-w-0 pb-3" />
         </div>
 
         {restoreError && <div role="alert" className="flex flex-wrap items-center justify-center gap-2 border-b bg-muted px-4 py-2 text-sm"><span>認証状態を確認できません：{restoreError}</span><Button size="sm" variant="outline" onClick={retryRestore}>再試行</Button></div>}
@@ -321,7 +321,7 @@ export function MainLayout() {
         <TrialBanner />
 
         {/* Main Content Area */}
-        <main id="main-content" tabIndex={-1} aria-label={TAB_TITLES[activeTab]} className="min-h-0 flex-1 overflow-auto pb-24 outline-none">
+        <main key={activeTab} id="main-content" tabIndex={-1} aria-label={TAB_TITLES[activeTab]} className="min-h-0 flex-1 overflow-auto pb-24 outline-none">
           {/* タブごとにエラー境界で囲む。key でタブを切り替えたら境界の状態も戻す（#91） */}
           <ErrorBoundary key={activeTab}>
             {activeTab === "dashboard" && <DashboardTab onAlertNavigate={handleAlertNavigate} />}

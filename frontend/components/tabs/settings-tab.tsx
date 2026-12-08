@@ -141,8 +141,8 @@ export function SettingsTab() {
   return (
     <div className="workspace-page workspace-page-narrow">
       <PageHeading title="設定" description="ホテルの基本情報、料金・予算、データ連携、アカウントを管理します。" />
-      <nav aria-label="設定内の移動" className="sticky top-0 z-20 flex gap-1 overflow-x-auto rounded-xl border bg-card p-2 shadow-sm">
-        {[["hotel", "施設"], ["pricing", "料金・予算"], ["data", "データ取込"], ["competitors", "競合"], ["accounts", "アカウント"], ["appearance", "表示"]].map(([id, label]) => <Button key={id} variant="ghost" size="sm" onClick={() => { const target = document.getElementById(`settings-${id}`); target?.scrollIntoView({ block: "start" }); target?.focus({ preventScroll: true }) }}>{label}</Button>)}
+      <nav aria-label="設定内の移動" className="sticky top-0 z-20 grid grid-cols-3 gap-1 rounded-xl border bg-card p-1.5 shadow-sm sm:flex sm:flex-wrap">
+        {[["hotel", "施設"], ["pricing", "料金・予算"], ["data", "データ取込"], ["competitors", "競合"], ["accounts", "アカウント"], ["appearance", "表示"]].map(([id, label]) => <Button key={id} variant="ghost" size="sm" className="h-10 justify-center sm:px-4" onClick={() => { const target = document.getElementById(`settings-${id}`); target?.scrollIntoView({ block: "start" }); target?.focus({ preventScroll: true }) }}>{label}</Button>)}
       </nav>
       <section id="settings-hotel" tabIndex={-1} aria-label="施設の設定" className="settings-group outline-none">
       <h2 className="settings-group-title">施設の基本情報</h2>

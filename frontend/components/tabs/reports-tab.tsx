@@ -92,12 +92,12 @@ export function ReportsTab() {
       <Card>
         <CardContent className="px-5 py-1 sm:px-6">
           <div className="flex flex-wrap items-end gap-x-6 gap-y-5">
-            <div className="flex flex-col items-start gap-2">
+            <div className="flex w-full flex-col items-start gap-2 sm:w-auto">
               <Label htmlFor="report-type" className="text-xs whitespace-nowrap">
                 レポートタイプ
               </Label>
               <Select value={reportType} onValueChange={setReportType}>
-                <SelectTrigger id="report-type" className="h-9 w-44 text-sm">
+                <SelectTrigger id="report-type" className="h-10 w-full text-sm sm:w-44">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -119,7 +119,7 @@ export function ReportsTab() {
               onChange={setPeriodMonth}
             />
 
-            <div className="flex flex-col items-start gap-2">
+            <div className="flex w-full flex-col items-start gap-2 sm:w-auto">
               <Label htmlFor="report-format" className="text-xs whitespace-nowrap">
                 出力形式
               </Label>
@@ -127,7 +127,7 @@ export function ReportsTab() {
                 value={reportFormat}
                 onValueChange={(value: ReportFormat) => setReportFormat(value)}
               >
-                <SelectTrigger id="report-format" className="h-9 w-32 text-sm">
+                <SelectTrigger id="report-format" className="h-10 w-full text-sm sm:w-32">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>

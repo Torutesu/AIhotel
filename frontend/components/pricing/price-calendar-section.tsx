@@ -1,5 +1,7 @@
 "use client"
 
+import { DataTableViewport } from "@/components/ui/data-table-viewport"
+
 // 日別価格カレンダー（テーブル表示）と オンハンド状況（U-15 で pricing-tab.tsx から分割）。
 // GET /pricing/calendar の実データを表示する。
 // 2026-10 の画面修正（DP02）で、オペレーターが価格を決める表として 予算・現在・AI の推奨を並べた。
@@ -211,7 +213,7 @@ export function PriceCalendarSection({
           {monthData.calendar.length === 0 ? (
             <p className="text-sm text-muted-foreground py-8 text-center">この月のデータがありません。</p>
           ) : (
-            <div className="overflow-x-auto">
+            <DataTableViewport label="日別価格カレンダー" bounded>
               <table className="w-full text-xs">
                 <thead>
                   {roomTypeSwitch && (
@@ -333,6 +335,7 @@ export function PriceCalendarSection({
                         aria-label={`${monthData.month}月${Number(dayNum)}日のAI分析を開く`}
                         onClick={() => onSelectRowForAnalysis(day)}
                         onKeyDown={(e) => {
+                          if (e.target !== e.currentTarget) return
                           if (e.key === "Enter" || e.key === " ") {
                             e.preventDefault()
                             onSelectRowForAnalysis(day)
@@ -441,7 +444,7 @@ export function PriceCalendarSection({
                   タイプ別の先の日の予約（現在稼働率・現在ADR・現在売上）は、PMS／サイトコントローラー連携後に表示します。結果の出た日はタイプ別の実績です。
                 </p>
               )}
-            </div>
+            </DataTableViewport>
           )}
 
           {/* オンハンド状況（DP04。以前の価格推移グラフを置き換え）。タイプの切り替えは表だけで、グラフは ALL */}

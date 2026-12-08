@@ -169,7 +169,7 @@ export function DashboardTab({ onAlertNavigate }: DashboardTabProps) {
         {noticesError ? (
           <ErrorCard message={noticesError} onRetry={reloadNotices} />
         ) : (
-          <>
+          <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
             <AlertsCard
               alerts={alerts}
               loading={noticesLoading}
@@ -178,7 +178,7 @@ export function DashboardTab({ onAlertNavigate }: DashboardTabProps) {
             />
 
             <AiSummaryCard summary={aiSummary} loading={noticesLoading} />
-          </>
+          </div>
         )}
 
         {/* ここから下は指定した月（PDF a01）。対象年月（全タブ共有・URL同期）を変えると、

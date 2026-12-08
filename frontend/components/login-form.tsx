@@ -44,9 +44,9 @@ export function LoginForm() {
       className="flex min-h-dvh items-center justify-center bg-background px-5 py-10"
       data-demo-mode={process.env.NEXT_PUBLIC_DEMO_MODE === "true" ? "demo-mode-enabled" : undefined}
     >
-      <Card className="w-full max-w-[420px] gap-7 rounded-2xl py-8 shadow-sm sm:py-10">
+      <Card className="w-full max-w-[420px] gap-6 rounded-2xl py-8 shadow-sm sm:py-10">
         <CardHeader className="px-6 sm:px-8">
-          <BrandLockup size="large" className="mb-7" />
+          <BrandLockup size="large" className="mb-6" />
           <h1 className="text-xl font-semibold tracking-tight">ログイン</h1>
           <CardDescription>{personalTrial ? "トライアル専用のログイン画面です。受け取ったパスワードを入力してください" : "ホテル収益管理システムにログインしてください"}</CardDescription>
         </CardHeader>
@@ -74,7 +74,7 @@ export function LoginForm() {
                 id="login-password"
                 className="h-11 bg-background/40"
                 autoComplete="current-password"
-                placeholder="••••••••"
+                placeholder="パスワードを入力"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 required
