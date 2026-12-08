@@ -14,7 +14,8 @@ import { mockAuditLogs, mockRoomTypes } from "./demo-data"
 import type { CompetitorPriceCsvRow, OtbCsvRow } from "@/lib/import-csv"
 import type {
   CopyableSettingsItem, HotelIntegration, HotelIntegrationInput, IntegrationKind, SetupWorkbookResult,
-  IntegrationKeySummary, IssuedIntegrationKey, IntegrationRunsView
+  IntegrationKeySummary, IssuedIntegrationKey, IntegrationRunsView,
+  RoomClosure, RoomClosureInput,
 } from "./types"
 
 export const adminEndpoints = {
@@ -192,6 +193,23 @@ export const adminEndpoints = {
 
   deleteRoomType(id: string, hotelId: string): Promise<void> {
     return rawRequest(`/api/v1/settings/room-types/${id}?hotelId=${hotelId}`, { method: "DELETE" })
+  },
+
+  /** 販売停止（故障・改装・休館 — はいむるぶし導入計画 P1-3）。既定は30日前から先 */
+  roomClosures(hotelId: string): Promise<RoomClosure[]> {
+    return withDemoFallback(() => rawRequest(`/api/v1/settings/room-closures?hotelId=${hotelId}`), () => [])
+  },
+
+  createRoomClosure(hotelId: string, input: RoomClosureInput): Promise<RoomClosure> {
+    return rawRequest("/api/v1/settings/room-closures", { method: "POST", body: JSON.stringify({ hotelId, ...input }) })
+  },
+
+  updateRoomClosure(id: string, hotelId: string, input: RoomClosureInput): Promise<RoomClosure> {
+    return rawRequest(`/api/v1/settings/room-closures/${id}`, { method: "PUT", body: JSON.stringify({ hotelId, ...input }) })
+  },
+
+  deleteRoomClosure(id: string, hotelId: string): Promise<void> {
+    return rawRequest(`/api/v1/settings/room-closures/${id}?hotelId=${hotelId}`, { method: "DELETE" })
   },
 
   /** テナント一覧（運営のみ） */

@@ -5,6 +5,7 @@ import type {
   User,
   CompetitorOtaUrls,
   HotelType,
+  RevenueBasis,
 } from "@shared/types"
 
 // ---- Response types (backend契約) ----
@@ -700,6 +701,10 @@ export interface UpdateHotelSettingsInput {
   weatherAreaCode?: string | null
   /** 開業日（YYYY-MM-DD — D-13）。開業1年未満のホテルの初期設定の基準と需要予測に使う */
   openedOn?: string | null
+  /** 年度の起算月（P1-12）・客室売上の定義（P1-2）・COMP を販売室数に含めるか（A-01） */
+  fiscalYearStartMonth?: number
+  revenueBasis?: RevenueBasis
+  compCountsAsSold?: boolean
 }
 
 /** 初期設定の進み具合（#13）。GET /hotels/:id/setup-status */
@@ -879,7 +884,7 @@ export interface IntegrationRunsView {
   hasActiveKey: boolean
   runs: Array<{
     id: string
-    kind: IntegrationIngestKind | "agent-report"
+    kind: IntegrationIngestKind | "room-closures" | "agent-report"
     status: IntegrationRunStatus
     dryRun: boolean
     rowCount: number | null
@@ -1016,4 +1021,30 @@ export interface FreeAnalysis {
   /** 値は metric ごと: 室数・稼働率（%）・円・予約数。室料の無いセルの ADR などは null */
   rows: Array<{ axis1: string; axis2: string | null; value: number | null }>
   reservations: number
+}
+
+/** 販売停止の種類（P1-3） */
+export type RoomClosureKind = "OUT_OF_ORDER" | "RENOVATION" | "CLOSED"
+
+/** 販売停止（故障・改装・休館）。GET /settings/room-closures */
+export interface RoomClosure {
+  id: string
+  roomTypeId: string | null
+  roomTypeName: string | null
+  kind: RoomClosureKind
+  startDate: string
+  endDate: string
+  rooms: number
+  reason: string | null
+  /** 取得 PC から PMS の故障部屋として入ったもの（画面では直せない） */
+  fromPms: boolean
+}
+
+export interface RoomClosureInput {
+  roomTypeId: string | null
+  kind: RoomClosureKind
+  startDate: string
+  endDate: string
+  rooms: number
+  reason: string | null
 }

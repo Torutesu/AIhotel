@@ -195,7 +195,7 @@ export function DailyVarianceTable({ days, totalRooms, month, selectedDate, onSe
           {view === "figures"
             ? "実数は過去が実績、先の日が今の予約実数です。予算差異は結果（先の日は AI の想定）− 予算。"
             : "実績（先の日は予約実数）と、予算・AI の想定・前年同曜日との差です。差異は結果の出た日だけ出します。"}
-          {hasOnHand && " 予約の単価・売上は PMS 連携後に表示します。"}
+          {hasOnHand && " 先の日の予約の単価・売上は、取り込んだ予約明細の室料から出します（明細の無い日は「-」）。"}
         </p>
       </div>
 

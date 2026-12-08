@@ -100,8 +100,10 @@ export function summarizeCalendar(days: PricingCalendarDay[], totalRooms: number
   const budgetRevenue = sum(days.map((d) => d.budgetRevenue))
   return {
     budgetAdr: adrOf(days.map((d) => [d.budgetRevenue, d.budgetRooms])) ?? days.find((d) => d.budgetAdr != null)?.budgetAdr ?? null,
-    // 現在ADR は売上の分かる日だけで出す（先の日の予約の売上は PMS 連携後）
-    currentAdr: adrOf(days.map((d) => [d.currentRevenue, d.onHandRooms])),
+    // 現在ADR は売上の分かる日だけで出す。先の日の売上は予約明細の室料のある予約だけなので、室数は 売上 ÷ その日の ADR で戻す
+    currentAdr: adrOf(
+      days.map((d) => [d.currentRevenue, d.currentRevenue != null && d.onHandAdr ? d.currentRevenue / d.onHandAdr : null]),
+    ),
     expectedAdr: adrOf(days.map((d) => [d.expectedRevenue, aiRoomsOf(d)])),
     budgetOccupancy: occ(days.map((d) => d.budgetRooms)),
     currentOccupancy: occ(days.map((d) => d.onHandRooms)),
@@ -252,7 +254,7 @@ export function PriceCalendarSection({
                     </th>
                     <th className="text-right py-2 px-2 font-medium whitespace-nowrap bg-muted/40">予算ADR</th>
                     <th className="text-right py-2 px-2 font-medium whitespace-nowrap">
-                      <HeaderHelp label="現在ADR" help="結果の出た日は実績ADR、先の日は予約（オンハンド）のADRです。予約の単価は PMS 連携後に入ります。" />
+                      <HeaderHelp label="現在ADR" help="結果の出た日は実績ADR、先の日は予約（オンハンド）のADRです。先の日は取り込んだ予約明細の室料から出します（明細の無い日は「-」）。" />
                     </th>
                     <th className="text-right py-2 px-2 font-medium whitespace-nowrap">推奨ADR</th>
                     <th className="text-right py-2 px-2 font-medium whitespace-nowrap bg-muted/40">予算稼働率</th>

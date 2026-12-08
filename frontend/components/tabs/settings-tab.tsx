@@ -36,6 +36,7 @@ import { CompetitorFetchStatusSection } from "@/components/settings/competitor-f
 import { UserManagementSection } from "@/components/settings/user-management-section"
 import { HotelManagementSection } from "@/components/settings/hotel-management-section"
 import { RoomTypeSection } from "@/components/settings/room-type-section"
+import { RoomClosureSection } from "@/components/settings/room-closure-section"
 import { TenantManagementSection } from "@/components/settings/tenant-management-section"
 import { OperatorAccountsSection } from "@/components/settings/operator-accounts-section"
 import { TrialManagementSection } from "@/components/settings/trials/trial-management-section"
@@ -165,6 +166,7 @@ export function SettingsTab() {
       {(user?.role === "ADMIN" || user?.role === "PLATFORM_ADMIN") && <HotelManagementSection />}
 
       <RoomTypeSection />
+      <RoomClosureSection />
 
       <PriceRankSection />
 

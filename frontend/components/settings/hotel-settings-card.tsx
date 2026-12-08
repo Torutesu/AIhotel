@@ -25,7 +25,14 @@ import { useApiQuery } from "@/hooks/use-api-query"
 import { api, ApiClientError, type Hotel } from "@/lib/api"
 import { DAY_NAMES, DEFAULT_WEEKEND_DAYS, parseWeekendDays } from "@/lib/date"
 import { ifFieldsValid, zodResolver } from "@/lib/zod-resolver"
-import { canManage as canManageRole, HOTEL_TYPE_LABELS, ROLE_LABELS, type HotelType } from "@shared/types"
+import {
+  canManage as canManageRole,
+  HOTEL_TYPE_LABELS,
+  REVENUE_BASIS_LABELS,
+  ROLE_LABELS,
+  type HotelType,
+  type RevenueBasis,
+} from "@shared/types"
 import { PREFECTURES } from "@/lib/prefectures"
 
 const SELECT_CLASS =
@@ -77,6 +84,10 @@ const hotelFormSchema = z.object({
     .refine((v) => v === "" || (/^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(new Date(v).getTime())), {
       message: "開業日は YYYY-MM-DD 形式で入力してください",
     }),
+  // 年度の起算月・客室売上の定義・COMP の扱い（はいむるぶし導入計画 P1-12・P1-2、A-01）
+  fiscalYearStartMonth: z.string(),
+  revenueBasis: z.string(),
+  compCountsAsSold: z.boolean(),
   // 気象庁の府県予報区のコード（D-13）。空文字なら都道府県から自動で決める
   weatherAreaCode: z
     .string()
@@ -110,6 +121,9 @@ function toFormValues(hotel: Hotel): HotelFormValues {
     saleOpenDaysBefore: hotel.saleOpenDaysBefore == null ? "" : String(hotel.saleOpenDaysBefore),
     openedOn: toDateInput(hotel.openedOn),
     weatherAreaCode: hotel.weatherAreaCode ?? "",
+    fiscalYearStartMonth: String(hotel.fiscalYearStartMonth ?? 4),
+    revenueBasis: hotel.revenueBasis ?? "ROOM_GROSS",
+    compCountsAsSold: hotel.compCountsAsSold ?? true,
   }
 }
 
@@ -141,6 +155,9 @@ export function HotelSettingsCard() {
       saleOpenDaysBefore: "",
       openedOn: "",
       weatherAreaCode: "",
+      fiscalYearStartMonth: "4",
+      revenueBasis: "ROOM_GROSS",
+      compCountsAsSold: true,
     },
     mode: "onBlur",
   })
@@ -201,6 +218,9 @@ export function HotelSettingsCard() {
         saleOpenDaysBefore: values.saleOpenDaysBefore === "" ? null : Number(values.saleOpenDaysBefore),
         openedOn: values.openedOn.trim() || null,
         weatherAreaCode: values.weatherAreaCode.trim() || null,
+        fiscalYearStartMonth: Number(values.fiscalYearStartMonth),
+        revenueBasis: values.revenueBasis as RevenueBasis,
+        compCountsAsSold: values.compCountsAsSold,
       })
       setHotel(updated)
       // 週末定義などは AuthProvider が全画面へ配っているため、保存後に差し替える（U-6）
@@ -322,6 +342,43 @@ export function HotelSettingsCard() {
                   開業1年未満のホテルは、初期設定で求める実績の日数と需要予測を開業からの日数に合わせます（空欄は未設定）
                 </p>
                 <FormFieldError message={errors.openedOn?.message} />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="fiscalYearStartMonth">年度の起算月</Label>
+                <select id="fiscalYearStartMonth" disabled={!canManage} className={SELECT_CLASS} {...register("fiscalYearStartMonth")}>
+                  {Array.from({ length: 12 }, (_, i) => i + 1).map((m) => (
+                    <option key={m} value={String(m)}>
+                      {m}月
+                    </option>
+                  ))}
+                </select>
+                <p className="text-xs text-muted-foreground">ダッシュボードの「年度累計」をこの月から数えます</p>
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="revenueBasis">客室売上の定義</Label>
+                <select id="revenueBasis" disabled={!canManage} className={SELECT_CLASS} {...register("revenueBasis")}>
+                  {(Object.keys(REVENUE_BASIS_LABELS) as RevenueBasis[]).map((basis) => (
+                    <option key={basis} value={basis}>
+                      {REVENUE_BASIS_LABELS[basis]}
+                    </option>
+                  ))}
+                </select>
+                <p className="text-xs text-muted-foreground">取り込む室料・売上はこの定義でそろえてください。ADR・RevPAR はこの売上で計算します</p>
+              </div>
+              <div className="flex items-start gap-2 md:col-span-2">
+                <input
+                  id="compCountsAsSold"
+                  type="checkbox"
+                  className="mt-1 h-4 w-4"
+                  disabled={!canManage}
+                  {...register("compCountsAsSold")}
+                />
+                <div>
+                  <Label htmlFor="compCountsAsSold" className="font-normal">
+                    COMP（無料提供）を販売室数に含める
+                  </Label>
+                  <p className="text-xs text-muted-foreground">ハウスユースは常に販売室数に含めません。予約明細の取り込み・分析に効きます</p>
+                </div>
               </div>
               <div className="space-y-2 md:col-span-2">
                 <Label htmlFor="hotelAddress">住所</Label>

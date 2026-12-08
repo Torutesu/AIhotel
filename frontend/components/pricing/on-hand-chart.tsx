@@ -99,7 +99,7 @@ export function OnHandChart({ days, totalRooms }: OnHandChartProps) {
       </div>
       <p className="text-xs text-muted-foreground">
         オンハンド（OH）は今の予約室数、結果の出た日は販売室数です（個人・団体の合計）。予算は月次予算を前年同曜日の販売室数の比で日に配った値です。
-        {!hasFutureAdr && " 全体ADR（OH）は結果の出た日の実績ADRで、先の日の予約の単価は PMS 連携後に表示します。"}
+        {!hasFutureAdr && " 全体ADR（OH）は結果の出た日の実績ADRです。先の日の予約の単価は、室料の入った予約明細を取り込むと表示します。"}
       </p>
       <ResponsiveContainer width="100%" height={300}>
         <ComposedChart data={rows} margin={{ top: 10, right: 16, left: 4, bottom: 18 }}>
