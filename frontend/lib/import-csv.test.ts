@@ -151,6 +151,26 @@ describe("parseReservationCsv（D-13 予約明細から作る）", () => {
     ])
   })
 
+  it("部屋タイプ・区分・利用区分・ノーショー・集計コードを読む（はいむるぶし導入計画 P1）", () => {
+    const csv =
+      "予約日,チェックイン日,泊数,室数,部屋タイプ,区分,団体種別,団体コード,利用区分,ノーショー,マーケット,ソース\n" +
+      "2025-09-01,2025-10-01,1,2,STD,団体,修学旅行,G1,販売,,EDU,AGT\n" +
+      "2025-09-01,2025-10-01,1,1,,個人,,,COMP,1,,\n" +
+      "2025-09-01,2025-10-01,1,1,,,,,ハウスユース,0,,\n" +
+      "2025-09-01,2025-10-01,1,1,,法人,,,招待,たぶん,,\n"
+    const { rows, errors } = parseReservationCsv(csv)
+    expect(rows).toEqual([
+      { bookedDate: "2025-09-01", checkInDate: "2025-10-01", nights: 1, rooms: 2, roomTypeCode: "STD", segment: "GROUP", groupType: "修学旅行", groupCode: "G1", usage: "SALE", market: "EDU", source: "AGT" },
+      { bookedDate: "2025-09-01", checkInDate: "2025-10-01", nights: 1, rooms: 1, segment: "INDIVIDUAL", usage: "COMP", noShow: true },
+      { bookedDate: "2025-09-01", checkInDate: "2025-10-01", nights: 1, rooms: 1, usage: "HOUSE_USE" },
+    ])
+    expect(errors).toHaveLength(1)
+    expect(errors[0].line).toBe(5)
+    expect(errors[0].message).toContain("区分は")
+    expect(errors[0].message).toContain("利用区分は")
+    expect(errors[0].message).toContain("ノーショーは")
+  })
+
   it("任意の列（人数・室料）が不正なら行のエラー。空欄は付けない", () => {
     const csv = "予約日,チェックイン日,泊数,室数,人数,室料\n2025-09-01,2025-10-01,1,1,1.5,-1\n2025-09-01,2025-10-01,1,1,,\n"
     const { rows, errors } = parseReservationCsv(csv)

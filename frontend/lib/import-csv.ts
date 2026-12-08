@@ -274,7 +274,28 @@ export interface ReservationCsvRow {
   guests?: number
   revenue?: number
   channel?: string
+  /** 部屋タイプ・区分・COMP/ハウスユース・ノーショー・集計コード（はいむるぶし導入計画 P1） */
+  roomTypeCode?: string
+  segment?: "INDIVIDUAL" | "GROUP"
+  groupType?: string
+  groupCode?: string
+  usage?: "SALE" | "COMP" | "HOUSE_USE"
+  noShow?: boolean
+  market?: string
+  source?: string
 }
+
+const SEGMENT_VALUES: Record<string, "INDIVIDUAL" | "GROUP"> = {
+  個人: "INDIVIDUAL", fit: "INDIVIDUAL", individual: "INDIVIDUAL",
+  団体: "GROUP", group: "GROUP",
+}
+const USAGE_VALUES: Record<string, "SALE" | "COMP" | "HOUSE_USE"> = {
+  販売: "SALE", sale: "SALE", 通常: "SALE",
+  comp: "COMP", 無料: "COMP",
+  ハウスユース: "HOUSE_USE", house_use: "HOUSE_USE", houseuse: "HOUSE_USE",
+}
+const YES = new Set(["1", "true", "yes", "はい", "あり", "○", "〇"])
+const NO = new Set(["", "0", "false", "no", "いいえ", "なし"])
 
 export const RESERVATION_CSV_TEMPLATE =
   "予約日,チェックイン日,泊数,室数,取消日,予約番号,人数,室料,チャネル\n" +
@@ -292,6 +313,14 @@ const RESERVATION_ALIASES = {
   guests: ["guests", "人数", "宿泊人数"],
   revenue: ["revenue", "室料", "室料売上"],
   channel: ["channel", "チャネル", "販売チャネル"],
+  roomTypeCode: ["roomtypecode", "roomtype", "部屋タイプ", "部屋タイプコード"],
+  segment: ["segment", "区分", "個人団体"],
+  groupType: ["grouptype", "団体種別"],
+  groupCode: ["groupcode", "団体コード"],
+  usage: ["usage", "利用区分"],
+  noShow: ["noshow", "ノーショー"],
+  market: ["market", "マーケット"],
+  source: ["source", "ソース"],
 }
 
 export function parseReservationCsv(text: string): { rows: ReservationCsvRow[]; errors: CsvParseError[] } {
@@ -314,8 +343,29 @@ export function parseReservationCsv(text: string): { rows: ReservationCsvRow[]; 
     const revenueRaw = cell(cells, index.revenue).trim()
     const revenue = revenueRaw === "" ? null : parseNumber(revenueRaw)
     const channel = cell(cells, index.channel).trim()
+    const text = (i: number) => cell(cells, i).trim()
+    const segmentRaw = text(index.segment)
+    const segment = segmentRaw === "" ? undefined : SEGMENT_VALUES[segmentRaw.toLowerCase()]
+    const usageRaw = text(index.usage)
+    const usage = usageRaw === "" ? undefined : USAGE_VALUES[usageRaw.toLowerCase()]
+    const noShowRaw = text(index.noShow).toLowerCase()
+    const noShow = YES.has(noShowRaw) ? true : NO.has(noShowRaw) ? false : undefined
+    const extras = {
+      roomTypeCode: text(index.roomTypeCode),
+      groupType: text(index.groupType),
+      groupCode: text(index.groupCode),
+      market: text(index.market),
+      source: text(index.source),
+    }
 
     const problems: string[] = []
+    if (segmentRaw !== "" && !segment) problems.push("区分は「個人」か「団体」で入力してください")
+    if (usageRaw !== "" && !usage) problems.push("利用区分は「販売」「COMP」「ハウスユース」のどれかで入力してください")
+    if (noShow === undefined) problems.push("ノーショーは「1」か空欄で入力してください")
+    if (extras.roomTypeCode.length > 50 || extras.groupType.length > 50 || extras.market.length > 50 || extras.source.length > 50) {
+      problems.push("部屋タイプ・団体種別・マーケット・ソースは50文字以内で入力してください")
+    }
+    if (extras.groupCode.length > 100) problems.push("団体コードは100文字以内で入力してください")
     if (!bookedDate) problems.push("予約日は YYYY-MM-DD または YYYY/M/D 形式で入力してください")
     if (!checkInDate) problems.push("チェックイン日は YYYY-MM-DD または YYYY/M/D 形式で入力してください")
     if (nights === null || Number.isNaN(nights) || !Number.isInteger(nights) || nights < 1 || nights > 60) {
@@ -343,6 +393,10 @@ export function parseReservationCsv(text: string): { rows: ReservationCsvRow[]; 
       ...(guests !== null ? { guests } : {}),
       ...(revenue !== null ? { revenue } : {}),
       ...(channel ? { channel } : {}),
+      ...Object.fromEntries(Object.entries(extras).filter(([, v]) => v !== "")),
+      ...(segment ? { segment } : {}),
+      ...(usage ? { usage } : {}),
+      ...(noShow ? { noShow } : {}),
     })
   }
   return { rows, errors }
