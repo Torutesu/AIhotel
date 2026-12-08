@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest'
 import { GetObjectCommand, HeadObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3'
-import { S3CompatibleStorage } from './storage.js'
+import { S3CompatibleStorage, buildS3ClientConfig } from './storage.js'
 
 // S3 互換の保存（#21）。実際の S3 には繋がず、送るコマンドの中身を確かめる
 
@@ -43,5 +43,34 @@ describe('S3CompatibleStorage (#21)', () => {
     await expect(storage.put('../x', Buffer.from(''), 'text/plain')).rejects.toThrow('不正なストレージキー')
     await expect(storage.put('/x', Buffer.from(''), 'text/plain')).rejects.toThrow('不正なストレージキー')
     expect(client.send).not.toHaveBeenCalled()
+  })
+})
+
+describe('buildS3ClientConfig (#139)', () => {
+  it('アクセスキーが無ければ credentials を渡さず、SDK の既定の認証情報（ECS のタスクロール）に任せる', () => {
+    const cfg = buildS3ClientConfig({ region: 'ap-northeast-1', forcePathStyle: false })
+    expect(cfg).not.toHaveProperty('credentials')
+    expect(cfg).not.toHaveProperty('endpoint')
+    expect(cfg.region).toBe('ap-northeast-1')
+  })
+
+  it('アクセスキーがあれば credentials に入れる（R2・MinIO など）', () => {
+    const cfg = buildS3ClientConfig({
+      endpoint: 'https://example.r2.cloudflarestorage.com',
+      forcePathStyle: true,
+      accessKeyId: 'AKID',
+      secretAccessKey: 'SECRET',
+    })
+    expect(cfg.credentials).toEqual({ accessKeyId: 'AKID', secretAccessKey: 'SECRET' })
+    expect(cfg.endpoint).toBe('https://example.r2.cloudflarestorage.com')
+    // エンドポイントを指定してリージョンを省いたときは auto
+    expect(cfg.region).toBe('auto')
+    expect(cfg.forcePathStyle).toBe(true)
+  })
+
+  it('片方のキーだけでは credentials を作らない（config 側で起動時に弾く）', () => {
+    expect(buildS3ClientConfig({ region: 'ap-northeast-1', forcePathStyle: false, accessKeyId: 'AKID' })).not.toHaveProperty(
+      'credentials'
+    )
   })
 })

@@ -11,7 +11,7 @@ import { config } from './config.js'
 
 // オブジェクトストレージ抽象化層。
 //
-// クラウド（AWS S3 / GCP GCS）・BaaS が未確定のため、config.ts と同じ思想で
+// 本番は AWS の S3 だが、アプリはクラウド固有の機能に依存しない方針（#139）なので、config.ts と同じ思想で
 // 差し替え可能にしておく。呼び出し側（services/reportsService.ts 等）は
 // StorageAdapter インターフェースのみに依存し、具体的な保存先を意識しない。
 // 実装は local（ローカルディスク）と s3（S3 互換 API — #21）。別の保存先を足すときは createStorage() に case を足す。
@@ -103,6 +103,28 @@ export class S3CompatibleStorage implements StorageAdapter {
   }
 }
 
+/**
+ * S3 クライアントの設定を組み立てる（#139）。
+ * アクセスキーが無ければ credentials を渡さず、SDK の既定の認証情報（ECS のタスクロールなど）に任せる。
+ * リージョンは、エンドポイント（R2・GCS・MinIO）を指定したときだけ auto を既定にする。
+ */
+export function buildS3ClientConfig(s3: {
+  region?: string
+  endpoint?: string
+  forcePathStyle: boolean
+  accessKeyId?: string
+  secretAccessKey?: string
+}): S3ClientConfig {
+  return {
+    region: s3.region ?? (s3.endpoint ? 'auto' : undefined),
+    forcePathStyle: s3.forcePathStyle,
+    ...(s3.accessKeyId && s3.secretAccessKey
+      ? { credentials: { accessKeyId: s3.accessKeyId, secretAccessKey: s3.secretAccessKey } }
+      : {}),
+    ...(s3.endpoint ? { endpoint: s3.endpoint } : {}),
+  }
+}
+
 function createStorage(): StorageAdapter {
   const baseDir = path.isAbsolute(config.STORAGE_LOCAL_DIR)
     ? config.STORAGE_LOCAL_DIR
@@ -112,13 +134,14 @@ function createStorage(): StorageAdapter {
     case 'local':
       return new LocalDiskStorage(baseDir)
     case 's3': {
-      // 必須項目は config の superRefine で検証済み
-      const clientConfig: S3ClientConfig = {
+      // 必須項目（バケット・AWS でのリージョン・キーの組）は config の superRefine で検証済み
+      const clientConfig = buildS3ClientConfig({
         region: config.S3_REGION,
+        endpoint: config.S3_ENDPOINT,
         forcePathStyle: config.S3_FORCE_PATH_STYLE,
-        credentials: { accessKeyId: config.S3_ACCESS_KEY_ID!, secretAccessKey: config.S3_SECRET_ACCESS_KEY! },
-        ...(config.S3_ENDPOINT ? { endpoint: config.S3_ENDPOINT } : {}),
-      }
+        accessKeyId: config.S3_ACCESS_KEY_ID,
+        secretAccessKey: config.S3_SECRET_ACCESS_KEY,
+      })
       return new S3CompatibleStorage(new S3Client(clientConfig), config.S3_BUCKET!, config.S3_KEY_PREFIX)
     }
     default: {
