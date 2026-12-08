@@ -582,10 +582,14 @@ TRUST_PROXY=1
 |---|---|---|
 | Vercel（frontend）＋ コンテナ（backend） | 設定不要（Vercel が設定した値を使う） | `TRUST_PROXY=1` |
 | ロードバランサ／nginx → Next.js → backend | `TRUSTED_PROXY_HOPS=1`（前段の段数） | `TRUST_PROXY=1` |
+| 本番（AWS）: CloudFront → ALB → Next.js（ECS）→ backend（ECS、Service Connect） | `TRUSTED_PROXY_HOPS=2`（CloudFront と ALB の2段） | `TRUST_PROXY=1`（stg で確かめる — 下の注） |
 
 - Next.js をリバースプロキシなしで直接インターネットに公開しないでください。クライアントが送った `X-Forwarded-For` と区別できず、IP を偽装できます
 - 前段のプロキシは `X-Forwarded-For` に接続元を**追記**（nginx なら `$proxy_add_x_forwarded_for`）または**上書き**してください
 - backend を API 中継を通さずに直接公開する場合は、その前段の段数を `TRUST_PROXY` に指定します
+- AWS（#139）: ALB は CloudFront からの通信だけを受けるようにしてください（CloudFront を飛ばして ALB に直接来ると、段数が足りず IP は記録されません）。
+  backend の前の Service Connect（Envoy）が `X-Forwarded-For` に frontend の IP を足す場合は、backend の `req.ip` が frontend の IP になります。
+  stg でログインし、監査ログの IP が自分の IP になっているかを確かめ、frontend の IP になっていたら `TRUST_PROXY=2` にします
 
 ## API エンドポイント
 
