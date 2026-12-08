@@ -546,12 +546,14 @@ model DailyData {
   date     DateTime @db.Date
 
   // 実績
-  occupancy    Float?
-  adr          Float?
-  revPar       Float?
-  totalRevenue Float?
-  soldRooms    Int?
-  guests       Int?
+  occupancy      Float?
+  adr            Float?
+  revPar         Float?
+  totalRevenue   Float?
+  soldRooms      Int?
+  guests         Int?
+  // 販売可能室数（客室数 − 故障・改装・休館。取り込みで決める — はいむるぶし導入計画 P1-3）。null は客室数のまま
+  availableRooms Int?
 
   // メタデータ
   isHoliday       Boolean @default(false)

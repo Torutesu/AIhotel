@@ -102,6 +102,15 @@ export const HOTEL_TYPE_LABELS: Record<HotelType, string> = {
   RYOKAN: '旅館',
 }
 
+/** 客室売上の定義（施設ごと — P1-2、A-02） */
+export type RevenueBasis = 'ROOM_NET' | 'ROOM_GROSS' | 'ROOM_MEAL_NET' | 'ROOM_MEAL_GROSS'
+export const REVENUE_BASIS_LABELS: Record<RevenueBasis, string> = {
+  ROOM_NET: '純部屋代（税・サービス料・食事を除く）',
+  ROOM_GROSS: '部屋代（税込み）',
+  ROOM_MEAL_NET: '食事込み（税抜き）',
+  ROOM_MEAL_GROSS: '食事込み（税込み）',
+}
+
 export interface Hotel {
   id: string
   tenantId: string
@@ -128,6 +137,12 @@ export interface Hotel {
   weatherAreaCode?: string | null
   /** 開業日（D-13）。API は ISO 文字列（"YYYY-MM-DDT00:00:00.000Z"）で返す。未設定は null */
   openedOn?: Date | string | null
+  /** 年度の起算月（1〜12。既定4 — はいむるぶし導入計画 P1-12） */
+  fiscalYearStartMonth?: number
+  /** 客室売上の定義（P1-2） */
+  revenueBasis?: RevenueBasis
+  /** COMP を販売室数に含めるか（A-01。ハウスユースは常に含めない） */
+  compCountsAsSold?: boolean
   isActive: boolean
   createdAt: Date
   updatedAt: Date

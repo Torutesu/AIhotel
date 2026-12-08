@@ -1,4 +1,6 @@
 import { prisma } from '../lib/prisma.js'
+import { loadSellableRooms } from './capacity.js'
+import { loadOnHandRevenue } from './onHandRevenue.js'
 import { NotFoundError } from '../middlewares/errorHandler.js'
 import {maxOf, median, minOf} from '../lib/stats.js'
 import { eachUtcDay, monthRange, todayJst } from '../lib/date.js'
@@ -312,13 +314,29 @@ export function aiDayMetrics(
   }
 }
 
-/** 結果の出ていない日の予約実数（今の予約室数。今日より前の日・記録の無い日は null）。純関数 */
-export function onHandMetrics(day: Date, today: Date, points: BookingCurvePoint[], totalRooms: number): DayMetrics | null {
+/**
+ * 結果の出ていない日の予約実数（今の予約室数。今日より前の日・記録の無い日は null）。純関数。
+ * 稼働率・REV-Per は販売可能室数で割る（P1-3）。予約の単価・売上は予約明細があるとき（reserved — onHandRevenue.ts）だけ
+ */
+export function onHandMetrics(
+  day: Date,
+  today: Date,
+  points: BookingCurvePoint[],
+  availableRooms: number,
+  reserved?: { roomsWithRevenue: number; revenue: number; adr: number | null }
+): DayMetrics | null {
   const lead = leadDaysBetween(today, day)
   if (lead < 0) return null
   const rooms = otbAtLead(points, lead)
   if (rooms == null) return null
-  return { soldRooms: rooms, occupancy: totalRooms > 0 ? Math.round((rooms / totalRooms) * 1000) / 1000 : null, adr: null, revPar: null, revenue: null }
+  const revenue = reserved && reserved.roomsWithRevenue > 0 ? reserved.revenue : null
+  return {
+    soldRooms: rooms,
+    occupancy: availableRooms > 0 ? Math.round((rooms / availableRooms) * 1000) / 1000 : null,
+    adr: reserved?.adr ?? null,
+    revPar: revenue != null && availableRooms > 0 ? Math.round(revenue / availableRooms) : null,
+    revenue,
+  }
 }
 
 /**
@@ -334,7 +352,7 @@ export async function getDailyPerformanceService(hotelId: string, year: number, 
   const today = todayJst()
   // 先の日の今の予約室数（予約実数）を出すため、今日以降の宿泊日の予約積上だけ読む
   const future = eachUtcDay(start, end).filter((d) => d >= today)
-  const [context, actuals, recommendations] = await Promise.all([
+  const [context, actuals, recommendations, sellableOf, reservedByDate] = await Promise.all([
     loadMonthContext(hotelId, totalRooms, year, month, { curves: future, lastYearCurves: false }),
     prisma.dailyData.findMany({
       where: { hotelId, date: { gte: start, lt: end } },
@@ -344,6 +362,8 @@ export async function getDailyPerformanceService(hotelId: string, year: number, 
       where: { hotelId, date: { gte: start, lt: end }, roomTypeId: null },
       select: { date: true, predictedOccupancy: true, predictedAdr: true, recommendedPrice: true },
     }),
+    loadSellableRooms(hotelId, totalRooms, start, end),
+    loadOnHandRevenue(hotelId, start > today ? start : today, end, hotel.compCountsAsSold),
   ])
 
   const actualByDate = new Map(actuals.map((a) => [a.date.getTime(), a]))
@@ -365,8 +385,10 @@ export async function getDailyPerformanceService(hotelId: string, year: number, 
             revenue: actual.totalRevenue == null ? null : Math.round(actual.totalRevenue),
           }
         : null,
-      // 予約実数（結果の出ていない日の今の予約室数）。予約の単価・売上は PMS 連携後
-      onHand: actual ? null : onHandMetrics(day, today, context.curves.get(day.getTime()) ?? [], totalRooms),
+      // 予約実数（結果の出ていない日の今の予約室数）。予約の単価・売上は予約明細から
+      onHand: actual
+        ? null
+        : onHandMetrics(day, today, context.curves.get(day.getTime()) ?? [], sellableOf(day), reservedByDate.get(day.getTime())),
       budget: { soldRooms: budget.rooms, occupancy: budget.occupancy, adr: budget.adr, revPar: budget.revPar, revenue: budget.revenue },
       ai: aiDayMetrics(recByDate.get(day.getTime()), totalRooms),
       lastYearDate: lastYearDate.toISOString().slice(0, 10),

@@ -21,9 +21,13 @@ import {
   updateIpRestrictionSchema,
   createIntegrationKeySchema,
   integrationRunsQuerySchema,
+  createRoomClosureSchema,
+  updateRoomClosureSchema,
+  roomClosuresQuerySchema,
 } from '../lib/validators.js'
 import { getIntegrationKeys, createIntegrationKey, revokeIntegrationKey, getIntegrationRuns } from '../controllers/integrationKeysController.js'
 import { getIpRestriction, updateIpRestriction } from '../controllers/ipRestrictionController.js'
+import { getRoomClosures, createRoomClosure, updateRoomClosure, deleteRoomClosure } from '../controllers/roomClosuresController.js'
 import {
   getIntegrations,
   upsertIntegration,
@@ -225,6 +229,44 @@ settingsRouter.delete(
   validate(hotelIdQuerySchema, 'query'),
   requireHotelAccess((req) => req.query.hotelId),
   deleteRoomType
+)
+
+// ======================================
+// 販売停止（故障・改装・休館 — はいむるぶし導入計画 P1-3）。閲覧は全ロール、変更は MANAGER 以上
+// ======================================
+
+// GET /api/v1/settings/room-closures?hotelId=&from=&to=
+settingsRouter.get(
+  '/room-closures',
+  validate(roomClosuresQuerySchema, 'query'),
+  requireHotelAccess((req) => req.query.hotelId),
+  getRoomClosures
+)
+
+settingsRouter.post(
+  '/room-closures',
+  requireRole('ADMIN', 'MANAGER'),
+  validate(createRoomClosureSchema),
+  requireHotelAccess((req) => req.body?.hotelId),
+  createRoomClosure
+)
+
+settingsRouter.put(
+  '/room-closures/:id',
+  requireRole('ADMIN', 'MANAGER'),
+  validate(idParamSchema, 'params'),
+  validate(updateRoomClosureSchema),
+  requireHotelAccess((req) => req.body?.hotelId),
+  updateRoomClosure
+)
+
+settingsRouter.delete(
+  '/room-closures/:id',
+  requireRole('ADMIN', 'MANAGER'),
+  validate(idParamSchema, 'params'),
+  validate(hotelIdQuerySchema, 'query'),
+  requireHotelAccess((req) => req.query.hotelId),
+  deleteRoomClosure
 )
 
 // 連携先（PMS・サイトコントローラー）の記録（#13）。閲覧は全ロール、変更は MANAGER 以上

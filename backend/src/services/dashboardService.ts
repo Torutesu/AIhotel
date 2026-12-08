@@ -13,6 +13,8 @@ export interface ActualDayRecord {
   totalRevenue: number | null
   soldRooms: number | null
   guests: number | null
+  /** 販売可能室数（故障・休館を除く — P1-3）。無ければ客室数 */
+  availableRooms?: number | null
 }
 
 /** 予算・前年実績（MonthlyBudgetのうち比較に使う項目のみ） */
@@ -238,7 +240,15 @@ export function computeSummary(
   const totalRevenue = actualDays.reduce((sum, d) => sum + (d.totalRevenue ?? 0), 0)
   const soldRooms = actualDays.reduce((sum, d) => sum + (d.soldRooms ?? 0), 0)
   const guests = actualDays.reduce((sum, d) => sum + (d.guests ?? 0), 0)
-  const roomNights = totalRooms * periodDays
+  // 分母は販売可能室数の合計（A-03）。実績の無い日（periodDays が実績の日数より多いとき）は客室数で数える。
+  // periodDays が実績の日数より少ないときは、実績の日の販売可能室数の平均 × periodDays
+  const available = actualDays.reduce((sum, d) => sum + (d.availableRooms ?? totalRooms), 0)
+  const roomNights =
+    periodDays >= actualDays.length
+      ? available + (periodDays - actualDays.length) * totalRooms
+      : actualDays.length > 0
+        ? (available / actualDays.length) * periodDays
+        : 0
   const adr = soldRooms > 0 ? totalRevenue / soldRooms : 0
   const occupancyRate = roomNights > 0 ? soldRooms / roomNights : 0
   const revPar = roomNights > 0 ? totalRevenue / roomNights : 0
@@ -267,7 +277,8 @@ export async function getDashboardKpiService(hotelId: string, year: number, mont
   const { start, end } = monthRange(year, month)
 
   // 年度累計（F-DASH-02 第3軸）: 年度開始月から当月末までを集計対象にする
-  const fiscalStart = fiscalYearStart(year, month)
+  // 起算月はホテルごと（P1-12、レビュー M-08）
+  const fiscalStart = fiscalYearStart(year, month, hotel.fiscalYearStartMonth)
   const fiscalStartDate = new Date(Date.UTC(fiscalStart.year, fiscalStart.month - 1, 1))
 
   // 前年同月（グラフに前年実績カーブを重ねるため — F-DASH-03）

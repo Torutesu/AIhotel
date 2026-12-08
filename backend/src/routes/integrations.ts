@@ -1,7 +1,14 @@
 import express, { Router, type Router as ExpressRouter } from 'express'
 import { authenticateIntegrationKey, bindHotelFromIntegrationKey } from '../middlewares/integrationAuth.js'
 import { validate } from '../middlewares/validate.js'
-import { importDailyDataSchema, importOtbSchema, importReservationsSchema, integrationRunReportSchema } from '../lib/validators.js'
+import {
+  importDailyDataSchema,
+  importOtbSchema,
+  importReservationsSchema,
+  importRoomClosuresSchema,
+  integrationRunReportSchema,
+} from '../lib/validators.js'
+import { importRoomClosures } from '../controllers/roomClosuresController.js'
 import { importDailyData, importOtb, importReservations } from '../controllers/importsController.js'
 import { getIntegrationStatus, reportIntegrationRun } from '../controllers/integrationKeysController.js'
 import { recordIntegrationRun } from '../middlewares/integrationRunRecorder.js'
@@ -49,6 +56,15 @@ integrationsRouter.post(
   bindHotelFromIntegrationKey,
   validate(importDailyDataSchema),
   importDailyData
+)
+
+// POST /api/v1/integrations/imports/room-closures — PMS の故障部屋（販売停止 — P1-3）
+integrationsRouter.post(
+  '/imports/room-closures',
+  recordIntegrationRun('room-closures'),
+  bindHotelFromIntegrationKey,
+  validate(importRoomClosuresSchema),
+  importRoomClosures
 )
 
 // POST /api/v1/integrations/runs — 取得 PC からの実行の報告（成功・失敗・中断）。

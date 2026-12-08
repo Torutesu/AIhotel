@@ -243,6 +243,10 @@ export const updateHotelSettingsSchema = z.object({
   weatherAreaCode: weatherAreaCodeSchema,
   // 開業日（D-13）。開業1年未満のホテルの初期設定の基準と需要予測に使う
   openedOn: dateOnlyInputSchema.nullable().optional(),
+  // 年度の起算月（1〜12 — P1-12）・客室売上の定義（P1-2）・COMP を販売室数に含めるか（A-01）
+  fiscalYearStartMonth: z.number().int().min(1, '起算月は1〜12で指定してください').max(12, '起算月は1〜12で指定してください').optional(),
+  revenueBasis: z.enum(['ROOM_NET', 'ROOM_GROSS', 'ROOM_MEAL_NET', 'ROOM_MEAL_GROSS']).optional(),
+  compCountsAsSold: z.boolean().optional(),
 }).refine(municipalityMatchesPrefecture, municipalityMismatch)
 
 
@@ -388,11 +392,59 @@ export const importDailyDataSchema = z.object({
         soldRooms: z.number({ error: '販売室数は数値で入力してください' }).int('販売室数は整数で入力してください').min(0, '販売室数は0以上で入力してください'),
         totalRevenue: z.number({ error: '室料売上は数値で入力してください' }).min(0, '室料売上は0以上で入力してください'),
         guests: z.number().int('宿泊人数は整数で入力してください').min(0, '宿泊人数は0以上で入力してください').nullable().optional(),
+        // 販売可能室数（客室数 − 故障部屋。省略すると販売停止の登録から決める — P1-3）
+        availableRooms: z.number().int('販売可能室数は整数で入力してください').min(0, '販売可能室数は0以上で入力してください').nullable().optional(),
       })
     )
     .min(1, '取り込む行がありません')
     .max(MAX_IMPORT_ROWS, `1回に取り込めるのは${MAX_IMPORT_ROWS}行までです`),
 })
+
+// 販売停止（故障・改装・休館 — はいむるぶし導入計画 P1-3）
+const roomClosureFields = {
+  roomTypeId: entityIdSchema.nullable().optional(),
+  kind: z.enum(['OUT_OF_ORDER', 'RENOVATION', 'CLOSED']).optional(),
+  startDate: importDateSchema,
+  endDate: importDateSchema,
+  rooms: z.number().int('室数は整数で入力してください').min(1, '室数は1以上で入力してください'),
+  reason: z.string().trim().max(200).nullable().optional(),
+}
+const closureOrder = (d: { startDate: string; endDate: string }) => d.startDate <= d.endDate
+export const createRoomClosureSchema = z
+  .object({ hotelId: entityIdSchema, ...roomClosureFields })
+  .refine(closureOrder, { ...ifFieldsValid, path: ['endDate'], message: '終了日は開始日以降にしてください' })
+export const updateRoomClosureSchema = z
+  .object({ hotelId: entityIdSchema, ...roomClosureFields })
+  .refine(closureOrder, { ...ifFieldsValid, path: ['endDate'], message: '終了日は開始日以降にしてください' })
+export const roomClosuresQuerySchema = z.object({
+  hotelId: entityIdSchema,
+  from: importDateSchema.optional(),
+  to: importDateSchema.optional(),
+})
+/**
+ * 取得 PC からの販売停止の取り込み。externalCode（PMS の故障部屋の番号など）で更新し、
+ * replaceFrom〜replaceTo にかかる登録のうち、送らなかった externalCode のものは消す（PMS で解除された故障部屋）
+ */
+export const importRoomClosuresSchema = z
+  .object({
+    hotelId: entityIdSchema,
+    dryRun: z.boolean().optional(),
+    replaceFrom: importDateSchema,
+    replaceTo: importDateSchema,
+    rows: z
+      .array(
+        z
+          .object({
+            ...roomClosureFields,
+            roomTypeId: z.undefined().optional(),
+            roomTypeCode: z.string().trim().max(50).nullable().optional(),
+            externalCode: z.string().trim().min(1).max(100),
+          })
+          .refine(closureOrder, { ...ifFieldsValid, path: ['endDate'], message: '終了日は開始日以降にしてください' })
+      )
+      .max(2000, '1回に取り込めるのは2000行までです'),
+  })
+  .refine((d) => d.replaceFrom <= d.replaceTo, { ...ifFieldsValid, path: ['replaceTo'], message: '範囲の終わりは初め以降にしてください' })
 
 /** 競合価格の取り込みの最大行数。競合5社×90日×取得元8つを1回で入れられる（#9） */
 export const MAX_COMPETITOR_IMPORT_ROWS = 5000
@@ -1077,6 +1129,10 @@ export type UpdateCompetitorInput = z.infer<typeof updateCompetitorSchema>
 export type ChangePasswordInput = z.infer<typeof changePasswordSchema>
 export type AuditLogQuery = z.infer<typeof auditLogQuerySchema>
 export type ImportDailyDataInput = z.infer<typeof importDailyDataSchema>
+export type CreateRoomClosureInput = z.infer<typeof createRoomClosureSchema>
+export type UpdateRoomClosureInput = z.infer<typeof updateRoomClosureSchema>
+export type RoomClosuresQuery = z.infer<typeof roomClosuresQuerySchema>
+export type ImportRoomClosuresInput = z.infer<typeof importRoomClosuresSchema>
 export type ImportCompetitorPricesInput = z.infer<typeof importCompetitorPricesSchema>
 export type ImportOtbInput = z.infer<typeof importOtbSchema>
 export type ImportEventsInput = z.infer<typeof importEventsSchema>

@@ -85,5 +85,13 @@ describe('onHandMetrics（予約実数 — 2026-10）', () => {
     expect(onHandMetrics(stay, today, points, 100)).toEqual({ soldRooms: 42, occupancy: 0.42, adr: null, revPar: null, revenue: null })
     expect(onHandMetrics(d(2026, 10, 19), today, points, 100)).toBeNull()
     expect(onHandMetrics(stay, today, [], 100)).toBeNull()
+    // 販売可能室数で割り、予約明細があれば単価・売上・REV-Per も出す
+    expect(onHandMetrics(stay, today, points, 84, { roomsWithRevenue: 40, revenue: 800000, adr: 20000 })).toEqual({
+      soldRooms: 42,
+      occupancy: 0.5,
+      adr: 20000,
+      revPar: 9524,
+      revenue: 800000,
+    })
   })
 })

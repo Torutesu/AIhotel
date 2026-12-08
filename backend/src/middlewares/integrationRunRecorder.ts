@@ -1,5 +1,5 @@
 import type { Request, Response, NextFunction } from 'express'
-import { recordIntegrationRunService, type IngestKind } from '../services/integrationRunService.js'
+import { recordIntegrationRunService, type RecordedKind } from '../services/integrationRunService.js'
 import { logger } from '../utils/logger.js'
 
 /** 応答の本文から、記録に残す要約を作る（本文の値は入れない。メッセージとエラーの文言だけ） */
@@ -30,7 +30,7 @@ export function summarizeResponseBody(body: unknown): string | null {
  * 応答を返す直前に記録を書く（記録が終わってから応答する。PC が応答を受けた時点で、画面にも記録が出ている）。
  * 記録に失敗しても応答は返す
  */
-export function recordIntegrationRun(kind: IngestKind) {
+export function recordIntegrationRun(kind: RecordedKind) {
   return (req: Request, res: Response, next: NextFunction) => {
     const originalJson = res.json.bind(res)
     let recorded = false

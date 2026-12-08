@@ -1,4 +1,5 @@
 import { prisma } from '../../lib/prisma.js'
+import { loadSellableRooms } from '../capacity.js'
 import { NotFoundError } from '../../middlewares/errorHandler.js'
 import type { DailyForecast, DemandForecaster, ForecastDemandLevel, ForecastInput } from './types.js'
 import {
@@ -442,6 +443,8 @@ async function loadForecastContext(input: Pick<ForecastInput, 'hotelId' | 'start
     dayTypeModel,
     budgetStances,
     marketSignals: marketSignals as MarketSignalRecord[],
+    // 販売可能室数（故障・休館を除く — P1-3）。予測の室数はこれを超えない
+    sellableOf: await loadSellableRooms(hotelId, hotel.totalRooms, startDate, endDate),
   }
 }
 
@@ -476,6 +479,7 @@ function computeForecasts(ctx: ForecastContext, modelOverride?: ForecastInput['m
     dayTypeModel,
     budgetStances,
     marketSignals,
+    sellableOf,
   } = ctx
   const totalDays = Math.round((endDate.getTime() - startDate.getTime()) / 86_400_000) + 1
   const results: DailyForecast[] = []
@@ -522,6 +526,10 @@ function computeForecasts(ctx: ForecastContext, modelOverride?: ForecastInput['m
       coldStart?.occupancy,
       market.impact
     )
+    // 止めている部屋の分は売れない。予測稼働率（客室数に対する割合）を販売可能室数の割合で頭打ちにする。
+    // 需要レベル・推奨ランクは需要の強さなので変えない（部屋が減っても需要は減らない）
+    const capacityShare = hotel.totalRooms > 0 ? sellableOf(date) / hotel.totalRooms : 1
+    if (core.predictedOccupancy > capacityShare) core.predictedOccupancy = Math.round(capacityShare * 1000) / 1000
 
     // 日のタイプで優先モデルを決め、初期値の重みを稼働寄り・単価寄りに寄せる（予約が進んで型が変わればモデルも変わる）
     const dayType = buildDayTypeTimeline({
