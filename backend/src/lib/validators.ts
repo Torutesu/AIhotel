@@ -483,6 +483,75 @@ export const importGroupBookingsSchema = z.object({
     .max(2000, '1回に取り込めるのは2000行までです'),
 })
 
+// ---- OTA 販促（2026-10 PDF c分析06 — OTA販促状況） ----
+export const OTA_PARTICIPATIONS = ['JOINED', 'DECLINED', 'UNDECIDED'] as const
+const count = (max: number) => z.number().int('整数で入力してください').min(0, '0以上で入力してください').max(max).nullable().optional()
+const otaPromotionFields = {
+  name: z.string().trim().min(1, '販促名を入力してください').max(200),
+  channel: z.string().trim().min(1, 'チャネルを入力してください').max(100),
+  description: z.string().trim().max(1000).nullable().optional(),
+  deadline: importDateSchema.nullable().optional(),
+  startDate: importDateSchema,
+  endDate: importDateSchema,
+  stayStartDate: importDateSchema.nullable().optional(),
+  stayEndDate: importDateSchema.nullable().optional(),
+  participation: z.enum(OTA_PARTICIPATIONS).optional(),
+  lastYearParticipation: z.enum(['JOINED', 'DECLINED', 'NONE']).nullable().optional(),
+  soldRooms: count(1_000_000),
+  sales: count(100_000_000_000),
+  redeemed: count(10_000_000),
+  cost: count(100_000_000_000),
+}
+type PromotionDates = { startDate: string; endDate: string; stayStartDate?: string | null; stayEndDate?: string | null }
+const promotionPeriodOrder = (d: PromotionDates) => d.startDate <= d.endDate
+const promotionStayOrder = (d: PromotionDates) =>
+  (d.stayStartDate == null) === (d.stayEndDate == null) && (d.stayStartDate == null || d.stayStartDate <= (d.stayEndDate as string))
+const otaPromotionObject = <T extends z.ZodRawShape>(shape: T) =>
+  z
+    .object(shape)
+    .refine((d) => promotionPeriodOrder(d as unknown as PromotionDates), { ...ifFieldsValid, path: ['endDate'], message: '実施期間の終わりは初め以降にしてください' })
+    .refine((d) => promotionStayOrder(d as unknown as PromotionDates), {
+      ...ifFieldsValid,
+      path: ['stayEndDate'],
+      message: '予約対象期間は初めと終わりの両方を、終わりを初め以降で入力してください',
+    })
+export const otaPromotionSchema = otaPromotionObject({ hotelId: entityIdSchema, ...otaPromotionFields })
+export const otaPromotionsQuerySchema = z.object({
+  hotelId: entityIdSchema,
+  /** この日以降に実施期間が終わる販促（既定は今日の1年前） */
+  from: importDateSchema.optional(),
+})
+export const otaAccountSchema = z.object({
+  hotelId: entityIdSchema,
+  channel: z.string().trim().min(1, 'チャネルを入力してください').max(100),
+  facilityId: z.string().trim().max(100).nullable().optional(),
+  passwordExpiresOn: importDateSchema.nullable().optional(),
+  sortOrder: z.number().int().min(0).max(10000).optional(),
+})
+/**
+ * 取得 PC からの OTA 販促の取り込み。チャネル＋販促番号で更新する（送らなかった販促は消さない）。
+ * accounts には OTA ごとの取得の結果（成功・失敗、パスワードの期限）を入れる
+ */
+export const importOtaPromotionsSchema = z.object({
+  hotelId: entityIdSchema,
+  dryRun: z.boolean().optional(),
+  accounts: z
+    .array(
+      z.object({
+        channel: z.string().trim().min(1).max(100),
+        facilityId: z.string().trim().max(100).nullable().optional(),
+        status: z.enum(['OK', 'FAILED']),
+        message: z.string().trim().max(500).nullable().optional(),
+        passwordExpiresOn: importDateSchema.nullable().optional(),
+      })
+    )
+    .max(50)
+    .optional(),
+  rows: z
+    .array(otaPromotionObject({ ...otaPromotionFields, externalCode: z.string().trim().min(1).max(100) }))
+    .max(2000, '1回に取り込めるのは2000行までです'),
+})
+
 // ---- 販売チャネルのマスタ（P1-5、A-06 — ネット ADR） ----
 export const salesChannelSchema = z.object({
   hotelId: entityIdSchema,
@@ -1240,6 +1309,10 @@ export type GroupBookingInput = z.infer<typeof groupBookingSchema>
 export type GroupBookingsQuery = z.infer<typeof groupBookingsQuerySchema>
 export type ImportGroupBookingsInput = z.infer<typeof importGroupBookingsSchema>
 export type SalesChannelInput = z.infer<typeof salesChannelSchema>
+export type OtaPromotionInput = z.infer<typeof otaPromotionSchema>
+export type OtaPromotionsQuery = z.infer<typeof otaPromotionsQuerySchema>
+export type OtaAccountInput = z.infer<typeof otaAccountSchema>
+export type ImportOtaPromotionsInput = z.infer<typeof importOtaPromotionsSchema>
 export type ImportCompetitorPricesInput = z.infer<typeof importCompetitorPricesSchema>
 export type ImportOtbInput = z.infer<typeof importOtbSchema>
 export type ImportEventsInput = z.infer<typeof importEventsSchema>

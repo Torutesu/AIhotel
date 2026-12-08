@@ -9,7 +9,9 @@ import {
   importRoomClosuresSchema,
   importGroupBookingsSchema,
   integrationRunReportSchema,
+  importOtaPromotionsSchema,
 } from '../lib/validators.js'
+import { importOtaPromotions } from '../controllers/otaPromotionsController.js'
 import { importRoomClosures } from '../controllers/roomClosuresController.js'
 import { importDailyData, importOtb, importReservations } from '../controllers/importsController.js'
 import { getIntegrationStatus, reportIntegrationRun } from '../controllers/integrationKeysController.js'
@@ -76,6 +78,15 @@ integrationsRouter.post(
   bindHotelFromIntegrationKey,
   validate(importGroupBookingsSchema),
   importGroups
+)
+
+// POST /api/v1/integrations/imports/ota-promotions — OTA の実績管理画面の販促と、OTA ごとの取得の結果（c分析06）
+integrationsRouter.post(
+  '/imports/ota-promotions',
+  recordIntegrationRun('ota-promotions'),
+  bindHotelFromIntegrationKey,
+  validate(importOtaPromotionsSchema),
+  importOtaPromotions
 )
 
 // POST /api/v1/integrations/runs — 取得 PC からの実行の報告（成功・失敗・中断）。

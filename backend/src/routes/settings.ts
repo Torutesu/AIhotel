@@ -24,12 +24,25 @@ import {
   createRoomClosureSchema,
   updateRoomClosureSchema,
   roomClosuresQuerySchema,
+  otaPromotionSchema,
+  otaPromotionsQuerySchema,
+  otaAccountSchema,
   groupBookingSchema,
   groupBookingsQuerySchema,
   salesChannelSchema,
 } from '../lib/validators.js'
 import { getIntegrationKeys, createIntegrationKey, revokeIntegrationKey, getIntegrationRuns } from '../controllers/integrationKeysController.js'
 import { getIpRestriction, updateIpRestriction } from '../controllers/ipRestrictionController.js'
+import {
+  createOtaPromotion,
+  deleteOtaAccount,
+  deleteOtaPromotion,
+  getOtaAccounts,
+  getOtaPromotions,
+  requestOtaRefresh,
+  updateOtaPromotion,
+  upsertOtaAccount,
+} from '../controllers/otaPromotionsController.js'
 import { getRoomClosures, createRoomClosure, updateRoomClosure, deleteRoomClosure } from '../controllers/roomClosuresController.js'
 import {
   getGroups,
@@ -280,6 +293,58 @@ settingsRouter.delete(
   validate(hotelIdQuerySchema, 'query'),
   requireHotelAccess((req) => req.query.hotelId),
   deleteRoomClosure
+)
+
+// OTA 販促（c分析06）と OTA のアカウント（取得元）。閲覧は全ロール、変更・取り直しの依頼は MANAGER 以上
+// GET /api/v1/settings/ota-promotions?hotelId=&from=
+settingsRouter.get('/ota-promotions', validate(otaPromotionsQuerySchema, 'query'), requireHotelAccess((req) => req.query.hotelId), getOtaPromotions)
+settingsRouter.post(
+  '/ota-promotions',
+  requireRole('ADMIN', 'MANAGER'),
+  validate(otaPromotionSchema),
+  requireHotelAccess((req) => req.body?.hotelId),
+  createOtaPromotion
+)
+settingsRouter.put(
+  '/ota-promotions/:id',
+  requireRole('ADMIN', 'MANAGER'),
+  validate(idParamSchema, 'params'),
+  validate(otaPromotionSchema),
+  requireHotelAccess((req) => req.body?.hotelId),
+  updateOtaPromotion
+)
+settingsRouter.delete(
+  '/ota-promotions/:id',
+  requireRole('ADMIN', 'MANAGER'),
+  validate(idParamSchema, 'params'),
+  validate(hotelIdQuerySchema, 'query'),
+  requireHotelAccess((req) => req.query.hotelId),
+  deleteOtaPromotion
+)
+// GET /api/v1/settings/ota-accounts?hotelId=
+settingsRouter.get('/ota-accounts', validate(hotelIdQuerySchema, 'query'), requireHotelAccess((req) => req.query.hotelId), getOtaAccounts)
+settingsRouter.put(
+  '/ota-accounts',
+  requireRole('ADMIN', 'MANAGER'),
+  validate(otaAccountSchema),
+  requireHotelAccess((req) => req.body?.hotelId),
+  upsertOtaAccount
+)
+settingsRouter.delete(
+  '/ota-accounts/:id',
+  requireRole('ADMIN', 'MANAGER'),
+  validate(idParamSchema, 'params'),
+  validate(hotelIdQuerySchema, 'query'),
+  requireHotelAccess((req) => req.query.hotelId),
+  deleteOtaAccount
+)
+settingsRouter.post(
+  '/ota-accounts/:id/refresh',
+  requireRole('ADMIN', 'MANAGER'),
+  validate(idParamSchema, 'params'),
+  validate(hotelIdQuerySchema, 'query'),
+  requireHotelAccess((req) => req.query.hotelId),
+  requestOtaRefresh
 )
 
 // 団体（P1-4）。閲覧は全ロール、変更は MANAGER 以上

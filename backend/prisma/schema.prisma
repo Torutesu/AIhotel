@@ -46,6 +46,7 @@ model Tenant {
   dailyData                DailyData[]
   dailyRoomData            DailyRoomData[]
   campaigns                Campaign[]
+  otaAccounts              OtaAccount[]
   competitors              Competitor[]
   competitorPriceData      CompetitorPriceData[]
   events                   Event[]
@@ -216,6 +217,7 @@ model Hotel {
   priceRanks               PriceRank[]
   dailyData                DailyData[]
   campaigns                Campaign[]
+  otaAccounts              OtaAccount[]
   competitors              Competitor[]
   events                   Event[]
   monthlyBudgets           MonthlyBudget[]
@@ -904,17 +906,63 @@ model Campaign {
   description String?
 
   targetRooms  Int?
+  // 販売室数（OTA 販促の実績）
   actualRooms  Int?
   adrImpact    Float?
   revParImpact Float?
+
+  // ---- OTA 販促（c分析06 — OTA販促状況） ----
+  // OTA 側の販促の番号。取得 PC からの取り込みはチャネル＋この番号で更新する（画面で登録したものは null）
+  externalCode          String?
+  // 処理期限（参加の申込・設定の締切）
+  deadline              DateTime? @db.Date
+  // 予約対象期間（宿泊日）
+  stayStartDate         DateTime? @db.Date
+  stayEndDate           DateTime? @db.Date
+  // 参加状況: JOINED（参加）/ DECLINED（不参加）/ UNDECIDED（検討中）
+  participation         String    @default("UNDECIDED")
+  // 前年の同じ販促への参加（OTA の画面にあれば取り込む。なければ前年の同じ名前の販促から出す）
+  lastYearParticipation String?
+  sales                 Int?
+  // 消費数（クーポンなど枚数のある販促）
+  redeemed              Int?
+  // 実費用
+  cost                  Int?
+  fetchedAt             DateTime?
 
   isActive  Boolean  @default(true)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
+  @@unique([hotelId, channel, externalCode])
   @@index([tenantId])
   @@index([hotelId])
   @@index([startDate, endDate])
+}
+
+// OTA の管理画面のアカウント（OTA 販促の取得元）。パスワードそのものは持たない（取得 PC が持つ）。
+// 施設ID・パスワードの期限・最後の取得の結果・画面からの取り直しの依頼を持つ
+model OtaAccount {
+  id                 String    @id @default(cuid())
+  tenantId           String
+  tenant             Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  hotelId            String
+  hotel              Hotel     @relation(fields: [hotelId], references: [id], onDelete: Cascade)
+  channel            String
+  facilityId         String?
+  passwordExpiresOn  DateTime? @db.Date
+  // OK / FAILED
+  lastStatus         String?
+  lastMessage        String?
+  lastFetchedAt      DateTime?
+  // 画面の「更新」ボタン。取得 PC が GET /integrations/status で受け取り、取り込みが済むと消える
+  refreshRequestedAt DateTime?
+  sortOrder          Int       @default(0)
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  @@unique([hotelId, channel])
+  @@index([tenantId])
 }
 
 // ======================================

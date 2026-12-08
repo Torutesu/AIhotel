@@ -1191,6 +1191,78 @@ export interface SalesChannelInput {
   commissionRate: number | null
 }
 
+// ---- OTA 販促（c分析06 — GET/POST/PUT/DELETE /settings/ota-promotions・/settings/ota-accounts） ----
+
+export type OtaParticipation = "JOINED" | "DECLINED" | "UNDECIDED"
+export type OtaLastYear = "JOINED" | "DECLINED" | "NONE"
+
+export interface OtaPromotion {
+  id: string
+  name: string
+  channel: string
+  /** 内容 */
+  description: string | null
+  /** 処理期限（参加の申込・設定の締切） */
+  deadline: string | null
+  /** 実施期間 */
+  startDate: string
+  endDate: string
+  /** 予約対象期間（宿泊日） */
+  stayStartDate: string | null
+  stayEndDate: string | null
+  participation: OtaParticipation
+  /** 前年の同じ販促への参加。imported = OTA の画面の値、matched = 前年の同じ名前の販促から */
+  lastYearParticipation: OtaLastYear
+  lastYearSource: "imported" | "matched" | "none"
+  soldRooms: number | null
+  sales: number | null
+  /** 消費数（クーポンなど） */
+  redeemed: number | null
+  /** 実費用 */
+  cost: number | null
+  /** OTA から取り込んだもの（画面では直さない） */
+  fromOta: boolean
+  fetchedAt: string | null
+}
+
+export interface OtaPromotionInput {
+  name: string
+  channel: string
+  description: string | null
+  deadline: string | null
+  startDate: string
+  endDate: string
+  stayStartDate: string | null
+  stayEndDate: string | null
+  participation: OtaParticipation
+  soldRooms: number | null
+  sales: number | null
+  redeemed: number | null
+  cost: number | null
+}
+
+/** OTA の管理画面のアカウント（取得元）。パスワードそのものは取得 PC だけが持つ */
+export interface OtaAccount {
+  id: string
+  channel: string
+  facilityId: string | null
+  passwordExpiresOn: string | null
+  /** 今日から期限までの日数（期限切れは負） */
+  passwordDaysLeft: number | null
+  status: "OK" | "FAILED" | null
+  message: string | null
+  lastFetchedAt: string | null
+  /** 画面の「更新」で取り直しを頼んだ時刻（取り込みが済むと null） */
+  refreshRequestedAt: string | null
+  sortOrder: number
+}
+
+export interface OtaAccountInput {
+  channel: string
+  facilityId: string | null
+  passwordExpiresOn: string | null
+}
+
 // ---- セグメント別クロス分析（GET /analysis/segment-cross・GET/PUT /preferences/analysis） ----
 
 export type CrossKey = "channel" | "region" | "segment" | "roomType" | "typeGroup" | "market" | "source"

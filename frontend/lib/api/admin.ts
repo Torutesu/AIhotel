@@ -11,11 +11,13 @@ import { ApiClientError } from "./client"
 import { demoShared, demoSharedStatus } from "./demo-shared"
 import { demoAdmin, demoTrials } from "./demo-admin"
 import { mockAuditLogs, mockRoomTypes } from "./demo-data"
+import { mockOtaAccounts, mockOtaPromotions } from "./demo-ota"
 import type { CompetitorPriceCsvRow, OtbCsvRow } from "@/lib/import-csv"
 import type {
   CopyableSettingsItem, HotelIntegration, HotelIntegrationInput, IntegrationKind, SetupWorkbookResult,
   IntegrationKeySummary, IssuedIntegrationKey, IntegrationRunsView,
   RoomClosure, RoomClosureInput, GroupBookingsView, GroupBookingInput, GroupBooking, SalesChannel, SalesChannelInput,
+  OtaPromotion, OtaPromotionInput, OtaAccount, OtaAccountInput,
 } from "./types"
 
 export const adminEndpoints = {
@@ -244,6 +246,42 @@ export const adminEndpoints = {
 
   deleteSalesChannel(id: string, hotelId: string): Promise<void> {
     return rawRequest(`/api/v1/settings/sales-channels/${id}?hotelId=${hotelId}`, { method: "DELETE" })
+  },
+
+  /** OTA 販促（c分析06）。既定は実施期間が1年前以降に終わる販促。前年の参加つき */
+  otaPromotions(hotelId: string): Promise<OtaPromotion[]> {
+    return withDemoFallback(() => rawRequest(`/api/v1/settings/ota-promotions?hotelId=${hotelId}`), () => mockOtaPromotions())
+  },
+
+  createOtaPromotion(hotelId: string, input: OtaPromotionInput): Promise<OtaPromotion> {
+    return rawRequest("/api/v1/settings/ota-promotions", { method: "POST", body: JSON.stringify({ hotelId, ...input }) })
+  },
+
+  updateOtaPromotion(id: string, hotelId: string, input: OtaPromotionInput): Promise<OtaPromotion> {
+    return rawRequest(`/api/v1/settings/ota-promotions/${id}`, { method: "PUT", body: JSON.stringify({ hotelId, ...input }) })
+  },
+
+  deleteOtaPromotion(id: string, hotelId: string): Promise<void> {
+    return rawRequest(`/api/v1/settings/ota-promotions/${id}?hotelId=${hotelId}`, { method: "DELETE" })
+  },
+
+  /** OTA のアカウント（取得元）。取得の結果・パスワードの期限・取り直しの依頼 */
+  otaAccounts(hotelId: string): Promise<OtaAccount[]> {
+    return withDemoFallback(() => rawRequest(`/api/v1/settings/ota-accounts?hotelId=${hotelId}`), () => mockOtaAccounts())
+  },
+
+  /** チャネルごとに登録・更新（同じチャネルがあれば更新） */
+  saveOtaAccount(hotelId: string, input: OtaAccountInput): Promise<OtaAccount> {
+    return rawRequest("/api/v1/settings/ota-accounts", { method: "PUT", body: JSON.stringify({ hotelId, ...input }) })
+  },
+
+  deleteOtaAccount(id: string, hotelId: string): Promise<void> {
+    return rawRequest(`/api/v1/settings/ota-accounts/${id}?hotelId=${hotelId}`, { method: "DELETE" })
+  },
+
+  /** 取得 PC に、その OTA の取り直しを頼む */
+  requestOtaRefresh(id: string, hotelId: string): Promise<OtaAccount> {
+    return rawRequest(`/api/v1/settings/ota-accounts/${id}/refresh?hotelId=${hotelId}`, { method: "POST" })
   },
 
   /** テナント一覧（運営のみ） */

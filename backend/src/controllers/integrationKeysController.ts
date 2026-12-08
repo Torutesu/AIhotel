@@ -1,3 +1,4 @@
+import { pendingOtaRefreshChannels } from '../services/otaPromotionService.js'
 import type { Request, Response } from 'express'
 import { asyncHandler } from '../middlewares/errorHandler.js'
 import { sendSuccess } from '../utils/response.js'
@@ -71,6 +72,8 @@ export const getIntegrationStatus = asyncHandler(async (req: Request, res: Respo
     hotelId: principal.hotelId,
     hotelName: principal.hotelName,
     serverTime: new Date().toISOString(),
+    // 画面の「更新」ボタンで取り直しを頼まれている OTA（取り込みが済むと消える）
+    otaRefreshRequests: await pendingOtaRefreshChannels(principal.hotelId),
   })
 })
 
