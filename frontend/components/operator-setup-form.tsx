@@ -2,7 +2,7 @@
 
 import Link from "next/link"
 import { useEffect, useRef, useState, type FormEvent } from "react"
-import { PASSWORD_MIN_LENGTH, PASSWORD_MAX_LENGTH } from "@shared/validation"
+import { PASSWORD_MIN_LENGTH, PASSWORD_MAX_LENGTH, PASSWORD_RULE_TEXT } from "@shared/validation"
 import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"
 import { PasswordInput } from "@/components/ui/password-input"
@@ -48,7 +48,7 @@ export function OperatorSetupForm() {
         {email ? <div className="space-y-4"><p>設定が完了しました。ログインID：{email}</p><Button asChild><Link href="/">ログイン画面へ</Link></Button></div> :
           <form onSubmit={submit} className="space-y-4">
             <div className="space-y-2"><Label htmlFor="operator-new-password">新しいパスワード</Label><PasswordInput id="operator-new-password" visibilityLabel="新しいパスワード" autoComplete="new-password" minLength={PASSWORD_MIN_LENGTH} maxLength={PASSWORD_MAX_LENGTH} required value={password} onChange={event => setPassword(event.target.value)} /></div>
-            <p className="text-sm text-muted-foreground">{PASSWORD_MIN_LENGTH}文字以上で英大文字・英小文字・数字を含めてください。</p>
+            <p className="text-sm text-muted-foreground">{PASSWORD_RULE_TEXT}。</p>
             <div className="space-y-2"><Label htmlFor="operator-confirm-password">パスワード（確認）</Label><PasswordInput id="operator-confirm-password" visibilityLabel="確認用パスワード" autoComplete="new-password" required value={confirmation} onChange={event => setConfirmation(event.target.value)} /></div>
             {error && <div><p role="alert" className="text-sm text-destructive">{error}</p><Link className="underline" href="/">設定済みの方はログイン画面へ</Link></div>}
             <Button type="submit" disabled={!invite || busy} className="w-full">{busy ? "設定中…" : "設定して有効にする"}</Button>
