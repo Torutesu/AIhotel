@@ -3,6 +3,7 @@ import { MAX_IP_ALLOW_ENTRIES, parseCidr } from './ipAllowlist.js'
 import { dateOnly, todayJst } from './date.js'
 // オブジェクト全体のチェックを項目がすべて合格したときだけ動かす（zod 4 — frontend のフォームと共通）
 import {
+  MAX_PRICE_RANKS,
   PASSWORD_CHAR_RULES,
   PASSWORD_MAX_LENGTH,
   PASSWORD_MIN_LENGTH,
@@ -155,10 +156,10 @@ export const updateHotelSchema = hotelBaseSchema
 // Price Rank Validators
 // ======================================
 
-// 料金ランクは最大40段階（F-SET-02）
+// 料金ランクは最大 MAX_PRICE_RANKS 段階（F-SET-02。shared/validation）
 export const createPriceRankSchema = z.object({
   hotelId: entityIdSchema,
-  rank: z.number().int().min(1).max(40, '料金ランクは最大40段階です'),
+  rank: z.number().int().min(1).max(MAX_PRICE_RANKS, `料金ランクは最大${MAX_PRICE_RANKS}段階です`),
   label: z.string().min(1).max(10),
   price1P: z.number().int().min(0),
   price2P: z.number().int().min(0),
@@ -1067,7 +1068,7 @@ export const daySimulationQuerySchema = z.object({
   hotelId: entityIdSchema,
   date: dateOnlyInputSchema,
   // 指定するとそのランクでも試算する
-  rank: z.coerce.number().int().min(1, 'ランクは1以上です').max(40, 'ランクは40以下です').optional(),
+  rank: z.coerce.number().int().min(1, 'ランクは1以上です').max(MAX_PRICE_RANKS, `ランクは${MAX_PRICE_RANKS}以下です`).optional(),
 })
 
 export const competitorPricesQuerySchema = z.object({
@@ -1154,7 +1155,7 @@ export const recomputeForecastSchema = z.object({
 }, { when: ifFieldsValid.when })
 
 // 重み付けは合計100%（F-DP-02）
-const rankBoundSchema = z.number().int().min(1).max(40)
+const rankBoundSchema = z.number().int().min(1).max(MAX_PRICE_RANKS)
 
 export const updateStrategySchema = z.object({
   hotelId: entityIdSchema,
@@ -1167,7 +1168,7 @@ export const updateStrategySchema = z.object({
   competitorOffsetPct: z.number().int().min(-30, '競合との価格差は-30%以上で指定してください').max(30, '競合との価格差は+30%以下で指定してください').optional(),
   minRank: rankBoundSchema.nullable().optional(),
   maxRank: rankBoundSchema.nullable().optional(),
-  maxDailyRankChange: z.number().int().min(1).max(40).nullable().optional(),
+  maxDailyRankChange: z.number().int().min(1).max(MAX_PRICE_RANKS).nullable().optional(),
   hysteresisRanks: z.number().int().min(0).max(5).optional(),
   // 日のタイプの優先モデルで日ごとに重みを寄せるか（2026-10）
   dayModelAdjust: z.boolean().optional(),
@@ -1188,7 +1189,7 @@ export const updateStrategySchema = z.object({
 
 // 推奨を固定する期間（#17 のガードレール③）
 // 期間・曜日ごとの価格の幅（推奨ランクの下限・上限 — D-11）
-const rankSchema = z.number().int().min(1, 'ランクは1以上です').max(40, 'ランクは40以下です')
+const rankSchema = z.number().int().min(1, 'ランクは1以上です').max(MAX_PRICE_RANKS, `ランクは${MAX_PRICE_RANKS}以下です`)
 export const createPriceBoundSchema = z.object({
   hotelId: entityIdSchema,
   startDate: dateOnlyInputSchema,

@@ -61,7 +61,7 @@ pnpm --filter backend build && pnpm --filter frontend build
   （表示名の唯一の出所は `shared/types/index.ts` の `ROLE_LABELS`）
   - `PLATFORM_ADMIN`（運営）= サービス提供側。`tenantId` は null。テナントを越えられる唯一のロールで、顧客には渡さない
   - `ADMIN`（管理者）= テナント管理者。自テナント内で最上位だが、他テナントのデータには一切アクセスできない
-- 料金ランクは最大40段階、需要レベルはA〜E、週末=金・土（`Hotel.weekendDays` を参照しハードコードしない）
+- 料金ランクは最大100段階（`shared/validation` の `MAX_PRICE_RANKS`。2026-12-08 に40から上げた — はいむるぶし80段階）、需要レベルはA〜E、週末=金・土（`Hotel.weekendDays` を参照しハードコードしない）
 - 価格戦略の重み（稼働率/ADR/競合）は合計100%必須
 
 **API契約**: パスは `/api/v1/<領域>`。レスポンスは `utils/response.ts` / `errorHandler.ts` 経由で

@@ -443,7 +443,7 @@ model RoomType {
 // Pricing Configuration
 // ======================================
 
-// 料金ランクマスタ（最大40段階 — F-SET-02）
+// 料金ランクマスタ（最大100段階 — F-SET-02。上限は shared/validation の MAX_PRICE_RANKS）
 model PriceRank {
   id        String   @id @default(cuid())
   tenantId  String

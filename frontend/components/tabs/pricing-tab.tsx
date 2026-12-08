@@ -80,7 +80,7 @@ export function PricingTab({ focusDate, onFocusDateHandled }: PricingTabProps = 
     hotelId
       ? async () => {
           const calendar = await api.pricingCalendar(hotelId, selectedYear, selectedMonth)
-          return { year: calendar.year, month: calendar.month, totalRooms: calendar.totalRooms, calendar: calendar.calendar }
+          return { year: calendar.year, month: calendar.month, totalRooms: calendar.totalRooms, maxRank: calendar.maxRank, calendar: calendar.calendar }
         }
       : null,
     [hotelId, selectedYear, selectedMonth],
@@ -121,6 +121,7 @@ export function PricingTab({ focusDate, onFocusDateHandled }: PricingTabProps = 
             year: calendar.year,
             month: calendar.month,
             totalRooms: calendar.totalRooms,
+            maxRank: calendar.maxRank,
             calendar: calendar.calendar,
           }
         }

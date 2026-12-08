@@ -387,7 +387,7 @@ export function PriceCalendarSection({
                         </td>
                         <td className="text-center py-2 px-2">
                           {day.rankLabel ? (
-                            <Badge className={`${getRankBadgeColor(day.recommendedRank ?? 0)} text-xs font-bold px-2`}>
+                            <Badge className={`${getRankBadgeColor(day.recommendedRank ?? 0, monthData.maxRank)} text-xs font-bold px-2`}>
                               {day.rankLabel}
                             </Badge>
                           ) : (

@@ -176,7 +176,9 @@ export async function getPricingCalendarService(hotelId: string, year: number, m
     }
   })
 
-  if (!roomType || !typeQueries) return { hotelId, year, month, totalRooms, roomType: null, calendar }
+  // そのホテルのいちばん上のランク（画面のランクの色分けの基準。ホテルごとに段階数が違う — F-SET-02）
+  const maxRank = priceRanks.length > 0 ? priceRanks[priceRanks.length - 1].rank : null
+  if (!roomType || !typeQueries) return { hotelId, year, month, totalRooms, maxRank, roomType: null, calendar }
 
   const [typeActuals, mixTotals, activeTypes] = typeQueries
   const activeCount = activeTypes.reduce((a, t) => a + t.count, 0)
@@ -201,6 +203,7 @@ export async function getPricingCalendarService(hotelId: string, year: number, m
     month,
     // 稼働率・月計はこのタイプの室数に対して出す
     totalRooms: roomType.count,
+    maxRank,
     roomType: { id: roomType.id, name: roomType.name, count: roomType.count },
     calendar: calendar.map((day) =>
       toRoomTypeDay(day, {

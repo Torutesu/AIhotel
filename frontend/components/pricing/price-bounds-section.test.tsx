@@ -15,7 +15,8 @@ describe("validatePriceBoundDraft", () => {
   })
   it("範囲と大小を確かめる", () => {
     expect(validatePriceBoundDraft({ ...base, startDate: "2027-01-01" })).toContain("開始日は終了日以前")
-    expect(validatePriceBoundDraft({ ...base, minRank: "41" })).toContain("1〜40")
+    expect(validatePriceBoundDraft({ ...base, minRank: "80" })).toBeNull()
+    expect(validatePriceBoundDraft({ ...base, minRank: "101" })).toContain("1〜100")
     expect(validatePriceBoundDraft({ ...base, minRank: "30", maxRank: "20" })).toContain("下限は上限以下")
   })
 })

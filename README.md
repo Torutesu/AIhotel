@@ -241,7 +241,7 @@ docker compose -f docker/docker-compose.dev.yml up -d
 # マイグレーション適用
 pnpm --filter backend db:migrate
 
-# シードデータ投入（テナント・ホテル・料金ランク40段階・ユーザー等）
+# シードデータ投入（テナント・ホテル・料金ランク40段階・ユーザー等。ランクの上限は100段階）
 pnpm --filter backend db:seed
 ```
 
@@ -744,7 +744,7 @@ seed を流し直すと、seed のアカウントの期限は数え直す。
 
 ### Settings (`backend/src/routes/settings.ts`)
 
-- `GET /api/v1/settings/price-ranks` - 料金ランク一覧取得（`hotelId`。最大40段階）
+- `GET /api/v1/settings/price-ranks` - 料金ランク一覧取得（`hotelId`。最大100段階 — `shared/validation` の `MAX_PRICE_RANKS`）
 - `POST /api/v1/settings/price-ranks` - 料金ランク作成（**MANAGER以上**）
 - `PUT /api/v1/settings/price-ranks/:id` - 料金ランク更新（**MANAGER以上**）
 - `DELETE /api/v1/settings/price-ranks/:id` - 料金ランク削除（**MANAGER以上**、論理削除）

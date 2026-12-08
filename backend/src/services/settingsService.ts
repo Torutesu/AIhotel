@@ -12,8 +12,8 @@ import type {
   CreateRoomTypeInput,
   UpdateRoomTypeInput,
 } from '../lib/validators.js'
+import { MAX_PRICE_RANKS } from '@hotel-revenue-system/shared/validation'
 
-const MAX_PRICE_RANKS = 40 // F-SET-02
 
 /**
  * 料金ランク一覧（F-SET-02）

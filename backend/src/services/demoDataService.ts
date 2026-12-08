@@ -19,7 +19,7 @@ function createRng(seed: number) {
   }
 }
 
-export const DEMO_PRICE_RANK_COUNT = 40 // F-SET-02: 最大40段階
+export const DEMO_PRICE_RANK_COUNT = 40 // デモのホテルは40段階（上限は shared の MAX_PRICE_RANKS — F-SET-02）
 
 export async function populateDemoHotelData(
   db: Db,

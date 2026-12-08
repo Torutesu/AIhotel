@@ -128,13 +128,14 @@ describe('createPriceRankSchema', () => {
     price2P: 8000,
   }
 
-  it('rank 40 以下は受け入れる（F-SET-02: 最大40段階）', () => {
-    const result = createPriceRankSchema.safeParse({ ...base, rank: 40 })
-    expect(result.success).toBe(true)
+  it('rank 100 以下は受け入れる（F-SET-02: 最大100段階。はいむるぶしの80段階も入る）', () => {
+    for (const rank of [40, 80, 100]) {
+      expect(createPriceRankSchema.safeParse({ ...base, rank }).success).toBe(true)
+    }
   })
 
-  it('rank が40を超える場合は拒否する', () => {
-    const result = createPriceRankSchema.safeParse({ ...base, rank: 41 })
+  it('rank が100を超える場合は拒否する', () => {
+    const result = createPriceRankSchema.safeParse({ ...base, rank: 101 })
     expect(result.success).toBe(false)
   })
 

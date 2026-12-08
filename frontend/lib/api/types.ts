@@ -210,6 +210,8 @@ export interface PricingCalendar {
   month: number
   /** 客室数（2026-10 から）。タイプ別のときはそのタイプの室数 */
   totalRooms?: number
+  /** そのホテルの料金ランクのいちばん上（ランクの色分けの基準）。ランク未登録なら null */
+  maxRank?: number | null
   /** タイプ別のときのタイプ（roomTypeId を渡したとき — 2026-10-24）。ALL（全タイプの合計）は null */
   roomType?: { id: string; name: string; count: number } | null
   calendar: PricingCalendarDay[]

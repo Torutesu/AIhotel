@@ -72,7 +72,7 @@ export const MODEL_VERSION = 'rule-based-v6'
 // ガードレールの既定値（設定を保存していないホテル向け。PricingStrategyConfig の列の既定値と揃える — #17）
 const DEFAULT_MAX_DAILY_RANK_CHANGE = 3
 const DEFAULT_HYSTERESIS_RANKS = 1
-const DEFAULT_MAX_RANK = 40 // F-SET-02: 料金ランクは最大40段階（PriceRank未設定時のフォールバック）
+const DEFAULT_MAX_RANK = 40 // PriceRank 未設定時のフォールバック（seed と同じ40段階。登録済みならその最大ランクを使う — F-SET-02）
 const MOVING_AVERAGE_WINDOW_DAYS = 28
 const YEAR_OVER_YEAR_TOLERANCE_DAYS = 3
 const FALLBACK_OCCUPANCY = 0.6

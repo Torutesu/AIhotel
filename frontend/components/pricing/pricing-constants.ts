@@ -55,10 +55,12 @@ export function eventsOnDate(events: HotelEvent[], date: string): HotelEvent[] {
   return events.filter((ev) => eventDateKey(ev.startDate) <= date && date <= eventDateKey(ev.endDate))
 }
 
-// 料金ランクのバッジカラー（バックエンドは40段階でランクを管理 — backend/prisma/seed.ts の PRICE_RANK_COUNT）
-export const PRICE_RANK_COUNT = 40
-export function getRankBadgeColor(rank: number): string {
-  const band = Math.ceil((rank / PRICE_RANK_COUNT) * 5)
+// 料金ランクのバッジカラー。ホテルのいちばん上のランク（maxRank）を5つの帯に分ける。
+// 段階数はホテルごとに違う（最大 MAX_PRICE_RANKS — F-SET-02）。分からないときは seed と同じ40段階とみなす
+export const DEFAULT_PRICE_RANK_COUNT = 40
+export function getRankBadgeColor(rank: number, maxRank?: number | null): string {
+  const count = maxRank != null && maxRank > 0 ? maxRank : DEFAULT_PRICE_RANK_COUNT
+  const band = Math.ceil((rank / count) * 5)
   if (band <= 1) return "bg-primary text-white"
   if (band <= 2) return "bg-[color:var(--chart-2)] text-white"
   if (band <= 3) return "bg-[color:var(--chart-4)] text-white"
@@ -136,6 +138,8 @@ export interface MonthCalendar {
   month: number
   /** 客室数（API が返せば） */
   totalRooms?: number
+  /** そのホテルの料金ランクのいちばん上（ランクの色分けの基準） */
+  maxRank?: number | null
   calendar: PricingCalendarDay[]
 }
 
