@@ -9,6 +9,7 @@ import type { TrialSummary } from "@shared/types"
 // トライアル（デモ）アカウントの管理画面（運営）
 
 const mocks = vi.hoisted(() => ({
+  isDemoModeEnabled: vi.fn(),
   trials: vi.fn(),
   trialLoginInfo: vi.fn(),
   createTrial: vi.fn(),
@@ -19,7 +20,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@/lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api")>()
-  return { ...actual, api: mocks }
+  return { ...actual, isDemoModeEnabled: mocks.isDemoModeEnabled, api: mocks }
 })
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 
@@ -77,7 +78,7 @@ describe("TrialManagementSection", () => {
     await waitFor(() => expect(screen.getByText("○○販売店")).toBeTruthy())
     expect(screen.getByText("お客様")).toBeTruthy()
     expect(screen.getByText("期限切れ")).toBeTruthy()
-    expect(screen.getByText(/自動削除/)).toBeTruthy()
+    expect(screen.getByText(/以降、日次処理で削除対象/)).toBeTruthy()
 
     const firstRow = screen.getByText("○○販売店").closest("tr") as HTMLElement
     fireEvent.click(within(firstRow).getByRole("button", { name: /30日延長/ }))
@@ -107,5 +108,19 @@ describe("TrialManagementSection", () => {
     mocks.trials.mockRejectedValue(new Error("network"))
     render(<TrialManagementSection />)
     await waitFor(() => expect(screen.getByRole("alert")).toBeTruthy())
+  })
+})
+
+
+describe("共有デモの保持方針", () => {
+  it("削除予定日を約束せず、期限切れデータを自動削除しない", async () => {
+    mocks.isDemoModeEnabled.mockReturnValue(true)
+    mocks.trials.mockResolvedValue([trial({status:"EXPIRED",daysLeft:0,purgeAt:"2026-11-27T00:00:00.000Z"})])
+    render(<TrialManagementSection />)
+    expect(await screen.findByText("期限切れ")).toBeTruthy()
+    expect(screen.getByText(/共有デモでは期限切れの情報を保持/)).toBeTruthy()
+    expect(screen.queryByText(/以降、日次処理で削除対象/)).toBeNull()
+    expect(mocks.deleteTrial).not.toHaveBeenCalled()
+    mocks.isDemoModeEnabled.mockReturnValue(false)
   })
 })

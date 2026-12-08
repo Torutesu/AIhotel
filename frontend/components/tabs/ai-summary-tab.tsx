@@ -33,7 +33,6 @@ import type { Event as HotelEvent } from "@shared/types"
 function upcomingPeriodLabel(): string {
   const from = new Date()
   from.setDate(1)
-  from.setMonth(from.getMonth() + 1)
   const to = new Date(from)
   to.setMonth(to.getMonth() + 5)
   return `${from.getFullYear()}年${from.getMonth() + 1}月〜${to.getFullYear()}年${to.getMonth() + 1}月`
@@ -138,7 +137,7 @@ export function AISummaryTab() {
 
   return (
     <div className="workspace-page">
-      <PageHeading title="外部需要動向" description={`外部要因に基づく先6ヶ月（${upcomingPeriodLabel()}）のマーケット動向予測`} />
+      <PageHeading title="外部需要動向" description={`外部要因に基づく当月から6ヶ月（${upcomingPeriodLabel()}）のマーケット動向予測`} />
 
       {/* AI総合予測コメント（日次バッチが Claude API で作る — D-13） */}
       <AiOutlookCard hotelId={hotelId} />

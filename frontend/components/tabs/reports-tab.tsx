@@ -19,7 +19,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { useAuth } from "@/components/auth-provider"
 import { usePeriod } from "@/components/app-state-provider"
 import { LabeledMonthPicker } from "@/components/month-picker"
-import { api, ApiClientError } from "@/lib/api"
+import { api, ApiClientError, isDemoModeEnabled } from "@/lib/api"
 import { useApiQuery } from "@/hooks/use-api-query"
 import { ErrorState } from "@/components/error-state"
 import { formatYen, formatPercent } from "@/lib/format"
@@ -65,14 +65,15 @@ export function ReportsTab() {
   const [downloading, setDownloading] = useState(false)
 
   const selectedType = REPORT_TYPES.find((t) => t.value === reportType) ?? REPORT_TYPES[0]
-  const canDownload = hotelId != null && selectedType.available
+  const demo = isDemoModeEnabled()
+  const canDownload = hotelId != null && selectedType.available && !demo
   const { data: preview, loading: previewLoading, error: previewError, reload: reloadPreview } = useApiQuery(
     hotelId ? () => api.dashboardKpi(hotelId, year, month) : null,
     [hotelId, year, month], "レポートのプレビューを取得できませんでした",
   )
 
   const handleDownload = async () => {
-    if (!hotelId || !selectedType.available) return
+    if (!hotelId || !canDownload) return
     setDownloading(true)
     try {
       const { blob, filename } = await api.monthlyReport(hotelId, year, month, reportFormat)
@@ -148,7 +149,7 @@ export function ReportsTab() {
             </div>
 
             <div className="w-full sm:ml-auto sm:w-auto">
-              <Button className="h-10 w-full sm:w-auto" onClick={handleDownload} disabled={!canDownload || downloading}>
+              <Button className="h-10 w-full sm:w-auto" aria-describedby={demo ? "report-download-note" : undefined} onClick={handleDownload} disabled={!canDownload || downloading}>
                 {downloading ? (
                   <Loader2 className="w-4 h-4 mr-2 animate-spin" aria-hidden />
                 ) : (
@@ -159,6 +160,7 @@ export function ReportsTab() {
             </div>
           </div>
 
+          {demo && <p id="report-download-note" className="mt-4 border-t pt-3 text-sm text-muted-foreground">デモでは画面プレビューをご覧いただけます。PDF・Excelのダウンロードは、実データを接続した環境で利用できます。</p>}
           {!selectedType.available && (
             <p className="mt-2 border-t pt-2 text-xs text-muted-foreground">
               {selectedType.label}は準備中です。現在出力できるのは月次レポートのみです。

@@ -3,7 +3,7 @@
 // トライアル（デモ）アカウントの管理（運営 = PLATFORM_ADMIN 専用）。
 // 販売店・営業先ホテルに渡す期限つきのログイン ID を、発行・延長・停止／再開・パスワード再発行・削除する。
 // 1件ごとに専用のデモホテル（デモデータ入り）を持つので、触られても他のトライアルや顧客には影響しない。
-// 期限を過ぎると使えなくなり、30日後に自動で削除される。
+// 期限後の保持方針は共有デモと実APIで異なる。削除処理のない環境で自動削除を案内しない。
 
 import { useState } from "react"
 import { KeyRound, Pause, Play, Plus, Timer, Trash2 } from "lucide-react"
@@ -16,7 +16,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { ErrorState } from "@/components/error-state"
 import { useApiQuery } from "@/hooks/use-api-query"
-import { api, ApiClientError } from "@/lib/api"
+import { api, ApiClientError, isDemoModeEnabled } from "@/lib/api"
 import { TRIAL_KIND_LABELS, type TrialLoginInfo, type TrialSummary } from "@shared/types"
 import { TrialCreateDialog, toCreateTrialRequest, type TrialFormValues } from "./trial-create-dialog"
 import { TrialCredentialsDialog } from "./trial-credentials-dialog"
@@ -147,7 +147,8 @@ export function TrialManagementSection() {
           <CardTitle>トライアル管理（運営）</CardTitle>
           <CardDescription>
             販売店・営業先ホテルに渡すデモ用のログイン ID を管理します。1件ごとにデモデータ入りの専用ホテルを持ち、
-            期限を過ぎるとログインできなくなります（30日後に自動で削除）。
+            期限を過ぎるとログインできなくなります。
+            {isDemoModeEnabled() ? "共有デモでは期限切れの情報を保持します。不要になったものは運営が削除してください。" : "期限終了から30日経過したデータは、日次処理で削除対象になります。"}
           </CardDescription>
         </div>
         <Button size="sm" className="gap-2" onClick={() => setCreateOpen(true)}>
@@ -194,8 +195,8 @@ export function TrialManagementSection() {
                         <Badge variant={badge.variant} className="ml-2 text-[10px]">
                           {badge.label}
                         </Badge>
-                        {trial.purgeAt && (
-                          <span className="block text-muted-foreground">{formatDate(trial.purgeAt)}に自動削除</span>
+                        {trial.purgeAt && !isDemoModeEnabled() && (
+                          <span className="block text-muted-foreground">{formatDate(trial.purgeAt)}以降、日次処理で削除対象</span>
                         )}
                       </td>
                       <td className="whitespace-nowrap py-2 pr-3">

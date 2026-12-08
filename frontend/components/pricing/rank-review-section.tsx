@@ -17,10 +17,11 @@ import { rankCellKey } from "@shared/pricing"
 import { parseDateStr, DAY_NAMES } from "@/lib/date"
 import { formatYen } from "@/lib/format"
 import { downloadCsv } from "@/lib/csv-export"
+import { RankTotalComparison } from "./rank-total-comparison"
 import { holidayNameOf } from "./pricing-constants"
 
 export function RankReviewSection({ hotelId, year, month, days }: { hotelId: string; year: number; month: number; days: PricingCalendarDay[] }) {
-  const { user } = useAuth()
+  const { user, hotel } = useAuth()
   const allowed = canManage(user?.role)
   const approvalAvailable = !isDemoModeEnabled() || Boolean(user?.trial)
   const mobile = useIsMobile()
@@ -32,11 +33,18 @@ export function RankReviewSection({ hotelId, year, month, days }: { hotelId: str
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
   const query = useApiQuery(async () => {
-    const [ranks, roomTypes, approvals] = await Promise.all([api.priceRanks(hotelId), api.roomTypes(hotelId), approvalAvailable ? api.rankApprovals(hotelId, year, month) : Promise.resolve({ hotelId, year, month, version: 0, entries: [] } as RankApprovalState)])
+    const [ranks, roomTypes, approvals, strategy] = await Promise.all([api.priceRanks(hotelId), api.roomTypes(hotelId), approvalAvailable ? api.rankApprovals(hotelId, year, month) : Promise.resolve({ hotelId, year, month, version: 0, entries: [] } as RankApprovalState), api.pricingStrategy(hotelId)])
     const types = roomTypes.filter(t => t.isActive)
     const calendars = await Promise.all(types.map(async t => ({ ...await api.pricingCalendar(hotelId, year, month, t.id), roomTypeId: t.id })))
-    return { ranks: ranks.filter(r => r.isActive).sort((a, b) => a.rank - b.rank), types, calendars, approvals }
+    return { ranks: ranks.filter(r => r.isActive).sort((a, b) => a.rank - b.rank), types, calendars, approvals, strategy }
   }, [hotelId, year, month, approvalAvailable], "部屋タイプ別の料金情報を取得できませんでした")
+  const alertsQuery = useApiQuery(() => api.alerts(hotelId), [hotelId], "アラートを取得できませんでした")
+  const dayAlerts = (date: string) => alertsQuery.data?.filter(a => a.targetDate === date && a.status !== "RESOLVED" && !a.ruleKey?.match(/:\d{4}-\d{2}$/)) ?? []
+  const alertLabel = (date: string) => {
+    if (alertsQuery.loading || alertsQuery.error) return "未取得"
+    const alerts = dayAlerts(date)
+    return alerts.length ? `Level ${Math.max(...alerts.map(a => a.level))}・${alerts.length}件` : "なし"
+  }
   const data = query.data
   const types = data?.types ?? []
   const ranks = data?.ranks ?? []
@@ -108,10 +116,11 @@ export function RankReviewSection({ hotelId, year, month, days }: { hotelId: str
     <header className="space-y-2">
       <h2 className="text-base font-semibold">部屋タイプ別ランク変更</h2>
       <p className="text-sm text-muted-foreground">宿泊日ごとにランクを選び、まとめて承認します。</p>
-      <p className="text-xs text-muted-foreground">アプリ内に保存 · 外部の販売料金には未連携</p>
+      <p className="text-xs text-muted-foreground">アプリ内に保存 · 外部の販売料金には未連携。アラートは全館共通です。</p>
       {!approvalAvailable && <p className="text-sm text-muted-foreground">運営画面では変更案の作成とCSV出力を確認できます。保存の確認は個別トライアルで行ってください。</p>}
       {!allowed && <p className="text-sm text-muted-foreground">閲覧のみです。変更・承認は管理者またはマネージャーが行えます。</p>}
     </header>
+    {alertsQuery.error && <ErrorState message={alertsQuery.error} onRetry={alertsQuery.reload} />}
     {query.loading ? <Skeleton className="h-64" /> : query.error ? <ErrorState message={query.error} onRetry={query.reload} /> : !types.length || !ranks.length ? <p className="text-sm">設定画面で有効な部屋タイプと料金ランクを登録してください。</p> : <>
       <div className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
         <label className="flex min-w-0 flex-col gap-1.5 text-xs font-medium md:min-w-64">部屋タイプ
@@ -121,6 +130,7 @@ export function RankReviewSection({ hotelId, year, month, days }: { hotelId: str
         </label>
         {latestApproval && <p className="text-xs text-muted-foreground">最終承認 {approvedTime(latestApproval)}（日本時間）</p>}
       </div>
+      {data && <RankTotalComparison days={days} totalRooms={hotel?.totalRooms ?? 0} today={today} filter={effectiveFilter} calendars={data.calendars} ranks={ranks} approvals={data.approvals} drafts={drafts} elasticity={data.strategy.priceElasticity} />}
       <div className="flex flex-wrap items-center justify-between gap-3 border-y py-3">
         <div className="space-y-1">
           <p className="text-sm font-medium" role="status">未承認 {changes.length}件{hiddenCount > 0 ? "（表示外の部屋タイプを含む）" : ""}</p>
@@ -140,6 +150,7 @@ export function RankReviewSection({ hotelId, year, month, days }: { hotelId: str
           const key = rankCellKey({ date: day.date, roomTypeId: type.id }), approved = saved.get(key), change = drafts[key]
           return <article key={day.date} className="space-y-2 p-3" aria-label={`${day.date} ${type.name}`}>
             <div className="flex items-center justify-between gap-2"><h3 className="text-sm font-semibold">{dateLabel(day.date)}</h3>{change && <span className="rounded border px-1.5 py-0.5 text-xs">変更あり</span>}</div>
+            <p className="text-xs text-muted-foreground">日のタイプ：{day.dayType ?? "未分類"} ／ 全館アラート：{alertLabel(day.date)}</p>
             <div className="grid grid-cols-3 items-end gap-2">
               <div><p className="text-xs text-muted-foreground">承認済み</p><p className="flex h-11 items-center text-sm tabular-nums">{approved?.label ?? "未設定"}</p></div>
               <div><p className="text-xs text-muted-foreground">推奨</p><p className="flex h-11 items-center text-sm tabular-nums">{recommendation(day.date, type.id)}</p></div>
@@ -152,9 +163,9 @@ export function RankReviewSection({ hotelId, year, month, days }: { hotelId: str
       </div> : <>
         <p className="text-xs text-muted-foreground">横スクロールで他の部屋タイプを確認できます。枠の付いた入力欄は未承認の変更です。</p>
         <div className="data-grid-scroll" role="region" aria-label="部屋タイプ別ランク変更の表" tabIndex={0}>
-          <table className="text-sm" style={{ minWidth: Math.max(440, visibleTypes.length * 290 + 100) }}>
-            <thead><tr><th rowSpan={2} scope="col" className="text-left">宿泊日</th>{visibleTypes.map(t => <th key={t.id} colSpan={3} scope="colgroup">{t.name}</th>)}</tr><tr>{visibleTypes.flatMap(t => [<th key={`${t.id}-saved`} scope="col">承認済み</th>, <th key={`${t.id}-suggested`} scope="col">推奨</th>, <th key={`${t.id}-edit`} scope="col">変更ランク</th>])}</tr></thead>
-            <tbody>{futureDays.map(day => <tr key={day.date}><th scope="row" className="text-left">{dateLabel(day.date)}</th>{visibleTypes.map(t => {
+          <table className="text-sm" style={{ minWidth: Math.max(440, visibleTypes.length * 290 + 330) }}>
+            <thead><tr><th rowSpan={2} scope="col" className="text-left">宿泊日</th><th rowSpan={2} scope="col">日のタイプ</th><th rowSpan={2} scope="col">全館アラート</th>{visibleTypes.map(t => <th key={t.id} colSpan={3} scope="colgroup">{t.name}</th>)}</tr><tr>{visibleTypes.flatMap(t => [<th key={`${t.id}-saved`} scope="col">承認済み</th>, <th key={`${t.id}-suggested`} scope="col">推奨</th>, <th key={`${t.id}-edit`} scope="col">変更ランク</th>])}</tr></thead>
+            <tbody>{futureDays.map(day => <tr key={day.date}><th scope="row" className="text-left">{dateLabel(day.date)}</th><td className="whitespace-nowrap text-xs">{day.dayType ?? "未分類"}</td><td className="whitespace-nowrap text-xs" title={dayAlerts(day.date).map(a => a.title).join(" / ")}>{alertLabel(day.date)}</td>{visibleTypes.map(t => {
               const approved = saved.get(rankCellKey({ date: day.date, roomTypeId: t.id }))
               return <RankCells key={t.id} saved={approved?.label ?? "未設定"} detail={approved ? `${approved.approvedBy}・${approvedTime(approved.approvedAt)}（日本時間）` : "アプリでまだ承認されていません"} recommendation={recommendation(day.date, t.id)}>{rankSelect(day.date, t.id)}</RankCells>
             })}</tr>)}</tbody>
