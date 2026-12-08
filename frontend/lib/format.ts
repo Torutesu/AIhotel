@@ -1,8 +1,11 @@
 // 数値表示の共通フォーマッタ（U-15）
 // 各タブで yen()/pct()/formatYen() を重複定義していたものをここへ集約する。
-// null / undefined は「値なし」として一律 "-" にする（0 と区別する）。
+// null / undefined は「値なし」として一律 KPI_EMPTY にする（0 と区別する）。
+// 分母が 0 の指標も null で届く（表示ルール A-10。「0」と「-」のどちらにするかは KPI_EMPTY の1か所 — shared/pricing/kpi.ts）
 
-const DASH = "-"
+import { KPI_EMPTY } from "@shared/pricing"
+
+const DASH = KPI_EMPTY
 
 /** 円表記（小数は四捨五入） */
 export function formatYen(value: number | null | undefined): string {
@@ -32,6 +35,12 @@ export function formatSignedPercent(value: number | null | undefined, digits = 1
 export function formatPt(value: number | null | undefined, digits = 1): string {
   if (value == null || Number.isNaN(value)) return DASH
   return `${value >= 0 ? "+" : ""}${value.toFixed(digits)}%`
+}
+
+/** DOR（1室あたりの人数）は小数第2位（表示ルール A-01〜A-10） */
+export function formatDor(value: number | null | undefined): string {
+  if (value == null || Number.isNaN(value)) return DASH
+  return value.toFixed(2)
 }
 
 /** 室数表記 */

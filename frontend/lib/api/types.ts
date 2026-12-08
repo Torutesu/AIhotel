@@ -35,12 +35,13 @@ export interface ComparisonAxis {
 export interface ActualSummary {
   roomRevenue: number
   soldRooms: number
-  adr: number
-  occupancyRate: number
-  revPar: number
+  /** 分母が 0 の指標は null（表示ルール A-10 — shared/pricing/kpi.ts） */
+  adr: number | null
+  occupancyRate: number | null
+  revPar: number | null
   guests: number
-  dor: number
-  guestUnitPrice: number
+  dor: number | null
+  guestUnitPrice: number | null
   actualDays: number
   /** 期間のうち実績の無い日数（年度累計のみ。稼働率・REV-Per の分母から除いている — P2-2） */
   missingDays?: number

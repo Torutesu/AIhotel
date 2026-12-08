@@ -18,11 +18,12 @@ import { useTargetPeriod, type AnalysisSectionProps } from "@/components/analysi
 import { useApiQuery } from "@/hooks/use-api-query"
 import { api, type BookingWindows } from "@/lib/api"
 import { parseMonthStr } from "@/lib/date"
-import { formatPercent, formatPt, formatRooms, formatYen } from "@/lib/format"
+import { formatDor, formatPercent, formatPt, formatRooms, formatYen } from "@/lib/format"
+import { KPI_EMPTY } from "@shared/pricing"
 import { cn } from "@/lib/utils"
 
-const pctText = (v: number | null, digits = 1) => (v == null ? "—" : `${v.toFixed(digits)}%`)
-const numText = (v: number | null, digits: number, unit = "") => (v == null ? "—" : `${v.toFixed(digits)}${unit}`)
+const pctText = (v: number | null, digits = 1) => (v == null ? KPI_EMPTY : `${v.toFixed(digits)}%`)
+const numText = (v: number | null, digits: number, unit = "") => (v == null ? KPI_EMPTY : `${v.toFixed(digits)}${unit}`)
 
 function signClass(value: number | null): string {
   if (value == null || value === 0) return "text-muted-foreground"
@@ -97,7 +98,7 @@ export function BookingPeriodAnalysisSection(props: AnalysisSectionProps) {
                       <Td className="font-medium">{formatYen(row.revenue)}</Td>
                       <Td>{pctText(row.revenueShare)}</Td>
                       <Td className={(row.cancelRate ?? 0) > 8 ? "text-negative" : undefined}>{pctText(row.cancelRate)}</Td>
-                      <Td>{numText(row.dor, 2)}</Td>
+                      <Td>{formatDor(row.dor)}</Td>
                       <Td>{numText(row.avgNights, 1, "泊")}</Td>
                       <Td className={signClass(row.yoy)}>{formatPt(row.yoy)}</Td>
                     </tr>
@@ -138,7 +139,7 @@ export function BookingPeriodAnalysisSection(props: AnalysisSectionProps) {
                       <Td>{formatYen(row.guestUnitPrice)}</Td>
                       <Td className="font-medium">{formatYen(row.revenue)}</Td>
                       <Td>{pctText(row.share)}</Td>
-                      <Td>{numText(row.dor, 2)}</Td>
+                      <Td>{formatDor(row.dor)}</Td>
                       <Td>{numText(row.avgNights, 1, "泊")}</Td>
                       {/* キャンセルは減るほど良いので、増えたら赤 */}
                       <Td className={signClass(row.yoy == null ? null : -row.yoy)}>{formatPt(row.yoy)}</Td>

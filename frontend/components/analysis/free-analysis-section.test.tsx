@@ -26,6 +26,6 @@ describe("FreeAnalysisSection", () => {
     expect(formatFreeValue("adr", 18000)).toBe("¥18,000")
     expect(formatFreeValue("rooms", 1200)).toBe("1,200室")
     expect(formatFreeValue("bookings", 3)).toBe("3件")
-    expect(formatFreeValue("revenue", null)).toBe("—")
+    expect(formatFreeValue("revenue", null)).toBe("-")
   })
 })

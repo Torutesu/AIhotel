@@ -116,3 +116,5 @@ export function toRoomTypeDay<
 export { rankCellKey, rankChangesError, applyRankApproval } from './rank-approval.js'
 export { bookingBalance } from './reservation-comparison.js'
 export type { BookingLedgerRow, BookingBalance, BookingComparison } from './reservation-comparison.js'
+
+export * from './kpi.js'

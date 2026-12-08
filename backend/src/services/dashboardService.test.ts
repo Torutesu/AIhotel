@@ -42,22 +42,22 @@ describe('computeSummary', () => {
     expect(computeSummary(days, 100).dor).toBe(3.33)
   })
 
-  it('販売室数が0なら DOR は0（ゼロ除算しない）', () => {
+  it('販売室数が0なら DOR は出さない（null。表示ルール A-10 — ゼロ除算しない）', () => {
     const days: ActualDayRecord[] = [{ totalRevenue: 0, soldRooms: 0, guests: 0 }]
-    expect(computeSummary(days, 100).dor).toBe(0)
+    expect(computeSummary(days, 100).dor).toBeNull()
   })
 
-  it('実績が空なら全指標が0になる', () => {
+  it('実績が空なら合計は0、分母が0の指標は null（表示ルール A-10）', () => {
     const summary = computeSummary([], 200)
     expect(summary).toMatchObject({
       roomRevenue: 0,
       soldRooms: 0,
-      adr: 0,
-      occupancyRate: 0,
-      revPar: 0,
+      adr: null,
+      occupancyRate: null,
+      revPar: null,
       guests: 0,
-      dor: 0,
-      guestUnitPrice: 0,
+      dor: null,
+      guestUnitPrice: null,
       actualDays: 0,
     })
   })
@@ -77,16 +77,19 @@ describe('computeSummary', () => {
     expect(summary.actualDays).toBe(2)
   })
 
-  it('null の項目は0として集計する', () => {
+  it('合計は null の項目を0として集計し、DOR・客単価は人数のある日だけで出す', () => {
     const days: ActualDayRecord[] = [
       { totalRevenue: 100_000, soldRooms: 10, guests: null },
+      { totalRevenue: 90_000, soldRooms: 6, guests: 12 },
       { totalRevenue: null, soldRooms: null, guests: 20 },
     ]
     const summary = computeSummary(days, 50)
-    expect(summary.roomRevenue).toBe(100_000)
-    expect(summary.soldRooms).toBe(10)
-    expect(summary.guests).toBe(20)
-    expect(summary.dor).toBe(2) // 20 / 10
+    expect(summary.roomRevenue).toBe(190_000)
+    expect(summary.soldRooms).toBe(16)
+    expect(summary.guests).toBe(32)
+    // 人数の無い日の販売室数・売上を混ぜない（混ぜると DOR 32/16=2・客単価 190,000/32 になる）
+    expect(summary.dor).toBe(2) // 12 / 6
+    expect(summary.guestUnitPrice).toBe(7500) // 90,000 / 12
   })
 })
 
@@ -353,8 +356,8 @@ describe('年度累計の実績サマリー (#54)', () => {
 
   it('期間日数が0でもゼロ除算しない', () => {
     const summary = computeSummary(fiscalDays, 200, 0)
-    expect(summary.occupancyRate).toBe(0)
-    expect(summary.revPar).toBe(0)
+    expect(summary.occupancyRate).toBeNull()
+    expect(summary.revPar).toBeNull()
     expect(summary.soldRooms).toBe(250)
   })
 })

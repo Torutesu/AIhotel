@@ -265,12 +265,13 @@ export interface KPIData {
 export interface KPISummary {
   roomRevenue: number
   soldRooms: number
-  adr: number
-  occupancyRate: number
-  revPar: number
+  /** 分母が 0 の指標は null（表示ルール A-10 — shared/pricing/kpi.ts） */
+  adr: number | null
+  occupancyRate: number | null
+  revPar: number | null
   guests: number
-  dor: number
-  guestUnitPrice: number
+  dor: number | null
+  guestUnitPrice: number | null
 }
 
 // ======================================

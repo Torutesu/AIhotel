@@ -14,7 +14,7 @@ import { Bar, BarChart, CartesianGrid, Line, LineChart, ResponsiveContainer, Too
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { SampleDataNotice } from "@/components/sample-data-notice"
-import { formatPercent, formatPt, formatRooms, formatYen } from "@/lib/format"
+import { formatDor, formatPercent, formatPt, formatRooms, formatYen } from "@/lib/format"
 import { toNumber, type ChartTooltipProps } from "@/lib/chart-tooltip"
 import { cn } from "@/lib/utils"
 
@@ -141,7 +141,7 @@ export function CompositionTable({ labelHeader, rows, testId, note }: Compositio
                 <td className="px-2 py-2 text-right tabular-nums">{formatYen(row.guestUnitPrice)}</td>
                 <td className="px-2 py-2 text-right font-medium tabular-nums">{formatYen(row.revenue)}</td>
                 <td className="px-2 py-2 text-right tabular-nums">{row.revenueShare == null ? "-" : `${row.revenueShare.toFixed(1)}%`}</td>
-                <td className="px-2 py-2 text-right tabular-nums">{row.dor == null ? "-" : row.dor.toFixed(2)}</td>
+                <td className="px-2 py-2 text-right tabular-nums">{formatDor(row.dor)}</td>
                 <td className="px-2 py-2 text-right tabular-nums">{row.avgNights == null ? "-" : `${row.avgNights.toFixed(1)}泊`}</td>
                 <td className={cn("px-2 py-2 text-right tabular-nums", signClass(row.yoy))}>{row.yoy == null ? "-" : formatPt(row.yoy)}</td>
               </tr>
