@@ -42,6 +42,8 @@ const nextConfig = {
       aggregateTimeout: 600,
       poll: 1000,
     }
+    // Shared ESM uses runtime .js imports; resolve its TypeScript sources in Next builds.
+    config.resolve.extensionAlias = { ...config.resolve.extensionAlias, ".js": [".ts", ".tsx", ".js"] }
     // Path aliases for shared types
     config.resolve.alias = {
       ...config.resolve.alias,

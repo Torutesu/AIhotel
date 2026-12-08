@@ -2,6 +2,10 @@
 // 本番は POST /api/v1/chat が Claude API でホテルのデータから答える（D-13）。ここの数字はすべてサンプル
 
 export function mockChatReply(query: string): string {
+  return `デモ用の回答例です。画面の集計値とは連動していません。\n\n${sampleReply(query)}`
+}
+
+function sampleReply(query: string): string {
   const lowerQuery = query.toLowerCase()
 
   if (lowerQuery.includes("稼働率") || lowerQuery.includes("occupancy")) {
@@ -25,7 +29,7 @@ export function mockChatReply(query: string): string {
   }
 
   if (lowerQuery.includes("レポート") || lowerQuery.includes("report")) {
-    return "レポートタブから月次レポート、四半期レポート、カスタムレポートを生成できます。PDF、Excel、CSV形式でのエクスポートに対応しています。定期レポートの自動配信設定も可能です。"
+    return "レポートタブで月次レポートのPDF・Excel出力を選べます。デモでは画面と月次報告フォーム案を確認できます。四半期・カスタム形式や定期配信には対応していません。"
   }
 
   if (lowerQuery.includes("予測") || lowerQuery.includes("forecast")) {

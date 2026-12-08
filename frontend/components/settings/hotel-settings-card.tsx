@@ -291,6 +291,7 @@ export function HotelSettingsCard() {
           <ErrorState message={error} onRetry={load} />
         ) : (
           <form id="hotel-settings-form" onSubmit={handleSubmit(onSubmit)} noValidate className="space-y-4">
+
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
               <div className="space-y-2">
                 <Label htmlFor="hotelName">ホテル名</Label>
@@ -352,7 +353,7 @@ export function HotelSettingsCard() {
                     </option>
                   ))}
                 </select>
-                <p className="text-xs text-muted-foreground">ダッシュボードの「年度累計」をこの月から数えます</p>
+                <p className="text-xs text-muted-foreground">ダッシュボードの「年度累計」とレポートの四半期・年次をこの月から数えます{process.env.NEXT_PUBLIC_DEMO_MODE === "true" && "。デモでの設定変更は一時的で、再読み込みすると戻ります"}</p>
               </div>
               <div className="space-y-2">
                 <Label htmlFor="revenueBasis">客室売上の定義</Label>

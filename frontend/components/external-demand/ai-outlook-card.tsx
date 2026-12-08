@@ -26,7 +26,7 @@ export function splitSections(content: string): Array<{ heading: string | null; 
 export function AiOutlookCard({ hotelId }: { hotelId: string | null }) {
   const query = useApiQuery<AiSummary | null>(hotelId ? () => api.aiSummary(hotelId, "external-outlook") : null, [hotelId], "AI のコメントの取得に失敗しました")
   return (
-    <Card className="border-[color:var(--cyan-edge)]/40 bg-[color:var(--sky-wash)]/25" data-testid="ai-outlook">
+    <Card className="border-border bg-card" data-testid="ai-outlook">
       <CardHeader>
         <CardTitle className="flex flex-wrap items-center gap-2">
           <Sparkles className="h-5 w-5 text-primary" aria-hidden />

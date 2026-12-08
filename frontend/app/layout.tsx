@@ -1,19 +1,25 @@
 import type React from "react"
 import type { Metadata } from "next"
 import { headers } from "next/headers"
-import { Inter } from "next/font/google"
+import { Noto_Sans_JP } from "next/font/google"
 import { Analytics } from "@vercel/analytics/next"
 import { ThemeProvider } from "@/components/theme-provider"
 import { Toaster } from "@/components/ui/sonner"
-import { APP_NAME, APP_NAME_EN } from "@/lib/brand"
+import { APP_NAME } from "@/lib/brand"
 import "./globals.css"
 
-// Inter — OpenAI Sansの代替。単一書体をweightのみで使い分ける（OpenAI Developersスタイル）
-const inter = Inter({ subsets: ["latin"], variable: "--font-inter" })
+// 採用したロゴ資料と同じ日本語の文字組を使用する。
+const noto = Noto_Sans_JP({ subsets: ["latin"], variable: "--font-noto", display: "swap" })
+const description = "料金設定・実績分析・需要予測をひとつに。ホテル収益管理システム「レブスト」。"
 
 export const metadata: Metadata = {
   title: APP_NAME,
-  description: `${APP_NAME}（${APP_NAME_EN}）- AIホテル収益管理システム`,
+  applicationName: APP_NAME,
+  description,
+  openGraph: { title: `${APP_NAME} | ホテル収益管理システム`, description, siteName: APP_NAME, locale: "ja_JP", type: "website" },
+  twitter: { card: "summary_large_image", title: `${APP_NAME} | ホテル収益管理システム`, description },
+  appleWebApp: { title: APP_NAME },
+  robots: { index: false, follow: false },
 }
 
 export default async function RootLayout({
@@ -29,7 +35,7 @@ export default async function RootLayout({
   return (
     // next-themes は描画前に html へ class を付けるため suppressHydrationWarning が必要（U-12）
     <html lang="ja" suppressHydrationWarning>
-      <body className={`${inter.variable} font-sans antialiased`}>
+      <body className={`${noto.variable} font-sans antialiased`}>
         <ThemeProvider
           attribute="class"
           defaultTheme="system"

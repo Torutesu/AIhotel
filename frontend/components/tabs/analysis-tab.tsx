@@ -1,5 +1,7 @@
 "use client"
 
+import { PageHeading } from "@/components/page-heading"
+
 // 分析タブ（U-15 で各セクションを components/analysis/* へ分割したコンテナ）
 //
 // 分析の切り口が重複しないよう、見る軸ごとに6つへ再編している。
@@ -88,20 +90,8 @@ export function AnalysisTab({ onNavigateToPricing }: AnalysisTabProps = {}) {
   }
 
   return (
-    <div className="p-4 space-y-4">
-      {/* Header */}
-      <div className="flex items-start justify-between flex-wrap gap-3">
-        <div>
-          <h2 className="text-2xl font-semibold text-balance">分析</h2>
-          <p className="text-sm text-muted-foreground mt-1">
-            日次の実績から需要構成・予約動向・競合比較までを一画面で確認します
-          </p>
-        </div>
-        <Button onClick={() => setViewMode("segment-settings")} variant="outline" size="sm" className="gap-2">
-          <Settings className="w-4 h-4" />
-          セグメント別クロス分析設定
-        </Button>
-      </div>
+    <div className="workspace-page workspace-page-wide">
+      <PageHeading title="分析" description="実績・需要構成・予約動向・競合比較を、分析軸ごとに確認します。" actions={<Button onClick={() => setViewMode("segment-settings")} variant="outline" size="sm" className="gap-2"><Settings className="size-4" aria-hidden />セグメント別クロス分析設定</Button>} />
 
       {/* アラートの欄は置かない（2026-10 PDF c分析01実績推移1「ここは不要」。アラートはダッシュボードで確認し、対応・解決で外す） */}
       <DailyAiInsightSection targetPeriod={targetPeriod} onTargetPeriodChange={setTargetPeriod} />
@@ -117,7 +107,7 @@ export function AnalysisTab({ onNavigateToPricing }: AnalysisTabProps = {}) {
             {/* 主: 分析軸の切り替え。従: 対象期間のフィルタ */}
             <div className="flex items-start justify-between gap-4 flex-wrap">
               <div className="w-full min-w-0 overflow-x-auto lg:w-auto">
-                <TabsList className="h-9 inline-flex">
+                <TabsList className="h-auto flex-wrap justify-start sm:h-10 sm:flex-nowrap">
                   {ANALYSIS_VIEWS.map((view) => (
                     <TabsTrigger
                       key={view.value}

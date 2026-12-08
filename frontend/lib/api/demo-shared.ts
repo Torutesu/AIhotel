@@ -51,6 +51,8 @@ export function resetDemoSharedStatus() {
 
 export interface OperatorSummary { email: string; active: boolean; configured: boolean; self: boolean; primary: boolean }
 export const demoShared = {
+  rankApprovals: (hotelId:string,year:number,month:number) => call<import('@shared/types').RankApprovalState>(`/api/demo/rank-approvals?hotelId=${encodeURIComponent(hotelId)}&year=${year}&month=${month}`),
+  approveRanks: (input:import('@shared/types').ApproveRanksRequest) => call<import('@shared/types').RankApprovalState>('/api/demo/rank-approvals',{method:'POST',body:JSON.stringify(input)}),
   operators(): Promise<OperatorSummary[]> { return call("/api/demo/admin/operators") },
   manageOperator(email: string, action: "invite" | "reset" | "disable" | "enable"): Promise<{ email: string; expiresAt: string | null; url: string | null }> {
     return call("/api/demo/admin/operators", { method: "POST", body: JSON.stringify({ email, action }) })

@@ -53,9 +53,9 @@ export function AlertActions({ alert, onUpdated }: AlertActionsProps) {
       )}
       {!acknowledged && (
         <Button
-          variant="outline"
+          variant="ghost"
           size="sm"
-          className="h-7 gap-1 text-xs"
+          className="h-9 gap-1.5 text-xs sm:h-8"
           disabled={pending !== null || !hotelId}
           onClick={() => void update("ACKNOWLEDGED")}
         >
@@ -69,9 +69,9 @@ export function AlertActions({ alert, onUpdated }: AlertActionsProps) {
       )}
       {canResolve && (
         <Button
-          variant="outline"
+          variant="ghost"
           size="sm"
-          className="h-7 gap-1 text-xs"
+          className="h-9 gap-1.5 text-xs sm:h-8"
           disabled={pending !== null || !hotelId}
           onClick={() => void update("RESOLVED")}
         >

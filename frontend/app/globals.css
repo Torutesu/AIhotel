@@ -5,9 +5,9 @@
 
 :root {
   /* OpenAI Developers style reference — stark white laboratory */
-  --background: #ffffff; /* paper white canvas */
+  --background: #f7f7f8; /* paper white canvas */
   --foreground: #282828; /* graphite — repeated body/UI text */
-  --card: #f9f9f9; /* fog white */
+  --card: #ffffff; /* fog white */
   --card-foreground: #282828;
   --popover: #ffffff;
   --popover-foreground: #282828;
@@ -22,7 +22,7 @@
   --destructive: #dc2626;
   --destructive-foreground: #ffffff;
   --border: #e1e1e1; /* mist gray hairline */
-  --input: #8b8b8b;
+  --input: #8b8b93;
   --ring: #0d0d0d; /* neutral ink — no chromatic accent on controls */
   /* グラフ/データ指標色は元のパレットに戻す */
   --chart-1: oklch(0.55 0.18 250);
@@ -52,9 +52,9 @@
 /* ダークテーマのトークン（U-12）。ライトの :root と同じキーを同じ役割で上書きする。
    グラフ色は暗い背景でも見分けがつくよう、明度を上げた同系色にしている。 */
 .dark {
-  --background: #0d0d0d;
+  --background: #101112;
   --foreground: #ededed;
-  --card: #181818;
+  --card: #191a1c;
   --card-foreground: #ededed;
   --popover: #181818;
   --popover-foreground: #ededed;
@@ -69,7 +69,7 @@
   --destructive: #f87171;
   --destructive-foreground: #0d0d0d;
   --border: #2e2e2e;
-  --input: #737373;
+  --input: #68686d;
   --ring: #ededed;
   --chart-1: oklch(0.72 0.16 250);
   --chart-2: oklch(0.78 0.13 200);
@@ -95,8 +95,8 @@
 }
 
 @theme inline {
-  --font-sans: var(--font-inter), ui-sans-serif, system-ui, -apple-system, sans-serif;
-  --font-heading: var(--font-inter), ui-sans-serif, system-ui, -apple-system, sans-serif; /* 単一書体、weightのみで階層を作る */
+  --font-sans: var(--font-noto), ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-heading: var(--font-noto), ui-sans-serif, system-ui, -apple-system, sans-serif; /* 単一書体、weightのみで階層を作る */
   --font-mono: "Geist Mono", "Geist Mono Fallback";
   --color-background: var(--background);
   --color-foreground: var(--foreground);
@@ -199,3 +199,53 @@
   [data-slot="select-content"] { animation: none !important; }
   [data-slot="button"] { transition: none; }
 }
+
+/* UI-Q3: 全画面で共有する余白・セクション階層。業務表は幅を制限しない。 */
+@layer components {
+  .workspace-page { width: 100%; max-width: 100rem; margin-inline: auto; padding: 1.25rem 1rem 2rem; }
+  .workspace-page > * + * { margin-top: 1.5rem; }
+  .workspace-page-wide { max-width: none; }
+  .workspace-page-narrow { max-width: 76rem; }
+  .settings-group { scroll-margin-top: 5rem; }
+  .settings-group > * + * { margin-top: 1.25rem; }
+  .settings-group-title { font-size: .875rem; font-weight: 600; letter-spacing: .02em; color: var(--muted-foreground); padding-block: .25rem; }
+  @media (min-width: 768px) { .workspace-page { padding: 1.75rem 1.5rem 2.5rem; } }
+  @media (min-width: 1280px) { .workspace-page { padding-inline: 2rem; } }
+}
+
+/* UI-Q4: 数値の比較と操作の位置を保つ。意味のある色はデータに限定する。 */
+@layer components {
+  .data-table-viewport table { border-collapse: separate; border-spacing: 0; font-variant-numeric: tabular-nums; }
+  .data-table-viewport thead { position: sticky; top: 0; z-index: 3; background: var(--card); box-shadow: 0 1px 0 var(--border); }
+  .data-table-viewport thead th { border-bottom: 1px solid var(--border); }
+  .data-table-viewport tbody td { border-bottom: 1px solid var(--border); }
+  .data-table-viewport tbody tr:last-child td { border-bottom: 0; }
+  .data-table-viewport tbody tr > :first-child,
+  .data-table-viewport thead tr:first-child > :first-child { position: sticky; left: 0; z-index: 1; background: var(--card); box-shadow: 1px 0 0 var(--border); }
+  .data-table-viewport tbody tr:hover > td,
+  .data-table-viewport tbody tr:focus-visible > td { background: var(--accent); }
+  .settings-group { scroll-margin-top: 7.5rem; }
+  @media (min-width: 640px) { .settings-group { scroll-margin-top: 5rem; } }
+  @media (pointer: coarse) {
+    [data-slot="button"], [data-slot="select-trigger"] { min-height: 44px; }
+  }
+}
+
+/* Dense working tables retain their context when scrolling, including on touch devices. */
+.data-grid-scroll { max-width: 100%; max-height: min(64vh, 640px); overflow: auto; overscroll-behavior-x: contain; scrollbar-gutter: stable; border-radius: 8px; }
+.data-grid-scroll table { border-collapse: separate; border-spacing: 0; min-width: 720px; width: 100%; font-variant-numeric: tabular-nums; }
+.data-grid-scroll thead { position: sticky; top: 0; z-index: 3; background: var(--card); }
+.data-grid-scroll th, .data-grid-scroll td { padding: 12px; white-space: nowrap; }
+.data-grid-scroll tr > :first-child { position: sticky; left: 0; z-index: 1; background: var(--card); border-right: 1px solid var(--border); }
+.data-grid-scroll thead tr > :first-child { z-index: 4; }
+.data-grid-scroll tfoot { background: var(--card); }
+.data-grid-scroll tbody tr:focus-visible > :first-child, .data-grid-scroll tbody tr:hover > :first-child { background: var(--accent); }
+.pricing-grid table { min-width: 1680px; }
+.data-grid-scroll thead tr:not(:first-child) > :first-child { position: static; }
+
+.comparison-grid table { min-width: 440px; }
+.data-grid-scroll tbody tr:not(:last-child) > * { border-bottom: 1px solid var(--border); }
+.data-grid-scroll thead th { border-bottom: 1px solid var(--border); }
+
+/* Keep month columns readable; six/twelve months scroll within the card. */
+.month-trend-grid th, .month-trend-grid td { min-width: 160px; }

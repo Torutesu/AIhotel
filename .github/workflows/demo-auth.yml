@@ -32,3 +32,10 @@ jobs:
       - run: pnpm --filter @hotel-revenue-system/e2e exec playwright test --config playwright.demo.config.ts
       - run: pnpm --filter @hotel-revenue-system/e2e exec playwright test --config playwright.public-demo.config.ts
       - run: pnpm --filter @hotel-revenue-system/e2e exec playwright test --config playwright.auth-webkit.config.ts
+      # 失敗した画面の状態を捨てずに調査できるようにする。fixture専用で、本番の資格情報は含まない。
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: demo-auth-failure
+          path: e2e/test-results/
+          retention-days: 7

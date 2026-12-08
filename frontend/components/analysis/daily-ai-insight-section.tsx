@@ -1,5 +1,7 @@
 "use client"
 
+import { Sparkles } from "lucide-react"
+
 // 分析タブ冒頭のAIインサイト（U-15 で daily-analysis-tab.tsx から分割。D-13 で Claude API の実データに — analysis-insights.tsx）
 // 2026-10 PDF c分析01実績推移1: アナリティクスとしてのコメントに特化し、ほかのインサイト（ダッシュボードの AI まとめ・
 // アラート）と重複させない。部屋タイプ・利用人数・チャネル・日のタイプなどのセグメントにかかるインサイトを出す。
@@ -20,12 +22,10 @@ export function DailyAiInsightSection(props: AnalysisSectionProps) {
   const { targetPeriod } = useTargetPeriod(props)
   return (
     /* 月全体の進捗・個別日の対応指示はダッシュボードの AI まとめ・アラートが担当。ここはセグメント別の分析だけ */
-    <Card className="bg-[color:var(--sky-wash)]/25 border-[color:var(--cyan-edge)]/40" data-testid="analysis-insights">
+    <Card className="border-border bg-card" data-testid="analysis-insights">
       <CardHeader className="pb-3">
         <CardTitle className="text-base font-medium flex items-center gap-2">
-          <span className="text-xl" aria-hidden>
-            🤖
-          </span>
+          <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-secondary"><Sparkles className="size-4" aria-hidden /></span>
           分析インサイト
         </CardTitle>
         <p className="text-xs text-muted-foreground">

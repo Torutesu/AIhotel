@@ -1,5 +1,7 @@
 "use client"
 
+import { Sparkles } from "lucide-react"
+
 // ダッシュボードのAI解説（U-15 で dashboard-tab.tsx から分割）
 // GET /dashboard/ai-summary の実データ（現在は seed の AiComment）。
 // 当月だけでなく先々（翌月以降）の見通しも知らせる（PDF a01）。本文の行頭の【当月】【先々】は見出しとして表示する。
@@ -27,12 +29,10 @@ interface AiSummaryCardProps {
 
 export function AiSummaryCard({ summary, loading }: AiSummaryCardProps) {
   return (
-    <Card className="border-[color:var(--cyan-edge)]/40 bg-[color:var(--sky-wash)]/25">
+    <Card className="border-border bg-card">
       <CardHeader className="pb-1">
         <CardTitle className="flex items-center gap-2 text-base font-medium">
-          <span className="text-xl" aria-hidden>
-            🤖
-          </span>
+          <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-secondary"><Sparkles className="size-4" aria-hidden /></span>
           AI解説
         </CardTitle>
       </CardHeader>
@@ -45,17 +45,17 @@ export function AiSummaryCard({ summary, loading }: AiSummaryCardProps) {
           </div>
         ) : summary?.content ? (
           <>
-            {/* 当月・先々の2段がスマホ幅でも枠内スクロールにならない高さ。長い解説だけ枠内でスクロールする */}
-            <div className="max-h-96 space-y-2 overflow-y-auto text-sm leading-relaxed">
+            {/* 本文は160px以内。長い解説は枠内でスクロールする */}
+            <div role="region" aria-label="AI解説の本文" tabIndex={0} className="max-h-40 space-y-2 overflow-y-auto overscroll-contain text-sm leading-relaxed">
               {splitSummaryParagraphs(summary.content).map((p, i) => (
                 <p key={i} className="whitespace-pre-wrap">
-                  {p.heading && <span className="font-semibold">【{p.heading}】</span>}
+                  {p.heading && <span className="mr-2 inline-block rounded-md bg-secondary px-2 py-0.5 text-xs font-semibold">【{p.heading}】</span>}
                   {p.text}
                 </p>
               ))}
             </div>
             {/* 対象年月に連動させず、最新の1件を出す（当月と先々をまとめて知らせる — PDF a01） */}
-            <p className="mt-2 text-xs text-muted-foreground">
+            <p className="mt-4 border-t pt-3 text-[11px] text-muted-foreground">
               最新の解説（生成日時: {new Date(summary.generatedAt).toLocaleString("ja-JP")}）
             </p>
           </>

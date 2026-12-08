@@ -1,7 +1,9 @@
+import rateLimit from "express-rate-limit"
 import { Router, type Router as ExpressRouter } from 'express'
 import { authenticate, requireRole, requireHotelAccess } from '../middlewares/auth.js'
 import { validate } from '../middlewares/validate.js'
 import {
+  approveRanksSchema,
   monthQuerySchema,
   pricingCalendarQuerySchema,
   hotelIdQuerySchema,
@@ -15,6 +17,7 @@ import {
   daySimulationQuerySchema,
 } from '../lib/validators.js'
 import {
+  listRankApprovals, approveRankChanges,
   getCalendar,
   getStrategy,
   updateStrategy,
@@ -161,3 +164,6 @@ pricingRouter.get(
   requireHotelAccess((req) => req.query.hotelId),
   getDaySimulation
 )
+
+pricingRouter.get('/rank-approvals', validate(monthQuerySchema, 'query'), requireHotelAccess(req => req.query.hotelId), listRankApprovals)
+pricingRouter.post('/rank-approvals', requireRole('ADMIN', 'MANAGER'), rateLimit({ windowMs: 15*60*1000, max: 10, skipSuccessfulRequests: true, keyGenerator: req => req.user!.userId, message: { success: false, error: '確認回数の上限に達しました。しばらくして再度お試しください' } }), validate(approveRanksSchema), requireHotelAccess(req => req.body?.hotelId), approveRankChanges)

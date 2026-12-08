@@ -1,5 +1,7 @@
 "use client"
 
+import { PageHeading } from "@/components/page-heading"
+
 // レポートタブ（U-4 / F-REP-01・F-REP-02）
 // 月次は GET /api/v1/reports/monthly、四半期・年次・カスタムは GET /api/v1/reports/period を呼び、
 // 返ってきたバイナリをブラウザのダウンロードとして保存する。四半期・年次はホテルの年度の起算月から数える。
@@ -18,6 +20,9 @@ import { useAuth } from "@/components/auth-provider"
 import { usePeriod } from "@/components/app-state-provider"
 import { LabeledMonthPicker } from "@/components/month-picker"
 import { api, ApiClientError } from "@/lib/api"
+import { useApiQuery } from "@/hooks/use-api-query"
+import { ErrorState } from "@/components/error-state"
+import { formatYen, formatPercent } from "@/lib/format"
 import { monthLabel } from "@/lib/date"
 import { customRange, fiscalYearRange, quarterRange, rangeLabel, type ReportRange } from "@/lib/report-range"
 
@@ -71,6 +76,11 @@ export function ReportsTab() {
         : (custom?.range ?? null)
   const periodText = reportType === "monthly" ? monthLabel(year, month) : range ? rangeLabel(range) : "-"
   const canDownload = hotelId != null && (reportType === "monthly" || range != null)
+  // 月次報告フォーム案のプレビュー（対象年月の月）
+  const { data: preview, loading: previewLoading, error: previewError, reload: reloadPreview } = useApiQuery(
+    hotelId ? () => api.dashboardKpi(hotelId, year, month) : null,
+    [hotelId, year, month], "レポートのプレビューを取得できませんでした",
+  )
 
   const handleDownload = async () => {
     if (!hotelId || !canDownload) return
@@ -97,24 +107,18 @@ export function ReportsTab() {
   }
 
   return (
-    <div className="p-4 space-y-3">
-      {/* Header */}
-      <div>
-        <h2 className="text-2xl font-heading font-medium tracking-tight text-balance">レポート</h2>
-        <p className="text-sm text-muted-foreground mt-0.5">
-          対象期間の実績・予算・前年・日別明細をPDFまたはExcelで出力します
-        </p>
-      </div>
+    <div className="workspace-page workspace-page-narrow">
+      <PageHeading title="レポート" description="対象期間の実績・予算・前年・日別明細を、PDFまたはExcelで出力します。" />
 
       <Card>
-        <CardContent className="py-3 px-4">
-          <div className="flex items-end gap-3 flex-wrap">
-            <div className="flex items-center gap-2">
+        <CardContent className="px-5 py-1 sm:px-6">
+          <div className="flex flex-wrap items-end gap-x-6 gap-y-5">
+            <div className="flex w-full flex-col items-start gap-2 sm:w-auto">
               <Label htmlFor="report-type" className="text-xs whitespace-nowrap">
                 レポートタイプ
               </Label>
               <Select value={reportType} onValueChange={(value: ReportType) => setReportType(value)}>
-                <SelectTrigger id="report-type" className="h-9 w-44 text-sm">
+                <SelectTrigger id="report-type" className="h-10 w-full text-sm sm:w-44">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -128,6 +132,7 @@ export function ReportsTab() {
             </div>
 
             <LabeledMonthPicker
+              stacked
               id="report-period"
               label={reportType === "custom" ? "初めの月" : "対象期間"}
               value={periodMonth}
@@ -137,7 +142,7 @@ export function ReportsTab() {
               <LabeledMonthPicker id="report-period-to" label="終わりの月" value={customTo} onChange={setCustomTo} />
             )}
 
-            <div className="flex items-center gap-2">
+            <div className="flex w-full flex-col items-start gap-2 sm:w-auto">
               <Label htmlFor="report-format" className="text-xs whitespace-nowrap">
                 出力形式
               </Label>
@@ -145,7 +150,7 @@ export function ReportsTab() {
                 value={reportFormat}
                 onValueChange={(value: ReportFormat) => setReportFormat(value)}
               >
-                <SelectTrigger id="report-format" className="h-9 w-32 text-sm">
+                <SelectTrigger id="report-format" className="h-10 w-full text-sm sm:w-32">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -158,8 +163,8 @@ export function ReportsTab() {
               </Select>
             </div>
 
-            <div className="ml-auto">
-              <Button size="sm" onClick={handleDownload} disabled={!canDownload || downloading}>
+            <div className="w-full sm:ml-auto sm:w-auto">
+              <Button className="h-10 w-full sm:w-auto" onClick={handleDownload} disabled={!canDownload || downloading}>
                 {downloading ? (
                   <Loader2 className="w-4 h-4 mr-2 animate-spin" aria-hidden />
                 ) : (
@@ -182,6 +187,20 @@ export function ReportsTab() {
               )}
             </p>
           )}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader><CardTitle>月次報告フォーム案</CardTitle><p className="text-sm text-muted-foreground">施設ごとの定型書式を決めるための画面プレビューです。PDF・Excelの出力書式とは異なります。</p></CardHeader>
+        <CardContent className="space-y-5">
+          <p className="text-sm font-medium">{hotel?.name ?? "所属ホテル"} ／ {monthLabel(year, month)}</p>
+          {previewLoading ? <p role="status">読み込んでいます…</p> : previewError ? <ErrorState message={previewError} onRetry={reloadPreview} /> : preview && <>
+            <section><h3 className="mb-3 font-semibold">1. 実績と見通し</h3>
+              <dl className="grid grid-cols-2 gap-4 lg:grid-cols-4">{[["室料売上", formatYen(preview.summary.roomRevenue)], ["ADR",formatYen(preview.summary.adr)], ["稼働率",formatPercent(preview.summary.occupancyRate)], ["着地予測売上",formatYen(preview.simulation?.projectedRevenue)]].map(([label,value]) => <div key={label} className="border-l pl-3"><dt className="text-xs text-muted-foreground">{label}</dt><dd className="mt-2 text-lg font-semibold tabular-nums">{label !== "着地予測売上" && preview.summary.actualDays === 0 ? "未登録" : value}</dd></div>)}</dl>
+            </section>
+            <section className="border-t pt-4"><h3 className="font-semibold">2. 数値から分かること</h3><p className="mt-2 text-sm leading-relaxed">{preview.summary.actualDays > 0 ? `実績は${preview.summary.actualDays}日分です。` : "この月の実績はまだ登録されていません。"}{preview.summary.actualDays > 0 && preview.comparison?.cumulative.budgetRevenueRatio != null ? ` 月間の売上予算に対する到達率は${formatPercent(preview.comparison.cumulative.budgetRevenueRatio)}です。` : " 予算との比較は実績と予算が揃うと表示されます。"} 予約の入り方と残り日数を合わせて判断してください。</p><p className="mt-2 text-xs text-muted-foreground">集計値に基づく説明です。生成AIによる分析文章ではありません。</p></section>
+            <section className="border-t pt-4"><h3 className="font-semibold">3. 次月の対応事項</h3><p className="mt-2 text-sm text-muted-foreground">施設とのヒアリングで、価格対応・販促施策・担当者・期限の記載方法を確定します。</p></section>
+          </>}
         </CardContent>
       </Card>
 

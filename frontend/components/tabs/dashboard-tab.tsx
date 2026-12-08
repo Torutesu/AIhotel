@@ -1,4 +1,7 @@
 "use client"
+import { BookingComparisonSection } from "@/components/dashboard/booking-comparison-section"
+
+import { PageHeading } from "@/components/page-heading"
 
 // ダッシュボードタブ（U-15 で各セクションを components/dashboard/* へ分割したコンテナ）
 //
@@ -155,30 +158,19 @@ export function DashboardTab({ onAlertNavigate }: DashboardTabProps) {
   }
 
   return (
-    <div className="space-y-4 p-4">
+    <div className="workspace-page">
       {/* 初期設定の必須項目が揃うまで出す（#13） */}
       <SetupChecklistCard />
       {/* 予測の準備状況（D-13）。準備完了でないときだけ出す */}
       <ForecastReadinessCard hideWhenFull />
-      <div className="space-y-4">
+      <div className="space-y-6">
         {/* 上部は現在〜先々のお知らせ（PDF a01）: ホテル名・客室数・アラート・AI解説。対象年月には連動しない */}
-        <div className="flex flex-wrap items-center gap-3">
-          {hotel?.name && <h2 className="min-w-0 truncate text-lg font-semibold">{hotel.name}</h2>}
-          {totalRooms != null && (
-            <div className="ml-auto flex items-center gap-2 rounded-md bg-muted/50 px-3 py-1.5">
-              <p className="text-xs text-muted-foreground">客室数</p>
-              <div className="text-lg font-bold">
-                {totalRooms.toLocaleString()}
-                <span className="ml-0.5 text-sm font-semibold">室</span>
-              </div>
-            </div>
-          )}
-        </div>
+        <PageHeading title={hotel?.name ?? "ダッシュボード"} eyebrow="ダッシュボード" actions={totalRooms != null ? <div className="flex items-baseline gap-2 rounded-lg border bg-card px-4 py-2"><span className="text-xs text-muted-foreground">客室数</span><span className="text-xl font-semibold tabular-nums">{totalRooms.toLocaleString()}<span className="ml-1 text-xs font-normal text-muted-foreground">室</span></span></div> : undefined} />
 
         {noticesError ? (
           <ErrorCard message={noticesError} onRetry={reloadNotices} />
         ) : (
-          <>
+          <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
             <AlertsCard
               alerts={alerts}
               loading={noticesLoading}
@@ -187,13 +179,13 @@ export function DashboardTab({ onAlertNavigate }: DashboardTabProps) {
             />
 
             <AiSummaryCard summary={aiSummary} loading={noticesLoading} />
-          </>
+          </div>
         )}
 
         {/* ここから下は指定した月（PDF a01）。対象年月（全タブ共有・URL同期）を変えると、
             稼働・ADR月間推移・月初比較・日付比較・KPI進捗・在庫表が同じ月に切り替わる。既定は当月 */}
-        <section aria-label="対象年月の数値" className="space-y-4 border-t pt-4">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <section aria-label="対象年月の数値" className="space-y-6 border-t pt-6">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-4">
             <LabeledMonthPicker
               id="dashboard-period"
               label="対象年月"
@@ -201,7 +193,7 @@ export function DashboardTab({ onAlertNavigate }: DashboardTabProps) {
               onChange={setPeriodMonth}
             />
             <p className="text-xs text-muted-foreground">
-              ここから下は対象年月の数値です（稼働・ADR月間推移・月初比較・日付比較・KPI進捗・在庫表が同じ月に切り替わります）
+              ここから下は対象年月の数値です。グラフ・比較・KPI・在庫表が、選んだ月に切り替わります。
             </p>
           </div>
 
@@ -212,6 +204,7 @@ export function DashboardTab({ onAlertNavigate }: DashboardTabProps) {
           {kpiError && <ErrorCard message={kpiError} onRetry={reloadKpi} />}
 
           {/* 月初比較・日付比較（U-5 — GET /dashboard/kpi/comparison） */}
+          {!kpiError && <BookingComparisonSection year={year} month={month} />}
           {!kpiError && <KpiComparisonSection year={year} month={month} summary={kpi?.summary ?? null} />}
 
           {/* 伸び率の高いサイト上位3件（設定で有効化された場合のみ・対応APIなし） */}

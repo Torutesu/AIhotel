@@ -116,7 +116,7 @@ describe("PriceCalendarSection", () => {
     expect(headers.some((h) => h?.includes("ADR結果") || h?.includes("差異"))).toBe(false)
     expect(screen.getAllByLabelText(/日のタイプ 平日A型（平日の中で需要がいちばん強い型（平均稼働 82.0%）・バランス）/)).toHaveLength(2)
     expect(screen.getByLabelText(/日のタイプ 平日C型/)).toBeTruthy()
-    expect(screen.getByText("月計")).toBeTruthy()
+    expect(screen.getByText("月集計")).toBeTruthy()
     // 見出しは「オンハンド状況」のみ（2026-10-23 の画面修正 b04: 「個人団体別」を外す）
     expect(screen.getByText("オンハンド状況")).toBeTruthy()
     expect(screen.queryByText(/個人団体別/)).toBeNull()
@@ -151,20 +151,16 @@ describe("PriceCalendarSection", () => {
       />,
     )
 
-  it("表示の切り替え（テーブル表示／タイプ別人数別カレンダー）は無く、タイプの切り替えは 現在・推奨料金ランク の真上にあり、既定は ALL", () => {
+  it("部屋タイプの切り替えは表の外で常に操作でき、既定は全タイプ", () => {
     renderWith({})
     expect(screen.queryByText("タイプ別人数別カレンダー")).toBeNull()
     expect(screen.queryByRole("button", { name: /テーブル表示/ })).toBeNull()
 
     const trigger = screen.getByTestId("calendar-room-type")
-    expect(trigger.textContent).toBe("ALL")
-    // 見出しの1行目: 日付〜稼働率予測（AI）の10列の上は空け、料金ランクの2列の上にタイプの切り替え
+    expect(trigger.textContent).toBe("全タイプ")
+    expect(trigger.closest("table")).toBeNull()
     const headRows = screen.getAllByRole("row").filter((r) => r.closest("thead"))
-    const [switchRow, labelRow] = headRows
-    const cells = Array.from(switchRow.children) as HTMLTableCellElement[]
-    expect(cells.map((c) => c.colSpan)).toEqual([10, 2, 3])
-    expect(cells[1].contains(trigger)).toBe(true)
-    const labels = Array.from(labelRow.children).map((c) => c.textContent?.trim() ?? "")
+    const labels = Array.from(headRows[0].children).map((c) => c.textContent?.trim() ?? "")
     expect(labels[10]).toMatch(/^現在料金ランク/)
     expect(labels[11]).toMatch(/^推奨料金ランク/)
     expect(screen.getByText(/数値は全タイプの合計（ALL）/)).toBeTruthy()

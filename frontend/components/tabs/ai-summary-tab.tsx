@@ -1,5 +1,7 @@
 "use client"
 
+import { PageHeading } from "@/components/page-heading"
+
 // 外部需要動向（メニュー名は 2026-10 に「AIまとめ」から変更）。
 // 月別需要指数・外部要因の取得状況・要因カード（気候・インバウンド・アクセス）・週別の見通し・今後の注意事項は実データ
 // （GET /external-signals/demand-index・/status・/factors — D-13）。AI総合予測コメントは日次バッチが Claude API で作る（AiComment の external-outlook）。
@@ -8,7 +10,7 @@
 
 import { useState, type ReactNode } from "react"
 import { Badge } from "@/components/ui/badge"
-import { Globe, ExternalLink, Sun, Plane, Calendar, Building2, type LucideIcon } from "lucide-react"
+import { ExternalLink, Sun, Plane, Calendar, Building2, type LucideIcon } from "lucide-react"
 import { useAuth } from "@/components/auth-provider"
 import { useApiQuery } from "@/hooks/use-api-query"
 import { FactorListDialog } from "@/components/external-demand/factor-list-dialog"
@@ -135,18 +137,8 @@ export function AISummaryTab() {
   const openedCategory = CATEGORIES.find((c) => c.key === openCategory && SIGNAL_CATEGORIES.has(c.key)) ?? null
 
   return (
-    <div className="p-6 space-y-6 max-w-7xl mx-auto">
-      {/* ヘッダー */}
-      <div>
-        <h1 className="text-2xl font-bold flex items-center gap-2">
-          <Globe className="w-6 h-6" />
-          外部需要動向
-        </h1>
-        <p className="text-sm text-muted-foreground mt-1">
-          外部要因に基づく先6ヶ月（{upcomingPeriodLabel()}）のマーケット動向予測
-        </p>
-      </div>
-
+    <div className="workspace-page">
+      <PageHeading title="外部需要動向" description={`外部要因に基づく先6ヶ月（${upcomingPeriodLabel()}）のマーケット動向予測`} />
 
       {/* AI総合予測コメント（日次バッチが Claude API で作る — D-13） */}
       <AiOutlookCard hotelId={hotelId} />

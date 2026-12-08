@@ -11,7 +11,6 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { alertLinkFor, isMonthLevelAlert, type AlertLinkTarget } from "@/lib/alert-link"
 import type { AlertItem } from "@/lib/api"
 import { todayJstStr } from "@/lib/date"
-import { cn } from "@/lib/utils"
 import { format } from "date-fns"
 
 /**
@@ -45,47 +44,20 @@ interface AlertsCardProps {
 }
 
 export function AlertsCard({ alerts, loading, onAlertNavigate, onAlertUpdated }: AlertsCardProps) {
-  const alertLevelStyles: Record<number, { border: string; bg: string; dot: string; label: string; text: string }> = {
-    5: {
-      border: "border-negative",
-      bg: "bg-negative/10",
-      dot: "bg-negative",
-      label: "Level 5 / すぐに修正する",
-      text: "text-negative",
-    },
-    4: {
-      border: "border-warning",
-      bg: "bg-warning/10",
-      dot: "bg-warning",
-      label: "Level 4 / 1週間内での経過観察が必要",
-      text: "text-warning",
-    },
-  }
-
-  // level未設定の旧データはseverityから補完する
-  const resolveAlertLevel = (alert: AlertItem): number =>
-    alert.level ?? (alert.severity === "RED" ? 5 : 4)
-
   const alertStyleFor = (alert: AlertItem) => {
-    const level = resolveAlertLevel(alert)
-    return (
-      alertLevelStyles[level] ?? {
-        border: "border-border",
-        bg: "bg-muted/50",
-        dot: "bg-muted-foreground",
-        label: `Level ${level}`,
-        text: "text-muted-foreground",
-      }
-    )
+    const level = alert.level ?? (alert.severity === "RED" ? 5 : 4)
+    return level === 5
+      ? { label: "要対応", detail: "Level 5 / すぐに修正する", text: "text-negative", dot: "bg-negative" }
+      : { label: "経過観察", detail: "Level 4 / 1週間内での経過観察が必要", text: "text-warning", dot: "bg-warning" }
   }
 
   return (
     <Card>
       <CardHeader className="pb-1">
-        <div className="flex items-center justify-between flex-wrap gap-2">
-          <CardTitle className="text-base font-medium">アラート</CardTitle>
-          <p className="text-xs text-muted-foreground">
-            当月に加えて先々（翌月以降）の注意点も表示します。重要度5段階のうち Level 5・4 を表示（「解決済み」にすると一覧から外れます。「確認済み」は表示したまま）
+        <div className="space-y-2">
+          <CardTitle className="flex items-center gap-2 text-base font-semibold">アラート{!loading && <span className="rounded-md bg-secondary px-2 py-0.5 text-xs font-medium tabular-nums">{alerts.length}</span>}</CardTitle>
+          <p className="max-w-3xl text-xs leading-relaxed text-muted-foreground">
+            当月と先々の予約・料金で、確認が必要な項目です。
           </p>
         </div>
       </CardHeader>
@@ -100,52 +72,38 @@ export function AlertsCard({ alerts, loading, onAlertNavigate, onAlertUpdated }:
             現在、対応が必要なアラート（Level 5・4）はありません。
           </p>
         ) : (
-          <div className="space-y-3">
+          <ul className="max-h-[320px] overflow-y-auto overscroll-contain divide-y divide-border border-t border-border" aria-label="対応が必要なアラート" tabIndex={0}>
             {alerts.map((alert) => {
               const style = alertStyleFor(alert)
               // 対象日・対象月の年月で遷移する（先々のアラートを今月の画面で開かない）
               const link = alertLinkFor(alert)
               const period = alertPeriodLabel(alert.targetDate)
               return (
-                <div key={alert.id} className={`border-l-4 ${style.border} ${style.bg} p-3 rounded-r`}>
-                  <div className="flex items-start gap-2">
-                    <div className={`w-3 h-3 rounded-full ${style.dot} mt-1 flex-shrink-0`}></div>
-                    <div className="flex-1">
-                      <div className="flex items-center gap-2 mb-1 flex-wrap">
-                        <span className={`text-xs font-semibold ${style.text}`}>{style.label}</span>
-                        {period && (
-                          <span
-                            className={cn(
-                              "rounded-full border px-2 py-px text-[11px]",
-                              period.future ? "border-primary/40 bg-primary/5 text-primary" : "text-muted-foreground",
-                            )}
-                          >
-                            {period.label}
-                          </span>
-                        )}
-                        {link && (
-                          <button
-                            onClick={() => onAlertNavigate?.(link)}
-                            className="text-xs text-primary hover:underline hover:text-[color:var(--cyan-edge)] transition-colors"
-                          >
-                            {alertDateLabel(alert)}
-                            {` (${link.label})`}
-                          </button>
-                        )}
-                      </div>
-                      <p className={`text-sm ${style.text}`}>
-                        {alert.title}: {alert.message}
-                      </p>
-                      {/* 確認済み・解決済みの操作（X-4） */}
-                      <div className="mt-2">
-                        <AlertActions alert={alert} onUpdated={() => onAlertUpdated?.()} />
-                      </div>
-                    </div>
+                <li key={alert.id} className="py-4 first:pt-4 last:pb-0">
+                  <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+                    <span className={`inline-flex items-center gap-1.5 font-medium ${style.text}`} title={style.detail}>
+                      <span className={`h-1.5 w-1.5 rounded-full ${style.dot}`} aria-hidden />
+                      {style.label}
+                    </span>
+                    {period && <span className="text-muted-foreground">{period.label}</span>}
+                    {link && (
+                      <button
+                        onClick={() => onAlertNavigate?.(link)}
+                        className="rounded-sm text-muted-foreground underline decoration-border underline-offset-4 hover:text-foreground hover:decoration-current focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        {alertDateLabel(alert)}{` (${link.label})`}
+                      </button>
+                    )}
                   </div>
-                </div>
+                  <h3 className="text-sm font-medium leading-relaxed">{alert.title}</h3>
+                  <p className="mt-1 text-sm leading-relaxed text-muted-foreground">{alert.message}</p>
+                  <div className="mt-2">
+                    <AlertActions alert={alert} onUpdated={() => onAlertUpdated?.()} />
+                  </div>
+                </li>
               )
             })}
-          </div>
+          </ul>
         )}
       </CardContent>
     </Card>

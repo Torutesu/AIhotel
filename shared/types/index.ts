@@ -816,3 +816,9 @@ export interface ReviewScore {
   /** 取得日時（ISO 8601 文字列） */
   capturedAt: string
 }
+
+/** App-approved ranks; never imply transmission to an external rate controller. */
+export interface RankChange { date: string; roomTypeId: string; rank: number }
+export interface ApprovedRank extends RankChange { label: string; approvedBy: string; approvedAt: string }
+export interface RankApprovalState { hotelId: string; year: number; month: number; version: number; entries: ApprovedRank[] }
+export interface ApproveRanksRequest { hotelId: string; year: number; month: number; expectedVersion: number; password: string; changes: RankChange[] }

@@ -33,6 +33,7 @@ interface LandingForecastSummaryProps {
   /** 実績値の読み込み中か（カレンダー取得と歩調を合わせる） */
   currentLoading: boolean
   /** 再計算後にカレンダー等を再取得させる */
+  showRecompute?: boolean
   onRecomputed?: () => void | Promise<void>
 }
 
@@ -42,6 +43,7 @@ export function LandingForecastSummary({
   current,
   currentLoading,
   onRecomputed,
+  showRecompute = true,
 }: LandingForecastSummaryProps) {
   const { hotelId, user } = useAuth()
   const canRecompute = canManage(user?.role)
@@ -95,10 +97,10 @@ export function LandingForecastSummary({
         <div>
           <h3 className="text-lg font-semibold">着地予測（{monthLabel(year, month)}）</h3>
           <p className="text-xs text-muted-foreground">
-            着地予測値はAIの需要予測から生成された月次シミュレーションです（画面側で平均を計算したものではありません）
+            現在の予約と需要予測に基づく月末の見通しです。日別のランク変更案は別途試算できます。
           </p>
         </div>
-        {canRecompute && (
+        {canRecompute && showRecompute && (
           <Button
             variant="outline"
             size="sm"

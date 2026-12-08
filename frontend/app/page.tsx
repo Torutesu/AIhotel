@@ -2,6 +2,7 @@ import { publicTrialAccess } from "@/lib/demo-trials/server/public-entry"
 import { Suspense } from "react"
 import { AuthProvider } from "@/components/auth-provider"
 import { AppStateProvider } from "@/components/app-state-provider"
+import { RankDraftProvider } from "@/components/pricing/rank-draft-provider"
 import { MainLayout } from "@/components/main-layout"
 
 export default async function Page({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
@@ -12,7 +13,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
     <Suspense fallback={null}>
       <AppStateProvider>
         <AuthProvider initialTrialAccess={initialTrialAccess}>
-          <MainLayout />
+          <RankDraftProvider><MainLayout /></RankDraftProvider>
         </AuthProvider>
       </AppStateProvider>
     </Suspense>

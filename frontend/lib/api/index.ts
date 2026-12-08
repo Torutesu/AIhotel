@@ -1,4 +1,5 @@
 "use client"
+import { bookingBalance, type BookingComparison, type BookingLedgerRow } from "@shared/pricing/reservation-comparison"
 
 // バックエンドAPIクライアント（C-6）。画面は必ず @/lib/api から import する。
 // 呼び出し口（api オブジェクト）をここに置き、土台（client.ts）・型（types.ts）・
@@ -138,6 +139,12 @@ async function restoreDemoUser(user: User): Promise<User & { hotel?: Hotel | nul
 }
 
 export const api = {
+  rankApprovals(hotelId: string, year: number, month: number): Promise<import('@shared/types').RankApprovalState> {
+    return isDemoModeEnabled() ? demoShared.rankApprovals(hotelId,year,month) : rawRequest(`/api/v1/pricing/rank-approvals?hotelId=${encodeURIComponent(hotelId)}&year=${year}&month=${month}`)
+  },
+  approveRanks(input: import('@shared/types').ApproveRanksRequest): Promise<import('@shared/types').RankApprovalState> {
+    return isDemoModeEnabled() ? demoShared.approveRanks(input) : rawRequest('/api/v1/pricing/rank-approvals',{method:'POST',body:JSON.stringify(input)})
+  },
   // 運営・管理者向け（取り込み・ホテル・部屋タイプ・テナント・一時パスワード・監査ログ）は admin.ts
   ...adminEndpoints,
   // 分析タブの内訳（チャネル別・部屋タイプ別・曜日別 — #88）は analysis.ts
@@ -263,6 +270,19 @@ export const api = {
     return withDemoFallback(
       () => rawRequest("/api/v1/hotels"),
       () => [MOCK_HOTEL]
+    )
+  },
+
+  bookingComparison(hotelId: string, year: number, month: number, baseDate: string): Promise<BookingComparison> {
+    return withDemoFallback(
+      () => rawRequest(`/api/v1/dashboard/bookings/comparison?${new URLSearchParams({hotelId, year:String(year), month:String(month), baseDate})}`),
+      () => {
+        const today = new Date(Date.now()+9*3600000).toISOString().slice(0,10)
+        const date = (offset:number) => new Date(Date.UTC(year,month-1,1+offset)).toISOString().slice(0,10)
+        const rows: BookingLedgerRow[] = Array.from({length:80},(_,i)=>({bookedDate:date(-180+i*2),checkInDate:date(i%28), nights:2, rooms:1+i%3, revenue:24000+(i%5)*5000, guests:2, cancelledDate:i%9===0?date(-10):null}))
+        return {hotelId,year,month,baseDate,currentDate:today,records:rows.length,source:'sample' as const,
+          before:bookingBalance(rows,year,month,baseDate,MOCK_HOTEL.totalRooms),current:bookingBalance(rows,year,month,today,MOCK_HOTEL.totalRooms)}
+      }
     )
   },
 

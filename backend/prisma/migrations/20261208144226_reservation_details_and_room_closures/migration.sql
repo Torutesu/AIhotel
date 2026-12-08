@@ -17,8 +17,8 @@ CREATE TYPE "ReservationUsage" AS ENUM ('SALE', 'COMP', 'HOUSE_USE');
 CREATE TYPE "RoomClosureKind" AS ENUM ('OUT_OF_ORDER', 'RENOVATION', 'CLOSED');
 
 -- AlterTable
+-- fiscalYearStartMonth は main の 20261203033244_hotel_fiscal_start_month が先に足す（同じ列。二重に足さない）
 ALTER TABLE "Hotel" ADD COLUMN     "compCountsAsSold" BOOLEAN NOT NULL DEFAULT true,
-ADD COLUMN     "fiscalYearStartMonth" INTEGER NOT NULL DEFAULT 4,
 ADD COLUMN     "revenueBasis" "RevenueBasis" NOT NULL DEFAULT 'ROOM_GROSS';
 
 -- AlterTable

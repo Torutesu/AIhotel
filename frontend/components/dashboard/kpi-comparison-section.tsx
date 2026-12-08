@@ -23,7 +23,7 @@ import { useAuth } from "@/components/auth-provider"
 import { LabeledMonthPicker } from "@/components/month-picker"
 import { useApiQuery } from "@/hooks/use-api-query"
 import { api, ApiClientError, type DashboardKpi, type KpiSnapshot } from "@/lib/api"
-import { parseMonthStr, toDateStr } from "@/lib/date"
+import { parseMonthStr, toDateStr, startOfToday } from "@/lib/date"
 import { formatPercent, formatYen } from "@/lib/format"
 import { canManage } from "@shared/types"
 
@@ -107,7 +107,7 @@ function buildRows(summary: DashboardKpi["summary"], snapshot: KpiSnapshot): Com
 
 function ComparisonTable({ rows, beforeLabel }: { rows: ComparisonRow[]; beforeLabel: string }) {
   return (
-    <div className="overflow-x-auto">
+    <div className="data-grid-scroll comparison-grid" role="region" aria-label="過去時点との比較表" tabIndex={0}>
       <table className="w-full border-collapse text-xs">
         <thead>
           <tr className="border-b bg-muted/30">
@@ -212,7 +212,15 @@ export function KpiComparisonSection({ year: dashboardYear, month: dashboardMont
     [hotelId, year, month],
     "KPI比較データの取得に失敗しました",
   )
-  const snapshots = useMemo(() => snapshotsData ?? [], [snapshotsData])
+  const today = startOfToday()
+  const oldest = new Date(today)
+  oldest.setDate(oldest.getDate() - 365)
+  const firstDate = toDateStr(oldest)
+  const lastDate = toDateStr(today)
+  const snapshots = useMemo(() => (snapshotsData ?? []).filter(s => {
+    const date = s.snapshotDate.slice(0, 10)
+    return date >= firstDate && date <= lastDate
+  }), [snapshotsData, firstDate, lastDate])
 
   /** 当日時点のKPIを記録し、比較表を取り直す（同日・同対象月に対して冪等 — X-7） */
   const takeSnapshot = async () => {
@@ -254,9 +262,9 @@ export function KpiComparisonSection({ year: dashboardYear, month: dashboardMont
       <CardHeader className="pb-1">
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div>
-            <CardTitle className="text-base font-medium">月初比較・日付比較</CardTitle>
+            <CardTitle className="text-base font-medium">実績の記録比較</CardTitle>
             <p className="text-xs text-muted-foreground">
-              日次で記録したKPIスナップショットと現在の実績を比較します
+              過去365日以内の記録日と、現在の対象月の実績を比較します。予約残高は「過去の予約日との比較」で確認できます。
             </p>
           </div>
           <LabeledMonthPicker
@@ -282,7 +290,7 @@ export function KpiComparisonSection({ year: dashboardYear, month: dashboardMont
               ) : (
                 <CameraIcon className="h-3.5 w-3.5" aria-hidden />
               )}
-              月初スナップショットを取得
+              現在の実績を記録
             </Button>
           )}
         </div>
@@ -345,6 +353,9 @@ export function KpiComparisonSection({ year: dashboardYear, month: dashboardMont
                   </PopoverTrigger>
                   <PopoverContent className="w-auto p-0" align="end">
                     <Calendar
+                      defaultMonth={comparisonDate ?? (availableDates.at(-1) ?? today)}
+                      startMonth={oldest}
+                      endMonth={today}
                       mode="single"
                       locale={ja}
                       selected={comparisonDate}
