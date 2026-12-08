@@ -1,5 +1,5 @@
 import type React from "react"
-import type { Metadata } from "next"
+import type { Metadata, Viewport } from "next"
 import { headers } from "next/headers"
 import { Noto_Sans_JP } from "next/font/google"
 import { Analytics } from "@vercel/analytics/next"
@@ -14,6 +14,11 @@ const noto = Noto_Sans_JP({ subsets: ["latin"], variable: "--font-noto", display
 const description = "料金設定・実績分析・需要予測をひとつに。ホテル収益管理システム「レブスト」。"
 // OGP画像などの相対URLを、AWS/Vercelの公開URLへ解決する。
 const publicMetadataBase = metadataBaseUrl(process.env.APP_PUBLIC_URL, process.env.VERCEL_PROJECT_PRODUCTION_URL)
+
+export const viewport: Viewport = {
+  // Android Chromeでは、キーボードの表示で本文の高さも縮めてチャットの最新回答を隠さない。
+  interactiveWidget: "resizes-content",
+}
 
 export const metadata: Metadata = {
   ...(publicMetadataBase ? { metadataBase: publicMetadataBase } : {}),
