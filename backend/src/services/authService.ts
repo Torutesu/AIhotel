@@ -356,8 +356,12 @@ export async function registerService(
     where: { email },
   })
 
+  // メールアドレスは全テナントで一意なので、他社や運営が使っているアドレスでもここで弾かれる。
+  // 「既に登録されています」と書くと、そのアドレスがこのサービスのどこかに居ると分かってしまうため、
+  // 運営のテナント作成（provisioningService）と同じ中立の文言にする（R-3-3）。
+  // 弾かれたこと自体は伝わる（全テナントで一意である限り避けられない）が、何が理由かは書かない
   if (existingUser) {
-    throw new ApiError(409, 'このメールアドレスは既に登録されています')
+    throw new ApiError(409, 'このメールアドレスは登録できません')
   }
 
   let tenantId: string | null = isPlatformAdmin ? null : createdBy.tenantId

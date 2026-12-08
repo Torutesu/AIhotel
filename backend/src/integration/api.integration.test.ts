@@ -323,12 +323,30 @@ describeIntegration('API 統合テスト', () => {
           hotelId: HOTEL_A,
         })
       expect(duplicate.status).toBe(409)
+      expect(duplicate.body.error).toBe('このメールアドレスは登録できません')
 
       // 登録した大小文字のままでもログインできる
       const login = await request(app)
         .post('/api/v1/auth/login')
         .send({ email: mixedCase, password: 'Created1234' })
       expect(login.status, JSON.stringify(login.body)).toBe(200)
+    })
+
+    it('他テナント・運営が使っているメールアドレスでも、自テナントの重複と同じ中立の文言になる（R-3-3）', async () => {
+      const register = (email: string) =>
+        request(app)
+          .post('/api/v1/auth/register')
+          .set('Authorization', `Bearer ${tokens.manager}`)
+          .send({ email, password: 'Created1234', name: '重複登録', role: 'OPERATOR', hotelId: HOTEL_A })
+
+      const sameTenant = await register(EMAILS.operator)
+      const otherTenant = await register(EMAILS.otherTenantManager)
+      const platform = await register(EMAILS.platformAdmin)
+      for (const res of [sameTenant, otherTenant, platform]) {
+        expect(res.status).toBe(409)
+        // 「既に登録されています」のように、そのアドレスがどこかに居ると分かる文言にしない
+        expect(res.body).toEqual({ success: false, error: 'このメールアドレスは登録できません' })
+      }
     })
 
     it('リフレッシュトークンを Bearer に使うと 401（S-1）', async () => {
