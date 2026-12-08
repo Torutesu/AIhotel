@@ -15,7 +15,9 @@ export default defineConfig({
   webServer: [
     { command: "node fixtures/demo-kv.mjs", url: "http://127.0.0.1:4199", reuseExistingServer: false },
     {
-      command: "pnpm --filter frontend dev --port 3100", url: "http://localhost:3100", timeout: 120_000,
+      // CIは本番ビルドで確認。devのFast Refreshでメモリ上の招待トークンが消える影響を排除する。
+      command: process.env.CI ? "pnpm --filter frontend build && pnpm --filter frontend exec next start -p 3100" : "pnpm --filter frontend dev --port 3100",
+      url: "http://localhost:3100", timeout: process.env.CI ? 240_000 : 120_000,
       reuseExistingServer: false,
       env: {
         NEXT_PUBLIC_DEMO_MODE: "true", NEXT_PUBLIC_DEMO_ADMIN_CONSOLE: "true",

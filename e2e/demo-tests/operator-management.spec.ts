@@ -12,13 +12,15 @@ test("個人別アカウントの招待・本人設定・再設定・停止が�
   await expect(dialog.getByText("本人に渡す設定リンク")).toBeVisible()
   const invite = await dialog.locator("p").filter({hasText:/^http:\/\/localhost:3100\/operator-setup#/}).innerText()
   await page.keyboard.press("Escape")
-  const context = await browser.newContext()
+  const context = await browser.newContext({ viewport: page.viewportSize()! })
   const person = await context.newPage()
   async function setup(url:string,password:string) {
     await person.goto(url)
     await person.getByLabel("新しいパスワード",{exact:true}).fill(password)
     await person.getByLabel("パスワード（確認）",{exact:true}).fill(password)
+    const response = person.waitForResponse(res => res.url().endsWith("/api/demo/admin/activate") && res.request().method() === "POST")
     await person.getByRole("button",{name:"設定して有効にする"}).click()
+    expect((await response).status(), "設定APIの認証・入力検証が成功すること").toBe(200)
     await expect(person.getByText(/設定が完了しました/)).toBeVisible()
   }
   await setup(invite,"PersonBefore123")
