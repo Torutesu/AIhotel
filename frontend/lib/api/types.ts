@@ -522,6 +522,8 @@ export interface DayMetrics {
 
 export interface DailyPerformanceDay {
   date: string
+  /** 販売可能室数（故障・休館を除く — A-01）。この項目を返す前のバックエンド・デモでは undefined（客室数を使う） */
+  availableRooms?: number
   /** 実績（まだ結果の出ていない日は null） */
   actual: DayMetrics | null
   /** 予約実数（結果の出ていない日の今の予約室数・稼働率。単価・売上は予約明細に売上があるときだけ） */

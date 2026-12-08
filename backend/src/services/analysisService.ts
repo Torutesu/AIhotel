@@ -488,6 +488,8 @@ export async function getDailyPerformanceService(hotelId: string, year: number, 
     const budget = context.budgets[index]
     return {
       date: day.toISOString().slice(0, 10),
+      // 販売可能室数（故障・休館を除く — A-01）。画面の月計の稼働率・REV-Per の分母
+      availableRooms: sellableOf(day),
       actual: actual
         ? {
             soldRooms: actual.soldRooms,
