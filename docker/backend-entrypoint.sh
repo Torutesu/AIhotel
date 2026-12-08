@@ -15,6 +15,14 @@ if [ "${1:-}" = "sh" ] && [ "${2:-}" = "/app/backend/entrypoint.sh" ]; then
   shift 2
 fi
 
+# DB の接続情報を分けて渡されたとき（AWS の RDS — パスワードの自動ローテーションに追従するため #139）は、
+# ここで DATABASE_URL を組み立てる。DATABASE_URL が設定されていればそちらを使う。
+# 組み立てに失敗したら（必須の値が無い）、set -e でここで止まる
+if [ -z "${DATABASE_URL:-}" ] && [ -n "${DB_HOST:-}" ]; then
+  DATABASE_URL="$(node /app/backend/database-url.mjs)"
+  export DATABASE_URL
+fi
+
 if [ "${1:-}" = "migrate" ]; then
   exec npx prisma migrate deploy
 fi

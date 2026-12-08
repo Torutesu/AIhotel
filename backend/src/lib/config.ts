@@ -47,6 +47,12 @@ const envSchema = z.object({
   JWT_EXPIRES_IN: z.string().regex(/^\d+[dhms]$/).default('15m'),
   JWT_REFRESH_EXPIRES_IN: z.string().regex(/^\d+[dhms]$/).default('7d'),
 
+  // グレースフルシャットダウン（#139）。SIGTERM から強制終了までの上限。ECS の stopTimeout（既定30秒）より短くする
+  SHUTDOWN_TIMEOUT_MS: z.coerce.number().int().min(1000).max(115_000).default(25_000),
+  // SIGTERM のあと、新しい接続の受け付けをやめるまで待つ時間。その間 /readyz は 503 を返す。
+  // ECS＋ALB は登録解除を待ってから SIGTERM を送るので 0 でよい。ヘルスチェックで外すロードバランサでは、その判定時間に合わせる
+  SHUTDOWN_DELAY_MS: z.coerce.number().int().min(0).max(60_000).default(0),
+
   // 日次バッチが着地シミュレーションとアラート判定を行う範囲。当月に加えて先の何か月か（#83）
   DAILY_JOB_MONTHS_AHEAD: z.coerce.number().int().min(0).max(12).default(3),
 
@@ -83,11 +89,14 @@ const envSchema = z.object({
   STORAGE_DRIVER: z.enum(['local', 's3']).default('local'),
   // 'local' 時の保存先ディレクトリ。相対パスは backend/ の実行ディレクトリ基準
   STORAGE_LOCAL_DIR: z.string().min(1).default('storage'),
-  // 's3' 時の設定。キーは必須でフォールバック値を持たない（未設定なら起動時に失敗させる）
+  // 's3' 時の設定。バケットは必須でフォールバック値を持たない（未設定なら起動時に失敗させる）
   S3_BUCKET: z.string().min(1).optional(),
   // AWS 以外（R2・GCS・MinIO）はエンドポイントを指定する。AWS なら省略してリージョンだけでよい
   S3_ENDPOINT: z.string().url().optional(),
-  S3_REGION: z.string().min(1).default('auto'),
+  // AWS の S3（S3_ENDPOINT なし）では必須（例: ap-northeast-1）。エンドポイントを指定したときの既定は auto（R2 向け）
+  S3_REGION: z.string().min(1).optional(),
+  // アクセスキーは任意（#139）。両方とも未設定なら SDK の既定の認証情報を使う
+  // （AWS ECS ではタスクロール。長期のアクセスキーを環境変数に置かずに済む）。片方だけの設定は起動時に失敗させる
   S3_ACCESS_KEY_ID: z.string().min(1).optional(),
   S3_SECRET_ACCESS_KEY: z.string().min(1).optional(),
   // MinIO などバケット名をパスに含める方式のサービスでは true
@@ -199,10 +208,23 @@ const envSchema = z.object({
   // 開発・テストでは型チェックや単体テストのみを回す用途があるため任意のままにする。
   .superRefine((env, ctx) => {
     if (env.STORAGE_DRIVER === 's3') {
-      for (const key of ['S3_BUCKET', 'S3_ACCESS_KEY_ID', 'S3_SECRET_ACCESS_KEY'] as const) {
-        if (!env[key]) {
-          ctx.addIssue({ code: z.ZodIssueCode.custom, path: [key], message: `STORAGE_DRIVER=s3 では ${key} が必須です` })
-        }
+      if (!env.S3_BUCKET) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['S3_BUCKET'], message: 'STORAGE_DRIVER=s3 では S3_BUCKET が必須です' })
+      }
+      if (!env.S3_ENDPOINT && !env.S3_REGION) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['S3_REGION'],
+          message: 'AWS の S3（S3_ENDPOINT なし）では S3_REGION が必須です（例: ap-northeast-1）',
+        })
+      }
+      // キーは片方だけでは使えない。両方とも未設定ならタスクロール等の既定の認証情報を使う（#139）
+      if (Boolean(env.S3_ACCESS_KEY_ID) !== Boolean(env.S3_SECRET_ACCESS_KEY)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['S3_SECRET_ACCESS_KEY'],
+          message: 'S3_ACCESS_KEY_ID と S3_SECRET_ACCESS_KEY は両方設定するか、両方とも未設定（タスクロールを使う）にしてください',
+        })
       }
     }
     if (env.MAIL_DRIVER === 'smtp') {

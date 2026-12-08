@@ -34,6 +34,7 @@ import { notFoundHandler } from './middlewares/notFoundHandler.js'
 import { requestId, requestLogger } from './utils/logger.js'
 import { verifyAccessToken } from './lib/auth.js'
 import { checkDatabaseConnection } from './services/healthService.js'
+import { isDraining } from './lib/shutdown.js'
 
 // Express アプリの組み立てのみを行う（C-10）。
 // listen とグレースフルシャットダウンは server.ts が担当する。
@@ -46,6 +47,12 @@ const app: ReturnType<typeof express> = express()
 // リバースプロキシ配下では X-Forwarded-For を信頼しないと req.ip が全てプロキシの IP になり、
 // レートリミットが全ユーザーで共有されてしまう（S-3）
 app.set('trust proxy', config.TRUST_PROXY)
+
+// 停止処理中（#139）は keep-alive を畳ませる。応答のあとで接続が閉じ、クライアントは次のリクエストを別のタスクへ送る
+app.use((_req, res, next) => {
+  if (isDraining()) res.setHeader('Connection', 'close')
+  next()
+})
 
 export const HEALTH_CHECK_PATHS = new Set(['/health', '/api/health', '/livez', '/readyz'])
 
@@ -126,6 +133,15 @@ app.use(requestLogger())
  * レートリミットの対象外（HEALTH_CHECK_PATHS）。
  */
 const healthHandler = async (_req: express.Request, res: express.Response) => {
+  // 停止処理中（#139）は DB を見ずに 503。ロードバランサに、このタスクへ振り分けないよう知らせる
+  if (isDraining()) {
+    res.status(503).json({
+      success: false,
+      error: '停止処理中です',
+      data: { status: 'draining', timestamp: new Date().toISOString() },
+    })
+    return
+  }
   const databaseHealthy = await checkDatabaseConnection()
   const status = databaseHealthy ? 'ok' : 'degraded'
 

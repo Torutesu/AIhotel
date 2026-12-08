@@ -80,8 +80,9 @@ USER node
 
 EXPOSE 3000
 
+# ページを描画しない軽いパス（#139）。ALB のヘルスチェックも同じ /livez を使う
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-  CMD node -e "fetch('http://127.0.0.1:3000/').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+  CMD node -e "fetch('http://127.0.0.1:3000/livez').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
 
 # BACKEND_URL is read at runtime by the /api/* route handler (not by rewrites(),
 # which would bake the build-time value into routes-manifest.json).
