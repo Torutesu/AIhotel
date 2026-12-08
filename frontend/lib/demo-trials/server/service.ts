@@ -374,3 +374,17 @@ async function verifyAdditionalAdminSession(kv: DemoKv, cookie: string, now: num
   const record = JSON.parse(raw) as AdditionalAdminRecord
   return !record.disabled && sameSignature(signature, sign(record.signingKey, `operator:${id}:${exp}`))
 }
+
+/** Re-authentication for approval; never replaces the logged-in trial identity. */
+export async function verifyTrialApprovalPassword(kv: DemoKv, cookie: string | undefined, password: string, ip: string | null) {
+  const session = await trialSession(kv, cookie)
+  if (!session.active || !cookie) throw new DemoTrialError(401, 'ログインし直してください')
+  const id = cookie.split('.')[0]
+  await guardFailures(kv, `approval:${id}`, ip)
+  const record = await findTrial(kv, id)
+  if (!await verifyPassword(password, record.secret)) {
+    await recordFailure(kv, `approval:${id}`, ip)
+    throw new DemoTrialError(400, '確認用パスワードが正しくありません')
+  }
+  return { id, name: session.name }
+}

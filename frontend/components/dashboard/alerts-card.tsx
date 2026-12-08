@@ -72,7 +72,7 @@ export function AlertsCard({ alerts, loading, onAlertNavigate, onAlertUpdated }:
             現在、対応が必要なアラート（Level 5・4）はありません。
           </p>
         ) : (
-          <ul className="divide-y divide-border border-t border-border">
+          <ul className="max-h-[320px] overflow-y-auto overscroll-contain divide-y divide-border border-t border-border" aria-label="対応が必要なアラート" tabIndex={0}>
             {alerts.map((alert) => {
               const style = alertStyleFor(alert)
               // 対象日・対象月の年月で遷移する（先々のアラートを今月の画面で開かない）

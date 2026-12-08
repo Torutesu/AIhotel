@@ -1,4 +1,5 @@
 "use client"
+import { BookingComparisonSection } from "@/components/dashboard/booking-comparison-section"
 
 import { PageHeading } from "@/components/page-heading"
 
@@ -203,6 +204,7 @@ export function DashboardTab({ onAlertNavigate }: DashboardTabProps) {
           {kpiError && <ErrorCard message={kpiError} onRetry={reloadKpi} />}
 
           {/* 月初比較・日付比較（U-5 — GET /dashboard/kpi/comparison） */}
+          {!kpiError && <BookingComparisonSection year={year} month={month} />}
           {!kpiError && <KpiComparisonSection year={year} month={month} summary={kpi?.summary ?? null} />}
 
           {/* 伸び率の高いサイト上位3件（設定で有効化された場合のみ・対応APIなし） */}

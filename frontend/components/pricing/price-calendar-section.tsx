@@ -9,7 +9,7 @@ import { DataTableViewport } from "@/components/ui/data-table-viewport"
 // 2026-10-24 の画面修正: 「タイプ別人数別カレンダー」を外してテーブル表示ひとつにし、現在・推奨料金ランクの上に
 // タイプの切り替え（ALL ＋ 各部屋タイプ）を置いた。タイプを選ぶとそのタイプの数値（予算はタイプ別に持たないので「-」）。
 
-import { useMemo } from "react"
+import { useMemo, useState } from "react"
 import { Info } from "lucide-react"
 
 import { Badge } from "@/components/ui/badge"
@@ -23,7 +23,6 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip"
 import { ErrorState } from "@/components/error-state"
-import { useWeekend } from "@/hooks/use-weekend"
 import {
   BUDGET_SOURCE_LABELS,
   demandBadgeClass,
@@ -162,7 +161,7 @@ export function PriceCalendarSection({
   saleOpenDaysBefore = null,
   roomTypeSwitch,
 }: PriceCalendarSectionProps) {
-  const { isWeekendDow } = useWeekend()
+  const [demandFilter, setDemandFilter] = useState("all")
 
   const selectedType = roomTypeSwitch && roomTypeSwitch.value !== ALL_ROOM_TYPES
     ? roomTypeSwitch.options.find((t) => t.id === roomTypeSwitch.value) ?? null
@@ -184,6 +183,7 @@ export function PriceCalendarSection({
     () => (selectedType ? (typeData?.calendar ?? []) : monthData.calendar),
     [selectedType, typeData, monthData.calendar],
   )
+  const filteredDays = days.filter((day) => demandFilter === "all" || day.demandLevel === demandFilter)
   const tableRooms = selectedType ? (typeData?.totalRooms ?? null) : totalRooms
   const summary = useMemo(() => summarizeCalendar(days, tableRooms), [days, tableRooms])
   const hasPending = days.some((d) => d.onHandAdr == null && d.actualAdr == null)
@@ -202,35 +202,20 @@ export function PriceCalendarSection({
             結果と想定との差異は「分析 &gt; 日別パフォーマンス」で確認できます。
             {selectedType
               ? `数値は「${selectedType.name}」（${typeData?.totalRooms ?? "-"}室）の値です。予算はタイプ別には持たないため「-」で表示します。料金ランクは全タイプ共通の段階です。`
-              : "数値は全タイプの合計（ALL）、料金ランクは基準の部屋タイプ（1名料金）のランクです。料金ランクの上の「タイプ」で部屋タイプ別に切り替えられます。"}
+              : "数値は全タイプの合計（ALL）、料金ランクは基準の部屋タイプ（1名料金）のランクです。表の上の「部屋タイプ」で切り替えられます。"}
           </p>
           <SaleOpenNote year={monthData.year} month={monthData.month} daysBefore={saleOpenDaysBefore} />
-          <p className="text-xs text-muted-foreground mb-2">
-            曜日欄の色: <span className="text-negative font-medium">祝日</span> / <span className="text-warning font-medium">特日（お盆・年末年始等）</span>
-            。特日はAIが候補を提示し、オペレーターがマスタ設定画面で修正できます。
-          </p>
-
-          {monthData.calendar.length === 0 ? (
-            <p className="text-sm text-muted-foreground py-8 text-center">この月のデータがありません。</p>
-          ) : (
-            <DataTableViewport label="日別価格カレンダー" bounded>
-              <table className="w-full text-xs">
-                <thead>
-                  {roomTypeSwitch && (
-                    // タイプの切り替えは 現在料金ランク・推奨料金ランク の上に置く（サイトコントローラーのタイプ別のランク）
-                    <tr>
-                      <th colSpan={10} aria-hidden className="p-0" />
-                      <th colSpan={2} className="px-2 pt-2 pb-1 font-normal">
-                        <div className="flex items-center justify-center gap-1.5">
+          <div className="flex flex-wrap items-end gap-4">
+            {roomTypeSwitch && (                        <div className="flex items-center justify-center gap-1.5">
                           <Label htmlFor="calendar-room-type" className="whitespace-nowrap text-[11px]">
-                            タイプ
+                            部屋タイプ
                           </Label>
                           <Select value={roomTypeSwitch.value} onValueChange={roomTypeSwitch.onChange}>
                             <SelectTrigger id="calendar-room-type" className="h-7 w-40 text-xs" data-testid="calendar-room-type">
                               <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
-                              <SelectItem value={ALL_ROOM_TYPES}>ALL</SelectItem>
+                              <SelectItem value={ALL_ROOM_TYPES}>全タイプ</SelectItem>
                               {roomTypeSwitch.options.map((t) => (
                                 <SelectItem key={t.id} value={t.id}>
                                   {t.name}
@@ -238,11 +223,27 @@ export function PriceCalendarSection({
                               ))}
                             </SelectContent>
                           </Select>
-                        </div>
-                      </th>
-                      <th colSpan={COLUMN_COUNT - 12} aria-hidden className="p-0" />
-                    </tr>
-                  )}
+                        </div>)}
+            <div className="flex items-center gap-2">
+              <Label htmlFor="calendar-demand">需要水準</Label>
+              <Select value={demandFilter} onValueChange={setDemandFilter}>
+                <SelectTrigger id="calendar-demand" className="w-40"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">すべて</SelectItem>
+                  {["A", "B", "C", "D", "E"].map((level) => <SelectItem key={level} value={level}>{level} の日</SelectItem>)}
+                </SelectContent>
+              </Select>
+            </div>
+            <p className="text-xs text-muted-foreground" role="status">{filteredDays.length}日 / {days.length}日（月集計は全日）</p>
+          </div>
+          <p className="text-xs text-muted-foreground">日曜・祝日は赤、土曜は青。特日は曜日の下に名称を表示します。日付と見出しを固定し、表の中を縦横にスクロールできます。</p>
+
+          {monthData.calendar.length === 0 ? (
+            <p className="text-sm text-muted-foreground py-8 text-center">この月のデータがありません。</p>
+          ) : (
+            <DataTableViewport label="日別価格カレンダー" bounded>
+              <table className="w-full text-xs">
+                <thead>
                   <tr className="border-b">
                     <th className="text-left py-2 px-2 font-medium whitespace-nowrap">日付</th>
                     <th className="text-left py-2 px-2 font-medium whitespace-nowrap">曜日</th>
@@ -303,8 +304,10 @@ export function PriceCalendarSection({
                         <ErrorState message={typeError} onRetry={roomTypeSwitch?.onRetry} />
                       </td>
                     </tr>
+                  ) : filteredDays.length === 0 ? (
+                    <tr><td colSpan={COLUMN_COUNT} className="p-8 text-center text-muted-foreground">この条件に該当する日はありません。需要水準を「すべて」に戻して確認してください。</td></tr>
                   ) : (
-                    days.map((day) => {
+                    filteredDays.map((day) => {
                     const [, , dayNum] = day.date.split("-")
                     const dateObj = parseDateStr(day.date)
                     const dow = dateObj.getDay()
@@ -312,14 +315,9 @@ export function PriceCalendarSection({
                     const special = specialDayNameOf(dateObj)
                     const isActualDay = day.actualAdr != null
                     const dayEvents = eventsOnDate(events, day.date)
-                    // 特日 > 祝日 > 週末（Hotel.weekendDays）の順で色付け（色のみで表現、特日は別色）
-                    const dayColorClass = special
-                      ? "text-warning font-semibold"
-                      : holiday
-                        ? "text-negative font-semibold"
-                        : isWeekendDow(dow)
-                          ? "text-primary font-medium"
-                          : ""
+                    const dayColorClass = holiday || dow === 0
+                      ? "text-negative font-semibold"
+                      : dow === 6 ? "text-blue-700 dark:text-blue-300 font-semibold" : ""
                     return (
                       <tr
                         key={day.date}
@@ -415,7 +413,7 @@ export function PriceCalendarSection({
                   <tfoot>
                     <tr className="border-t-2 font-medium">
                       <td className="py-2 px-2" colSpan={4}>
-                        月計
+                        月集計
                         <span className="ml-1 text-[10px] font-normal text-muted-foreground">
                           （ADRは売上÷室数、稼働率は月の{selectedType ? "タイプの室数" : "客室数"}に対して）
                         </span>

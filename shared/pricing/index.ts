@@ -109,3 +109,7 @@ export function toRoomTypeDay<
   }
   return { ...day, ...values }
 }
+
+export { rankCellKey, rankChangesError, applyRankApproval } from './rank-approval.js'
+export { bookingBalance } from './reservation-comparison.js'
+export type { BookingLedgerRow, BookingBalance, BookingComparison } from './reservation-comparison.js'

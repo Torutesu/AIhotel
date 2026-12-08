@@ -45,8 +45,8 @@ export function AiSummaryCard({ summary, loading }: AiSummaryCardProps) {
           </div>
         ) : summary?.content ? (
           <>
-            {/* 当月・先々の2段がスマホ幅でも枠内スクロールにならない高さ。長い解説だけ枠内でスクロールする */}
-            <div className="max-h-96 space-y-4 overflow-y-auto text-sm leading-7">
+            {/* 本文は160px以内。長い解説は枠内でスクロールする */}
+            <div role="region" aria-label="AI解説の本文" tabIndex={0} className="max-h-40 space-y-2 overflow-y-auto overscroll-contain text-sm leading-relaxed">
               {splitSummaryParagraphs(summary.content).map((p, i) => (
                 <p key={i} className="whitespace-pre-wrap">
                   {p.heading && <span className="mr-2 inline-block rounded-md bg-secondary px-2 py-0.5 text-xs font-semibold">【{p.heading}】</span>}

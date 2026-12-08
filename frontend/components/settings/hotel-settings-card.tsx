@@ -35,6 +35,7 @@ const SELECT_CLASS =
 const PHONE_PATTERN = /^[0-9+\-()\s]{10,20}$/
 
 const hotelFormSchema = z.object({
+  fiscalYearStartMonth: z.number().int().min(1).max(12),
   name: z.string().trim().min(1, "ホテル名を入力してください").max(200, "ホテル名は200文字以内で入力してください"),
   address: z.string().trim().max(300, "住所は300文字以内で入力してください"),
   totalRooms: z
@@ -98,6 +99,7 @@ function toDateInput(value: Date | string | null | undefined): string {
 
 function toFormValues(hotel: Hotel): HotelFormValues {
   return {
+    fiscalYearStartMonth: hotel.fiscalYearStartMonth ?? 4,
     name: hotel.name,
     address: hotel.address ?? "",
     totalRooms: hotel.totalRooms,
@@ -129,6 +131,7 @@ export function HotelSettingsCard() {
   } = useForm<HotelFormValues>({
     resolver: zodResolver(hotelFormSchema),
     defaultValues: {
+      fiscalYearStartMonth: 4,
       name: "",
       address: "",
       totalRooms: 1,
@@ -188,6 +191,7 @@ export function HotelSettingsCard() {
     setSaving(true)
     try {
       const updated = await api.updateHotelSettings(hotel.id, {
+        fiscalYearStartMonth: values.fiscalYearStartMonth,
         name: values.name.trim(),
         address: values.address.trim(),
         email: values.email.trim(),
@@ -271,6 +275,8 @@ export function HotelSettingsCard() {
           <ErrorState message={error} onRetry={load} />
         ) : (
           <form id="hotel-settings-form" onSubmit={handleSubmit(onSubmit)} noValidate className="space-y-4">
+<div className="space-y-2"><Label htmlFor="fiscal-start">年度開始月</Label><select id="fiscal-start" className="h-11 rounded-md border bg-background px-3" {...register("fiscalYearStartMonth", { valueAsNumber: true })} disabled={!canManage}>{Array.from({length:12},(_,i)=><option key={i+1} value={i+1}>{i+1}月</option>)}</select><p className="text-xs text-muted-foreground">年度累計はこの月から集計します。{process.env.NEXT_PUBLIC_DEMO_MODE === "true" && "デモでの設定変更は一時的で、再読み込みすると戻ります。"}</p></div>
+
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
               <div className="space-y-2">
                 <Label htmlFor="hotelName">ホテル名</Label>

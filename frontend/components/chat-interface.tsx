@@ -131,7 +131,7 @@ export function ChatInterface({ isOpen, onClose, triggerRef }: ChatInterfaceProp
 
       {/* Messages */}
       <ScrollArea className="min-h-0 flex-1 p-4" ref={scrollAreaRef}>
-        <div className="space-y-4">
+        <div className="space-y-4" role="log" aria-label="AIアシスタントとの会話" aria-live="polite">
           {messages.map((message) => (
             <div key={message.id} className={cn("flex", message.role === "user" ? "justify-end" : "justify-start")}>
               <div

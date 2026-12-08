@@ -1,3 +1,4 @@
+import type { Prisma } from "@prisma/client"
 import { prisma } from '../lib/prisma.js'
 import { logger } from '../utils/logger.js'
 import { NotFoundError } from '../middlewares/errorHandler.js'
@@ -34,9 +35,9 @@ export interface AuditLogEntry {
  */
 export type AuditAction = AuditLogEntry['action']
 
-export async function writeAuditLog(entry: AuditLogEntry): Promise<void> {
+export async function writeAuditLog(entry: AuditLogEntry, transaction?: Prisma.TransactionClient): Promise<void> {
   try {
-    await prisma.auditLog.create({
+    await (transaction ?? prisma).auditLog.create({
       data: {
         tenantId: entry.tenantId ?? null,
         userId: entry.userId ?? null,
@@ -50,6 +51,7 @@ export async function writeAuditLog(entry: AuditLogEntry): Promise<void> {
       },
     })
   } catch (error) {
+    if (transaction) throw error
     // 監査ログの失敗で本処理を失敗させないが、握り潰さず必ず warn として残す（S-6）
     logger.warn(
       {

@@ -1,0 +1,48 @@
+import { Prisma } from '@prisma/client'
+import { prisma } from '../lib/prisma.js'
+import { todayJst } from '../lib/date.js'
+import { verifyPassword } from '../lib/auth.js'
+import { ApiError, ConflictError, NotFoundError, BadRequestError } from '../middlewares/errorHandler.js'
+import { applyRankApproval, rankChangesError } from '@hotel-revenue-system/shared/pricing'
+import type { ApproveRanksRequest, RankApprovalState, ApprovedRank } from '@hotel-revenue-system/shared/types'
+import { writeAuditLog } from './auditService.js'
+
+export async function getRankApprovals(hotelId: string, year: number, month: number): Promise<RankApprovalState> {
+  const hotel = await prisma.hotel.findFirst({ where: { id: hotelId, isActive: true } })
+  if (!hotel) throw new NotFoundError('ホテル')
+  const row = await prisma.rankApprovalMonth.findFirst({ where: { hotelId, tenantId: hotel.tenantId, year, month } })
+  return { hotelId, year, month, version: row?.version ?? 0, entries: (row?.entries ?? []) as unknown as ApprovedRank[] }
+}
+
+export async function approveRanks(input: ApproveRanksRequest, userId: string): Promise<RankApprovalState> {
+  const user = await prisma.user.findFirst({ where: { id: userId, isActive: true } })
+  if (!user || !['ADMIN','MANAGER','PLATFORM_ADMIN'].includes(user.role)) throw new ApiError(403, '料金ランクの承認権限がありません')
+  if (!await verifyPassword(input.password, user.password)) throw new ApiError(400, '確認用パスワードが正しくありません')
+  try {
+    return await prisma.$transaction(async tx => {
+      const { hotelId, year, month, changes, expectedVersion } = input
+      const hotel = await tx.hotel.findFirst({ where: { id: hotelId, isActive: true, ...(user.role === 'PLATFORM_ADMIN' ? {} : { tenantId: user.tenantId! }) } })
+      if (!hotel) throw new NotFoundError('ホテル')
+      const [types, ranks] = await Promise.all([
+        tx.roomType.findMany({ where: { hotelId, tenantId: hotel.tenantId, isActive: true } }),
+        tx.priceRank.findMany({ where: { hotelId, tenantId: hotel.tenantId, isActive: true } }),
+      ])
+      const invalid = rankChangesError(changes, year, month, todayJst().toISOString().slice(0,10), types.map(t=>t.id), ranks.map(r=>r.rank))
+      if (invalid) throw new BadRequestError(invalid)
+      const row = await tx.rankApprovalMonth.findFirst({ where: { hotelId, tenantId: hotel.tenantId, year, month } })
+      if ((row?.version ?? 0) !== expectedVersion) throw new ConflictError('他の操作で承認内容が更新されました。最新の内容を確認してから承認してください')
+      const before: RankApprovalState = { hotelId, year, month, version: row?.version ?? 0, entries: (row?.entries ?? []) as unknown as ApprovedRank[] }
+      const after = applyRankApproval(before, changes, Object.fromEntries(ranks.map(r=>[r.rank,r.label])), user.name, new Date().toISOString())
+      const entries = JSON.parse(JSON.stringify(after.entries)) as Prisma.InputJsonValue
+      if (row) {
+        const result = await tx.rankApprovalMonth.updateMany({ where: { id: row.id, tenantId: hotel.tenantId, version: expectedVersion }, data: { version: after.version, entries } })
+        if (result.count !== 1) throw new ConflictError('他の操作で承認内容が更新されました。再確認してください')
+      } else await tx.rankApprovalMonth.create({ data: { hotelId, tenantId: hotel.tenantId, year, month, version: after.version, entries } })
+      await writeAuditLog({ tenantId: hotel.tenantId, userId, action: 'UPDATE', entity: 'RankApprovalMonth', entityId: `${hotelId}:${year}-${month}`, oldValue: before, newValue: after }, tx)
+      return after
+    })
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && ['P2002','P2034'].includes(error.code)) throw new ConflictError('他の操作で承認内容が更新されました。再確認してください')
+    throw error
+  }
+}

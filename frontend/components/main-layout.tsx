@@ -312,6 +312,7 @@ export function MainLayout() {
             <Menu className="h-5 w-5" aria-hidden />
           </Button>
           <BrandLockup size="small" />
+          <Button variant="ghost" size="icon" className="ml-auto h-11 w-11" onClick={(event) => { chatButtonRef.current = event.currentTarget; setChatOpen(true) }} aria-label="AIアシスタントを開く" aria-expanded={chatOpen}><MessageCircle className="h-5 w-5" aria-hidden /></Button>
           {/* ホテル切替（複数ホテルにアクセスできるユーザーのみ表示 — X-5） */}
           <HotelSwitcher compact className="w-full min-w-0 pb-3" />
         </div>
@@ -349,9 +350,8 @@ export function MainLayout() {
       {/* Chat Button - Bottom Right */}
       <Button
         size="icon"
-        className="fixed bottom-5 right-5 z-30 h-12 w-12 rounded-2xl border border-primary/10 shadow-lg md:bottom-6 md:right-6"
-        ref={chatButtonRef}
-        onClick={() => setChatOpen(!chatOpen)}
+        className="hidden md:inline-flex fixed bottom-5 right-5 z-30 h-12 w-12 rounded-2xl border border-primary/10 shadow-lg md:bottom-6 md:right-6"
+        onClick={(event) => { chatButtonRef.current = event.currentTarget; setChatOpen(!chatOpen) }}
         aria-label={chatOpen ? "AIアシスタントを閉じる" : "AIアシスタントを開く"}
         aria-expanded={chatOpen}
       >

@@ -27,6 +27,7 @@ import {
 } from "@/components/pricing/pricing-constants"
 
 import { api, type PricingCalendarDay, type RoomType } from "@/lib/api"
+import { RankReviewSection } from "@/components/pricing/rank-review-section"
 import { AiPricingProposals } from "@/components/pricing/ai-pricing-proposals"
 import type { Event as HotelEvent } from "@shared/types"
 import { monthRange, toDateStr } from "@/lib/date"
@@ -40,6 +41,7 @@ interface PricingTabProps {
 }
 
 export function PricingTab({ focusDate, onFocusDateHandled }: PricingTabProps = {}) {
+  const [pricingView, setPricingView] = useState("calendar")
   const { hotelId, hotel } = useAuth()
   const { setTab } = useAppState()
   // 対象年月は全タブ共有（URL の ?year=&month= と同期 — U-8）
@@ -188,7 +190,7 @@ export function PricingTab({ focusDate, onFocusDateHandled }: PricingTabProps = 
         <Button variant="link" className="h-auto px-1 py-0 text-xs" onClick={() => setTab("settings")}>
           設定画面の「価格戦略の初期値」
         </Button>
-        で設定します。日ごとの優先モデル（稼働優先・単価優先）は日のタイプで AI が割り当て、行をクリックした日のAI分析で確認・試算できます。
+        で設定します。日のタイプは実績と予約の傾向から推定します。日別の詳細では推奨の根拠と試算を確認できます。
       </p>
 
       <Card>
@@ -204,8 +206,20 @@ export function PricingTab({ focusDate, onFocusDateHandled }: PricingTabProps = 
 
           </div>
 
+          <div className="flex gap-4 border-b mb-4" role="tablist" aria-label="料金の検討方法">
+            {[['calendar','ランク設定・日別状況'],['review','ランク変更案']].map(([value,label]) => <button key={value} role="tab" id={`pricing-tab-${value}`} aria-controls={`pricing-panel-${value}`} tabIndex={pricingView === value ? 0 : -1} onKeyDown={(event) => {
+              if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return
+              event.preventDefault()
+              const next = event.key === "Home" ? "calendar" : event.key === "End" ? "review" : value === "calendar" ? "review" : "calendar"
+              setPricingView(next)
+              document.getElementById(`pricing-tab-${next}`)?.focus()
+            }} aria-selected={pricingView === value} className={`min-h-11 px-2 text-sm border-b-2 ${pricingView === value ? 'border-foreground font-semibold' : 'border-transparent text-muted-foreground'}`} onClick={() => setPricingView(value)}>{label}</button>)}
+          </div>
+          <div role="tabpanel" id="pricing-panel-review" aria-labelledby="pricing-tab-review" hidden={pricingView !== "review"}><RankReviewSection key={`${hotelId}-${selectedYear}-${selectedMonth}`} hotelId={hotelId} year={selectedYear} month={selectedMonth} days={calendarData?.year === selectedYear && calendarData.month === selectedMonth ? calendarData.calendar : []} /></div>
+          <div role="tabpanel" id="pricing-panel-calendar" aria-labelledby="pricing-tab-calendar" hidden={pricingView !== "calendar"}>
           {/* 着地予測（U-2 — GET /pricing/simulation / POST /pricing/recompute） */}
           <LandingForecastSummary
+            showRecompute={false}
             year={selectedYear}
             month={selectedMonth}
             current={currentPerformance}
@@ -239,6 +253,7 @@ export function PricingTab({ focusDate, onFocusDateHandled }: PricingTabProps = 
               />
             ))
           )}
+          </div>
         </CardContent>
       </Card>
 
