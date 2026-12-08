@@ -11,8 +11,13 @@ import "./globals.css"
 // 採用したロゴ資料と同じ日本語の文字組を使用する。
 const noto = Noto_Sans_JP({ subsets: ["latin"], variable: "--font-noto", display: "swap" })
 const description = "料金設定・実績分析・需要予測をひとつに。ホテル収益管理システム「レブスト」。"
+// OGP画像などの相対URLを、AWS/Vercelの公開URLへ解決する。
+const configuredPublicUrl = process.env.APP_PUBLIC_URL?.trim()
+const vercelProductionHost = process.env.VERCEL_PROJECT_PRODUCTION_URL?.trim()
+const metadataBaseUrl = configuredPublicUrl || (vercelProductionHost ? `https://${vercelProductionHost}` : undefined)
 
 export const metadata: Metadata = {
+  ...(metadataBaseUrl ? { metadataBase: new URL(metadataBaseUrl) } : {}),
   title: APP_NAME,
   applicationName: APP_NAME,
   description,
