@@ -21,3 +21,7 @@ updates:
     directory: /docker
     schedule:
       interval: monthly
+    ignore:
+      # Node のメジャーは 22 LTS にそろえる方針（#84）。engines・.nvmrc と一緒に手動で上げる
+      - dependency-name: "*"
+        update-types: [version-update:semver-major]
