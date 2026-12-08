@@ -58,4 +58,14 @@ suite('rank approval: real DB persistence, authorization and atomicity',()=>{
   expect(state.version).toBe(2);expect(state.entries).toHaveLength(2)
   expect(await db.auditLog.count({where:{entity:'RankApprovalMonth',tenantId:prefix+'a'}})).toBe(2)
  })
+ it('persists rank 80 and reads it back without changing the other room type',async()=>{
+  await db.priceRank.create({data:{hotelId,tenantId:prefix+'a',rank:80,label:'R80',price1P:80000,price2P:100000,isActive:true}})
+  const before=(await get()).body.data
+  const res=await post({expectedVersion:before.version,changes:[{...changes[0],rank:80}]})
+  expect(res.status,JSON.stringify(res.body)).toBe(200)
+  const state=(await get()).body.data
+  expect(state.entries.find((e:{roomTypeId:string})=>e.roomTypeId===changes[0].roomTypeId).rank).toBe(80)
+  expect(state.entries.find((e:{roomTypeId:string})=>e.roomTypeId===changes[1].roomTypeId)).toEqual(before.entries.find((e:{roomTypeId:string})=>e.roomTypeId===changes[1].roomTypeId))
+ })
+
 })

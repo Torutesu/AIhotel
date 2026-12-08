@@ -1392,7 +1392,7 @@ export type ChatInput = z.infer<typeof chatSchema>
 export const approveRanksSchema = monthQuerySchema.extend({
   expectedVersion: z.number().int().min(0),
   password: z.string().min(1).max(256),
-  changes: z.array(z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), roomTypeId: entityIdSchema, rank: z.number().int().min(1).max(40) }).strict()).min(1).max(1000),
+  changes: z.array(z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), roomTypeId: entityIdSchema, rank: z.number().int().min(1).max(MAX_PRICE_RANKS) }).strict()).min(1).max(1000),
 }).strict()
 
 export const bookingComparisonQuerySchema = monthQuerySchema.extend({ baseDate: dateOnlyInputSchema.refine(d => d <= todayJst() && d.getTime() >= todayJst().getTime() - 365 * 86400000, "比較日は過去365日以内を指定してください") })

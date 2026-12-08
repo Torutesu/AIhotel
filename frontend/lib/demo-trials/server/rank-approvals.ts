@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { MAX_PRICE_RANKS } from '@shared/validation'
 import type { RankApprovalState } from '@shared/types'
 import { applyRankApproval, rankChangesError } from '@shared/pricing'
 import { MOCK_HOTEL_ID } from '@/lib/api/demo-identity'
@@ -8,7 +9,7 @@ import type { DemoKv } from './kv'
 import { trialSession, verifyTrialApprovalPassword } from './service'
 
 export const rankPeriodSchema = z.object({ hotelId: z.literal(MOCK_HOTEL_ID), year: z.coerce.number().int().min(2020).max(2100), month: z.coerce.number().int().min(1).max(12) }).strict()
-export const rankApprovalSchema = rankPeriodSchema.extend({ expectedVersion: z.number().int().min(0), password: z.string().min(1).max(256), changes: z.array(z.object({date:z.string().regex(/^\d{4}-\d{2}-\d{2}$/),roomTypeId:z.string().min(1).max(64),rank:z.number().int().min(1).max(40)}).strict()).min(1).max(1000) }).strict()
+export const rankApprovalSchema = rankPeriodSchema.extend({ expectedVersion: z.number().int().min(0), password: z.string().min(1).max(256), changes: z.array(z.object({date:z.string().regex(/^\d{4}-\d{2}-\d{2}$/),roomTypeId:z.string().min(1).max(64),rank:z.number().int().min(1).max(MAX_PRICE_RANKS)}).strict()).min(1).max(1000) }).strict()
 type Stored = { state: RankApprovalState; history: Array<{ version: number; actor: string; at: string; changes: z.infer<typeof rankApprovalSchema>['changes'] }> }
 async function identity(kv: DemoKv, cookie: string | undefined) {
   const session = await trialSession(kv, cookie)
