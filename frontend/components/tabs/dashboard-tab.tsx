@@ -237,7 +237,7 @@ export function DashboardTab({ onAlertNavigate }: DashboardTabProps) {
             />
           )}
 
-          <InventoryTableCard totalRooms={totalRooms} year={year} month={month} />
+          <InventoryTableCard year={year} month={month} />
         </section>
       </div>
     </div>

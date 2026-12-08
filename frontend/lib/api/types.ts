@@ -1048,3 +1048,41 @@ export interface RoomClosureInput {
   rooms: number
   reason: string | null
 }
+
+// ---- 在庫表（F-DASH-08 — GET /dashboard/inventory） ----
+
+export interface InventoryGroupFigures {
+  booked: number
+  wash: number
+  expected: number
+}
+
+export interface InventoryDayRow {
+  /** yyyy-MM-dd */
+  date: string
+  dow: number
+  types: Array<{ id: string; remaining: number; diff: number; outOfOrder: number }>
+  /** 部屋タイプの無い予約の室数（合計には入る） */
+  unassignedBooked: number
+  totalRemaining: number
+  totalDiff: number
+  totalOutOfOrder: number
+  individualBooked: number
+  group: InventoryGroupFigures
+  segments: Record<string, InventoryGroupFigures>
+  /** 残室想定 = 残室 ＋ wash 想定 */
+  sellable: number
+}
+
+export interface InventoryResponse {
+  start: string
+  days: number
+  compareDays: number
+  compareDate: string
+  roomTypes: Array<{ id: string; name: string; code: string; count: number }>
+  totalRooms: number
+  hasReservations: boolean
+  groupTypes: string[]
+  washRates: Record<string, number>
+  rows: InventoryDayRow[]
+}

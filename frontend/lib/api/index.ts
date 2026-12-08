@@ -25,7 +25,7 @@ import type {
   CompetitorPrices, MonthlyTrend, CompetitorAnalysis, CreateEventInput, UpdateEventInput,
   CreatePriceRankInput, UpdateHotelSettingsInput, SetupStatus, CreateCompetitorInput, UpdateCompetitorInput,
   DashboardPreference, UserPreferences, CompetitorFetchSourceStatus, EventImportRow, ImportResult, NewHotelInput,
-  NewHotelOpening
+  NewHotelOpening, InventoryResponse
 } from "./types"
 import {
   mockDashboardKpi, mockAlerts, mockAiSummary, mockPricingCalendar,
@@ -44,6 +44,7 @@ import { mockChatReply } from "./demo-chat"
 import { demoShared, demoSharedStatus } from "./demo-shared"
 import { currentTrialId } from "@/lib/demo-trials/link"
 import { analysisEndpoints } from "./analysis"
+import { mockInventory } from "./demo-inventory"
 import { externalSignalsEndpoints } from "./externalSignals"
 
 // フロントエンドが扱うホテルは APIレスポンス型（weekendDays が number[] 確定）に統一する（U-6）
@@ -289,6 +290,14 @@ export const api = {
           `/api/v1/dashboard/kpi/comparison?hotelId=${hotelId}&year=${year}&month=${month}${baseDateParam}`
         ),
       () => mockKpiSnapshots(hotelId, year, month, baseDate)
+    )
+  },
+
+  /** 在庫表（F-DASH-08）。start から days 日、比較時点は今日 − compareDays */
+  inventory(hotelId: string, start: string, days: number, compareDays: number): Promise<InventoryResponse> {
+    return withDemoFallback(
+      () => rawRequest(`/api/v1/dashboard/inventory?hotelId=${hotelId}&start=${start}&days=${days}&compareDays=${compareDays}`),
+      () => mockInventory(MOCK_HOTEL.totalRooms, start, days, compareDays)
     )
   },
 

@@ -907,6 +907,15 @@ export const monthTargetSchema = z.object({
   month: z.number().int().min(1).max(12),
 })
 
+// 在庫表（F-DASH-08）: start から days 日。比較時点は今日 − compareDays（前日・1週間前・1か月前）
+export const inventoryQuerySchema = z.object({
+  hotelId: z.string().min(1),
+  start: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, '日付は yyyy-MM-dd で指定してください'),
+  days: z.coerce.number().int().min(1).max(31).default(14),
+  compareDays: z.coerce.number().int().min(1).max(90).default(7),
+})
+export type InventoryQuery = z.infer<typeof inventoryQuerySchema>
+
 export const kpiComparisonQuerySchema = monthQuerySchema.extend({
   baseDate: dateOnlyInputSchema.optional(),
 })

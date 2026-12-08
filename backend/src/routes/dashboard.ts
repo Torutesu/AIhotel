@@ -9,6 +9,7 @@ import {
   updateAlertStatusSchema,
   monthTargetSchema,
   idParamSchema,
+  inventoryQuerySchema,
 } from '../lib/validators.js'
 import {
   getKpi,
@@ -17,6 +18,7 @@ import {
   getAiSummary,
   patchAlertStatus,
   postKpiSnapshot,
+  getInventory,
 } from '../controllers/dashboardController.js'
 
 export const dashboardRouter: ExpressRouter = Router()
@@ -47,6 +49,9 @@ dashboardRouter.get('/alerts', requireQueryHotelAccess, validate(alertsQuerySche
 
 // GET /api/v1/dashboard/ai-summary?hotelId=&section=
 dashboardRouter.get('/ai-summary', requireQueryHotelAccess, validate(aiSummaryQuerySchema, 'query'), getAiSummary)
+
+// GET /api/v1/dashboard/inventory?hotelId=&start=&days=&compareDays= — 在庫表（予約明細から）
+dashboardRouter.get('/inventory', requireQueryHotelAccess, validate(inventoryQuerySchema, 'query'), getInventory)
 
 /**
  * アラート操作のロール判定（N-4）。
