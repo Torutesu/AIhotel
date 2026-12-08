@@ -12,7 +12,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { ErrorState } from "@/components/error-state"
 import { useAuth } from "@/components/auth-provider"
 import { useApiQuery } from "@/hooks/use-api-query"
-import { api, type ChannelBreakdown } from "@/lib/api"
+import { api, type ChannelBreakdown, type ChannelCategoryRow } from "@/lib/api"
 import { monthLabel, parseMonthStr } from "@/lib/date"
 import { useTargetPeriod, type AnalysisSectionProps } from "@/components/analysis/section-props"
 import {
@@ -42,7 +42,7 @@ export function ChannelAnalysisSection(props: AnalysisSectionProps) {
       topWithOthers(
         channels.map((c) => ({
           key: c.channel,
-          name: c.channel,
+          name: c.name ?? c.channel,
           soldRooms: c.roomsSold,
           occupancy: c.occupancy,
           adr: c.adr,
@@ -90,10 +90,62 @@ export function ChannelAnalysisSection(props: AnalysisSectionProps) {
               testId="channel-composition-table"
               note={`全${channels.length}社。客単価・DOR・平均宿泊数は宿泊人数・泊数の入った予約データ（PMS/サイトコントローラー連携）後に表示します。`}
             />
+            {data?.hasChannelMaster ? (
+              <ChannelCategoryTable categories={data.categories ?? []} channels={channels} />
+            ) : (
+              <p className="text-xs text-muted-foreground">
+                設定 → 販売チャネルで区分（OTA・リアルAGT・直販 など）と手数料率を登録すると、区分ごとの集計とネット ADR を表示します。
+              </p>
+            )}
             <SegmentMonthCurveChart rows={rows} title="チャネル別の月のブッキングカーブ" />
           </>
         )}
       </CardContent>
     </Card>
+  )
+}
+
+const yen = (v: number | null | undefined) => (v == null ? "-" : `¥${v.toLocaleString("ja-JP")}`)
+
+/** 区分ごとの集計とネット ADR（A-06。ネット ADR = 税抜売上 ×（1 − 手数料率）÷ 室数） */
+export function ChannelCategoryTable({ categories, channels }: { categories: ChannelCategoryRow[]; channels: ChannelBreakdown["channels"] }) {
+  const missingRate = channels.filter((c) => c.commissionRate == null).length
+  return (
+    <div className="space-y-1">
+      <p className="text-sm font-medium">区分別・ネット ADR</p>
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[560px] text-xs" data-testid="channel-category-table">
+          <thead>
+            <tr className="border-b text-muted-foreground">
+              <th className="px-2 py-1.5 text-left font-medium">区分</th>
+              <th className="px-2 py-1.5 text-right font-medium">販売室数</th>
+              <th className="px-2 py-1.5 text-right font-medium">室料売上</th>
+              <th className="px-2 py-1.5 text-right font-medium">構成比</th>
+              <th className="px-2 py-1.5 text-right font-medium">ADR</th>
+              <th className="px-2 py-1.5 text-right font-medium">手数料控除後の売上</th>
+              <th className="px-2 py-1.5 text-right font-medium">ネット ADR</th>
+            </tr>
+          </thead>
+          <tbody>
+            {categories.map((c) => (
+              <tr key={c.category} className="border-b last:border-0">
+                <td className="px-2 py-1.5">{c.category}</td>
+                <td className="px-2 py-1.5 text-right tabular-nums">{c.roomsSold.toLocaleString("ja-JP")}</td>
+                <td className="px-2 py-1.5 text-right tabular-nums">{yen(c.revenue)}</td>
+                <td className="px-2 py-1.5 text-right tabular-nums">{c.revenueShare}%</td>
+                <td className="px-2 py-1.5 text-right tabular-nums">{yen(c.adr)}</td>
+                <td className="px-2 py-1.5 text-right tabular-nums">{yen(c.netRevenue)}</td>
+                <td className="px-2 py-1.5 text-right font-medium tabular-nums">{yen(c.netAdr)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {missingRate > 0 && (
+        <p className="text-[11px] text-muted-foreground">
+          ※ 手数料率の登録が無いチャネル（{missingRate}社）は、手数料を引かずに足しています。
+        </p>
+      )}
+    </div>
   )
 }

@@ -446,6 +446,53 @@ export const importRoomClosuresSchema = z
   })
   .refine((d) => d.replaceFrom <= d.replaceTo, { ...ifFieldsValid, path: ['replaceTo'], message: '範囲の終わりは初め以降にしてください' })
 
+// ---- 団体（はいむるぶし導入計画 P1-4 — ヒアリング ID19〜30） ----
+const groupFields = {
+  code: z.string().trim().min(1).max(100).nullable().optional(),
+  name: z.string().trim().min(1, '団体名を入力してください').max(200),
+  groupType: z.string().trim().max(50).nullable().optional(),
+  agent: z.string().trim().max(100).nullable().optional(),
+  stayStartDate: importDateSchema,
+  stayEndDate: importDateSchema,
+  rooms: z.number().int('室数は整数で入力してください').min(0).max(10000),
+  guests: z.number().int().min(0).max(100000).nullable().optional(),
+  certainty: z.number().int().min(0).max(100).nullable().optional(),
+  washRate: z.number().min(0).max(1).nullable().optional(),
+  notes: z.string().trim().max(1000).nullable().optional(),
+  status: z.enum(['tentative', 'confirmed', 'cancelled']).optional(),
+}
+const groupOrder = (d: { stayStartDate: string; stayEndDate: string }) => d.stayStartDate <= d.stayEndDate
+export const groupBookingSchema = z
+  .object({ hotelId: entityIdSchema, ...groupFields })
+  .refine(groupOrder, { ...ifFieldsValid, path: ['stayEndDate'], message: 'チェックアウト日は到着日以降にしてください' })
+export const groupBookingsQuerySchema = z.object({
+  hotelId: entityIdSchema,
+  from: importDateSchema.optional(),
+  to: importDateSchema.optional(),
+})
+/** 取得 PC からの団体の取り込み（団体コードで更新。送らなかった団体は消さない） */
+export const importGroupBookingsSchema = z.object({
+  hotelId: entityIdSchema,
+  dryRun: z.boolean().optional(),
+  rows: z
+    .array(
+      z
+        .object({ ...groupFields, code: z.string().trim().min(1).max(100) })
+        .refine(groupOrder, { ...ifFieldsValid, path: ['stayEndDate'], message: 'チェックアウト日は到着日以降にしてください' })
+    )
+    .max(2000, '1回に取り込めるのは2000行までです'),
+})
+
+// ---- 販売チャネルのマスタ（P1-5、A-06 — ネット ADR） ----
+export const salesChannelSchema = z.object({
+  hotelId: entityIdSchema,
+  code: z.string().trim().min(1, '予約明細のチャネルの値を入力してください').max(100),
+  name: z.string().trim().min(1, '表示名を入力してください').max(100),
+  category: z.string().trim().max(50).nullable().optional(),
+  commissionRate: z.number().min(0, '手数料率は0〜100%で入力してください').max(1, '手数料率は0〜100%で入力してください').nullable().optional(),
+  sortOrder: z.number().int().min(0).max(10000).optional(),
+})
+
 /** 競合価格の取り込みの最大行数。競合5社×90日×取得元8つを1回で入れられる（#9） */
 export const MAX_COMPETITOR_IMPORT_ROWS = 5000
 
@@ -1142,6 +1189,10 @@ export type CreateRoomClosureInput = z.infer<typeof createRoomClosureSchema>
 export type UpdateRoomClosureInput = z.infer<typeof updateRoomClosureSchema>
 export type RoomClosuresQuery = z.infer<typeof roomClosuresQuerySchema>
 export type ImportRoomClosuresInput = z.infer<typeof importRoomClosuresSchema>
+export type GroupBookingInput = z.infer<typeof groupBookingSchema>
+export type GroupBookingsQuery = z.infer<typeof groupBookingsQuerySchema>
+export type ImportGroupBookingsInput = z.infer<typeof importGroupBookingsSchema>
+export type SalesChannelInput = z.infer<typeof salesChannelSchema>
 export type ImportCompetitorPricesInput = z.infer<typeof importCompetitorPricesSchema>
 export type ImportOtbInput = z.infer<typeof importOtbSchema>
 export type ImportEventsInput = z.infer<typeof importEventsSchema>

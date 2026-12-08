@@ -15,7 +15,7 @@ import type { CompetitorPriceCsvRow, OtbCsvRow } from "@/lib/import-csv"
 import type {
   CopyableSettingsItem, HotelIntegration, HotelIntegrationInput, IntegrationKind, SetupWorkbookResult,
   IntegrationKeySummary, IssuedIntegrationKey, IntegrationRunsView,
-  RoomClosure, RoomClosureInput,
+  RoomClosure, RoomClosureInput, GroupBookingsView, GroupBookingInput, GroupBooking, SalesChannel, SalesChannelInput,
 } from "./types"
 
 export const adminEndpoints = {
@@ -210,6 +210,40 @@ export const adminEndpoints = {
 
   deleteRoomClosure(id: string, hotelId: string): Promise<void> {
     return rawRequest(`/api/v1/settings/room-closures/${id}?hotelId=${hotelId}`, { method: "DELETE" })
+  },
+
+  /** 団体（P1-4）。既定は30日前から先に泊まる団体。実予約（団体コードで照合）と使う wash 率つき */
+  groupBookings(hotelId: string): Promise<GroupBookingsView> {
+    return withDemoFallback(() => rawRequest(`/api/v1/settings/groups?hotelId=${hotelId}`), () => ({ groups: [], historicalWashRates: {}, groupTypes: [] }))
+  },
+
+  createGroupBooking(hotelId: string, input: GroupBookingInput): Promise<GroupBooking> {
+    return rawRequest("/api/v1/settings/groups", { method: "POST", body: JSON.stringify({ hotelId, ...input }) })
+  },
+
+  updateGroupBooking(id: string, hotelId: string, input: GroupBookingInput): Promise<GroupBooking> {
+    return rawRequest(`/api/v1/settings/groups/${id}`, { method: "PUT", body: JSON.stringify({ hotelId, ...input }) })
+  },
+
+  deleteGroupBooking(id: string, hotelId: string): Promise<void> {
+    return rawRequest(`/api/v1/settings/groups/${id}?hotelId=${hotelId}`, { method: "DELETE" })
+  },
+
+  /** 販売チャネルのマスタ（P1-5・A-06） */
+  salesChannels(hotelId: string): Promise<SalesChannel[]> {
+    return withDemoFallback(() => rawRequest(`/api/v1/settings/sales-channels?hotelId=${hotelId}`), () => [])
+  },
+
+  createSalesChannel(hotelId: string, input: SalesChannelInput): Promise<SalesChannel> {
+    return rawRequest("/api/v1/settings/sales-channels", { method: "POST", body: JSON.stringify({ hotelId, ...input }) })
+  },
+
+  updateSalesChannel(id: string, hotelId: string, input: SalesChannelInput): Promise<SalesChannel> {
+    return rawRequest(`/api/v1/settings/sales-channels/${id}`, { method: "PUT", body: JSON.stringify({ hotelId, ...input }) })
+  },
+
+  deleteSalesChannel(id: string, hotelId: string): Promise<void> {
+    return rawRequest(`/api/v1/settings/sales-channels/${id}?hotelId=${hotelId}`, { method: "DELETE" })
   },
 
   /** テナント一覧（運営のみ） */

@@ -770,7 +770,29 @@ export interface ChannelBreakdown {
     lastYearRevenue: number | null
     /** 室料売上の前年同月比（%）。前年の実績が無ければ null（2026-10: 前月比はやめた） */
     revenueYoy: number | null
+    /** 販売チャネルのマスタ（設定 → 販売チャネル）の表示名・区分・手数料率。マスタに無ければ null */
+    name?: string | null
+    category?: string | null
+    commissionRate?: number | null
+    /** 手数料を引いた売上・ネット ADR（A-06）。手数料率が未設定なら null */
+    netRevenue?: number | null
+    netAdr?: number | null
   }>
+  /** 区分（OTA・リアルAGT・直販 など）ごとの集計。区分の無いチャネルは「未分類」 */
+  categories?: ChannelCategoryRow[]
+  /** 販売チャネルのマスタが登録されているか */
+  hasChannelMaster?: boolean
+}
+
+export interface ChannelCategoryRow {
+  category: string
+  roomsSold: number
+  revenue: number
+  adr: number | null
+  /** 手数料率の分からないチャネルは売上のまま足す */
+  netRevenue: number
+  netAdr: number | null
+  revenueShare: number
 }
 
 /** GET /api/v1/analysis/room-types（#88） */
@@ -884,7 +906,7 @@ export interface IntegrationRunsView {
   hasActiveKey: boolean
   runs: Array<{
     id: string
-    kind: IntegrationIngestKind | "room-closures" | "agent-report"
+    kind: IntegrationIngestKind | "room-closures" | "groups" | "agent-report"
     status: IntegrationRunStatus
     dryRun: boolean
     rowCount: number | null
@@ -1085,4 +1107,70 @@ export interface InventoryResponse {
   groupTypes: string[]
   washRates: Record<string, number>
   rows: InventoryDayRow[]
+}
+
+// ---- 団体（P1-4 — GET /settings/groups） ----
+
+export type GroupStatus = "tentative" | "confirmed" | "cancelled"
+
+export interface GroupBooking {
+  id: string
+  code: string | null
+  name: string
+  groupType: string | null
+  agent: string | null
+  stayStartDate: string
+  stayEndDate: string
+  nights: number
+  /** ブロック室数（1泊あたり） */
+  rooms: number
+  guests: number | null
+  /** 確度・催行率（0〜100） */
+  certainty: number | null
+  washRate: number | null
+  effectiveWashRate: number
+  washRateSource: "registered" | "historical" | "none"
+  notes: string | null
+  status: GroupStatus
+  pickup: { pickedUpRooms: number; pickedUpRoomNights: number; cancelledRoomNights: number; revenue: number }
+  remainingBlock: number
+  expectedRooms: number
+}
+
+export interface GroupBookingsView {
+  groups: GroupBooking[]
+  historicalWashRates: Record<string, number>
+  groupTypes: string[]
+}
+
+export interface GroupBookingInput {
+  code: string | null
+  name: string
+  groupType: string | null
+  agent: string | null
+  stayStartDate: string
+  stayEndDate: string
+  rooms: number
+  certainty: number | null
+  washRate: number | null
+  notes: string | null
+  status: GroupStatus
+}
+
+// ---- 販売チャネルのマスタ（P1-5・A-06 — GET /settings/sales-channels） ----
+
+export interface SalesChannel {
+  id: string
+  code: string
+  name: string
+  category: string | null
+  commissionRate: number | null
+  sortOrder: number
+}
+
+export interface SalesChannelInput {
+  code: string
+  name: string
+  category: string | null
+  commissionRate: number | null
 }

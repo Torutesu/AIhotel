@@ -24,10 +24,23 @@ import {
   createRoomClosureSchema,
   updateRoomClosureSchema,
   roomClosuresQuerySchema,
+  groupBookingSchema,
+  groupBookingsQuerySchema,
+  salesChannelSchema,
 } from '../lib/validators.js'
 import { getIntegrationKeys, createIntegrationKey, revokeIntegrationKey, getIntegrationRuns } from '../controllers/integrationKeysController.js'
 import { getIpRestriction, updateIpRestriction } from '../controllers/ipRestrictionController.js'
 import { getRoomClosures, createRoomClosure, updateRoomClosure, deleteRoomClosure } from '../controllers/roomClosuresController.js'
+import {
+  getGroups,
+  createGroup,
+  updateGroup,
+  deleteGroup,
+  getSalesChannels,
+  createSalesChannel,
+  updateSalesChannel,
+  deleteSalesChannel,
+} from '../controllers/groupsAndChannelsController.js'
 import {
   getIntegrations,
   upsertIntegration,
@@ -267,6 +280,54 @@ settingsRouter.delete(
   validate(hotelIdQuerySchema, 'query'),
   requireHotelAccess((req) => req.query.hotelId),
   deleteRoomClosure
+)
+
+// 団体（P1-4）。閲覧は全ロール、変更は MANAGER 以上
+// GET /api/v1/settings/groups?hotelId=&from=&to=
+settingsRouter.get('/groups', validate(groupBookingsQuerySchema, 'query'), requireHotelAccess((req) => req.query.hotelId), getGroups)
+settingsRouter.post('/groups', requireRole('ADMIN', 'MANAGER'), validate(groupBookingSchema), requireHotelAccess((req) => req.body?.hotelId), createGroup)
+settingsRouter.put(
+  '/groups/:id',
+  requireRole('ADMIN', 'MANAGER'),
+  validate(idParamSchema, 'params'),
+  validate(groupBookingSchema),
+  requireHotelAccess((req) => req.body?.hotelId),
+  updateGroup
+)
+settingsRouter.delete(
+  '/groups/:id',
+  requireRole('ADMIN', 'MANAGER'),
+  validate(idParamSchema, 'params'),
+  validate(hotelIdQuerySchema, 'query'),
+  requireHotelAccess((req) => req.query.hotelId),
+  deleteGroup
+)
+
+// 販売チャネルのマスタ（P1-5、A-06）。閲覧は全ロール、変更は MANAGER 以上
+// GET /api/v1/settings/sales-channels?hotelId=
+settingsRouter.get('/sales-channels', validate(hotelIdQuerySchema, 'query'), requireHotelAccess((req) => req.query.hotelId), getSalesChannels)
+settingsRouter.post(
+  '/sales-channels',
+  requireRole('ADMIN', 'MANAGER'),
+  validate(salesChannelSchema),
+  requireHotelAccess((req) => req.body?.hotelId),
+  createSalesChannel
+)
+settingsRouter.put(
+  '/sales-channels/:id',
+  requireRole('ADMIN', 'MANAGER'),
+  validate(idParamSchema, 'params'),
+  validate(salesChannelSchema),
+  requireHotelAccess((req) => req.body?.hotelId),
+  updateSalesChannel
+)
+settingsRouter.delete(
+  '/sales-channels/:id',
+  requireRole('ADMIN', 'MANAGER'),
+  validate(idParamSchema, 'params'),
+  validate(hotelIdQuerySchema, 'query'),
+  requireHotelAccess((req) => req.query.hotelId),
+  deleteSalesChannel
 )
 
 // 連携先（PMS・サイトコントローラー）の記録（#13）。閲覧は全ロール、変更は MANAGER 以上

@@ -1,4 +1,5 @@
 import express, { Router, type Router as ExpressRouter } from 'express'
+import { importGroups } from '../controllers/groupsAndChannelsController.js'
 import { authenticateIntegrationKey, bindHotelFromIntegrationKey } from '../middlewares/integrationAuth.js'
 import { validate } from '../middlewares/validate.js'
 import {
@@ -6,6 +7,7 @@ import {
   importOtbSchema,
   importReservationsSchema,
   importRoomClosuresSchema,
+  importGroupBookingsSchema,
   integrationRunReportSchema,
 } from '../lib/validators.js'
 import { importRoomClosures } from '../controllers/roomClosuresController.js'
@@ -65,6 +67,15 @@ integrationsRouter.post(
   bindHotelFromIntegrationKey,
   validate(importRoomClosuresSchema),
   importRoomClosures
+)
+
+// POST /api/v1/integrations/imports/groups — PMS の団体（団体コード・種別・代理店・確度 — P1-4）
+integrationsRouter.post(
+  '/imports/groups',
+  recordIntegrationRun('groups'),
+  bindHotelFromIntegrationKey,
+  validate(importGroupBookingsSchema),
+  importGroups
 )
 
 // POST /api/v1/integrations/runs — 取得 PC からの実行の報告（成功・失敗・中断）。

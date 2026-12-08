@@ -20,6 +20,7 @@ const KIND_LABELS: Record<IntegrationRunsView["runs"][number]["kind"], string> =
   otb: "予約数（OTB）",
   "daily-data": "日次実績",
   "room-closures": "販売停止（故障部屋）",
+  groups: "団体",
   "agent-report": "PC の実行報告",
 }
 
