@@ -34,3 +34,18 @@ export function roundDor(value: number | null): number | null {
 export function formatRatePercent(value: number | null | undefined): string {
   return value == null || Number.isNaN(value) ? KPI_EMPTY : `${(value * 100).toFixed(1)}%`
 }
+
+/** 消費税率（宿泊。入湯税・宿泊税は定額で人数・泊に掛かるので、ここでは外さない） */
+export const CONSUMPTION_TAX_RATE = 0.1
+
+/**
+ * 税抜きの売上（表示ルール A-05 のネット ADR に使う）。ホテルの売上の定義（P1-2）が税込みなら消費税を外す
+ */
+export function taxExcludedRevenue(revenue: number, revenueIncludesTax: boolean): number {
+  return revenueIncludesTax ? revenue / (1 + CONSUMPTION_TAX_RATE) : revenue
+}
+
+/** 売上の定義が税込みか（RevenueBasis の *_GROSS） */
+export function revenueIncludesTax(basis: string | null | undefined): boolean {
+  return basis === 'ROOM_GROSS' || basis === 'ROOM_MEAL_GROSS'
+}
