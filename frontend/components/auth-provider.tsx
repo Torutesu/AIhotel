@@ -78,14 +78,17 @@ async function hotelsFor(user: User & { hotel?: Hotel | null }): Promise<Hotel[]
   return user.mustChangePassword ? [] : resolveHotels(user)
 }
 
-export function AuthProvider({ children }: { children: ReactNode }) {
+export function AuthProvider({ children, initialTrialAccess }: {
+  children: ReactNode
+  initialTrialAccess?: { trialId: string; token: string }
+}) {
   const { hotelParam, setHotelParam } = useAppState()
-  const trialParam = useSearchParams().get("trial")
+  const trialParam = useSearchParams().get("trial") ?? initialTrialAccess?.trialId ?? null
   const [user, setUser] = useState<User | null>(null)
   const [hotels, setHotels] = useState<Hotel[]>([])
   const [loading, setLoading] = useState(true)
   const [restoreError, setRestoreError] = useState<string | null>(null)
-  const linkLogin = useRef<{ trialId: string; token: string; pending?: ReturnType<typeof api.loginTrialLink> } | null>(null)
+  const linkLogin = useRef<{ trialId: string; token: string; pending?: ReturnType<typeof api.loginTrialLink> } | null>(initialTrialAccess ? { ...initialTrialAccess } : null)
   const [restoreAttempt, setRestoreAttempt] = useState(0)
 
   const retryRestore = useCallback(() => {

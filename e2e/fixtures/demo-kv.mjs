@@ -2,6 +2,15 @@
 import { createServer } from 'node:http'
 const strings = new Map()
 const hashes = new Map()
+if (process.env.PUBLIC_DEMO_FIXTURE === 'true') {
+  strings.set('demo:admin', JSON.stringify({ passwordHash: 'unused-test-only', signingKey: 'public-demo-test-signing-key' }))
+  const id = 'demo-trial-12345678'
+  hashes.set('demo:trials', new Map([[id, JSON.stringify({
+    id, name: '公開デモ', kind: 'PROSPECT_HOTEL', loginEmail: 'public@trial.example.com',
+    expiresAt: '2099-01-01T00:00:00.000Z', createdAt: '2026-12-08T00:00:00.000Z',
+    isActive: true, secret: 'public-demo-fixture-secret', note: null, lastLoginAt: null,
+  })]]))
+}
 createServer(async (req, res) => {
   if (req.method === 'GET') { res.end('ready'); return }
   if (req.headers.authorization !== 'Bearer local-e2e-only') { res.writeHead(401).end(); return }
