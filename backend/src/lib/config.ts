@@ -47,6 +47,12 @@ const envSchema = z.object({
   JWT_EXPIRES_IN: z.string().regex(/^\d+[dhms]$/).default('15m'),
   JWT_REFRESH_EXPIRES_IN: z.string().regex(/^\d+[dhms]$/).default('7d'),
 
+  // グレースフルシャットダウン（#139）。SIGTERM から強制終了までの上限。ECS の stopTimeout（既定30秒）より短くする
+  SHUTDOWN_TIMEOUT_MS: z.coerce.number().int().min(1000).max(115_000).default(25_000),
+  // SIGTERM のあと、新しい接続の受け付けをやめるまで待つ時間。その間 /readyz は 503 を返す。
+  // ECS＋ALB は登録解除を待ってから SIGTERM を送るので 0 でよい。ヘルスチェックで外すロードバランサでは、その判定時間に合わせる
+  SHUTDOWN_DELAY_MS: z.coerce.number().int().min(0).max(60_000).default(0),
+
   // 日次バッチが着地シミュレーションとアラート判定を行う範囲。当月に加えて先の何か月か（#83）
   DAILY_JOB_MONTHS_AHEAD: z.coerce.number().int().min(0).max(12).default(3),
 

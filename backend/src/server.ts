@@ -3,6 +3,7 @@ import { config } from './lib/config.js'
 import { logger } from './utils/logger.js'
 import { disconnectDatabase } from './services/healthService.js'
 import { loadStoredHolidays } from './services/externalSignals/holidays.js'
+import { createGracefulShutdown } from './lib/shutdown.js'
 
 // HTTP サーバーの起動とグレースフルシャットダウンのみを担当する（C-10）。
 // Express アプリの組み立ては app.ts にあり、統合テストは listen せずに
@@ -21,39 +22,22 @@ export const server = app.listen(PORT, () => {
   }, `🚀 Backend server running on http://localhost:${PORT}`)
 })
 
-// Graceful shutdown
-const SHUTDOWN_TIMEOUT_MS = 30_000
-let shuttingDown = false
-
-const gracefulShutdown = (signal: string) => {
-  if (shuttingDown) return
-  shuttingDown = true
-  logger.info(`${signal} received. Starting graceful shutdown...`)
-
-  server.close(async () => {
-    logger.info('HTTP server closed')
-    try {
-      await disconnectDatabase()
-      logger.info('Database connection closed')
-    } catch (error) {
-      logger.warn({ err: error }, 'DB 接続のクローズに失敗しました')
-    }
-    process.exit(0)
-  })
-
-  // keep-alive 接続が残っていると server.close() のコールバックが呼ばれないため、
-  // 明示的に切断する（C-7）
-  server.closeAllConnections()
-
-  // Force close after 30 seconds。
-  // unref() しておかないとこのタイマー自体がイベントループを生かし続け、
-  // 正常に閉じ切ったあとも 30 秒プロセスが終わらない（C-7）
-  const forceExit = setTimeout(() => {
-    logger.error('Could not close connections in time, forcefully shutting down')
-    process.exit(1)
-  }, SHUTDOWN_TIMEOUT_MS)
-  forceExit.unref()
-}
+// Graceful shutdown（#139）。処理中のリクエストを待ち、停止中は /readyz を 503 にする（lib/shutdown.ts）
+const gracefulShutdown = createGracefulShutdown({
+  server,
+  timeoutMs: config.SHUTDOWN_TIMEOUT_MS,
+  delayMs: config.SHUTDOWN_DELAY_MS,
+  onClosed: async () => {
+    await disconnectDatabase()
+    logger.info('Database connection closed')
+  },
+  exit: (code) => process.exit(code),
+  log: {
+    info: (msg) => logger.info(msg),
+    warn: (obj, msg) => logger.warn(obj, msg),
+    error: (msg) => logger.error(msg),
+  },
+})
 
 process.on('SIGTERM', () => gracefulShutdown('SIGTERM'))
 process.on('SIGINT', () => gracefulShutdown('SIGINT'))
