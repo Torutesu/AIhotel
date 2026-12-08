@@ -56,7 +56,7 @@ describeIntegration('在庫表', () => {
     await prisma.roomClosure.create({ data: { tenantId: TENANT, hotelId: HOTEL, roomTypeId: twn.id, kind: 'OUT_OF_ORDER', startDate: day(1), endDate: day(1), rooms: 2 } })
     const base = { tenantId: TENANT, hotelId: HOTEL, nights: 1, revenue: 20000, guests: 2 }
     await prisma.reservation.createMany({ data: [
-      { ...base, reservationCode: 'R1', bookedDate: day(-20), checkInDate: day(1), rooms: 3, roomTypeId: twn.id, roomTypeCode: 'TWN' },
+      { ...base, reservationCode: 'R1', bookedDate: day(-20), checkInDate: day(1), rooms: 3, roomTypeId: twn.id, roomTypeCode: 'TWN', channel: '楽天トラベル' },
       { ...base, reservationCode: 'R2', bookedDate: day(-2), checkInDate: day(1), rooms: 2, roomTypeId: twn.id, roomTypeCode: 'TWN' },
       { ...base, reservationCode: 'G1', bookedDate: day(-30), checkInDate: day(1), rooms: 10, roomTypeId: twn.id, segment: 'GROUP', groupType: 'AGT団体', groupCode: 'GRP1' },
       // 過去の団体（AGT団体の wash 率の材料）: 30日前時点の 20室のうち 5室を取消
@@ -109,6 +109,12 @@ describeIntegration('在庫表', () => {
     const twn = curves.body.data.segments.find((s: { key: string }) => s.key === types.body.data.roomTypes.find((t: { code: string }) => t.code === 'TWN').roomTypeId)
     expect(twn.roomNights).toBe(15)
     expect(twn.curve.at(-1)).toMatchObject({ lead: 0, rooms: 15 })
+
+    // チャネル別の日次実績も無いので、チャネル別は予約明細から
+    const channels = await request(app).get('/api/v1/analysis/channels').query(q).set('Authorization', `Bearer ${token}`)
+    expect(channels.status, JSON.stringify(channels.body)).toBe(200)
+    expect(channels.body.data.source).toBe('reservations')
+    expect(channels.body.data.channels.find((c: { channel: string }) => c.channel === '楽天トラベル')).toMatchObject({ roomsSold: 3, revenue: 20000 })
   })
 
   it('価格カレンダーのタイプ別は、先の日の予約を予約明細から出す', async () => {

@@ -3,7 +3,7 @@
 // オンハンド状況（2026-10 のデモ画面の修正 DP04。以前の「価格推移グラフ」を置き換え）。
 // 見出しの「個人団体別」は 2026-10-23 の画面修正 b04 で外した（個人・団体の扱いはヒアリングのうえ検討）。
 // 日ごとに オンハンド室数（棒）・予算室数（面）・オンハンドADR（線）・予算ADR（線）を並べる。左軸 = 室数、右軸 = 円。
-// 室数は個人・団体の合計。先の日の予約の単価は PMS 連携（Phase 4）で入る。今は結果の出た日の実績ADR。
+// 室数は個人・団体の合計。ADR は結果の出た日は実績、先の日は予約明細の売上 ÷ 室数（予約明細が無ければ空）。
 
 import { useMemo } from "react"
 import { Area, Bar, CartesianGrid, ComposedChart, Legend, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts"

@@ -266,7 +266,7 @@ export function SegmentMonthCurveChart({ rows, title }: { rows: CompositionRow[]
         </div>
       </div>
       {!current.curve && (
-        <SampleDataNotice detail="区分ごとの予約の入り方は予約データ（PMS/サイトコントローラー）連携後に表示します。いまは最終の販売室数に典型的な形を当てたサンプルです。" />
+        <SampleDataNotice detail="この区分の予約明細が取り込まれていないため、最終の販売室数に典型的な形を当てたサンプルです。予約明細（予約日つき）を取り込むと実際の入り方を表示します。" />
       )}
       <ResponsiveContainer width="100%" height={200}>
         <LineChart data={data} margin={{ top: 6, right: 16, left: 4, bottom: 4 }}>

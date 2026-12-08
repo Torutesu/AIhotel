@@ -3,7 +3,7 @@
 // チャネル別（#88 / GET /analysis/channels）。対象月の実績を販売チャネルごとに集計する。
 // 2026-10 PDF c分析02: 表とグラフを部屋タイプ別・利用人数別と同じ見方にそろえ、前月比ではなく前年同月比を出す。
 // チャネルは 100 を超えることもあるため上位10社を出し、残りは「その他」にまとめる。
-// チャネル別の実績は PMS/OTA 連携（Phase 4）まで CSV 取り込みや seed で入る。月の予約の積み上がりは予約明細から（GET /analysis/segment-curves）。
+// チャネル別の実績は日次実績のチャネル別（CSV・取得 PC）から。無い月は予約明細から集計する（source: reservations）。月の予約の積み上がりは予約明細から（GET /analysis/segment-curves）。
 
 import { useMemo } from "react"
 
@@ -77,7 +77,7 @@ export function ChannelAnalysisSection(props: AnalysisSectionProps) {
       <CardHeader className="pb-3">
         <CardTitle className="text-base font-medium">チャネル別（{monthLabel(year, month)}）</CardTitle>
         <p className="text-xs text-muted-foreground">
-          販売チャネルごとの実績です（室料売上の多い順に上位{TOP_CHANNELS}社。11社目以降は「その他」）。
+          販売チャネルごとの実績です（室料売上の多い順に上位{TOP_CHANNELS}社。11社目以降は「その他」）{data?.source === "reservations" ? "。チャネル別の日次実績が無いため予約明細から集計しています（先の日は予約済みの室数）" : ""}。
           稼働率は客室数に対するそのチャネルの販売室数の割合、前年同月比は室料売上の比較です。
         </p>
       </CardHeader>
@@ -88,7 +88,7 @@ export function ChannelAnalysisSection(props: AnalysisSectionProps) {
           <ErrorState message={error} onRetry={reload} />
         ) : channels.length === 0 ? (
           <p className="py-6 text-center text-sm text-muted-foreground">
-            この月のチャネル別の実績はまだありません（PMS/OTA 連携後、または取り込み後に表示されます）。
+            この月のチャネル別の実績はまだありません（日次実績のチャネル別か、予約明細を取り込むと表示されます）。
           </p>
         ) : (
           <>

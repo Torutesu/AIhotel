@@ -256,9 +256,35 @@ export async function getChannelBreakdownService(hotelId: string, year: number, 
     }),
     listSalesChannelsService(hotelId),
   ])
-  const days = new Set(current.map((r) => r.date.getTime())).size
-  const rows = aggregateChannels(current, lastYear, hotel.totalRooms * days, channelLookup(channels))
-  return { hotelId, year, month, totalRooms: hotel.totalRooms, days, channels: rows, categories: aggregateChannelCategories(rows), hasChannelMaster: channels.length > 0 }
+  const lookup = channelLookup(channels)
+  if (current.length > 0) {
+    const days = new Set(current.map((r) => r.date.getTime())).size
+    const rows = aggregateChannels(current, lastYear, hotel.totalRooms * days, lookup)
+    return { hotelId, year, month, totalRooms: hotel.totalRooms, days, source: 'daily' as const, channels: rows, categories: aggregateChannelCategories(rows), hasChannelMaster: channels.length > 0 }
+  }
+  // チャネル別の日次実績が無い月は、予約明細（チャネルつき）から作る。先の日は予約済みの室数（オンハンド）
+  const fromReservations = await getSegmentCurvesService(hotelId, year, month, 'channel')
+  const lastYearReservations = lastYear.length > 0 ? null : await getSegmentCurvesService(hotelId, year - 1, month, 'channel')
+  const toRows = (segments: typeof fromReservations.segments) =>
+    segments.map((seg) => ({ channel: seg.key, roomsSold: seg.roomNights, revenue: seg.revenue }))
+  const days = fromReservations.reservations > 0 ? Math.round((end.getTime() - start.getTime()) / 86_400_000) : 0
+  const rows = aggregateChannels(
+    toRows(fromReservations.segments),
+    lastYearReservations ? toRows(lastYearReservations.segments) : lastYear,
+    hotel.totalRooms * days,
+    lookup
+  )
+  return {
+    hotelId,
+    year,
+    month,
+    totalRooms: hotel.totalRooms,
+    days,
+    source: fromReservations.reservations > 0 ? ('reservations' as const) : ('daily' as const),
+    channels: rows,
+    categories: aggregateChannelCategories(rows),
+    hasChannelMaster: channels.length > 0,
+  }
 }
 
 export interface RoomTypeRow {

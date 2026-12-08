@@ -174,7 +174,7 @@ export interface PricingCalendarDay {
   onHandRooms: number | null
   /** 現在稼働率（結果の出た日は実績、先の日はオンハンド ÷ 客室数） */
   currentOccupancy: number | null
-  /** 予約（オンハンド）のADR。予約の単価は PMS 連携（Phase 4）で入る。今は結果の出た日の実績ADR */
+  /** 予約（オンハンド）のADR。結果の出た日は実績、先の日は予約明細の売上 ÷ 室数（予約明細が無ければ null） */
   onHandAdr: number | null
   /** 現在売上（結果の出た日は実績。先の日は予約明細の売上） */
   currentRevenue: number | null
@@ -754,6 +754,8 @@ export interface ChannelBreakdown {
   totalRooms: number
   /** 実績のある日数 */
   days: number
+  /** daily = チャネル別の日次実績、reservations = 予約明細から（日次実績が無い月） */
+  source?: "daily" | "reservations"
   /** 売上順 */
   channels: Array<{
     channel: string
