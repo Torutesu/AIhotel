@@ -17,6 +17,7 @@ export function credentialsText(credentials: TrialLoginInfo, loginUrl: string): 
   })
   return [
     `${APP_NAME}（${APP_NAME_EN}）トライアルのご案内`,
+    ...(credentials.shareUrl ? [`デモを開く（パスワード入力不要）: ${credentials.shareUrl}`, "このリンクを知っている方は、有効期限内にデモを利用できます。"] : []),
     `ログイン画面: ${credentials.loginUrl ?? loginUrl}`,
     `ログイン ID: ${credentials.trial.loginEmail ?? ""}`,
     `パスワード: ${credentials.password ?? "再表示未対応（パスワード再発行が必要です）"}`,
@@ -42,7 +43,9 @@ export function TrialCredentialsDialog({ credentials, onClose }: Props) {
         <DialogHeader>
           <DialogTitle>「{credentials.trial.name}」のログイン情報</DialogTitle>
           <DialogDescription>
-            {credentials.password === null
+            {credentials.shareUrl
+              ? "入力不要のデモリンクを共有できます。期限はトライアルと同じです。停止・削除で利用できなくなり、パスワード再発行で以前のリンクも無効になります。運営画面には入れません。"
+              : credentials.password === null
               ? "以前に発行したパスワードは復元できません。一覧の「パスワード再発行」を行うと、次回から再表示できます。再発行するまで今のパスワードは使えます。"
               : credentials.redisplayable
                 ? "一覧の「ログイン情報」から再確認できます。先方には個別 URL とパスワードを安全な方法で伝えてください。個別 URL では ID の入力は不要です。"
@@ -54,7 +57,7 @@ export function TrialCredentialsDialog({ credentials, onClose }: Props) {
           <Button
             variant="outline"
             size="sm"
-            disabled={credentials.password === null}
+            disabled={credentials.password === null && !credentials.shareUrl}
             onClick={() =>
               void navigator.clipboard
                 .writeText(text)

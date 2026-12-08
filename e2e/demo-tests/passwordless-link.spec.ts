@@ -1,0 +1,28 @@
+import { expect, test } from "@playwright/test"
+
+test("共有リンクだけでデモに入れ、運営権限はなく、停止すると使えない", async ({ page, browser }) => {
+  await page.goto("/")
+  await page.getByLabel("メールアドレス", { exact: true }).fill("owner@example.test")
+  await page.getByLabel("パスワード", { exact: true }).fill("local-e2e-owner-pass")
+  await page.getByRole("button", { name: "ログイン", exact: true }).click()
+  await expect(page.getByRole("button", { name: "ダッシュボード", exact: true }).first()).toBeVisible()
+  const response = await page.request.post("/api/demo/trials", { data: { name: "入力不要リンク", kind: "PROSPECT_HOTEL", days: 30 } })
+  expect(response.status()).toBe(201)
+  const issued = (await response.json()).data
+  const url = new URL(issued.shareUrl)
+  const guest = await browser.newContext()
+  const visitor = await guest.newPage()
+  await visitor.goto(`http://localhost:3100/${url.search}${url.hash}`)
+  await expect(visitor.getByRole("button", { name: "ダッシュボード", exact: true }).first()).toBeVisible()
+  expect(new URL(visitor.url()).hash).toBe("")
+  expect((await visitor.request.get("/api/demo/trials")).status()).toBe(401)
+  await visitor.reload()
+  await expect(visitor.getByRole("button", { name: "ダッシュボード", exact: true }).first()).toBeVisible()
+  const suspended = await page.request.put(`/api/demo/trials/${issued.trial.id}`, { data: { isActive: false } })
+  expect(suspended.status()).toBe(200)
+  await visitor.goto(`http://localhost:3100/${url.search}${url.hash}`)
+  await expect(visitor.getByText("このデモリンクは停止されています。担当者にお問い合わせください", { exact: true })).toBeVisible()
+  expect((await visitor.request.get("/api/demo/trials")).status()).toBe(401)
+  await guest.close()
+  await page.request.delete(`/api/demo/trials/${issued.trial.id}`)
+})

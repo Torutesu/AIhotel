@@ -8,7 +8,7 @@
 // ヘッダーのホテル切替で対象を変えられる。選択は URL の ?hotel= に載せて全タブで共有する（X-5）。
 
 import { useSearchParams } from "next/navigation"
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react"
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { api, getAccessToken, ApiClientError, AUTH_EXPIRED_EVENT, type Hotel } from "@/lib/api"
 import { useAppState } from "@/components/app-state-provider"
 import type { User } from "@shared/types"
@@ -85,6 +85,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [hotels, setHotels] = useState<Hotel[]>([])
   const [loading, setLoading] = useState(true)
   const [restoreError, setRestoreError] = useState<string | null>(null)
+  const linkLogin = useRef<{ trialId: string; token: string; pending?: ReturnType<typeof api.loginTrialLink> } | null>(null)
   const [restoreAttempt, setRestoreAttempt] = useState(0)
 
   const retryRestore = useCallback(() => {
@@ -94,18 +95,33 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [])
 
   useEffect(() => {
+    const onHashChange = () => {
+      if (window.location.hash.startsWith("#access=")) retryRestore()
+    }
+    window.addEventListener("hashchange", onHashChange)
+    return () => window.removeEventListener("hashchange", onHashChange)
+  }, [retryRestore])
+
+  useEffect(() => {
     let cancelled = false
 
     async function restore() {
       setLoading(true)
-      if (!getAccessToken()) {
+      if (process.env.NEXT_PUBLIC_DEMO_MODE === "true" && trialParam && window.location.hash.startsWith("#access=")) {
+        linkLogin.current = { trialId: trialParam, token: window.location.hash.slice(8) }
+        window.history.replaceState(null, "", window.location.pathname + window.location.search)
+      }
+      const invitation = linkLogin.current?.trialId === trialParam ? linkLogin.current : null
+      if (!getAccessToken() && !invitation) {
         setUser(null)
         setHotels([])
         setLoading(false)
         return
       }
       try {
-        const me = await api.me()
+        const me = invitation
+          ? (await (invitation.pending ??= api.loginTrialLink(invitation.trialId, invitation.token))).user
+          : await api.me()
         const resolvedHotels = await hotelsFor(me)
         if (cancelled) return
         setUser(me)
@@ -115,6 +131,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (cancelled) return
         // 401/403 のみ「ログアウト済み」とみなす。429・503・ネットワーク断などは
         // トークンを保持したまま再試行可能なエラー状態にする（F-2）。
+        if (invitation) {
+          invitation.pending = undefined
+          setUser(null)
+          setHotels([])
+          setRestoreError(err instanceof ApiClientError ? err.message : "デモリンクを確認できませんでした。再試行してください")
+          return
+        }
         const status = err instanceof ApiClientError ? err.status : 0
         if (status === 401 || status === 403) {
           setUser(null)

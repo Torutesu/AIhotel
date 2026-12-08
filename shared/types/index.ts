@@ -694,6 +694,8 @@ export interface TrialLoginInfo {
   trial: TrialSummary
   password: string | null
   loginUrl?: string
+  /** 期限付き・デモ専用の入力不要リンク。運営だけが取得する */
+  shareUrl?: string
   redisplayable?: boolean
 }
 

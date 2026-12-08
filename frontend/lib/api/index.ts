@@ -131,6 +131,16 @@ export const api = {
   ...analysisEndpoints,
   ...externalSignalsEndpoints,
 
+  async loginTrialLink(trialId: string, accessToken: string): Promise<LoginResult> {
+    if (!isDemoModeEnabled()) throw new ApiClientError(403, "デモ専用のリンクです")
+    const trial = await demoShared.trialLinkLogin(trialId, accessToken)
+    const result = demoTrialResult(trial.email, trial)
+    markDemoDataInUse()
+    storeTokens(result.tokens.accessToken, result.tokens.refreshToken)
+    storeMockUser(result.user)
+    return result
+  },
+
   async login(email: string, password: string): Promise<LoginResult> {
     if (isDemoModeEnabled() && currentTrialId()) {
       const result = await demoLogin("", password)

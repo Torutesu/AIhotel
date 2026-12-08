@@ -50,6 +50,9 @@ export function resetDemoSharedStatus() {
 }
 
 export const demoShared = {
+  trialLinkLogin(trialId: string, accessToken: string): Promise<{ email: string; name: string; expiresAt: string }> {
+    return call("/api/demo/trial-session", { method: "POST", body: JSON.stringify({ trialId, accessToken }) })
+  },
   activateOperator(input: { id: string; token: string; password: string }): Promise<{ email: string }> {
     return call("/api/demo/admin/activate", { method: "POST", body: JSON.stringify(input) })
   },

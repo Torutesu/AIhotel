@@ -5,14 +5,25 @@ import { type NextRequest } from "next/server"
 
 import { DemoTrialError } from "@/lib/demo-trials/core"
 import { TRIAL_COOKIE, clearSessionCookie, clientIp, handle, ok, readJson, setSessionCookie } from "@/lib/demo-trials/server/http"
-import { TRIAL_SESSION_SECONDS, trialLogin, trialSession } from "@/lib/demo-trials/server/service"
+import { TRIAL_SESSION_SECONDS, trialLogin, trialLinkLogin, trialSession } from "@/lib/demo-trials/server/service"
 
 export const dynamic = "force-dynamic"
 export const runtime = "nodejs"
 
 export async function POST(request: NextRequest) {
   return handle(request, {}, async (kv) => {
-    const { email, password, trialId } = await readJson(request)
+    const { email, password, trialId, accessToken } = await readJson(request)
+    if (accessToken !== undefined) {
+      if (request.headers.get("origin") !== request.nextUrl.origin) throw new DemoTrialError(403, "デモ画面から開いてください")
+      if (typeof trialId !== "string" || !/^demo-trial-[a-f0-9]{8,64}$/.test(trialId)
+        || typeof accessToken !== "string" || !/^v1\.[0-9]{1,12}\.[A-Za-z0-9_-]{43}$/.test(accessToken)) {
+        throw new DemoTrialError(400, "デモリンクが正しくありません。担当者にご確認ください")
+      }
+      const result = await trialLinkLogin(kv, trialId, accessToken, clientIp(request))
+      const response = ok({ email: result.email, name: result.name, expiresAt: result.expiresAt })
+      setSessionCookie(response, request, TRIAL_COOKIE, result.cookie, TRIAL_SESSION_SECONDS)
+      return response
+    }
     if (typeof email !== "string" || typeof password !== "string" || email.length > 254 || password.length > 200 ||
       (trialId !== undefined && (typeof trialId !== "string" || !/^demo-trial-[a-f0-9]{8,64}$/.test(trialId)))) {
       throw new DemoTrialError(400, "入力が正しくありません")

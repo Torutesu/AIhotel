@@ -190,7 +190,7 @@ export async function createTrial(kv: DemoKv, input: CreateTrialRequest, now = D
   record.encryptedPassword = encryptTrialPassword(record.id, password)
   const loginUrl = trialLoginUrl(record.id)
   await writeTrial(kv, record)
-  return { trial: summarize(record, now), password, loginUrl, redisplayable: true }
+  return { trial: summarize(record, now), password, loginUrl, shareUrl: trialShareUrl(record), redisplayable: true }
 }
 
 export async function updateTrial(kv: DemoKv, id: string, input: UpdateTrialRequest, now = Date.now()): Promise<TrialSummary> {
@@ -206,7 +206,7 @@ export async function resetTrialPassword(kv: DemoKv, id: string, now = Date.now(
   record.encryptedPassword = encryptTrialPassword(record.id, password)
   const loginUrl = trialLoginUrl(record.id)
   await writeTrial(kv, record)
-  return { trial: summarize(record, now), password, loginUrl, redisplayable: true }
+  return { trial: summarize(record, now), password, loginUrl, shareUrl: trialShareUrl(record), redisplayable: true }
 }
 
 /** 呼び出し側で運営セッション必須。旧レコードはパスワードを変えずに null を返す */
@@ -216,6 +216,7 @@ export async function trialLoginInfo(kv: DemoKv, id: string, now = Date.now()): 
     trial: summarize(record, now),
     password: record.encryptedPassword ? decryptTrialPassword(record.id, record.encryptedPassword) : null,
     loginUrl: trialLoginUrl(record.id),
+    shareUrl: trialShareUrl(record),
     redisplayable: Boolean(record.encryptedPassword),
   }
 }
@@ -223,6 +224,33 @@ export async function trialLoginInfo(kv: DemoKv, id: string, now = Date.now()): 
 export async function deleteTrial(kv: DemoKv, id: string): Promise<void> {
   await findTrial(kv, id)
   await kv.hdel(KEY_TRIALS, id)
+}
+
+/** 推測できない署名をフラグメントに入れる。再発行で失効し、IDだけでは認証できない。 */
+function trialShareUrl(record: DemoTrialRecord): string {
+  const exp = Math.floor(Date.parse(record.expiresAt) / 1000)
+  const signature = sign(record.secret, `trial-access:${record.id}:${exp}`)
+  return `${trialLoginUrl(record.id)}#access=v1.${exp}.${signature}`
+}
+
+export async function trialLinkLogin(kv: DemoKv, id: string, token: string, ip: string | null, now = Date.now()) {
+  await guardFailures(kv, "trial-link", ip)
+  const [version, expRaw, signature, extra] = token.split(".")
+  const exp = Number(expRaw)
+  const record = (await readTrials(kv)).find((item) => item.id === id)
+  if (!record || version !== "v1" || extra !== undefined || !signature || !Number.isSafeInteger(exp)
+    || exp * 1000 <= now || !sameSignature(signature, sign(record.secret, `trial-access:${id}:${exp}`))) {
+    await recordFailure(kv, "trial-link", ip)
+    throw new DemoTrialError(401, "このデモリンクは無効または期限切れです。担当者に新しいリンクをご確認ください")
+  }
+  if (!record.isActive) throw new DemoTrialError(401, "このデモリンクは停止されています。担当者にお問い合わせください")
+  assertCanLogin(record, now)
+  const admin = await readAdmin(kv)
+  if (!admin) throw new DemoTrialError(401, LOGIN_FAILED_MESSAGE)
+  const sessionExp = Math.min(exp, Math.floor(now / 1000) + TRIAL_SESSION_SECONDS)
+  await writeTrial(kv, { ...record, lastLoginAt: new Date(now).toISOString() })
+  return { email: record.loginEmail!, name: record.name, expiresAt: record.expiresAt,
+    cookie: `${id}.${sessionExp}.${trialSignature(admin, record, sessionExp)}` }
 }
 
 // ---- トライアルの ID でのログイン（配布用 URL を含むどの URL でも） ----
