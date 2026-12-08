@@ -77,7 +77,8 @@ async function main() {
   for (const u of users) {
     await prisma.user.upsert({
       where: { email: u.email },
-      update: { tenantId: tenant.id, hotelId: hotel.id, role: u.role },
+      // パスワードの有効期限（90日）は seed を流し直すと数え直す（開発・デモ用のアカウント。本番には投入しない）
+      update: { tenantId: tenant.id, hotelId: hotel.id, role: u.role, passwordChangedAt: new Date(), mustChangePassword: false },
       create: {
         ...u,
         password: hashedPassword,
@@ -91,7 +92,7 @@ async function main() {
   const PLATFORM_ADMIN_EMAIL = 'platform@example.com'
   await prisma.user.upsert({
     where: { email: PLATFORM_ADMIN_EMAIL },
-    update: { tenantId: null, hotelId: null, role: UserRole.PLATFORM_ADMIN },
+    update: { tenantId: null, hotelId: null, role: UserRole.PLATFORM_ADMIN, passwordChangedAt: new Date(), mustChangePassword: false },
     create: {
       email: PLATFORM_ADMIN_EMAIL,
       name: '運営',

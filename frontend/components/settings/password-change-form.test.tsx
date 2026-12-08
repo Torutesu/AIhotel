@@ -27,7 +27,7 @@ describe("PasswordChangeForm（#89）", () => {
 
   it("確認用が一致しなければ送信しない", async () => {
     render(<PasswordChangeForm />)
-    fill("Old12345", "NewPass123", "NewPass124")
+    fill("Old12345", "NewPass123!", "NewPass124!")
     await waitFor(() => expect(screen.getByText("確認用のパスワードが一致しません")).toBeTruthy())
     expect(mocks.changePassword).not.toHaveBeenCalled()
   })
@@ -35,9 +35,9 @@ describe("PasswordChangeForm（#89）", () => {
   it("変更に成功したらログインユーザーを差し替える（変更待ちの解除とホテルの再取得）", async () => {
     mocks.changePassword.mockResolvedValue({ id: "u1", mustChangePassword: false })
     render(<PasswordChangeForm />)
-    fill("Old12345", "NewPass123", "NewPass123")
+    fill("Old12345", "NewPass123!", "NewPass123!")
     await waitFor(() => expect(mocks.replaceUser).toHaveBeenCalledWith({ id: "u1", mustChangePassword: false }))
-    expect(mocks.changePassword).toHaveBeenCalledWith("Old12345", "NewPass123")
+    expect(mocks.changePassword).toHaveBeenCalledWith("Old12345", "NewPass123!")
   })
 
   it("現在のパスワードの誤りは項目の下に出す", async () => {
@@ -48,7 +48,7 @@ describe("PasswordChangeForm（#89）", () => {
       ])
     )
     render(<PasswordChangeForm />)
-    fill("Wrong123", "NewPass123", "NewPass123")
+    fill("Wrong123", "NewPass123!", "NewPass123!")
     await waitFor(() => expect(screen.getByText("現在のパスワードが正しくありません")).toBeTruthy())
     expect(mocks.replaceUser).not.toHaveBeenCalled()
   })

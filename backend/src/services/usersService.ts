@@ -166,15 +166,16 @@ export async function updateUserService(
 
 /**
  * 一時パスワードを作る（passwordSchema を満たす12文字）。
- * 見間違えやすい文字（0/O・1/l/I）は使わない
+ * 見間違えやすい文字（0/O・1/l/I）は使わない。記号は口頭やメールで伝えても紛れにくいものだけ
  */
 export function generateTemporaryPassword(): string {
   const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ'
   const lower = 'abcdefghijkmnpqrstuvwxyz'
   const digits = '23456789'
-  const all = upper + lower + digits
+  const symbols = '#$%&+=?@'
+  const all = upper + lower + digits + symbols
   const pick = (chars: string) => chars[randomInt(chars.length)]
-  const chars = [pick(upper), pick(lower), pick(digits)]
+  const chars = [pick(upper), pick(lower), pick(digits), pick(symbols)]
   while (chars.length < 12) chars.push(pick(all))
   // 先頭3文字の種類が固定にならないよう並べ替える
   for (let i = chars.length - 1; i > 0; i--) {

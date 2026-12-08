@@ -20,6 +20,8 @@ export interface AuditLogEntry {
     // 本人によるパスワード変更・管理者による一時パスワードの発行（#89）。パスワード自体は記録しない
     | 'PASSWORD_CHANGED'
     | 'PASSWORD_RESET'
+    // パスワードの有効期限切れで変更を求めた（チェックシート 22-5）
+    | 'PASSWORD_EXPIRED'
   entity: string
   entityId?: string | null
   oldValue?: unknown

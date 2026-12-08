@@ -106,6 +106,9 @@ model User {
   // 管理者が一時パスワードを発行したら true。本人が変更するまで、パスワード変更・
   // 自分の情報の取得・ログアウト以外の API を使えない（#89）
   mustChangePassword Boolean   @default(false)
+  // 最後にパスワードを変えた時刻。PASSWORD_MAX_AGE_DAYS（90日）を過ぎたら mustChangePassword を立てて
+  // 変更を求める（チェックシート 22-5「3か月ごとに更新」）
+  passwordChangedAt  DateTime  @default(now())
   createdAt          DateTime  @default(now())
   updatedAt          DateTime  @updatedAt
 

@@ -14,6 +14,7 @@ import { writeAuditLog } from './auditService.js'
 import { generateTemporaryPassword } from './usersService.js'
 import { logger } from '../utils/logger.js'
 import type { User, UserRole } from '@prisma/client'
+import { PASSWORD_MAX_AGE_DAYS } from '@hotel-revenue-system/shared/validation'
 
 // ======================================
 // Types
@@ -64,6 +65,38 @@ export const INVALID_CREDENTIALS_MESSAGE = 'メールアドレスまたはパス
 export const MAX_FAILED_LOGIN_ATTEMPTS = 5
 /** ロックの長さ（#78） */
 export const ACCOUNT_LOCK_MINUTES = 15
+
+/**
+ * パスワードの有効期限切れ（チェックシート 22-5「3か月ごとに更新」）。
+ * 最後に変えてから PASSWORD_MAX_AGE_DAYS 日を過ぎたら true
+ */
+export function isPasswordExpired(passwordChangedAt: Date, now: Date = new Date()): boolean {
+  return now.getTime() - passwordChangedAt.getTime() >= PASSWORD_MAX_AGE_DAYS * 86_400_000
+}
+
+/**
+ * 期限切れなら変更待ち（mustChangePassword）にする。一度立てたら本人が変えるまで残るので、書き込みは期限が切れた1回だけ。
+ * 戻り値は変更待ちかどうか
+ */
+async function flagExpiredPassword(user: {
+  id: string
+  tenantId: string | null
+  mustChangePassword: boolean
+  passwordChangedAt: Date
+}): Promise<boolean> {
+  if (user.mustChangePassword) return true
+  if (!isPasswordExpired(user.passwordChangedAt)) return false
+  await prisma.user.update({ where: { id: user.id }, data: { mustChangePassword: true } })
+  await writeAuditLog({
+    tenantId: user.tenantId,
+    userId: user.id,
+    action: 'PASSWORD_EXPIRED',
+    entity: 'User',
+    entityId: user.id,
+    newValue: { passwordChangedAt: user.passwordChangedAt.toISOString(), maxAgeDays: PASSWORD_MAX_AGE_DAYS },
+  })
+  return true
+}
 
 /**
  * パスワード不一致を数え、上限に達したらアカウントをロックする（#78）。
@@ -161,6 +194,7 @@ export async function resolveAuthSubjectService(userId: string, clientIp?: strin
       hotelId: true,
       isActive: true,
       mustChangePassword: true,
+      passwordChangedAt: true,
       tenant: {
         select: { isActive: true, trialExpiresAt: true, ipRestrictionEnabled: true, ipAllowlist: true },
       },
@@ -178,7 +212,8 @@ export async function resolveAuthSubjectService(userId: string, clientIp?: strin
     role: user.role,
     tenantId: user.tenantId,
     hotelId: user.hotelId,
-    mustChangePassword: user.mustChangePassword,
+    // ログインしたまま期限を過ぎた人も、次のリクエストから変更を求める
+    mustChangePassword: await flagExpiredPassword(user),
     networkBlocked: isBlockedByIpRestriction(user.tenant, clientIp),
   }
 }
@@ -271,6 +306,8 @@ export async function loginService(input: LoginInput, ctx?: RequestContext): Pro
     where: { id: user.id },
     data: { lastLoginAt: new Date(), failedLoginCount: 0, lockedUntil: null },
   })
+  // パスワードの期限切れ（22-5）。ログインはさせ、画面でパスワードの変更を求める
+  user.mustChangePassword = await flagExpiredPassword(user)
 
   await writeAuditLog({
     tenantId: user.tenantId,
@@ -682,7 +719,7 @@ export async function changePasswordService(
   const updated = await prisma.$transaction(async (tx) => {
     const next = await tx.user.update({
       where: { id: user.id },
-      data: { password: hashed, mustChangePassword: false },
+      data: { password: hashed, mustChangePassword: false, passwordChangedAt: new Date() },
     })
     await tx.refreshToken.deleteMany({ where: { userId: user.id } })
     await tx.refreshToken.create({
