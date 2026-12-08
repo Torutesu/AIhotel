@@ -112,13 +112,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         window.history.replaceState(null, "", window.location.pathname + window.location.search)
       }
       const invitation = linkLogin.current?.trialId === trialParam ? linkLogin.current : null
-      if (!getAccessToken() && !invitation) {
-        setUser(null)
-        setHotels([])
-        setLoading(false)
-        return
-      }
       try {
+        if (!getAccessToken() && !invitation) {
+          const resumed = trialParam ? await api.resumeTrialSession(trialParam) : null
+          const resolvedHotels = resumed ? await hotelsFor(resumed.user) : []
+          if (cancelled) return
+          setUser(resumed?.user ?? null)
+          setHotels(resolvedHotels)
+          setRestoreError(null)
+          return
+        }
         const me = invitation
           ? (await (invitation.pending ??= api.loginTrialLink(invitation.trialId, invitation.token))).user
           : await api.me()

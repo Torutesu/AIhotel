@@ -87,7 +87,7 @@ export const demoShared = {
   trialLogin(email: string, password: string, trialId?: string): Promise<{ email: string; name: string; expiresAt: string } | null> {
     return call("/api/demo/trial-session", { method: "POST", body: JSON.stringify({ email, password, trialId }) })
   },
-  trialSession(trialId?: string): Promise<{ active: true; name: string; expiresAt: string } | { active: false; message: string }> {
+  trialSession(trialId?: string): Promise<{ active: true; name: string; expiresAt: string; email: string } | { active: false; message: string }> {
     return call(`/api/demo/trial-session${trialId ? `?trial=${encodeURIComponent(trialId)}` : ""}`)
   },
   async trialLogout(): Promise<void> {

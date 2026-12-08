@@ -6,7 +6,7 @@ beforeEach(() => {
   vi.stubEnv("DEMO_TRIAL_CREDENTIALS_KEY", "a".repeat(64))
   vi.stubEnv("DEMO_PUBLIC_URL", "https://public.example.test")
 })
-const token = (url: string) => new URL(url).hash.slice(8)
+const token = (url: string) => new URL(url).pathname.split("/").at(-1)!
 
 it("署名リンクは複数端末から使えるが、別トライアルや運営には使えない", async () => {
   const kv = memoryKv()

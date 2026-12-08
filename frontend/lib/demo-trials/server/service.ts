@@ -226,11 +226,14 @@ export async function deleteTrial(kv: DemoKv, id: string): Promise<void> {
   await kv.hdel(KEY_TRIALS, id)
 }
 
-/** 推測できない署名をフラグメントに入れる。再発行で失効し、IDだけでは認証できない。 */
+/** 署名付きの専用URL。再発行で失効し、IDだけでは認証できない。 */
 function trialShareUrl(record: DemoTrialRecord): string {
   const exp = Math.floor(Date.parse(record.expiresAt) / 1000)
   const signature = sign(record.secret, `trial-access:${record.id}:${exp}`)
-  return `${trialLoginUrl(record.id)}#access=v1.${exp}.${signature}`
+  const url = new URL(trialLoginUrl(record.id))
+  url.pathname = `/demo/${record.id}/v1.${exp}.${signature}`
+  url.search = ""
+  return url.toString()
 }
 
 export async function trialLinkLogin(kv: DemoKv, id: string, token: string, ip: string | null, now = Date.now()) {
@@ -296,7 +299,7 @@ export async function trialSession(
   cookie: string | undefined,
   now = Date.now(),
   expectedTrialId?: string,
-): Promise<{ active: true; name: string; expiresAt: string } | { active: false; message: string }> {
+): Promise<{ active: true; name: string; expiresAt: string; email: string } | { active: false; message: string }> {
   const ended = { active: false as const, message: "トライアルのログインが無効になりました。もう一度ログインしてください" }
   if (!cookie) return ended
   const [id, expRaw, signature] = cookie.split(".")
@@ -310,7 +313,7 @@ export async function trialSession(
   } catch (err) {
     return { active: false, message: err instanceof DemoTrialError && err.status === 401 && record.isActive ? err.message : ended.message }
   }
-  return { active: true, name: record.name, expiresAt: record.expiresAt }
+  return { active: true, name: record.name, expiresAt: record.expiresAt, email: record.loginEmail! }
 }
 
 // ---- 追加の運営アカウント。従来の demo:admin と署名鍵は変更しない ----
