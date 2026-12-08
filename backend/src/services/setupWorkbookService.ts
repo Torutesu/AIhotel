@@ -1,9 +1,11 @@
 import ExcelJS from 'exceljs'
-import type { HotelType } from '@prisma/client'
+import type { HotelType, RevenueBasis } from '@prisma/client'
 import { prisma } from '../lib/prisma.js'
 import { BadRequestError, NotFoundError } from '../middlewares/errorHandler.js'
 import { MAX_COMPETITORS } from './settingsService.js'
 import { MAX_PRICE_RANKS } from '@hotel-revenue-system/shared/validation'
+import { getStrategyService, type StrategyUpdate } from './pricingService.js'
+import { updateStrategySchema } from '../lib/validators.js'
 
 // 初期設定の一括投入（#13）。1ホテル分の設定を1つの Excel ファイル（ヒアリングシート）でやり取りする。
 //
@@ -18,7 +20,37 @@ const SHEETS = {
   priceRanks: '料金ランク',
   competitors: '競合',
   budgets: '予算',
+  salesChannels: '販売チャネル',
+  strategy: '価格戦略',
 } as const
+
+/** 売上の定義（P1-2、A-02）。シートでは日本語で選ぶ */
+const REVENUE_BASIS_BY_LABEL: Record<string, RevenueBasis> = {
+  '純部屋代（税抜き）': 'ROOM_NET',
+  '部屋代（税込み）': 'ROOM_GROSS',
+  '食事込み（税抜き）': 'ROOM_MEAL_NET',
+  '食事込み（税込み）': 'ROOM_MEAL_GROSS',
+}
+const LABEL_BY_REVENUE_BASIS = Object.fromEntries(Object.entries(REVENUE_BASIS_BY_LABEL).map(([k, v]) => [v, k])) as Record<
+  RevenueBasis,
+  string
+>
+const YES_NO: Record<string, boolean> = { する: true, しない: false }
+
+/** 価格戦略のシートの項目（項目, 値 の縦持ち）。空欄の項目は変えない（下限・上限・1回に動かせるランク数は「なし」で制限なし） */
+const STRATEGY_ROWS = [
+  '稼働率重視（%）',
+  'ADR重視（%）',
+  '競合追従度（%）',
+  '競合と比べる人数',
+  '競合との価格差（%）',
+  '推奨ランクの下限',
+  '推奨ランクの上限',
+  '1回に動かせるランク数',
+  '据え置くランク差',
+  '日のタイプで重みを寄せる',
+  '価格弾力性',
+] as const
 
 const HOTEL_TYPE_BY_LABEL: Record<string, HotelType> = {
   総合型ホテル: 'FULL_SERVICE',
@@ -54,6 +86,10 @@ const BASIC_ROWS = [
   '販売開始（何日前）',
   '週末（曜日）',
   '気象庁の予報区コード',
+  // はいむるぶし導入計画 P1-2・P1-8・P1-12: 施設ごとに決める定義
+  '年度の起算月',
+  '売上の定義',
+  'COMPを販売に数える',
 ] as const
 
 const WEEKDAY_LABELS = ['日', '月', '火', '水', '木', '金', '土'] as const
@@ -77,7 +113,7 @@ export async function buildSetupWorkbookService(hotelId: string): Promise<{ buff
   if (!hotel) throw new NotFoundError('ホテル')
 
   const now = new Date()
-  const [roomTypes, priceRanks, competitors, budgets] = await Promise.all([
+  const [roomTypes, priceRanks, competitors, budgets, salesChannels, strategy] = await Promise.all([
     prisma.roomType.findMany({ where: { hotelId, isActive: true }, orderBy: [{ sortOrder: 'asc' }, { code: 'asc' }] }),
     prisma.priceRank.findMany({ where: { hotelId, isActive: true }, orderBy: { rank: 'asc' } }),
     prisma.competitor.findMany({ where: { hotelId, isActive: true }, orderBy: { name: 'asc' } }),
@@ -85,6 +121,8 @@ export async function buildSetupWorkbookService(hotelId: string): Promise<{ buff
       where: { hotelId, year: { gte: now.getUTCFullYear() } },
       orderBy: [{ year: 'asc' }, { month: 'asc' }],
     }),
+    prisma.salesChannel.findMany({ where: { hotelId }, orderBy: [{ sortOrder: 'asc' }, { code: 'asc' }] }),
+    getStrategyService(hotelId),
   ])
 
   const wb = new ExcelJS.Workbook()
@@ -101,6 +139,9 @@ export async function buildSetupWorkbookService(hotelId: string): Promise<{ buff
     '・部屋タイプの室数の合計は総客室数と一致させてください',
     `・料金ランクは1〜${MAX_PRICE_RANKS}、競合は最大${MAX_COMPETITORS}社`,
     '・予算の稼働率は % で入力してください（例: 85.5）',
+    `・売上の定義は「${Object.keys(REVENUE_BASIS_BY_LABEL).join('」「')}」のいずれか。COMPを販売に数えるは「する」「しない」`,
+    '・販売チャネルのコードは予約明細のチャネルの値（例: 楽天トラベル）。手数料率は % で入力してください（例: 10）',
+    '・価格戦略の重み（稼働率・ADR・競合）は3つとも入れて合計100%に。空欄の項目は今の値のまま。推奨ランクの下限・上限・1回に動かせるランク数は「なし」で制限なし',
   ].forEach((text) => guide.addRow([text]))
 
   const basic = wb.addWorksheet(SHEETS.basic)
@@ -119,6 +160,9 @@ export async function buildSetupWorkbookService(hotelId: string): Promise<{ buff
     '販売開始（何日前）': hotel.saleOpenDaysBefore ?? '',
     '週末（曜日）': (Array.isArray(hotel.weekendDays) ? (hotel.weekendDays as number[]) : []).map((d) => WEEKDAY_LABELS[d]).join('・'),
     気象庁の予報区コード: hotel.weatherAreaCode ?? '',
+    年度の起算月: hotel.fiscalYearStartMonth,
+    売上の定義: LABEL_BY_REVENUE_BASIS[hotel.revenueBasis],
+    COMPを販売に数える: hotel.compCountsAsSold ? 'する' : 'しない',
   }
   BASIC_ROWS.forEach((key) => basic.addRow([key, basicValues[key]]))
 
@@ -155,7 +199,39 @@ export async function buildSetupWorkbookService(hotelId: string): Promise<{ buff
     ])
   )
 
-  for (const sheet of [basic, rt, pr, cp, bg]) sheet.getRow(1).font = { bold: true }
+  const sc = wb.addWorksheet(SHEETS.salesChannels)
+  sc.columns = [
+    { header: 'コード', width: 20 },
+    { header: '表示名', width: 20 },
+    { header: '区分', width: 14 },
+    { header: '手数料率(%)', width: 12 },
+  ]
+  salesChannels.forEach((c) =>
+    sc.addRow([c.code, c.name, c.category, c.commissionRate == null ? null : Math.round(c.commissionRate * 10000) / 100])
+  )
+
+  const st = wb.addWorksheet(SHEETS.strategy)
+  st.columns = [
+    { header: '項目', width: 24 },
+    { header: '値', width: 16 },
+  ]
+  const none = (v: number | null) => (v == null ? 'なし' : v)
+  const strategyValues: Record<(typeof STRATEGY_ROWS)[number], string | number> = {
+    '稼働率重視（%）': strategy.weightOccupancy,
+    'ADR重視（%）': strategy.weightAdr,
+    '競合追従度（%）': strategy.weightCompetitor,
+    競合と比べる人数: strategy.competitorOccupancy ?? '',
+    '競合との価格差（%）': strategy.competitorOffsetPct,
+    推奨ランクの下限: none(strategy.minRank),
+    推奨ランクの上限: none(strategy.maxRank),
+    '1回に動かせるランク数': none(strategy.maxDailyRankChange),
+    据え置くランク差: strategy.hysteresisRanks,
+    日のタイプで重みを寄せる: strategy.dayModelAdjust ? 'する' : 'しない',
+    価格弾力性: strategy.priceElasticity,
+  }
+  STRATEGY_ROWS.forEach((key) => st.addRow([key, strategyValues[key]]))
+
+  for (const sheet of [basic, rt, pr, cp, bg, sc, st]) sheet.getRow(1).font = { bold: true }
 
   const buffer = Buffer.from(await wb.xlsx.writeBuffer())
   return { buffer, hotelName: hotel.name }
@@ -213,6 +289,9 @@ export interface SetupWorkbookContent {
     saleOpenDaysBefore?: number | null
     weekendDays?: number[]
     weatherAreaCode?: string | null
+    fiscalYearStartMonth?: number
+    revenueBasis?: RevenueBasis
+    compCountsAsSold?: boolean
   }
   roomTypes: Array<{ code: string; name: string; capacity: number; count: number }>
   priceRanks: Array<{ rank: number; label: string; price1P: number; price2P: number; price3P: number | null; price4P: number | null }>
@@ -225,6 +304,9 @@ export interface SetupWorkbookContent {
     budgetAdr: number | null
     budgetOccupancy: number | null
   }>
+  salesChannels: Array<{ code: string; name: string; category: string | null; commissionRate: number | null }>
+  /** 価格戦略。入っていた項目だけ（範囲の検証は取り込みで updateStrategySchema に通す） */
+  strategy: Record<string, number | boolean | null>
 }
 
 /** ワークブックを読み、形式を検証する（純関数に近い。DB は見ない）。field は「シート名!行番号」 */
@@ -232,7 +314,15 @@ export function parseSetupWorkbook(wb: ExcelJS.Workbook): { content: SetupWorkbo
   const errors: FieldError[] = []
   const err = (sheet: string, row: number, message: string) => errors.push({ field: `${sheet}!${row}`, message })
   const isInt = (n: number | null): n is number => n !== null && Number.isInteger(n)
-  const content: SetupWorkbookContent = { basic: {}, roomTypes: [], priceRanks: [], competitors: [], budgets: [] }
+  const content: SetupWorkbookContent = {
+    basic: {},
+    roomTypes: [],
+    priceRanks: [],
+    competitors: [],
+    budgets: [],
+    salesChannels: [],
+    strategy: {},
+  }
 
   // 基本情報（項目, 値 の縦持ち）
   for (const { rowNumber, cells } of dataRows(wb.getWorksheet(SHEETS.basic))) {
@@ -297,6 +387,23 @@ export function parseSetupWorkbook(wb: ExcelJS.Workbook): { content: SetupWorkbo
       case '気象庁の予報区コード':
         if (text !== '' && !/^\d{6}$/.test(text)) err(SHEETS.basic, rowNumber, '気象庁の予報区コードは6桁の数字で入力してください（空欄なら都道府県から決めます）')
         else content.basic.weatherAreaCode = text || null
+        break
+      case '年度の起算月': {
+        const n = cellNumber(raw)
+        if (n === null) break // 空欄は変えない
+        if (!isInt(n) || n < 1 || n > 12) err(SHEETS.basic, rowNumber, '年度の起算月は1〜12の整数で入力してください')
+        else content.basic.fiscalYearStartMonth = n
+        break
+      }
+      case '売上の定義':
+        if (text === '') break
+        if (!REVENUE_BASIS_BY_LABEL[text]) err(SHEETS.basic, rowNumber, `売上の定義は「${Object.keys(REVENUE_BASIS_BY_LABEL).join('」「')}」のいずれかです`)
+        else content.basic.revenueBasis = REVENUE_BASIS_BY_LABEL[text]
+        break
+      case 'COMPを販売に数える':
+        if (text === '') break
+        if (!(text in YES_NO)) err(SHEETS.basic, rowNumber, 'COMPを販売に数えるは「する」か「しない」です')
+        else content.basic.compCountsAsSold = YES_NO[text]
         break
       default:
         err(SHEETS.basic, rowNumber, `項目「${key}」は取り込めません（${BASIC_ROWS.join('・')}）`)
@@ -396,6 +503,76 @@ export function parseSetupWorkbook(wb: ExcelJS.Workbook): { content: SetupWorkbo
       })
   }
 
+  // 販売チャネル（コード, 表示名, 区分, 手数料率%）
+  const seenChannels = new Map<string, number>()
+  for (const { rowNumber, cells } of dataRows(wb.getWorksheet(SHEETS.salesChannels))) {
+    const code = cellText(cells[0])
+    const name = cellText(cells[1])
+    const category = cellText(cells[2])
+    const ratePct = cellNumber(cells[3])
+    const problems: string[] = []
+    if (code === '' || code.length > 100) problems.push('コード（予約明細のチャネルの値）は1〜100文字')
+    if (name === '' || name.length > 100) problems.push('表示名は1〜100文字')
+    if (category.length > 50) problems.push('区分は50文字以内')
+    if (ratePct !== null && (Number.isNaN(ratePct) || ratePct < 0 || ratePct > 100)) problems.push('手数料率は0〜100（%）')
+    // 予約明細のチャネルは大文字・小文字を区別せずに引く（channelLookup）ので、重複も同じく見る
+    const first = seenChannels.get(code.toLowerCase())
+    if (first !== undefined) problems.push(`コード「${code}」が ${first} 行目と重複しています`)
+    else seenChannels.set(code.toLowerCase(), rowNumber)
+    if (problems.length > 0) err(SHEETS.salesChannels, rowNumber, problems.join('／'))
+    else
+      content.salesChannels.push({
+        code,
+        name,
+        category: category || null,
+        commissionRate: ratePct === null ? null : Math.round(ratePct * 100) / 10000,
+      })
+  }
+
+  // 価格戦略（項目, 値 の縦持ち）
+  const strategyKeys: Record<(typeof STRATEGY_ROWS)[number], string> = {
+    '稼働率重視（%）': 'weightOccupancy',
+    'ADR重視（%）': 'weightAdr',
+    '競合追従度（%）': 'weightCompetitor',
+    競合と比べる人数: 'competitorOccupancy',
+    '競合との価格差（%）': 'competitorOffsetPct',
+    推奨ランクの下限: 'minRank',
+    推奨ランクの上限: 'maxRank',
+    '1回に動かせるランク数': 'maxDailyRankChange',
+    据え置くランク差: 'hysteresisRanks',
+    日のタイプで重みを寄せる: 'dayModelAdjust',
+    価格弾力性: 'priceElasticity',
+  }
+  const nullable = new Set(['competitorOccupancy', 'minRank', 'maxRank', 'maxDailyRankChange'])
+  for (const { rowNumber, cells } of dataRows(wb.getWorksheet(SHEETS.strategy))) {
+    const label = cellText(cells[0])
+    const raw = cells[1]
+    const text = cellText(raw)
+    const key = strategyKeys[label as (typeof STRATEGY_ROWS)[number]]
+    if (!key) {
+      err(SHEETS.strategy, rowNumber, `項目「${label}」は取り込めません（${STRATEGY_ROWS.join('・')}）`)
+      continue
+    }
+    if (key === 'dayModelAdjust') {
+      if (text === '') continue
+      if (!(text in YES_NO)) err(SHEETS.strategy, rowNumber, `${label}は「する」か「しない」です`)
+      else content.strategy[key] = YES_NO[text]
+      continue
+    }
+    if (text === '') {
+      // 競合と比べる人数の空欄は「ホテルタイプから決める」。ほかの空欄は変えない
+      if (key === 'competitorOccupancy') content.strategy[key] = null
+      continue
+    }
+    if (text === 'なし' && nullable.has(key)) {
+      content.strategy[key] = null
+      continue
+    }
+    const n = cellNumber(raw)
+    if (n === null || Number.isNaN(n)) err(SHEETS.strategy, rowNumber, `${label}は数値で入力してください`)
+    else content.strategy[key] = n
+  }
+
   return { content, errors }
 }
 
@@ -409,12 +586,17 @@ export interface SetupImportResult {
   priceRanks: Counts
   competitors: Counts
   budgets: Counts
+  salesChannels: Counts
+  /** 価格戦略のシートに値があり、更新するか */
+  strategyUpdated: boolean
 }
 
 export async function importSetupWorkbookService(input: {
   hotelId: string
   fileBase64: string
   dryRun?: boolean
+  /** 価格戦略の更新者（監査・画面の「最終更新」） */
+  userId?: string
 }): Promise<SetupImportResult> {
   const hotel = await prisma.hotel.findFirst({ where: { id: input.hotelId, isActive: true } })
   if (!hotel) throw new NotFoundError('ホテル')
@@ -427,12 +609,47 @@ export async function importSetupWorkbookService(input: {
   }
   const { content, errors } = parseSetupWorkbook(wb)
 
-  const [roomTypes, priceRanks, competitors, budgets] = await Promise.all([
+  const [roomTypes, priceRanks, competitors, budgets, salesChannels, currentStrategy] = await Promise.all([
     prisma.roomType.findMany({ where: { hotelId: hotel.id }, select: { code: true, isActive: true } }),
     prisma.priceRank.findMany({ where: { hotelId: hotel.id }, select: { rank: true, isActive: true } }),
     prisma.competitor.findMany({ where: { hotelId: hotel.id }, select: { id: true, name: true, isActive: true } }),
     prisma.monthlyBudget.findMany({ where: { hotelId: hotel.id }, select: { year: true, month: true } }),
+    prisma.salesChannel.findMany({ where: { hotelId: hotel.id }, select: { id: true, code: true } }),
+    prisma.pricingStrategyConfig.findUnique({ where: { hotelId: hotel.id }, select: { minRank: true, maxRank: true } }),
   ])
+
+  // 価格戦略は画面の保存と同じ検証（重みは3つ揃えて合計100%、範囲、下限 ≦ 上限）に通す
+  const strategyLabel: Record<string, string> = {
+    weightOccupancy: '稼働率重視（%）',
+    weightAdr: 'ADR重視（%）',
+    weightCompetitor: '競合追従度（%）',
+    competitorOccupancy: '競合と比べる人数',
+    competitorOffsetPct: '競合との価格差（%）',
+    minRank: '推奨ランクの下限',
+    maxRank: '推奨ランクの上限',
+    maxDailyRankChange: '1回に動かせるランク数',
+    hysteresisRanks: '据え置くランク差',
+    dayModelAdjust: '日のタイプで重みを寄せる',
+    priceElasticity: '価格弾力性',
+  }
+  let strategy: StrategyUpdate = {}
+  if (Object.keys(content.strategy).length > 0) {
+    const parsed = updateStrategySchema.safeParse({ hotelId: hotel.id, ...content.strategy })
+    if (!parsed.success) {
+      for (const issue of parsed.error.issues) {
+        const key = String(issue.path[0] ?? '')
+        errors.push({ field: `${SHEETS.strategy}!${strategyLabel[key] ?? '全体'}`, message: issue.message })
+      }
+    } else {
+      const { hotelId: _hotelId, ...rest } = parsed.data
+      strategy = rest as StrategyUpdate
+      const minRank = strategy.minRank !== undefined ? strategy.minRank : (currentStrategy?.minRank ?? null)
+      const maxRank = strategy.maxRank !== undefined ? strategy.maxRank : (currentStrategy?.maxRank ?? null)
+      if (minRank != null && maxRank != null && minRank > maxRank) {
+        errors.push({ field: `${SHEETS.strategy}!推奨ランクの下限`, message: '推奨ランクの下限は上限以下にしてください' })
+      }
+    }
+  }
 
   // 競合の上限（F-SET-03）は、取り込み後に有効になる件数で判定する
   const activeNames = new Set(competitors.filter((c) => c.isActive).map((c) => c.name))
@@ -455,6 +672,8 @@ export async function importSetupWorkbookService(input: {
   const rankSet = new Set(priceRanks.map((r) => r.rank))
   const competitorByName = new Map(competitors.map((c) => [c.name, c]))
   const budgetKeys = new Set(budgets.map((b) => `${b.year}-${b.month}`))
+  // 予約明細のチャネルは大文字・小文字を区別せずに引くので、既存の行も同じく突き合わせる
+  const channelByCode = new Map(salesChannels.map((c) => [c.code.toLowerCase(), c]))
 
   const result: SetupImportResult = {
     dryRun: Boolean(input.dryRun),
@@ -464,6 +683,8 @@ export async function importSetupWorkbookService(input: {
     priceRanks: count(content.priceRanks, (r) => rankSet.has(r.rank)),
     competitors: count(content.competitors, (c) => competitorByName.has(c.name)),
     budgets: count(content.budgets, (b) => budgetKeys.has(`${b.year}-${b.month}`)),
+    salesChannels: count(content.salesChannels, (c) => channelByCode.has(c.code.toLowerCase())),
+    strategyUpdated: Object.keys(strategy).length > 0,
   }
   if (input.dryRun) return result
 
@@ -503,6 +724,19 @@ export async function importSetupWorkbookService(input: {
           where: { hotelId_year_month: { hotelId, year, month } },
           update: values,
           create: { tenantId, hotelId, year, month, ...values },
+        })
+      }
+      for (const c of content.salesChannels) {
+        const existing = channelByCode.get(c.code.toLowerCase())
+        if (existing) await tx.salesChannel.update({ where: { id: existing.id }, data: c })
+        else await tx.salesChannel.create({ data: { tenantId, hotelId, ...c } })
+      }
+      if (result.strategyUpdated) {
+        const updatedByUserId = input.userId ?? null
+        await tx.pricingStrategyConfig.upsert({
+          where: { hotelId },
+          update: { ...strategy, updatedByUserId },
+          create: { tenantId, hotelId, ...strategy, updatedByUserId },
         })
       }
     },

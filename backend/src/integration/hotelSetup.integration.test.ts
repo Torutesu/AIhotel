@@ -219,6 +219,56 @@ describeIntegration('初期設定（#13）', () => {
       expect(budget.budgetOccupancy).toBeCloseTo(0.855)
     })
 
+    it('販売チャネル・価格戦略・売上の定義などの施設ごとの定義もシートで入れられる（はいむるぶし導入計画）', async () => {
+      const wb = await download(HOTEL)
+      const basic = wb.getWorksheet('基本情報')!
+      const rowOf = (key: string) => {
+        let found = 0
+        basic.eachRow((row, n) => {
+          if (row.getCell(1).value === key) found = n
+        })
+        return basic.getRow(found)
+      }
+      expect(rowOf('年度の起算月').getCell(2).value).toBe(4)
+      rowOf('年度の起算月').getCell(2).value = 10
+      rowOf('売上の定義').getCell(2).value = '純部屋代（税抜き）'
+      rowOf('COMPを販売に数える').getCell(2).value = 'しない'
+      wb.getWorksheet('販売チャネル')!.addRow(['楽天トラベル', '楽天', 'OTA', 10])
+      const st = wb.getWorksheet('価格戦略')!
+      const setStrategy = (label: string, value: string | number) =>
+        st.eachRow((row) => {
+          if (row.getCell(1).value === label) row.getCell(2).value = value
+        })
+      setStrategy('稼働率重視（%）', 50)
+      setStrategy('ADR重視（%）', 30)
+      setStrategy('競合追従度（%）', 20)
+      setStrategy('推奨ランクの上限', 4)
+
+      const res = await upload(HOTEL, wb)
+      expect(res.status, JSON.stringify(res.body)).toBe(200)
+      expect(res.body.data).toMatchObject({ salesChannels: { created: 1, updated: 0 }, strategyUpdated: true })
+      const hotel = await prisma.hotel.findUniqueOrThrow({ where: { id: HOTEL } })
+      expect(hotel).toMatchObject({ fiscalYearStartMonth: 10, revenueBasis: 'ROOM_NET', compCountsAsSold: false })
+      const channel = await prisma.salesChannel.findFirstOrThrow({ where: { hotelId: HOTEL, code: '楽天トラベル' } })
+      expect(channel).toMatchObject({ name: '楽天', category: 'OTA' })
+      expect(channel.commissionRate).toBeCloseTo(0.1)
+      const strategy = await prisma.pricingStrategyConfig.findUniqueOrThrow({ where: { hotelId: HOTEL } })
+      expect(strategy).toMatchObject({ weightOccupancy: 50, weightAdr: 30, weightCompetitor: 20, maxRank: 4 })
+
+      // 書き出すと今の値が入っていて、そのまま取り込み直せる（チャネルは大文字・小文字を区別しない）
+      const again = await download(HOTEL)
+      again.getWorksheet('販売チャネル')!.getRow(2).getCell(1).value = '楽天トラベル'
+      const second = await upload(HOTEL, again, true)
+      expect(second.status, JSON.stringify(second.body)).toBe(200)
+      expect(second.body.data).toMatchObject({ salesChannels: { created: 0, updated: 1 } })
+
+      // 重みの合計が100%でなければ 400（画面の保存と同じ検証）
+      setStrategy('競合追従度（%）', 10)
+      const bad = await upload(HOTEL, wb)
+      expect(bad.status).toBe(400)
+      expect(JSON.stringify(bad.body.errors)).toContain('価格戦略')
+    })
+
     it('不正な行があればシート名と行番号つきで 400 になり、何も書き込まない', async () => {
       const wb = await download(NEW_HOTEL)
       wb.getWorksheet('部屋タイプ')!.addRow(['BAD CODE', '', 0, 1])

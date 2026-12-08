@@ -980,6 +980,10 @@ export interface SetupWorkbookResult {
   priceRanks: { created: number; updated: number }
   competitors: { created: number; updated: number }
   budgets: { created: number; updated: number }
+  /** 販売チャネル（区分・手数料率）。このシートを足す前のバックエンドでは undefined */
+  salesChannels?: { created: number; updated: number }
+  /** 価格戦略をシートの値に更新するか */
+  strategyUpdated?: boolean
 }
 
 /** GET /settings/competitors/fetch-status の1行（取得元ごとの取得状況 — #9 段階C） */
