@@ -15,7 +15,7 @@ import { ApiClientError } from "@/lib/api"
 import { APP_NAME, APP_NAME_EN } from "@/lib/brand"
 
 export function LoginForm() {
-  const { login } = useAuth()
+  const { login, sessionNotice } = useAuth()
   const params = useSearchParams()
   const personalTrial = process.env.NEXT_PUBLIC_DEMO_MODE === "true" && params.has("trial")
   const [email, setEmail] = useState("")
@@ -25,6 +25,7 @@ export function LoginForm() {
 
   const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
+    if (submitting) return
     setSubmitting(true)
     setError(null)
     try {
@@ -56,6 +57,7 @@ export function LoginForm() {
           <CardDescription>{personalTrial ? "トライアル専用のログイン画面です。受け取ったパスワードを入力してください" : "ホテル収益管理システムにログインしてください"}</CardDescription>
         </CardHeader>
         <CardContent>
+          {sessionNotice && <p role="status" className="mb-4 text-sm text-muted-foreground">{sessionNotice}</p>}
           <form className="space-y-4" onSubmit={handleSubmit}>
             {!personalTrial && <div className="space-y-2">
               <Label htmlFor="login-email">メールアドレス</Label>
@@ -84,7 +86,7 @@ export function LoginForm() {
             {error && (
               <div className="flex items-start gap-2 rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">
                 <AlertCircle className="mt-0.5 h-4 w-4 flex-shrink-0" />
-                <span>{error}</span>
+                <span role="alert">{error}</span>
               </div>
             )}
 

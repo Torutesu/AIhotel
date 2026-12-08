@@ -26,6 +26,7 @@ interface AuthContextValue {
   selectHotel: (hotelId: string) => void
   loading: boolean
   /** セッション復元に失敗したが「未ログイン」と断定できない場合のエラー（再試行可能） */
+  sessionNotice?: string | null
   restoreError: string | null
   /** restoreError 状態からのセッション復元の再試行 */
   retryRestore: () => void
@@ -87,6 +88,9 @@ export function AuthProvider({ children, initialTrialAccess }: {
   const [user, setUser] = useState<User | null>(null)
   const [hotels, setHotels] = useState<Hotel[]>([])
   const [loading, setLoading] = useState(true)
+  const [sessionNotice, setSessionNotice] = useState<string | null>(null)
+  const generation = useRef(0)
+  const backgroundCheck = useRef(false)
   const [restoreError, setRestoreError] = useState<string | null>(null)
   const linkLogin = useRef<{ trialId: string; token: string; pending?: ReturnType<typeof api.loginTrialLink> } | null>(initialTrialAccess ? { ...initialTrialAccess } : null)
   const [restoreAttempt, setRestoreAttempt] = useState(0)
@@ -107,9 +111,13 @@ export function AuthProvider({ children, initialTrialAccess }: {
 
   useEffect(() => {
     let cancelled = false
+    const version = ++generation.current
+    const stale = () => cancelled || version !== generation.current
 
     async function restore() {
-      setLoading(true)
+      const background = backgroundCheck.current
+      backgroundCheck.current = false
+      if (!background) setLoading(true)
       if (process.env.NEXT_PUBLIC_DEMO_MODE === "true" && trialParam && window.location.hash.startsWith("#access=")) {
         linkLogin.current = { trialId: trialParam, token: window.location.hash.slice(8) }
         window.history.replaceState(null, "", window.location.pathname + window.location.search)
@@ -118,9 +126,9 @@ export function AuthProvider({ children, initialTrialAccess }: {
       try {
         // 個別リンクのCookieを優先し、端末に残る別アカウントの表示情報を引き継がない。
         if (!invitation && (trialParam || !getAccessToken())) {
-          const resumed = trialParam ? await api.resumeTrialSession(trialParam) : null
+          const resumed = trialParam ? await api.resumeTrialSession(trialParam) : process.env.NEXT_PUBLIC_DEMO_MODE === "true" && process.env.NEXT_PUBLIC_DEMO_ADMIN_CONSOLE === "true" ? await api.resumeOperatorSession() : null
           const resolvedHotels = resumed ? await hotelsFor(resumed.user) : []
-          if (cancelled) return
+          if (stale()) return
           if (trialParam && !resumed) clearTokens()
           setUser(resumed?.user ?? null)
           setHotels(resolvedHotels)
@@ -128,16 +136,18 @@ export function AuthProvider({ children, initialTrialAccess }: {
           return
         }
         const me = invitation
-          ? (await (invitation.pending ??= api.loginTrialLink(invitation.trialId, invitation.token))).user
+          ? (await (invitation.pending ??= api.resumeTrialSession(invitation.trialId).then(resumed => resumed ?? api.loginTrialLink(invitation.trialId, invitation.token)))).user
           : await api.me()
         const resolvedHotels = await hotelsFor(me)
-        if (cancelled) return
+        if (stale()) return
+        if (invitation) invitation.pending = undefined
         setUser(me)
         setHotels(resolvedHotels)
+        setSessionNotice(null)
         setRestoreError(null)
       } catch (err) {
-        if (cancelled) return
-        // 401/403 のみ「ログアウト済み」とみなす。429・503・ネットワーク断などは
+        if (stale()) return
+        // 401は未認証、403は権限不足。429・503・ネットワーク断などは
         // トークンを保持したまま再試行可能なエラー状態にする（F-2）。
         if (invitation) {
           invitation.pending = undefined
@@ -147,11 +157,14 @@ export function AuthProvider({ children, initialTrialAccess }: {
           return
         }
         const status = err instanceof ApiClientError ? err.status : 0
-        if (status === 401 || status === 403) {
+        if (status === 401) {
+          setSessionNotice("ログインの有効期限が切れたか、認証情報が変更されました。もう一度ログインしてください")
+          clearTokens()
           setUser(null)
           setHotels([])
           setRestoreError(null)
         } else {
+          if (status === 403) { setUser(null); setHotels([]) }
           setRestoreError(
             err instanceof ApiClientError && err.message
               ? err.message
@@ -159,7 +172,7 @@ export function AuthProvider({ children, initialTrialAccess }: {
           )
         }
       } finally {
-        if (!cancelled) setLoading(false)
+        if (!stale()) setLoading(false)
       }
     }
 
@@ -172,6 +185,8 @@ export function AuthProvider({ children, initialTrialAccess }: {
   // リフレッシュトークンも失効した場合、lib/api/ から通知を受けてログイン画面へ戻す（F-2）
   useEffect(() => {
     const onExpired = () => {
+      generation.current++
+      setSessionNotice("ログインの有効期限が切れました。もう一度ログインしてください")
       setUser(null)
       setHotels([])
       setRestoreError(null)
@@ -182,19 +197,58 @@ export function AuthProvider({ children, initialTrialAccess }: {
   }, [])
 
   const login = useCallback(async (email: string, password: string) => {
+    const version = ++generation.current
     const result = await api.login(email, password)
     const resolvedHotels = await hotelsFor(result.user)
+    if (version !== generation.current) return
+    setSessionNotice(null)
+    setLoading(false)
     setUser(result.user)
     setHotels(resolvedHotels)
     setRestoreError(null)
   }, [])
 
   const logout = useCallback(async () => {
-    await api.logout()
+    generation.current++
+    try { await api.logout() } catch {
+      setRestoreError("ログアウトを完了できませんでした。通信を確認し、もう一度ログアウトしてください")
+      return
+    }
+    setSessionNotice(null)
+    setLoading(false)
     setUser(null)
     setHotels([])
     setRestoreError(null)
   }, [])
+
+  // 表示中のセッションを定期確認。背景タブでは停止し、復帰時に確認する。
+  useEffect(() => {
+    if (!user || loading) return
+    const revalidate = () => { if (document.visibilityState === "visible") { backgroundCheck.current = true; setRestoreAttempt(n => n + 1) } }
+    const interval = window.setInterval(revalidate, 60_000)
+    window.addEventListener("focus", revalidate)
+    window.addEventListener("pageshow", revalidate)
+    document.addEventListener("visibilitychange", revalidate)
+    return () => {
+      window.clearInterval(interval)
+      window.removeEventListener("focus", revalidate)
+      window.removeEventListener("pageshow", revalidate)
+      document.removeEventListener("visibilitychange", revalidate)
+    }
+  }, [user, loading, retryRestore])
+
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== "hrms.accessToken" && event.key !== "hrms.mockUser" && event.key !== null) return
+      if (!getAccessToken()) {
+        generation.current++
+        setUser(null); setHotels([]); setRestoreError(null); setLoading(false)
+        setSessionNotice("別のタブでログアウトしました。必要ならもう一度ログインしてください")
+      } else retryRestore()
+    }
+    window.addEventListener("storage", onStorage)
+    return () => window.removeEventListener("storage", onStorage)
+  }, [retryRestore])
 
   /** URL の ?hotel= が実際にアクセスできるホテルのときだけ採用する（X-5） */
   const hotel = useMemo(() => {
@@ -247,6 +301,7 @@ export function AuthProvider({ children, initialTrialAccess }: {
         selectHotel,
         loading,
         restoreError,
+        sessionNotice,
         retryRestore,
         setHotel,
         reloadHotels,

@@ -35,11 +35,11 @@ async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
 
 let statusPromise: Promise<DemoSharedStatus> | null = null
 
-/** 共有保存が使えるか（1回だけ問い合わせる。失敗したらブラウザ内の保存を使う） */
+/** 設定状態を取得。通信失敗を「共有保存なし」と取り違えない。 */
 export function demoSharedStatus(): Promise<DemoSharedStatus> {
-  statusPromise ??= call<DemoSharedStatus>("/api/demo/status").catch(() => {
+  statusPromise ??= call<DemoSharedStatus>("/api/demo/status").catch((error) => {
     statusPromise = null
-    return { shared: false, adminConsole: false, adminConfigured: false }
+    throw error
   })
   return statusPromise
 }
@@ -49,21 +49,26 @@ export function resetDemoSharedStatus() {
   statusPromise = null
 }
 
+export interface OperatorSummary { email: string; active: boolean; configured: boolean; self: boolean; primary: boolean }
 export const demoShared = {
+  operators(): Promise<OperatorSummary[]> { return call("/api/demo/admin/operators") },
+  manageOperator(email: string, action: "invite" | "reset" | "disable" | "enable"): Promise<{ email: string; expiresAt: string | null; url: string | null }> {
+    return call("/api/demo/admin/operators", { method: "POST", body: JSON.stringify({ email, action }) })
+  },
   trialLinkLogin(trialId: string, accessToken: string): Promise<{ email: string; name: string; expiresAt: string }> {
     return call("/api/demo/trial-session", { method: "POST", body: JSON.stringify({ trialId, accessToken }) })
   },
   activateOperator(input: { id: string; token: string; password: string }): Promise<{ email: string }> {
     return call("/api/demo/admin/activate", { method: "POST", body: JSON.stringify(input) })
   },
-  adminSession(): Promise<{ loggedIn: boolean }> {
+  adminSession(): Promise<{ loggedIn: boolean; email?: string }> {
     return call("/api/demo/admin/session")
   },
   adminLogin(email: string, password: string): Promise<{ loggedIn: boolean }> {
     return call("/api/demo/admin/session", { method: "POST", body: JSON.stringify({ email, password }) })
   },
   async adminLogout(): Promise<void> {
-    await call("/api/demo/admin/session", { method: "DELETE" }).catch(() => undefined)
+    await call("/api/demo/admin/session", { method: "DELETE" })
   },
   trials(): Promise<TrialSummary[]> {
     return call("/api/demo/trials")
@@ -91,6 +96,6 @@ export const demoShared = {
     return call(`/api/demo/trial-session${trialId ? `?trial=${encodeURIComponent(trialId)}` : ""}`)
   },
   async trialLogout(): Promise<void> {
-    await call("/api/demo/trial-session", { method: "DELETE" }).catch(() => undefined)
+    await call("/api/demo/trial-session", { method: "DELETE" })
   },
 }

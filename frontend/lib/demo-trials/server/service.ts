@@ -6,7 +6,7 @@
 // - ログインの状態: 署名した Cookie で持つ。署名の鍵は運営の初回登録のときに作って保存する
 // - ログインの失敗が続いたアクセス元は15分止める
 
-import { createHash, createHmac, randomBytes, scrypt as scryptCallback, timingSafeEqual } from "node:crypto"
+import { createHash, createHmac, randomUUID, randomBytes, scrypt as scryptCallback, timingSafeEqual } from "node:crypto"
 import { promisify } from "node:util"
 
 import type { CreateTrialRequest, TrialCredentials, TrialLoginInfo, TrialSummary, UpdateTrialRequest } from "@shared/types"
@@ -14,6 +14,7 @@ import {
   DemoTrialError, LOGIN_FAILED_MESSAGE, applyTrialUpdate, assertCanLogin, newTrialRecord, randomPassword, sortTrials,
   summarize, type DemoTrialRecord,
 } from "../core"
+import { authAudit } from "./audit"
 import type { DemoKv } from "./kv"
 import { encryptTrialPassword, decryptTrialPassword, trialLoginUrl } from "./credentials"
 
@@ -83,14 +84,14 @@ async function findTrial(kv: DemoKv, id: string): Promise<DemoTrialRecord> {
   return trial
 }
 
-async function guardFailures(kv: DemoKv, scope: string, ip: string | null) {
+export async function guardFailures(kv: DemoKv, scope: string, ip: string | null) {
   const count = Number((await kv.get(`demo:fail:${scope}:${ip ?? "unknown"}`)) ?? 0)
   if (count >= FAIL_LIMIT) {
     throw new DemoTrialError(429, "ログインの失敗が続いたため、しばらく時間をおいてからお試しください")
   }
 }
 
-async function recordFailure(kv: DemoKv, scope: string, ip: string | null) {
+export async function recordFailure(kv: DemoKv, scope: string, ip: string | null) {
   await kv.incrWithTtl(`demo:fail:${scope}:${ip ?? "unknown"}`, FAIL_WINDOW_SECONDS)
 }
 
@@ -143,8 +144,10 @@ export async function adminLogin(kv: DemoKv, password: string, ip: string | null
     const exp = Math.floor(now / 1000) + ADMIN_SESSION_SECONDS
     return `ap.${exp}.${sign(admin.signingKey, `admin-extra:${exp}:${extra}`)}`
   }
-  const recovery = pendingAdminPasswordReset(admin)
-  if (!(await verifyPassword(password, recovery?.hash ?? admin.passwordHash))) {
+  // 再設定が完了するまでは旧パスワードと既存セッションを維持する。
+  const existingPasswordMatches = await verifyPassword(password, admin.passwordHash)
+  const recovery = existingPasswordMatches ? null : pendingAdminPasswordReset(admin)
+  if (!existingPasswordMatches && !(recovery && await verifyPassword(password, recovery.hash))) {
     await recordFailure(kv, "admin", ip)
     throw new DemoTrialError(401, LOGIN_FAILED_MESSAGE)
   }
@@ -157,6 +160,7 @@ export async function adminLogin(kv: DemoKv, password: string, ip: string | null
       throw new DemoTrialError(409, "認証情報が更新されました。もう一度ログインしてください")
     }
     admin = updated
+    authAudit({ requestId: randomUUID(), operation: "session", method: "POST", action: "reset_completed", subjectId: operatorId(process.env.DEMO_ADMIN_EMAIL ?? "primary"), status: 200, reason: "success" })
   }
   const exp = Math.floor(now / 1000) + ADMIN_SESSION_SECONDS
   return `${exp}.${sign(admin.adminSigningKey ?? admin.signingKey, `admin:${exp}`)}`
@@ -172,10 +176,10 @@ export async function verifyAdminSession(kv: DemoKv, cookie: string | undefined,
     const admin = await readAdmin(kv)
     return Boolean(extra && admin && sameSignature(signature, sign(admin.signingKey, `admin-extra:${exp}:${extra}`)))
   }
-  const [exp, signature] = cookie.split(".")
-  if (!exp || !signature || Number(exp) * 1000 <= now) return false
+  const [exp, signature, extra] = cookie.split(".")
+  if (!exp || !signature || extra !== undefined || !Number.isFinite(Number(exp)) || Number(exp) * 1000 <= now) return false
   const admin = await readAdmin(kv)
-  return admin !== null && !pendingAdminPasswordReset(admin) && sameSignature(signature, sign(admin.adminSigningKey ?? admin.signingKey, `admin:${exp}`))
+  return admin !== null && sameSignature(signature, sign(admin.adminSigningKey ?? admin.signingKey, `admin:${exp}`))
 }
 
 // ---- トライアルの管理（運営） ----
@@ -317,10 +321,10 @@ export async function trialSession(
 }
 
 // ---- 追加の運営アカウント。従来の demo:admin と署名鍵は変更しない ----
-interface AdditionalAdminRecord { email: string; passwordHash: string; signingKey: string }
+export interface AdditionalAdminRecord { email: string; passwordHash: string; signingKey: string; disabled?: boolean; suspendedPasswordHash?: string; pending?: { tokenHash: string; expiresAt: string; kind: "invite" | "reset" } }
 interface OperatorInvite { email: string; tokenHash: string; expiresAt: string }
-const operatorId = (email: string) => createHash("sha256").update(email.trim().toLowerCase()).digest("hex")
-const operatorKey = (id: string) => `demo:operator:${id}`
+export const operatorId = (email: string) => createHash("sha256").update(email.trim().toLowerCase()).digest("hex")
+export const operatorKey = (id: string) => `demo:operator:${id}`
 
 /** 招待トークンによる認証。公開IDを知っているだけでは初回パスワードを登録できない */
 export async function activateAdditionalAdmin(kv: DemoKv, id: string, token: string, password: string, ip: string | null, now = Date.now()): Promise<{ email: string }> {
@@ -350,12 +354,12 @@ export async function activateAdditionalAdmin(kv: DemoKv, id: string, token: str
 
 export async function additionalAdminLogin(kv: DemoKv, email: string, password: string, ip: string | null, now = Date.now()): Promise<string | null> {
   const id = operatorId(email)
-  await guardFailures(kv, "operator-login", ip)
+  await guardFailures(kv, `operator-login:${id}`, ip)
   const raw = await kv.get(operatorKey(id))
   if (!raw) return null
   const record = JSON.parse(raw) as AdditionalAdminRecord
-  if (!(await verifyPassword(password, record.passwordHash))) {
-    await recordFailure(kv, "operator-login", ip)
+  if (record.disabled || !(await verifyPassword(password, record.passwordHash))) {
+    await recordFailure(kv, `operator-login:${id}`, ip)
     throw new DemoTrialError(401, LOGIN_FAILED_MESSAGE)
   }
   const exp = Math.floor(now / 1000) + ADMIN_SESSION_SECONDS
@@ -368,5 +372,5 @@ async function verifyAdditionalAdminSession(kv: DemoKv, cookie: string, now: num
   const raw = await kv.get(operatorKey(id))
   if (!raw) return false
   const record = JSON.parse(raw) as AdditionalAdminRecord
-  return sameSignature(signature, sign(record.signingKey, `operator:${id}:${exp}`))
+  return !record.disabled && sameSignature(signature, sign(record.signingKey, `operator:${id}:${exp}`))
 }

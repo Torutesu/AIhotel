@@ -213,6 +213,35 @@ describe("AuthProvider", () => {
     await waitFor(() => expect(screen.getByTestId("user")).toHaveTextContent("なし"))
   })
 
+  it("別タブのログアウト通知後に古い復元結果を適用しない", async () => {
+    mocks.accessToken.current = "valid-token"
+    let resolve!: (value: unknown) => void
+    mockApi.me.mockReturnValue(new Promise(r => { resolve = r }))
+    mockApi.hotels.mockResolvedValue([HOTEL_A])
+    renderAuth()
+    await act(async () => {
+      mocks.accessToken.current = null
+      window.dispatchEvent(new StorageEvent("storage", { key: "hrms.accessToken", newValue: null }))
+      resolve({ ...USER, hotel: HOTEL_A })
+    })
+    expect(screen.getByTestId("user")).toHaveTextContent("なし")
+    expect(screen.getByTestId("loading")).toHaveTextContent("false")
+  })
+
+  it("復帰時の通信障害はログイン失敗にせず、再試行で回復する", async () => {
+    mocks.accessToken.current = "valid-token"
+    mockApi.me.mockResolvedValue({ ...USER, hotel: HOTEL_A })
+    mockApi.hotels.mockResolvedValue([HOTEL_A])
+    renderAuth()
+    await waitFor(() => expect(screen.getByTestId("user")).toHaveTextContent(USER.email))
+    mockApi.me.mockRejectedValueOnce(new ApiClientError(503, "共有保存に接続できません"))
+    await act(async () => { window.dispatchEvent(new Event("focus")) })
+    expect(screen.getByTestId("restore-error")).toHaveTextContent("共有保存に接続できません")
+    expect(screen.getByTestId("user")).toHaveTextContent(USER.email)
+    await act(async () => { window.dispatchEvent(new Event("focus")) })
+    expect(screen.getByTestId("restore-error")).toHaveTextContent("なし")
+  })
+
   it("AuthProvider の外で useAuth を使うと例外になる", () => {
     // React が投げるエラーのコンソール出力を抑制する
     const spy = vi.spyOn(console, "error").mockImplementation(() => {})

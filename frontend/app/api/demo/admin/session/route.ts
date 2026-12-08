@@ -6,7 +6,7 @@ import { DemoTrialError } from "@/lib/demo-trials/core"
 import {
   ADMIN_COOKIE, clearSessionCookie, clientIp, handle, isAdminConsole, ok, readJson, setSessionCookie,
 } from "@/lib/demo-trials/server/http"
-import { ADMIN_SESSION_SECONDS, additionalAdminLogin, adminLogin } from "@/lib/demo-trials/server/service"
+import { ADMIN_SESSION_SECONDS, additionalAdminLogin, adminLogin, operatorKey } from "@/lib/demo-trials/server/service"
 
 export const dynamic = "force-dynamic"
 export const runtime = "nodejs"
@@ -40,5 +40,11 @@ export async function DELETE() {
 
 /** 保存済みの表示状態だけで運営画面を復元せず、署名Cookieの有効性を確認する。 */
 export async function GET(request: NextRequest) {
-  return handle(request, { admin: true }, async () => ok({ loggedIn: true }))
+  return handle(request, { admin: true }, async kv => {
+    const cookie = request.cookies.get(ADMIN_COOKIE)!.value
+    const email = cookie.startsWith("op.")
+      ? (JSON.parse((await kv.get(operatorKey(cookie.split(".")[1])))!) as {email: string}).email
+      : process.env.DEMO_ADMIN_EMAIL?.trim().toLowerCase()
+    return ok({ loggedIn: true, email })
+  })
 }

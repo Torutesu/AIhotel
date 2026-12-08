@@ -1,4 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
+import { resetDemoSharedStatus } from "./api/demo-shared"
+beforeEach(() => resetDemoSharedStatus())
 
 import {
   AUTH_EXPIRED_EVENT,
@@ -235,18 +237,18 @@ describe("エラー変換", () => {
 
   it("共通のデモパスワードではログインできない", async () => {
     vi.stubEnv("NEXT_PUBLIC_DEMO_MODE", "true")
-    vi.stubGlobal("fetch", vi.fn(async () => proxyUnreachable()))
+    vi.stubGlobal("fetch", vi.fn(async (url) => url === "/api/demo/status" ? ok({shared: false, adminConsole: false, adminConfigured: false}) : proxyUnreachable()))
     await expect(api.login("admin@demo-hotel.example.com", "Admin1234")).rejects.toThrow(
       "メールアドレスまたはパスワードが正しくありません"
     )
   })
 
-  it("共有保存が使えなければ運営ログインは失敗する", async () => {
+  it("共有保存の障害をパスワード誤りに置き換えない", async () => {
     vi.stubEnv("NEXT_PUBLIC_DEMO_MODE", "true")
     vi.stubEnv("NEXT_PUBLIC_DEMO_ADMIN_CONSOLE", "true")
     vi.stubGlobal("fetch", vi.fn(async () => proxyUnreachable()))
     await expect(api.login("platform@example.com", "Admin1234")).rejects.toThrow(
-      "メールアドレスまたはパスワードが正しくありません"
+      "バックエンドに接続できません"
     )
   })
 

@@ -29,7 +29,7 @@ export function OperatorSetupForm() {
   }, [])
   async function submit(event: FormEvent) {
     event.preventDefault()
-    if (!invite) return
+    if (!invite || busy) return
     if (password !== confirmation) { setError("確認用のパスワードが一致しません"); return }
     setBusy(true); setError("")
     try {
@@ -41,8 +41,8 @@ export function OperatorSetupForm() {
   return <main className="flex min-h-screen items-center justify-center bg-background p-4">
     <Card className="w-full max-w-md">
       <CardHeader>
-        <CardTitle>運営アカウントの追加</CardTitle>
-        <CardDescription>新しい運営アカウントのパスワードを設定します。既存のアカウントは変更されません。</CardDescription>
+        <CardTitle>運営アカウントの設定</CardTitle>
+        <CardDescription>招待または再設定リンクの対象アカウントにパスワードを設定します。再設定が完了すると、このアカウントの以前のパスワードとログイン状態は無効になります。他のアカウントは変更されません。</CardDescription>
       </CardHeader>
       <CardContent>
         {email ? <div className="space-y-4"><p>設定が完了しました。ログインID：{email}</p><Button asChild><Link href="/">ログイン画面へ</Link></Button></div> :
@@ -50,7 +50,7 @@ export function OperatorSetupForm() {
             <div className="space-y-2"><Label htmlFor="operator-new-password">新しいパスワード</Label><PasswordInput id="operator-new-password" visibilityLabel="新しいパスワード" autoComplete="new-password" minLength={PASSWORD_MIN_LENGTH} maxLength={PASSWORD_MAX_LENGTH} required value={password} onChange={event => setPassword(event.target.value)} /></div>
             <p className="text-sm text-muted-foreground">{PASSWORD_MIN_LENGTH}文字以上で英大文字・英小文字・数字を含めてください。</p>
             <div className="space-y-2"><Label htmlFor="operator-confirm-password">パスワード（確認）</Label><PasswordInput id="operator-confirm-password" visibilityLabel="確認用パスワード" autoComplete="new-password" required value={confirmation} onChange={event => setConfirmation(event.target.value)} /></div>
-            {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+            {error && <div><p role="alert" className="text-sm text-destructive">{error}</p><Link className="underline" href="/">設定済みの方はログイン画面へ</Link></div>}
             <Button type="submit" disabled={!invite || busy} className="w-full">{busy ? "設定中…" : "設定して有効にする"}</Button>
           </form>}
       </CardContent>

@@ -1,0 +1,34 @@
+name: Demo authentication regression
+on:
+  pull_request:
+    paths:
+      - 'frontend/**'
+      - 'e2e/**'
+      - 'shared/**'
+      - 'pnpm-lock.yaml'
+      - '.github/workflows/demo-auth.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'frontend/**'
+      - 'e2e/**'
+      - 'shared/**'
+      - 'pnpm-lock.yaml'
+      - '.github/workflows/demo-auth.yml'
+jobs:
+  demo-auth:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @hotel-revenue-system/e2e exec playwright install --with-deps chromium webkit
+      # 各設定がローカルfixture KVを起動する。本番の資格情報は渡さない。
+      - run: pnpm --filter @hotel-revenue-system/e2e exec playwright test --config playwright.demo.config.ts
+      - run: pnpm --filter @hotel-revenue-system/e2e exec playwright test --config playwright.public-demo.config.ts
+      - run: pnpm --filter @hotel-revenue-system/e2e exec playwright test --config playwright.auth-webkit.config.ts

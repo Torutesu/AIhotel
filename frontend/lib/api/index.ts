@@ -113,9 +113,11 @@ async function restoreDemoUser(user: User): Promise<User & { hotel?: Hotel | nul
   }
   if (user.role === "PLATFORM_ADMIN") {
     try {
-      if (!isDemoAdminConsole() || !(await demoShared.adminSession()).loggedIn) {
+      const session = isDemoAdminConsole() ? await demoShared.adminSession() : null
+      if (!session?.loggedIn) {
         throw new ApiClientError(401, "運営としてログインし直してください")
       }
+      if (session.email) user = { ...user, email: session.email, id: `mock-${session.email}` }
     } catch (err) {
       if (err instanceof ApiClientError && (err.status === 401 || err.status === 403)) clearTokens()
       throw err
@@ -140,6 +142,22 @@ export const api = {
   // 分析タブの内訳（チャネル別・部屋タイプ別・曜日別 — #88）は analysis.ts
   ...analysisEndpoints,
   ...externalSignalsEndpoints,
+
+  async resumeOperatorSession(): Promise<LoginResult | null> {
+    if (!isDemoModeEnabled() || !isDemoAdminConsole()) return null
+    try {
+      const session = await demoShared.adminSession()
+      if (!session.loggedIn || !session.email) return null
+      const result = mockLoginAs(session.email, { name: "運営", role: "PLATFORM_ADMIN" })
+      markDemoDataInUse()
+      storeTokens(result.tokens.accessToken, result.tokens.refreshToken)
+      storeMockUser(result.user)
+      return result
+    } catch (error) {
+      if (error instanceof ApiClientError && error.status === 401) return null
+      throw error
+    }
+  },
 
   async resumeTrialSession(trialId: string): Promise<LoginResult | null> {
     if (!isDemoModeEnabled()) return null

@@ -3,6 +3,7 @@ import { z } from "zod"
 import { PASSWORD_MIN_LENGTH, PASSWORD_MAX_LENGTH } from "@shared/validation"
 import { DemoTrialError } from "@/lib/demo-trials/core"
 import { clientIp, handle, isAdminConsole, ok, readJson } from "@/lib/demo-trials/server/http"
+import { consumeOperatorLink } from "@/lib/demo-trials/server/operators"
 import { activateAdditionalAdmin } from "@/lib/demo-trials/server/service"
 
 export const dynamic = "force-dynamic"
@@ -21,6 +22,6 @@ export async function POST(request: NextRequest) {
     const parsed = schema.safeParse(await readJson(request))
     if (!parsed.success) throw new DemoTrialError(400, `パスワードは${PASSWORD_MIN_LENGTH}〜${PASSWORD_MAX_LENGTH}文字で英大文字・英小文字・数字を含めてください。招待リンクも確認してください`)
     const { id, token, password } = parsed.data
-    return ok(await activateAdditionalAdmin(kv, id, token, password, clientIp(request)))
+    return ok(await consumeOperatorLink(kv, id, token, password, Date.now(), clientIp(request)) ?? await activateAdditionalAdmin(kv, id, token, password, clientIp(request)))
   })
 }

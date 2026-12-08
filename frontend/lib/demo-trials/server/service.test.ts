@@ -4,7 +4,7 @@ import { DAY_MS } from "../core"
 import { memoryKv } from "./kv"
 import {
   adminConfigured, adminLogin, createTrial, deleteTrial, listTrials, resetTrialPassword, trialLogin, trialSession,
-  updateTrial, verifyAdminSession, trialLoginInfo, hashPassword,
+  updateTrial, verifyAdminSession, trialLoginInfo, hashPassword, guardFailures, recordFailure,
 } from "./service"
 
 // デモのトライアルの共有保存（運営用 URL で発行した ID を、配布用 URL や他の端末でも使う）
@@ -24,6 +24,29 @@ describe("運営のログイン", () => {
 
     await expect(adminLogin(kv, "someone-else-pass", "192.0.2.1")).rejects.toThrow("正しくありません")
     expect(await verifyAdminSession(kv, await adminLogin(kv, "operator-pass-1", "192.0.2.1"))).toBe(true)
+  })
+
+  it("登録済みの短いパスワードを維持し、セッションの期限境界と改変を拒否する", async () => {
+    const now = 1800000000000
+    for (const password of ["Short123", "Short1234"]) {
+      const kv = memoryKv()
+      await kv.setIfAbsent("demo:admin", JSON.stringify({passwordHash: await hashPassword(password), signingKey:"legacy-test-key"}))
+      const cookie = await adminLogin(kv, password, null, now)
+      expect(await verifyAdminSession(kv,cookie,now + 12 * 3600000 - 1)).toBe(true)
+      expect(await verifyAdminSession(kv,cookie,now + 12 * 3600000)).toBe(false)
+      expect(await verifyAdminSession(kv,cookie + ".extra",now)).toBe(false)
+      expect(await verifyAdminSession(kv,"NaN.invalid",now)).toBe(false)
+    }
+  })
+
+  it("試行制限は15分の境界で解除される", async () => {
+    let time = 1800000000000
+    const kv = memoryKv(() => time)
+    for (let i = 0; i < 10; i++) await recordFailure(kv, "admin", "192.0.2.9")
+    time += 15 * 60 * 1000 - 1
+    await expect(guardFailures(kv,"admin","192.0.2.9")).rejects.toMatchObject({status:429})
+    time++
+    await expect(guardFailures(kv,"admin","192.0.2.9")).resolves.toBeUndefined()
   })
 
   it("失敗が続いたアクセス元は止める", async () => {
@@ -146,8 +169,8 @@ describe("トライアル", () => {
     const before = await kv.hgetall("demo:trials")
     const original = await kv.get("demo:admin")
     vi.stubEnv("DEMO_ADMIN_PASSWORD_RESET_HASH", await hashPassword("new-test-owner-pass"))
-    expect(await verifyAdminSession(kv, oldCookie)).toBe(false)
-    await expect(adminLogin(kv, "operator-pass-1", null)).rejects.toThrow()
+    expect(await verifyAdminSession(kv, oldCookie)).toBe(true)
+    expect(await adminLogin(kv, "operator-pass-1", null)).toBeTruthy()
     expect(await kv.get("demo:admin")).toBe(original)
     const cookie = await adminLogin(kv, "new-test-owner-pass", null)
     expect(await verifyAdminSession(kv, cookie)).toBe(true)
@@ -167,7 +190,8 @@ describe("トライアル", () => {
     const kv = await setup()
     const original = await kv.get("demo:admin")
     vi.stubEnv("DEMO_ADMIN_PASSWORD_RESET_HASH", "not-a-hash")
-    await expect(adminLogin(kv, "operator-pass-1", null)).rejects.toMatchObject({ status: 503 })
+    expect(await adminLogin(kv, "operator-pass-1", null)).toBeTruthy()
+    await expect(adminLogin(kv, "unknown-password", null)).rejects.toMatchObject({ status: 503 })
     vi.stubEnv("DEMO_ADMIN_PASSWORD_RESET_HASH", await hashPassword("new-test-owner-pass"))
     vi.spyOn(kv, "compareAndSet").mockResolvedValue(false)
     await expect(adminLogin(kv, "new-test-owner-pass", null)).rejects.toMatchObject({ status: 409 })

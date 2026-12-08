@@ -85,6 +85,18 @@ describeIntegration('アカウント運用（#89）', () => {
   })
 
   describe('本人のパスワード変更', () => {
+    it('登録済みの8・9文字のパスワードは10文字規則の導入後もログインできる（AUTH-01）', async () => {
+      const original = await prisma.user.findUniqueOrThrow({ where: { email: EMAILS.selfService } })
+      try {
+        for (const password of ['Short123', 'Short1234']) {
+          await prisma.user.update({ where: { id: original.id }, data: { password: await bcrypt.hash(password, 10) } })
+          expect((await login(EMAILS.selfService, password)).status).toBe(200)
+        }
+      } finally {
+        await prisma.user.update({ where: { id: original.id }, data: { password: original.password } })
+      }
+    })
+
     it('現在のパスワードが違えば 400', async () => {
       const res = await request(app)
         .put('/api/v1/auth/password')

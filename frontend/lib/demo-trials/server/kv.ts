@@ -17,6 +17,8 @@ export interface DemoKv {
   del(key: string): Promise<void>
 }
 
+export class DemoStorageError extends Error {}
+
 type Env = Record<string, string | undefined>
 
 export function kvConfigFromEnv(env: Env): { url: string; token: string } | null {
@@ -33,10 +35,10 @@ export function upstashKv(config: { url: string; token: string }): DemoKv {
       headers: { Authorization: `Bearer ${config.token}`, "Content-Type": "application/json" },
       body: JSON.stringify(args),
       cache: "no-store",
-    })
+    }).catch(() => { throw new DemoStorageError("共有保存に接続できません") })
     const body = (await res.json().catch(() => null)) as { result?: T; error?: string } | null
     if (!res.ok || !body || body.error) {
-      throw new Error(`共有保存（Upstash）への ${String(args[0])} に失敗しました: ${res.status} ${body?.error ?? ""}`)
+      throw new DemoStorageError("共有保存に接続できません")
     }
     return body.result as T
   }
@@ -74,13 +76,17 @@ export function upstashKv(config: { url: string; token: string }): DemoKv {
 }
 
 /** テスト用のメモリ上の実装 */
-export function memoryKv(): DemoKv {
+export function memoryKv(now: () => number = Date.now): DemoKv {
   const strings = new Map<string, string>()
   const hashes = new Map<string, Map<string, string>>()
   const counters = new Map<string, number>()
+  const counterExpires = new Map<string, number>()
+  function expireCounter(key: string) {
+    if ((counterExpires.get(key) ?? Infinity) <= now()) { counters.delete(key); counterExpires.delete(key) }
+  }
   return {
     // Redis と同じく、INCR した数も GET で読める
-    get: async (key) => strings.get(key) ?? (counters.has(key) ? String(counters.get(key)) : null),
+    get: async (key) => { expireCounter(key); return strings.get(key) ?? (counters.has(key) ? String(counters.get(key)) : null) },
     async setIfAbsent(key, value) {
       if (strings.has(key)) return false
       strings.set(key, value)
@@ -99,7 +105,9 @@ export function memoryKv(): DemoKv {
     async hdel(key, field) {
       hashes.get(key)?.delete(field)
     },
-    async incrWithTtl(key) {
+    async incrWithTtl(key, ttlSeconds) {
+      expireCounter(key)
+      if (!counters.has(key)) counterExpires.set(key, now() + ttlSeconds * 1000)
       const next = (counters.get(key) ?? 0) + 1
       counters.set(key, next)
       return next
@@ -108,6 +116,7 @@ export function memoryKv(): DemoKv {
       strings.delete(key)
       hashes.delete(key)
       counters.delete(key)
+      counterExpires.delete(key)
     },
   }
 }

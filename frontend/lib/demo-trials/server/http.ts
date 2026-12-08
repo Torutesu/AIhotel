@@ -5,11 +5,13 @@
 // - 運営の操作は運営用 URL（NEXT_PUBLIC_DEMO_ADMIN_CONSOLE=true）で、運営の Cookie があるときだけ
 // - レスポンスはバックエンドと同じ { success, data } / { success: false, error } の形
 
+import { randomUUID } from "node:crypto"
+import { authAudit } from "./audit"
 import { NextResponse, type NextRequest } from "next/server"
 
 import { clientIpOptionsFromEnv, resolveClientIp } from "@/lib/client-ip"
 import { DemoTrialError } from "../core"
-import { kvConfigFromEnv, upstashKv, type DemoKv } from "./kv"
+import { DemoStorageError, kvConfigFromEnv, upstashKv, type DemoKv } from "./kv"
 import { verifyAdminSession } from "./service"
 
 export const ADMIN_COOKIE = "demo_admin"
@@ -67,7 +69,7 @@ interface HandlerOptions {
 }
 
 /** デモのルートを包む。無効なビルド・未設定・権限なし・想定内のエラーをここで応答にする */
-export async function handle(
+async function executeHandler(
   request: NextRequest,
   options: HandlerOptions,
   run: (kv: DemoKv) => Promise<NextResponse>,
@@ -85,7 +87,24 @@ export async function handle(
     return await run(kv)
   } catch (err) {
     if (err instanceof DemoTrialError) return fail(err.status, err.message)
-    console.error("[demo-trials]", err instanceof Error ? err.message : "unknown error")
+    if (err instanceof DemoStorageError) return fail(503, "共有保存に接続できません。時間をおいてもう一度お試しください")
+    // 外部サービスの例外には認証情報が含まれ得るため、生のmessageを出力しない。
     return fail(500, "処理に失敗しました。時間をおいてもう一度お試しください")
   }
+}
+
+/** requestIdはサーバー生成。利用者入力を診断ログへ流さない。 */
+export async function handle(request: NextRequest, options: HandlerOptions, run: (kv: DemoKv) => Promise<NextResponse>): Promise<NextResponse> {
+  const requestId = randomUUID()
+  const response = await executeHandler(request, options, run)
+  response.headers.set("X-Request-Id", requestId)
+  const path = request.nextUrl.pathname
+  const operation = path.endsWith("/admin/session") ? "session" : path.endsWith("/admin/activate") ? "activate" : path.endsWith("/admin/operators") ? "operators" : path.endsWith("/trial-session") ? "trial-session" : "protected-operation"
+  if (options.admin || operation !== "protected-operation") {
+    const body = await response.clone().json().catch(() => null)
+    const status = response.status === 200 && (body?.data?.loggedIn === false || body?.data?.active === false || body?.data === null && request.method === "POST") ? 401 : response.status
+    const reason = status < 400 ? "success" : status === 401 ? "credential_or_session_invalid" : status === 403 ? "forbidden" : status === 429 ? "rate_limited" : status === 503 ? "storage_unavailable" : status < 500 ? "invalid_request" : "internal_error"
+    authAudit({ requestId, operation, status, reason, method: request.method === "GET" || request.method === "POST" || request.method === "DELETE" ? request.method : "OTHER" })
+  }
+  return response
 }
