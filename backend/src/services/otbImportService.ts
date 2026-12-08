@@ -2,7 +2,7 @@ import type { Prisma } from '@prisma/client'
 import { prisma } from '../lib/prisma.js'
 import { todayJst } from '../lib/date.js'
 import type { ImportBookingCurveInput, ImportOtbInput, ImportReservationsInput } from '../lib/validators.js'
-import { reservationsToCurve } from './imports/reservationCurve.js'
+import { overlapsStayRange, reservationsToCurve } from './imports/reservationCurve.js'
 import {
   commitImport,
   loadImportHotel,
@@ -47,7 +47,10 @@ export type ImportOtbResult = ImportSummary & { capturedDate: string }
 
 export async function importOtbService(input: ImportOtbInput): Promise<ImportOtbResult> {
   const hotel = await loadImportHotel(input.hotelId)
-  const capturedDate = input.capturedDate ?? todayJst().toISOString().slice(0, 10)
+  const today = todayJst().toISOString().slice(0, 10)
+  const capturedDate = input.capturedDate ?? today
+  // 先の日付の取得日は、まだ来ていない時点の予約数になる（P0-3 と同じ理由で受け付けない）
+  if (capturedDate > today) rejectRows([{ field: 'capturedDate', message: `取得日 ${capturedDate} が今日 ${today} より後です` }])
   rejectRows(findOtbRowErrors(input.rows, capturedDate, hotel.totalRooms))
 
   const captured = toDate(capturedDate)
@@ -145,20 +148,29 @@ export async function importBookingCurveService(input: ImportBookingCurveInput):
 // 予約明細から作る（D-13 — 過去の予約の推移を入れる推奨の方法）
 // ======================================
 
-export function findReservationRowErrors(rows: ImportReservationsInput['rows'], totalRooms: number): RowError[] {
+export function findReservationRowErrors(rows: ImportReservationsInput['rows'], totalRooms: number, today: string): RowError[] {
   const errors = new RowErrors()
   rows.forEach((row, index) => {
     if (row.bookedDate > row.checkInDate) errors.add(index, 'bookedDate', `予約日 ${row.bookedDate} がチェックイン日 ${row.checkInDate} より後です`)
     if (row.cancelledDate && row.cancelledDate < row.bookedDate) errors.add(index, 'cancelledDate', `取消日 ${row.cancelledDate} が予約日より前です`)
+    // 明細は取り出した日までの記録なので、先の日付の予約・取消は日付の取り違え（未来の時点の予約数を作らない — P0-3）
+    if (row.bookedDate > today) errors.add(index, 'bookedDate', `予約日 ${row.bookedDate} が今日 ${today} より後です`)
+    if (row.cancelledDate && row.cancelledDate > today) errors.add(index, 'cancelledDate', `取消日 ${row.cancelledDate} が今日 ${today} より後です`)
     if (row.rooms > totalRooms) errors.add(index, 'rooms', `室数 ${row.rooms} がホテルの客室数 ${totalRooms} を超えています`)
   })
   return errors.list
 }
 
-export async function importReservationsService(input: ImportReservationsInput): Promise<ImportSummary & { reservations: number }> {
+export async function importReservationsService(
+  input: ImportReservationsInput
+): Promise<ImportSummary & { reservations: number; outOfRange: number }> {
   const hotel = await loadImportHotel(input.hotelId)
-  rejectRows(findReservationRowErrors(input.rows, hotel.totalRooms))
-  const curve = reservationsToCurve(input.rows, input.stayFrom, input.stayTo)
+  const today = todayJst().toISOString().slice(0, 10)
+  rejectRows(findReservationRowErrors(input.rows, hotel.totalRooms, today))
+  // 宿泊日の範囲のどの泊にもかからない明細は保存しない。送り直しでは範囲にかかる明細しか消さないため、
+  // 保存すると送るたびに重複する（全期間の明細を月ごとに送る使い方で起きる — はいむるぶし導入計画 P0-4）
+  const inRange = input.rows.filter((r) => overlapsStayRange(r, input.stayFrom, input.stayTo))
+  const curve = reservationsToCurve(inRange, input.stayFrom, input.stayTo, today)
   if (curve.length === 0) rejectRows([{ field: 'stayFrom', message: '指定した宿泊日の範囲に、作れる予約の推移がありません（予約日が宿泊日より後の明細しかない）' }])
   const over = curve.find((p) => p.roomsBooked > hotel.totalRooms)
   if (over) {
@@ -169,22 +181,42 @@ export async function importReservationsService(input: ImportReservationsInput):
     hotel,
     dryRun: input.dryRun,
     dates: curve.map((p) => p.stayDate),
-    extra: { reservations: input.rows.length },
+    extra: { reservations: inRange.length, outOfRange: input.rows.length - inRange.length },
     existing: points.length === 0 ? 0 : await prisma.bookingCurveData.count({
       where: { hotelId: hotel.id, OR: points.map((p) => ({ stayDate: p.stayDate, daysBefore: p.daysBefore })) },
     }),
     write: async (tx) => {
+      await deleteFutureCurvePoints(tx, hotel, input.stayFrom, input.stayTo, today)
       await upsertCurvePoints(tx, hotel, points, (p) => new Date(p.stayDate.getTime() - p.daysBefore * DAY_MS))
-      await replaceReservations(tx, hotel, input)
+      await replaceReservations(tx, hotel, input, inRange)
     },
   })
+}
+
+/**
+ * 宿泊日の範囲で、時点（宿泊日 − 残日数）が今日より後の点を消す。
+ * P0-3 を直す前の取り込みで作られた点で、今の予約数が最終結果として残っている。正しい取り込みでは作られない
+ */
+async function deleteFutureCurvePoints(tx: Prisma.TransactionClient, hotel: ImportHotel, stayFrom: string, stayTo: string, today: string) {
+  const limit = toDate(today).getTime()
+  const rows = await tx.bookingCurveData.findMany({
+    where: { hotelId: hotel.id, stayDate: { gte: toDate(stayFrom), lte: toDate(stayTo) } },
+    select: { id: true, stayDate: true, daysBefore: true },
+  })
+  const future = rows.filter((r) => r.stayDate.getTime() - r.daysBefore * DAY_MS > limit).map((r) => r.id)
+  if (future.length > 0) await tx.bookingCurveData.deleteMany({ where: { id: { in: future } } })
 }
 
 /**
  * 明細そのものも保存する（予約動向・利用人数別の集計 — D-13）。宿泊日の範囲にかかる既存の明細を消してから入れ直す
  * （取り込みは「その範囲の泊にかかる予約をすべて含める」約束なので、入れ替えで同じ結果になる）
  */
-async function replaceReservations(tx: Prisma.TransactionClient, hotel: ImportHotel, input: ImportReservationsInput) {
+async function replaceReservations(
+  tx: Prisma.TransactionClient,
+  hotel: ImportHotel,
+  input: ImportReservationsInput,
+  rows: ImportReservationsInput['rows']
+) {
   const from = toDate(input.stayFrom)
   const to = toDate(input.stayTo)
   // 範囲にかかる = チェックイン日 ≦ 範囲の終わり かつ 最終泊（チェックイン日 + 泊数 − 1）≧ 範囲の初め。泊数は最大60泊
@@ -195,7 +227,7 @@ async function replaceReservations(tx: Prisma.TransactionClient, hotel: ImportHo
   const overlapping = candidates.filter((r) => r.checkInDate.getTime() + (r.nights - 1) * DAY_MS >= from.getTime()).map((r) => r.id)
   if (overlapping.length > 0) await tx.reservation.deleteMany({ where: { id: { in: overlapping } } })
   await tx.reservation.createMany({
-    data: input.rows.map((r) => ({
+    data: rows.map((r) => ({
       tenantId: hotel.tenantId,
       hotelId: hotel.id,
       reservationCode: r.reservationCode ?? null,

@@ -8,6 +8,13 @@ const DAY_MS = 86_400_000
 /** 作る残日数（ピックアップ型のマイルストーンと典型カーブの残日数を含む） */
 export const RESERVATION_CURVE_LEADS = [0, 1, 3, 5, 7, 14, 21, 30, 45, 60, 90, 120, 150, 180, 270, 330] as const
 
+/** 予約が宿泊日の範囲（stayFrom〜stayTo）のどれかの泊にかかるか */
+export function overlapsStayRange(row: Pick<ReservationRow, 'checkInDate' | 'nights'>, stayFrom: string, stayTo: string): boolean {
+  const checkIn = toTime(row.checkInDate)
+  const lastNight = checkIn + (row.nights - 1) * DAY_MS
+  return checkIn <= toTime(stayTo) && lastNight >= toTime(stayFrom)
+}
+
 export interface ReservationRow {
   bookedDate: string
   checkInDate: string
@@ -21,16 +28,20 @@ const toIso = (t: number) => new Date(t).toISOString().slice(0, 10)
 
 /**
  * 宿泊日（stayFrom〜stayTo）× 残日数ごとの予約室数。予約日がその時点より後の予約、その時点までに取り消された予約は数えない。
- * 残日数の時点が予約明細の一番古い予約日より前になる組は作らない（明細の範囲外で 0 と区別できないため）
+ * 残日数の時点が予約明細の一番古い予約日より前になる組は作らない（明細の範囲外で 0 と区別できないため）。
+ * 時点が asOfLimit（取り込んだ日 = 今日）より後になる組も作らない。先の宿泊日の「0日前・1日前」などはまだ来ておらず、
+ * 作ると今の予約数が最終結果として残り、日のタイプ・予測がそれを学習してしまう（はいむるぶし導入計画 P0-3）
  */
 export function reservationsToCurve(
   rows: ReservationRow[],
   stayFrom: string,
   stayTo: string,
+  asOfLimit: string,
   leads: readonly number[] = RESERVATION_CURVE_LEADS
 ): Array<{ stayDate: string; daysBefore: number; roomsBooked: number }> {
   const from = toTime(stayFrom)
   const to = toTime(stayTo)
+  const limit = toTime(asOfLimit)
   const earliestBooking = Math.min(...rows.map((r) => toTime(r.bookedDate)))
   // 宿泊日ごとに、その泊にかかる予約（予約日・取消日・室数）
   const byStay = new Map<number, Array<{ booked: number; cancelled: number | null; rooms: number }>>()
@@ -49,7 +60,7 @@ export function reservationsToCurve(
     const list = byStay.get(stay) ?? []
     for (const lead of leads) {
       const asOf = stay - lead * DAY_MS
-      if (asOf < earliestBooking) continue
+      if (asOf < earliestBooking || asOf > limit) continue
       // asOf の日の終わりの時点: その日までに予約され、その日までに取り消されていない
       const roomsBooked = list.reduce((sum, r) => sum + (r.booked <= asOf && (r.cancelled == null || r.cancelled > asOf) ? r.rooms : 0), 0)
       points.push({ stayDate: toIso(stay), daysBefore: lead, roomsBooked })
