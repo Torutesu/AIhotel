@@ -49,6 +49,7 @@ import {
 import { AccountSecurityCard } from "@/components/settings/account-security-card"
 import { AuditLogSection } from "@/components/settings/audit-log-section"
 import { IpRestrictionSection } from "@/components/settings/ip-restriction-section"
+import { IntegrationKeySection } from "@/components/settings/integration-key-section"
 import { StrategyWeightsCard } from "@/components/pricing/strategy-weights-card"
 import { StrategyGuardrailsCard } from "@/components/pricing/strategy-guardrails-card"
 
@@ -152,6 +153,9 @@ export function SettingsTab() {
 
       {/* 初期設定の一括投入・既存ホテルからの複製・連携先の記録（#13） */}
       <HotelSetupToolsSection />
+
+      {/* 連携キー（取得 PC が人のログインなしで送るための鍵。管理者・運営のみ — #141） */}
+      {(user?.role === "ADMIN" || user?.role === "PLATFORM_ADMIN") && <IntegrationKeySection />}
 
       {/* ホテルの追加・削除（管理者・運営のみ — #81） */}
       {(user?.role === "ADMIN" || user?.role === "PLATFORM_ADMIN") && <HotelManagementSection />}

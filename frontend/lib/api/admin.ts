@@ -13,7 +13,8 @@ import { demoAdmin, demoTrials } from "./demo-admin"
 import { mockAuditLogs, mockRoomTypes } from "./demo-data"
 import type { CompetitorPriceCsvRow, OtbCsvRow } from "@/lib/import-csv"
 import type {
-  CopyableSettingsItem, HotelIntegration, HotelIntegrationInput, IntegrationKind, SetupWorkbookResult
+  CopyableSettingsItem, HotelIntegration, HotelIntegrationInput, IntegrationKind, SetupWorkbookResult,
+  IntegrationKeySummary, IssuedIntegrationKey
 } from "./types"
 
 export const adminEndpoints = {
@@ -82,6 +83,29 @@ export const adminEndpoints = {
 
   deleteIntegration(hotelId: string, kind: IntegrationKind): Promise<void> {
     return rawRequest(`/api/v1/settings/integrations/${kind}?hotelId=${hotelId}`, { method: "DELETE" })
+  },
+
+  // ---- 連携キー（#141 — 受け口の最小版。ADMIN と運営だけ） ----
+
+  /** ホテルの連携キーの一覧（失効したものも含む。鍵そのものは返らない） */
+  integrationKeys(hotelId: string): Promise<IntegrationKeySummary[]> {
+    return withDemoFallback(
+      () => rawRequest(`/api/v1/settings/integration-keys?hotelId=${hotelId}`),
+      () => []
+    )
+  },
+
+  /** 連携キーを発行する。戻り値の key は、この1回しか取り出せない */
+  createIntegrationKey(hotelId: string, name: string, expiresInDays?: number): Promise<IssuedIntegrationKey> {
+    return rawRequest("/api/v1/settings/integration-keys", {
+      method: "POST",
+      body: JSON.stringify({ hotelId, name, expiresInDays }),
+    })
+  },
+
+  /** 連携キーを失効させる（すぐに使えなくなる） */
+  revokeIntegrationKey(hotelId: string, id: string): Promise<IntegrationKeySummary> {
+    return rawRequest(`/api/v1/settings/integration-keys/${id}?hotelId=${hotelId}`, { method: "DELETE" })
   },
 
   /** 同じテナントの既存ホテルから設定を複製する（複製先に既にある項目は 400） */

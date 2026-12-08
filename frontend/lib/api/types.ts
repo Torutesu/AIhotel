@@ -851,6 +851,26 @@ export interface HotelIntegration {
 
 export type HotelIntegrationInput = Pick<HotelIntegration, "kind" | "product" | "connectionMethod" | "status" | "note">
 
+/** 連携キー（#141）。ホテルの PC の取得プログラムが受け口を呼ぶための鍵。鍵そのものは発行時の1回しか返らない */
+export interface IntegrationKeySummary {
+  id: string
+  hotelId: string
+  name: string
+  /** 見分けるための先頭部分（例: rsk_AbCd1234） */
+  keyPrefix: string
+  createdByUserId: string | null
+  expiresAt: string | null
+  revokedAt: string | null
+  lastUsedAt: string | null
+  lastUsedIp: string | null
+  createdAt: string
+}
+
+export interface IssuedIntegrationKey extends IntegrationKeySummary {
+  /** 鍵そのもの。この応答でしか取り出せない */
+  key: string
+}
+
 export type CopyableSettingsItem = "roomTypes" | "priceRanks" | "strategy"
 
 /** 初期設定シートの取り込み結果（シートごとの新規・更新の件数） */
