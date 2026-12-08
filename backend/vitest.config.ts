@@ -27,6 +27,11 @@ export default defineConfig({
   },
   test: {
     environment: 'node',
+    // 統合試験は同じDBを共有する。seed/cleanupの競合とCIのCPU競合を避ける（AUTH-06）。
+    fileParallelism: !process.env.DATABASE_URL,
+    // 実DBの複数回seedは共有CIランナーで5秒を超える。成功条件は変えず処理時間を確保する。
+    testTimeout: process.env.DATABASE_URL ? 30_000 : 5_000,
+    hookTimeout: process.env.DATABASE_URL ? 30_000 : 10_000,
     env: {
       JWT_SECRET: 'test-jwt-secret-please-ignore-0123456789abcdef',
       JWT_EXPIRES_IN: '24h',
