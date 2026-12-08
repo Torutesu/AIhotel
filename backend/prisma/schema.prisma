@@ -64,6 +64,7 @@ model Tenant {
   marketSignals            MarketSignal[]
   dailyBudgets             DailyBudget[]
   roomClosures             RoomClosure[]
+  salesChannels            SalesChannel[]
   reservations             Reservation[]
   externalAgentRuns        ExternalAgentRun[]
   aiPriceRecommendations   AiPriceRecommendation[]
@@ -239,6 +240,7 @@ model Hotel {
   dailyBudgets             DailyBudget[]
   reservations             Reservation[]
   externalAgentRuns        ExternalAgentRun[]
+  salesChannels            SalesChannel[]
   roomClosures             RoomClosure[]
 
   @@index([tenantId])
@@ -1036,11 +1038,22 @@ model GroupBooking {
   tenant            Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   hotelId           String
   hotel             Hotel    @relation(fields: [hotelId], references: [id], onDelete: Cascade)
+  // 団体コード（PMS の団体・グループの番号。予約明細の groupCode と照合 — はいむるぶし導入計画 P1-4）
+  code              String?
   name              String
+  // 団体の種別（例: 一般団体・AGT団体・AGT企画団体・修学旅行。ホテルごとに自由 — ヒアリング ID19〜22）
+  groupType         String?
+  // 代理店（例: JTB）
+  agent             String?
   stayStartDate     DateTime @db.Date
   stayEndDate       DateTime @db.Date
+  // ブロックした室数（ブロックしない施設は実予約の室数と同じでよい）
   rooms             Int
   guests            Int?
+  // 催行率・確度（0〜100%。AGT企画団体だけ取る施設もある — ID30）
+  certainty         Int?
+  // wash（取消見込み）の率（0〜1）。未設定なら、同じ種別の過去の取消の率を使う
+  washRate          Float?
   // レベニュー影響ルール（ホテルごとに異なるため柔軟な Json で保持）
   revenueImpactRule Json?
   notes             String?
@@ -1048,8 +1061,32 @@ model GroupBooking {
   createdAt         DateTime @default(now())
   updatedAt         DateTime @updatedAt
 
+  @@unique([hotelId, code])
   @@index([tenantId])
   @@index([hotelId, stayStartDate])
+}
+
+/// 販売チャネルのマスタ（集計コード・手数料率 — はいむるぶし導入計画 P1-5、A-06）。予約明細の channel と code で照合する
+model SalesChannel {
+  id             String   @id @default(cuid())
+  tenantId       String
+  tenant         Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  hotelId        String
+  hotel          Hotel    @relation(fields: [hotelId], references: [id], onDelete: Cascade)
+  // 予約明細の channel に入る値（例: 楽天トラベル・RAKUTEN）
+  code           String
+  // 画面に出す名前
+  name           String
+  // 区分（OTA・リアル AGT・直販・団体 など。集計の単位）
+  category       String?
+  // 手数料率（0〜1）。ネット ADR = 税抜売上 ×（1 − 手数料率）
+  commissionRate Float?
+  sortOrder      Int      @default(0)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@unique([hotelId, code])
+  @@index([tenantId])
 }
 
 // ======================================
