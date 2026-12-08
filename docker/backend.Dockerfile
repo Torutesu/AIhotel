@@ -84,6 +84,7 @@ COPY --from=build --chown=node:node /app/backend/dist ./backend/dist
 COPY --from=build --chown=node:node /app/backend/prisma ./backend/prisma
 COPY --from=build --chown=node:node /app/backend/assets ./backend/assets
 COPY --chown=node:node docker/backend-entrypoint.sh /app/backend/entrypoint.sh
+COPY --chown=node:node docker/database-url.mjs /app/backend/database-url.mjs
 
 # Local report storage (STORAGE_DRIVER=local) must be writable by the app user.
 RUN mkdir -p /app/backend/storage && chown -R node:node /app/backend/storage \
