@@ -1,4 +1,4 @@
-import { Router, type Router as ExpressRouter } from 'express'
+import express, { Router, type Router as ExpressRouter } from 'express'
 import { authenticateIntegrationKey, bindHotelFromIntegrationKey } from '../middlewares/integrationAuth.js'
 import { validate } from '../middlewares/validate.js'
 import { importDailyDataSchema, importOtbSchema, importReservationsSchema, integrationRunReportSchema } from '../lib/validators.js'
@@ -17,6 +17,9 @@ import { recordIntegrationRun } from '../middlewares/integrationRunRecorder.js'
 export const integrationsRouter: ExpressRouter = Router()
 
 integrationsRouter.use(authenticateIntegrationKey)
+// 本文は鍵を確かめてから読む（app.ts はここの本文を読まない）。予約明細は62日分・1万行まで送れて、
+// 1MB では足りないので 10MB まで（はいむるぶし導入計画 P0-5）
+integrationsRouter.use(express.json({ limit: '10mb' }))
 
 // GET /api/v1/integrations/status — 鍵と回線の確認
 integrationsRouter.get('/status', getIntegrationStatus)

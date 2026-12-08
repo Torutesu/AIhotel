@@ -19,7 +19,7 @@ describe('aggregateBookingWindows', () => {
   const rows = [
     r({ bookedDate: d('2026-12-10') }), // 当日
     r({ bookedDate: d('2026-12-08'), rooms: 2, revenue: 50000, guests: 4 }), // 1-3日前
-    r({ bookedDate: d('2026-11-01'), checkInDate: d('2026-12-30'), nights: 3, revenue: 60000 }), // 31-60日前。12/30・12/31 の2泊だけが対象月
+    r({ bookedDate: d('2026-11-01'), checkInDate: d('2026-12-30'), nights: 3, revenue: 60000 }), // 46-60日前。12/30・12/31 の2泊だけが対象月
     r({ bookedDate: d('2026-12-07'), cancelledDate: d('2026-12-09') }), // 1-3日前のキャンセル
   ]
   const result = aggregateBookingWindows({ rows, lastYearRows: [], ...month })
@@ -30,7 +30,7 @@ describe('aggregateBookingWindows', () => {
     const short = result.bookings.find((b) => b.window === '1-3日前')!
     expect(short).toMatchObject({ soldRooms: 2, adr: 25000, guestUnitPrice: 12500, dor: 2 })
     expect(short.cancelRate).toBeCloseTo(33.3, 1) // 取消1室 ÷（2 + 1）
-    const long = result.bookings.find((b) => b.window === '31-60日前')!
+    const long = result.bookings.find((b) => b.window === '46-60日前')!
     expect(long).toMatchObject({ soldRooms: 2, revenue: 40000, avgNights: 3 })
     // 室料の構成比: 20,000 + 50,000 + 40,000 = 110,000
     expect(sameDay.revenueShare).toBeCloseTo(18.2, 1)

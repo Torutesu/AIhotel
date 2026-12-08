@@ -117,7 +117,9 @@ app.use('/api/', limiter)
 
 // Body parsing
 // 業務上のリクエストは日別データの一括更新でも数百KB程度。10mb は DoS 面を広げるだけなので 1mb にする（S-10）
-app.use(express.json({ limit: '1mb' }))
+// 連携キーの受け口は本文を読まずに通し、鍵を確かめてから大きい上限で読む（routes/integrations.ts — P0-5）
+const jsonParser = express.json({ limit: '1mb' })
+app.use((req, res, next) => (req.path.startsWith('/api/v1/integrations/') ? next() : jsonParser(req, res, next)))
 app.use(express.urlencoded({ extended: true, limit: '1mb' }))
 
 // Request correlation id + logging（C-8）。requestId は requestLogger より前に置く

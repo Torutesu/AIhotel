@@ -252,7 +252,7 @@ describeIntegration('新しいテナントの立ち上げと、開業直後の�
     const windows = await request(app).get(`/api/v1/analysis/booking-windows?hotelId=${hotelId}&year=${y}&month=${m}`).set('Authorization', `Bearer ${tokens.newAdmin}`)
     expect(windows.status, JSON.stringify(windows.body)).toBe(200)
     expect(windows.body.data.reservations).toBe(1)
-    const sixty = windows.body.data.bookings.find((b: { window: string }) => b.window === '31-60日前')
+    const sixty = windows.body.data.bookings.find((b: { window: string }) => b.window === '46-60日前')
     expect(sixty.soldRooms).toBeGreaterThan(0)
     const guests = await request(app).get(`/api/v1/analysis/guest-counts?hotelId=${hotelId}&year=${y}&month=${m}`).set('Authorization', `Bearer ${tokens.newAdmin}`)
     expect(guests.body.data.segments.find((s: { name: string }) => s.name === '2名').soldRooms).toBeGreaterThan(0)

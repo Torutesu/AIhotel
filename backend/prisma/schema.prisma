@@ -63,6 +63,7 @@ model Tenant {
   weatherForecasts         WeatherForecast[]
   marketSignals            MarketSignal[]
   dailyBudgets             DailyBudget[]
+  roomClosures             RoomClosure[]
   reservations             Reservation[]
   externalAgentRuns        ExternalAgentRun[]
   aiPriceRecommendations   AiPriceRecommendation[]
@@ -172,34 +173,40 @@ enum UserRole {
 // ======================================
 
 model Hotel {
-  id               String     @id @default(cuid())
-  tenantId         String
-  tenant           Tenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  name             String
-  address          String?
-  phone            String?
-  email            String?
-  totalRooms       Int
+  id                   String       @id @default(cuid())
+  tenantId             String
+  tenant               Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  name                 String
+  address              String?
+  phone                String?
+  email                String?
+  totalRooms           Int
   // 週末定義（チェックイン日基準）。デフォルトは金・土（F-DAILY-02）
-  weekendDays      Json       @default("[5, 6]")
+  weekendDays          Json         @default("[5, 6]")
   // ホテルタイプとマーケット（#13）。既存ホテルは未設定（null）のまま、初期設定のチェックリストで埋めてもらう
-  hotelType        HotelType?
+  hotelType            HotelType?
   // 全国地方公共団体コード（都道府県2桁・市区町村6桁（検査数字付き））
-  prefectureCode   String?
-  municipalityCode String?
+  prefectureCode       String?
+  municipalityCode     String?
   // 観光エリア名（任意。例: 箱根、湯布院）
-  marketArea       String?
+  marketArea           String?
   // 販売開始: 宿泊日の何日前から売り始めるか（ホテル単位で固定。例 330・300・180 — 2026-10 PDF b04）。未設定は null
-  saleOpenDaysBefore Int?
+  saleOpenDaysBefore   Int?
   // 気象庁の府県予報区のコード（例 130000 = 東京都、016000 = 石狩・空知・後志地方 — D-13）。
   // 未設定なら都道府県コードから決める（北海道・鹿児島・沖縄は地方ごとに分かれるので、道庁・県庁のある地方になる）
-  weatherAreaCode  String?
+  weatherAreaCode      String?
   // 開業日（D-13）。開業から1年たたないホテルは、初期設定の「過去実績」の基準を開業からの日数に合わせ、
   // 需要予測は過去の代わりにホテルタイプの典型的な予約の入り方（forecast/coldStart.ts）を使う。既存のホテルは null
-  openedOn         DateTime?  @db.Date
-  isActive         Boolean    @default(true)
-  createdAt        DateTime   @default(now())
-  updatedAt        DateTime   @updatedAt
+  openedOn             DateTime?    @db.Date
+  // 年度の起算月（1〜12。既定は4月 — はいむるぶし導入計画 P1-12、レビュー M-08）
+  fiscalYearStartMonth Int          @default(4)
+  // 客室売上の定義（取り込む売上が何を含むか。施設ごと — P1-2、A-02）
+  revenueBasis         RevenueBasis @default(ROOM_GROSS)
+  // COMP（無料提供）を販売室数に含めるか（施設ごと — A-01。はいむるぶしは含める）。ハウスユースは常に含めない
+  compCountsAsSold     Boolean      @default(true)
+  isActive             Boolean      @default(true)
+  createdAt            DateTime     @default(now())
+  updatedAt            DateTime     @updatedAt
 
   users                    User[]
   roomTypes                RoomType[]
@@ -232,8 +239,62 @@ model Hotel {
   dailyBudgets             DailyBudget[]
   reservations             Reservation[]
   externalAgentRuns        ExternalAgentRun[]
+  roomClosures             RoomClosure[]
 
   @@index([tenantId])
+}
+
+/// 客室売上が何を含むか（P1-2）。画面の注記と、取得 PC が送る売上の約束に使う
+enum RevenueBasis {
+  ROOM_NET // 純部屋代・税抜き（税・サービス料・食事を除く）
+  ROOM_GROSS // 部屋代・税込み
+  ROOM_MEAL_NET // 食事込み・税抜き
+  ROOM_MEAL_GROSS // 食事込み・税込み
+}
+
+/// 予約の区分（P1-4）。プライシングは個人の予約を対象にする（F-SET-05）
+enum ReservationSegment {
+  INDIVIDUAL
+  GROUP
+}
+
+/// 予約の使い道（P1-8）。COMP は Hotel.compCountsAsSold で販売室数に含めるか決める。ハウスユースは含めない
+enum ReservationUsage {
+  SALE
+  COMP
+  HOUSE_USE
+}
+
+/// 販売できない客室（故障・改装・休館 — P1-3）。販売可能室数 = 客室数 − その日の停止室数
+model RoomClosure {
+  id           String          @id @default(cuid())
+  tenantId     String
+  tenant       Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  hotelId      String
+  hotel        Hotel           @relation(fields: [hotelId], references: [id], onDelete: Cascade)
+  // 部屋タイプ（無ければホテル全体）
+  roomTypeId   String?
+  roomType     RoomType?       @relation(fields: [roomTypeId], references: [id], onDelete: SetNull)
+  kind         RoomClosureKind @default(OUT_OF_ORDER)
+  // 停止する泊の初日と最終日（両端を含む）
+  startDate    DateTime        @db.Date
+  endDate      DateTime        @db.Date
+  rooms        Int
+  reason       String?
+  // PMS の故障部屋の番号など（取り込みの照合用。同じホテルで重複しない）
+  externalCode String?
+  createdAt    DateTime        @default(now())
+  updatedAt    DateTime        @updatedAt
+
+  @@unique([hotelId, externalCode])
+  @@index([tenantId])
+  @@index([hotelId, startDate])
+}
+
+enum RoomClosureKind {
+  OUT_OF_ORDER // 故障
+  RENOVATION // 改装
+  CLOSED // 休館
 }
 
 // ホテルタイプ（#13。2026-08-01 クライアントMTGで整理した4区分）
@@ -270,23 +331,23 @@ model HotelIntegration {
 // 取り込み API（/api/v1/integrations/*）を呼ぶための鍵。1つの鍵は1つのホテルにだけ効き、取り込みしかできない。
 // 鍵そのものは発行時に1回だけ返し、DB には SHA-256 のハッシュだけを残す（リフレッシュトークンと同じ — hashToken）
 model IntegrationKey {
-  id              String    @id @default(cuid())
+  id              String           @id @default(cuid())
   tenantId        String
-  tenant          Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  tenant          Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   hotelId         String
-  hotel           Hotel     @relation(fields: [hotelId], references: [id], onDelete: Cascade)
+  hotel           Hotel            @relation(fields: [hotelId], references: [id], onDelete: Cascade)
   // 用途の名前（例: はいむるぶし 取得PC）
   name            String
   // 画面で見分けるための先頭部分（例: rsk_AbCd1234）。鍵として使えない長さだけ持つ
   keyPrefix       String
-  keyHash         String    @unique
+  keyHash         String           @unique
   createdByUserId String?
   expiresAt       DateTime?
   revokedAt       DateTime?
   // 最後に使われた日時と接続元（受信が止まっていないかを見る — #144）
   lastUsedAt      DateTime?
   lastUsedIp      String?
-  createdAt       DateTime  @default(now())
+  createdAt       DateTime         @default(now())
   runs            IntegrationRun[]
 
   @@index([tenantId])
@@ -361,6 +422,8 @@ model RoomType {
 
   dailyRoomData          DailyRoomData[]
   aiPriceRecommendations AiPriceRecommendation[]
+  reservations           Reservation[]
+  roomClosures           RoomClosure[]
 
   @@unique([hotelId, code])
   @@index([tenantId])
@@ -409,14 +472,14 @@ model PricingStrategyConfig {
   // 競合と比べる人数（1 or 2）。null はホテルタイプから決める（宿泊特化=1名、それ以外=2名）
   competitorOccupancy Int?
   // 競合の中央値に対する自館の狙い（-30〜+30%）。+10 なら「競合より10%高く」
-  competitorOffsetPct Int  @default(0)
+  competitorOffsetPct Int     @default(0)
   // 推奨ランクの下限・上限（null は料金ランクの全範囲）
   minRank             Int?
   maxRank             Int?
   // 前回の推奨から1回の再計算で動かせるランク数（null は制限なし）
-  maxDailyRankChange  Int? @default(3)
+  maxDailyRankChange  Int?    @default(3)
   // 前回の推奨との差がこのランク数以内なら据え置く（0 は常に更新）
-  hysteresisRanks     Int  @default(1)
+  hysteresisRanks     Int     @default(1)
   // 日のタイプ（平日A型など）の優先モデル（稼働優先・単価優先）に合わせて、日ごとに重みを寄せる（2026-10）
   dayModelAdjust      Boolean @default(true)
   // 日単位のシミュレーションで使う価格弾力性: 価格を1%上げると予約が何%減るか（ヒアリングで決める初期値 — 2026-10）
@@ -651,27 +714,42 @@ enum DemandLevel {
 // 予約積上（BookingCurveData）を作る材料で、予約動向（リードタイム・キャンセル）と利用人数別の集計にも使う。
 // 取り込みは「宿泊日の範囲にかかる明細の入れ替え」なので、同じ範囲を何度取り込んでも同じ結果になる
 model Reservation {
-  id             String    @id @default(cuid())
-  tenantId       String
-  tenant         Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  hotelId        String
-  hotel          Hotel     @relation(fields: [hotelId], references: [id], onDelete: Cascade)
+  id              String             @id @default(cuid())
+  tenantId        String
+  tenant          Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  hotelId         String
+  hotel           Hotel              @relation(fields: [hotelId], references: [id], onDelete: Cascade)
   // PMS の予約番号（任意。照合に使う）
   reservationCode String?
-  bookedDate     DateTime  @db.Date
-  checkInDate    DateTime  @db.Date
-  nights         Int
-  rooms          Int
+  bookedDate      DateTime           @db.Date
+  checkInDate     DateTime           @db.Date
+  nights          Int
+  rooms           Int
   // 宿泊人数（全室・1泊あたり）。無ければ null
-  guests         Int?
+  guests          Int?
   // 室料（税込・全泊の合計）。無ければ null
-  revenue        Float?
-  channel        String?
-  cancelledDate  DateTime? @db.Date
-  createdAt      DateTime  @default(now())
+  revenue         Float?
+  channel         String?
+  cancelledDate   DateTime?          @db.Date
+  // 部屋タイプ（PMS のコード。RoomType.code と一致すれば roomTypeId も入る — P1-1）
+  roomTypeCode    String?
+  roomTypeId      String?
+  roomType        RoomType?          @relation(fields: [roomTypeId], references: [id], onDelete: SetNull)
+  // 個人・団体（P1-4）と団体の種別・団体コード（GroupBooking.code と照合）
+  segment         ReservationSegment @default(INDIVIDUAL)
+  groupType       String?
+  groupCode       String?
+  // 販売・COMP・ハウスユース（P1-8）とノーショー（P1-11）
+  usage           ReservationUsage   @default(SALE)
+  noShow          Boolean            @default(false)
+  // 集計コード（Market・Source — P1-5）
+  market          String?
+  source          String?
+  updatedAt       DateTime           @default(now()) @updatedAt
 
   @@index([tenantId])
   @@index([hotelId, checkInDate])
+  @@index([hotelId, reservationCode])
 }
 
 // 日別の予算（D-13。日の予算を持つ施設が登録する）。登録した日はこの値を優先し、月次予算の残りをほかの日に配る
@@ -1099,23 +1177,23 @@ model MarketSignal {
 
 // 外部要因エージェントの実行記録（D-13）。集め直しの間隔の判断と、費用（トークン・検索回数）の確認に使う
 model ExternalAgentRun {
-  id             String    @id @default(cuid())
-  tenantId       String
-  tenant         Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  hotelId        String
-  hotel          Hotel     @relation(fields: [hotelId], references: [id], onDelete: Cascade)
+  id            String    @id @default(cuid())
+  tenantId      String
+  tenant        Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  hotelId       String
+  hotel         Hotel     @relation(fields: [hotelId], references: [id], onDelete: Cascade)
   // running / succeeded / failed
-  status         String    @default("running")
-  model          String
-  startedAt      DateTime  @default(now())
-  finishedAt     DateTime?
-  webSearches    Int       @default(0)
-  inputTokens    Int       @default(0)
-  outputTokens   Int       @default(0)
-  eventsSaved    Int       @default(0)
-  openingsSaved  Int       @default(0)
-  signalsSaved   Int       @default(0)
-  errorMessage   String?
+  status        String    @default("running")
+  model         String
+  startedAt     DateTime  @default(now())
+  finishedAt    DateTime?
+  webSearches   Int       @default(0)
+  inputTokens   Int       @default(0)
+  outputTokens  Int       @default(0)
+  eventsSaved   Int       @default(0)
+  openingsSaved Int       @default(0)
+  signalsSaved  Int       @default(0)
+  errorMessage  String?
 
   @@index([tenantId])
   @@index([hotelId, startedAt])

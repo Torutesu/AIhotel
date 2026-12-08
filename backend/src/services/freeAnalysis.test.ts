@@ -47,10 +47,12 @@ describe('aggregateFree', () => {
 
   it('クロス: 予約期間 × 利用人数の予約数。空のセルは0', () => {
     const res = aggregateFree(rows, { axis1: 'booking', axis2: 'guests', metric: 'bookings' }, start, end, 10)
-    expect(res.axis1Values).toEqual(['1-3日前', '31-60日前'])
+    // 区分は A-07（31-45・46-60日前）。12/7・12/14 は36・43日前、12/31 は60日前
+    expect(res.axis1Values).toEqual(['1-3日前', '31-45日前', '46-60日前'])
     expect(res.axis2Values).toEqual(['1名', '2名'])
     expect(res.rows).toContainEqual({ axis1: '1-3日前', axis2: '1名', value: 1 }) // 2室2名
     expect(res.rows).toContainEqual({ axis1: '1-3日前', axis2: '2名', value: 0 })
-    expect(res.rows).toContainEqual({ axis1: '31-60日前', axis2: '2名', value: 3 })
+    expect(res.rows).toContainEqual({ axis1: '31-45日前', axis2: '2名', value: 2 })
+    expect(res.rows).toContainEqual({ axis1: '46-60日前', axis2: '2名', value: 1 })
   })
 })

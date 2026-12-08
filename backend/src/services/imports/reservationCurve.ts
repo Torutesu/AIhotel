@@ -5,8 +5,8 @@
 
 const DAY_MS = 86_400_000
 
-/** 作る残日数（ピックアップ型のマイルストーンと典型カーブの残日数を含む） */
-export const RESERVATION_CURVE_LEADS = [0, 1, 3, 5, 7, 14, 21, 30, 45, 60, 90, 120, 150, 180, 270, 330] as const
+/** 作る残日数（ピックアップ型のマイルストーンと典型カーブの残日数、リードタイムの区分の 240・360日前 — P1-7、A-07） */
+export const RESERVATION_CURVE_LEADS = [0, 1, 3, 5, 7, 14, 21, 30, 45, 60, 90, 120, 150, 180, 240, 270, 330, 360] as const
 
 /** 予約が宿泊日の範囲（stayFrom〜stayTo）のどれかの泊にかかるか */
 export function overlapsStayRange(row: Pick<ReservationRow, 'checkInDate' | 'nights'>, stayFrom: string, stayTo: string): boolean {
@@ -21,6 +21,16 @@ export interface ReservationRow {
   nights: number
   rooms: number
   cancelledDate?: string | null
+  usage?: 'SALE' | 'COMP' | 'HOUSE_USE'
+}
+
+/**
+ * 予約の推移（販売室数）に数える明細か。ハウスユースは数えない。COMP はホテルの設定（compCountsAsSold — A-01）による
+ */
+export function countsAsSold(row: Pick<ReservationRow, 'usage'>, compCountsAsSold: boolean): boolean {
+  if (row.usage === 'HOUSE_USE') return false
+  if (row.usage === 'COMP') return compCountsAsSold
+  return true
 }
 
 const toTime = (iso: string) => Date.parse(`${iso}T00:00:00Z`)

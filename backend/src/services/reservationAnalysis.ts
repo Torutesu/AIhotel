@@ -1,27 +1,32 @@
 import { prisma } from '../lib/prisma.js'
 import { monthRange } from '../lib/date.js'
-import { NotFoundError } from '../middlewares/errorHandler.js'
+import { loadReservationHotel, soldReservationWhere } from './reservationScope.js'
 
 // 予約明細の集計（D-13 — 分析タブの「予約動向（リードタイム・キャンセル）」と「利用人数別」を実データにする）。
 // 対象月の泊（ルームナイト）を、予約ごとに次の区分で分ける:
-//   - リードタイム = チェックイン日 − 予約日（当日〜181日以上前）
+//   - リードタイム = チェックイン日 − 予約日（当日〜361日以上前。区分は A-07）
 //   - 利用人数 = 宿泊人数 ÷ 室数（1名・2名・3名・4名以上。人数の無い予約は「人数不明」）
 // 室料は1泊あたり（室料 ÷ 泊数）を対象月の泊に配る。取消日のある予約は取消として別に数える。
 // 前年同月比は前年同月の明細があるときだけ（無ければ null）。純関数 aggregate* をテストで固定する。
 
 const DAY_MS = 86_400_000
 
+/** リードタイムの区分（ルール確認事項 A-07: 3・7・14・21・30・45・60・90・120・180・240・360日前 — はいむるぶし導入計画 P1-7） */
 export const LEAD_WINDOWS: Array<{ label: string; min: number; max: number }> = [
   { label: '当日', min: 0, max: 0 },
   { label: '1-3日前', min: 1, max: 3 },
   { label: '4-7日前', min: 4, max: 7 },
   { label: '8-14日前', min: 8, max: 14 },
-  { label: '15-30日前', min: 15, max: 30 },
-  { label: '31-60日前', min: 31, max: 60 },
+  { label: '15-21日前', min: 15, max: 21 },
+  { label: '22-30日前', min: 22, max: 30 },
+  { label: '31-45日前', min: 31, max: 45 },
+  { label: '46-60日前', min: 46, max: 60 },
   { label: '61-90日前', min: 61, max: 90 },
   { label: '91-120日前', min: 91, max: 120 },
   { label: '121-180日前', min: 121, max: 180 },
-  { label: '181日以上前', min: 181, max: Infinity },
+  { label: '181-240日前', min: 181, max: 240 },
+  { label: '241-360日前', min: 241, max: 360 },
+  { label: '361日以上前', min: 361, max: Infinity },
 ]
 export const GUEST_SEGMENTS = ['1名', '2名', '3名', '4名以上', '人数不明'] as const
 /** 月の予約の積み上がりの残日数（画面の月のブッキングカーブと同じ） */
@@ -228,15 +233,15 @@ export function aggregateGuestCounts({ rows, lastYearRows, start, end, totalRoom
 }
 
 async function loadMonth(hotelId: string, year: number, month: number) {
-  const hotel = await prisma.hotel.findFirst({ where: { id: hotelId, isActive: true }, select: { totalRooms: true } })
-  if (!hotel) throw new NotFoundError('ホテル')
+  const hotel = await loadReservationHotel(hotelId)
+  const sold = soldReservationWhere(hotel.compCountsAsSold)
   const { start, end } = monthRange(year, month)
   const ly = monthRange(year - 1, month)
   // 泊数は最大60泊なので、60日前のチェックインまで見れば対象月にかかる予約はすべて入る
   const select = { bookedDate: true, checkInDate: true, nights: true, rooms: true, guests: true, revenue: true, cancelledDate: true } as const
   const [rows, lastYearRows] = await Promise.all([
-    prisma.reservation.findMany({ where: { hotelId, checkInDate: { gte: new Date(start.getTime() - 60 * DAY_MS), lt: end } }, select }),
-    prisma.reservation.findMany({ where: { hotelId, checkInDate: { gte: new Date(ly.start.getTime() - 60 * DAY_MS), lt: ly.end } }, select }),
+    prisma.reservation.findMany({ where: { hotelId, ...sold, checkInDate: { gte: new Date(start.getTime() - 60 * DAY_MS), lt: end } }, select }),
+    prisma.reservation.findMany({ where: { hotelId, ...sold, checkInDate: { gte: new Date(ly.start.getTime() - 60 * DAY_MS), lt: ly.end } }, select }),
   ])
   return { rows, lastYearRows, start, end, totalRooms: hotel.totalRooms }
 }
@@ -338,7 +343,11 @@ const CURVE_SELECT = { bookedDate: true, checkInDate: true, nights: true, rooms:
 /** 宿泊日の予約明細から、ブッキングカーブの ADR の推移と利用人数別の内訳を作る（GET /daily/booking-curve が使う）。明細が無ければ null */
 export async function loadStayDateSeries(hotelId: string, date: Date, today: Date) {
   const around = { gte: new Date(date.getTime() - 60 * DAY_MS), lte: date }
-  const rows = await prisma.reservation.findMany({ where: { hotelId, checkInDate: around }, select: CURVE_SELECT })
+  const hotel = await loadReservationHotel(hotelId)
+  const rows = await prisma.reservation.findMany({
+    where: { hotelId, ...soldReservationWhere(hotel.compCountsAsSold), checkInDate: around },
+    select: CURVE_SELECT,
+  })
   const fromDaysBefore = Math.max(0, Math.round((date.getTime() - today.getTime()) / DAY_MS))
   const curve = aggregateStayDateCurve(rows, [], date, fromDaysBefore)
   if (curve.reservations === 0) return null
@@ -353,13 +362,13 @@ export async function loadStayDateSeries(hotelId: string, date: Date, today: Dat
 
 /** GET /analysis/month-curve?year=&month= — 月単位のブッキングカーブ */
 export async function getStayMonthCurveService(hotelId: string, year: number, month: number) {
-  const hotel = await prisma.hotel.findFirst({ where: { id: hotelId, isActive: true }, select: { totalRooms: true } })
-  if (!hotel) throw new NotFoundError('ホテル')
+  const hotel = await loadReservationHotel(hotelId)
+  const sold = soldReservationWhere(hotel.compCountsAsSold)
   const { start, end } = monthRange(year, month)
   const ly = monthRange(year - 1, month)
   const [rows, lastYearRows, budget] = await Promise.all([
-    prisma.reservation.findMany({ where: { hotelId, checkInDate: { gte: new Date(start.getTime() - 60 * DAY_MS), lt: end } }, select: CURVE_SELECT }),
-    prisma.reservation.findMany({ where: { hotelId, checkInDate: { gte: new Date(ly.start.getTime() - 60 * DAY_MS), lt: ly.end } }, select: CURVE_SELECT }),
+    prisma.reservation.findMany({ where: { hotelId, ...sold, checkInDate: { gte: new Date(start.getTime() - 60 * DAY_MS), lt: end } }, select: CURVE_SELECT }),
+    prisma.reservation.findMany({ where: { hotelId, ...sold, checkInDate: { gte: new Date(ly.start.getTime() - 60 * DAY_MS), lt: ly.end } }, select: CURVE_SELECT }),
     prisma.monthlyBudget.findFirst({ where: { hotelId, year, month }, select: { budgetRooms: true } }),
   ])
   return { year, month, totalRooms: hotel.totalRooms, budgetRooms: budget?.budgetRooms ?? null, segmentNames: [...GUEST_SEGMENTS], ...aggregateStayMonthCurve(rows, lastYearRows, start, end) }

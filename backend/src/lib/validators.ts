@@ -486,6 +486,8 @@ export const importReservationsSchema = z
   .object({
     hotelId: entityIdSchema,
     dryRun: z.boolean().optional(),
+    // replace（既定）: 範囲にかかる明細を全部入れ替える。upsert: 予約番号で更新・追加し、送らなかった明細は残す（P1-6）
+    mode: z.enum(['replace', 'upsert']).optional(),
     stayFrom: importDateSchema,
     stayTo: importDateSchema,
     rows: z
@@ -501,6 +503,15 @@ export const importReservationsSchema = z
           guests: z.number().int('宿泊人数は整数で入力してください').min(0, '宿泊人数は0以上で入力してください').nullable().optional(),
           revenue: z.number().min(0, '室料は0以上で入力してください').nullable().optional(),
           channel: z.string().trim().max(100).nullable().optional(),
+          // 部屋タイプ・個人/団体・COMP/ハウスユース・ノーショー・集計コード（はいむるぶし導入計画 P1-1・4・5・8・11）
+          roomTypeCode: z.string().trim().max(50).nullable().optional(),
+          segment: z.enum(['INDIVIDUAL', 'GROUP']).optional(),
+          groupType: z.string().trim().max(50).nullable().optional(),
+          groupCode: z.string().trim().max(100).nullable().optional(),
+          usage: z.enum(['SALE', 'COMP', 'HOUSE_USE']).optional(),
+          noShow: z.boolean().optional(),
+          market: z.string().trim().max(50).nullable().optional(),
+          source: z.string().trim().max(50).nullable().optional(),
         })
       )
       .min(1, '取り込む行がありません')
