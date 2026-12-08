@@ -325,7 +325,7 @@ export function DayCurveSection({ date, insight }: { date: string; insight: DayI
         )}
         <p className="text-[11px] text-muted-foreground">
           左軸: 室数／右軸: 円。初期値は「合計」です。
-          {view === "total" && !series.some((s) => s.key === "adr") && "予約のADRの推移は PMS 連携後に表示します。"}
+          {view === "total" && !series.some((s) => s.key === "adr") && "予約のADRの推移は、室料の入った予約明細を取り込むと表示します。"}
         </p>
       </CardContent>
     </Card>

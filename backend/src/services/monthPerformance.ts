@@ -3,6 +3,7 @@ import { NotFoundError } from '../middlewares/errorHandler.js'
 import { DEFAULT_WEEKEND_DAYS, eachUtcDay, monthRange, todayJst } from '../lib/date.js'
 import { loadMonthContext } from './dayContextService.js'
 import { loadSellableRooms } from './capacity.js'
+import { loadOnHandRevenue } from './onHandRevenue.js'
 import { loadDayTypeModel } from './dayTypeService.js'
 import { buildDayTypeTimeline, type DayModel } from './forecast/dayType.js'
 import { lastYearSameWeekday, leadDaysBetween, otbAtLead } from './forecast/pace.js'
@@ -10,7 +11,7 @@ import { lastYearSameWeekday, leadDaysBetween, otbAtLead } from './forecast/pace
 // 曜日別・日のタイプ別パフォーマンス（2026-10 の画面修正 PDF c分析01実績推移2）。
 // 「前月以前は実績値、当月以降は実績値＋予約数」「表示項目は日別パフォーマンスと同様に販売室数〜前年比」
 // 「日のタイプ別は曜日別と同じ内容で、曜日の項目に日タイプ名。クリックすると対象日を表示」に合わせ、
-// 結果の出た日は実績、まだの日は今の予約室数（OTB）で数える。予約の単価・売上は PMS 連携後のため、ADR・売上は実績の日だけで出す。
+// 結果の出た日は実績、まだの日は今の予約室数（OTB）で数える。先の日の売上は予約明細の室料（明細の無い日は数えない）。
 
 export interface PerformanceDay {
   date: Date
@@ -21,6 +22,8 @@ export interface PerformanceDay {
   onHandRooms: number | null
   /** 販売可能室数（故障・休館を除く — P1-3）。無ければ客室数 */
   availableRooms?: number
+  /** 結果の出ていない日の予約の売上と、その室数（予約明細の室料のある予約だけ — onHandRevenue.ts） */
+  onHandRevenue?: { revenue: number; rooms: number } | null
 }
 
 export interface PerformanceLastYear {
@@ -38,13 +41,13 @@ export interface PerformanceRow {
   soldRooms: number
   /** うち予約（結果の出ていない日の今の予約室数） */
   onHandRooms: number
-  /** 室料売上（結果の出た日だけ） */
+  /** 室料売上（結果の出た日の実績＋先の日の予約明細の室料） */
   revenue: number
   /** 稼働率 = 販売室数 ÷ 販売可能室数の合計 */
   occupancy: number | null
-  /** ADR = 実績の日の 売上 ÷ 販売室数 */
+  /** ADR = 売上 ÷ 売上の分かる室数 */
   adr: number | null
-  /** REV-Per = 実績の日の 売上 ÷ 実績の日の販売可能室数の合計 */
+  /** REV-Per = 売上 ÷ 売上の分かる日の販売可能室数の合計 */
   revPar: number | null
   /** 前年同曜日（364日前）の実績の合計（比べられる日だけ） */
   lastYear: { days: number; soldRooms: number; revenue: number; occupancy: number | null; adr: number | null } | null
@@ -65,12 +68,15 @@ export function aggregatePerformance(
   const actual = counted.filter((d) => d.soldRooms != null)
   const actualRooms = actual.reduce((a, d) => a + (d.soldRooms ?? 0), 0)
   const onHandRooms = counted.filter((d) => d.soldRooms == null).reduce((a, d) => a + (d.onHandRooms ?? 0), 0)
-  const revenue = actual.reduce((a, d) => a + (d.revenue ?? 0), 0)
+  // 売上は結果の出た日の実績と、先の日の予約明細の室料（P2-6）
+  const reserved = counted.filter((d) => d.soldRooms == null && d.onHandRevenue != null && d.onHandRevenue.rooms > 0)
+  const revenue = actual.reduce((a, d) => a + (d.revenue ?? 0), 0) + reserved.reduce((a, d) => a + (d.onHandRevenue?.revenue ?? 0), 0)
+  const revenueRooms = actualRooms + reserved.reduce((a, d) => a + (d.onHandRevenue?.rooms ?? 0), 0)
   const soldRooms = actualRooms + onHandRooms
   // 分母は販売可能室数の合計（A-03）
   const capacityOf = (list: PerformanceDay[]) => list.reduce((a, d) => a + (d.availableRooms ?? totalRooms), 0)
   const capacity = capacityOf(counted)
-  const actualCapacity = capacityOf(actual)
+  const revenueCapacity = capacityOf([...actual, ...reserved])
 
   const ly = counted.map((d) => lastYear.get(lastYearSameWeekday(d.date).getTime())).filter((v): v is PerformanceLastYear => v != null && v.soldRooms != null)
   const lyRooms = ly.reduce((a, d) => a + (d.soldRooms ?? 0), 0)
@@ -83,8 +89,8 @@ export function aggregatePerformance(
     onHandRooms,
     revenue: Math.round(revenue),
     occupancy: capacity > 0 ? round3(soldRooms / capacity) : null,
-    adr: actualRooms > 0 ? Math.round(revenue / actualRooms) : null,
-    revPar: actualCapacity > 0 ? Math.round(revenue / actualCapacity) : null,
+    adr: revenueRooms > 0 ? Math.round(revenue / revenueRooms) : null,
+    revPar: revenueCapacity > 0 ? Math.round(revenue / revenueCapacity) : null,
     lastYear:
       ly.length > 0
         ? {
@@ -109,7 +115,7 @@ async function loadMonthPerformanceDays(hotelId: string, year: number, month: nu
   const allDays = eachUtcDay(start, end)
   const future = allDays.filter((d) => d >= today)
 
-  const [context, actuals, recommendations, sellableOf] = await Promise.all([
+  const [context, actuals, recommendations, sellableOf, reservedByDate] = await Promise.all([
     loadMonthContext(hotelId, totalRooms, year, month, { curves: future, lastYearCurves: false }),
     prisma.dailyData.findMany({
       where: { hotelId, date: { gte: start, lt: end } },
@@ -120,6 +126,7 @@ async function loadMonthPerformanceDays(hotelId: string, year: number, month: nu
       select: { date: true, predictedOccupancy: true },
     }),
     loadSellableRooms(hotelId, totalRooms, start, end),
+    loadOnHandRevenue(hotelId, start > today ? start : today, end, hotel.compCountsAsSold),
   ])
   const actualByDate = new Map(actuals.map((a) => [a.date.getTime(), a]))
   const days: PerformanceDay[] = allDays.map((date) => {
@@ -131,6 +138,10 @@ async function loadMonthPerformanceDays(hotelId: string, year: number, month: nu
       revenue: actual?.totalRevenue ?? null,
       onHandRooms: actual?.soldRooms == null && lead >= 0 ? otbAtLead(context.curves.get(date.getTime()) ?? [], lead) : null,
       availableRooms: sellableOf(date),
+      onHandRevenue: (() => {
+        const r = actual?.soldRooms == null ? reservedByDate.get(date.getTime()) : undefined
+        return r ? { revenue: r.revenue, rooms: r.roomsWithRevenue } : null
+      })(),
     }
   })
   const lastYear = new Map<number, PerformanceLastYear>(
