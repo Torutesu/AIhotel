@@ -54,6 +54,32 @@ describe("ChatInterface", () => {
     expect(chat).toHaveBeenCalledTimes(1)
   })
 
+  it("高さが縮んだときは最新回答を追い、過去を読んでいる位置は維持する", () => {
+    let resize = () => {}
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(callback: () => void) { resize = callback }
+      observe() {}
+      disconnect() {}
+    })
+    render(<ChatInterface isOpen onClose={vi.fn()} />)
+    const viewport = document.querySelector<HTMLElement>("[data-slot=scroll-area-viewport]")!
+    let height = 500
+    let top = 500
+    Object.defineProperties(viewport, {
+      scrollHeight: { configurable: true, get: () => 1000 },
+      clientHeight: { configurable: true, get: () => height },
+      scrollTop: { configurable: true, get: () => top, set: (value) => { top = Math.min(value, 1000 - height) } },
+    })
+    resize()
+    height = 250
+    resize()
+    expect(top).toBe(750)
+    top = 100
+    height = 200
+    resize()
+    expect(top).toBe(100)
+  })
+
   it("失敗したらエラーを出し、もう一度送れる", async () => {
     chat.mockRejectedValueOnce(new ApiClientError(503, "AI チャットは使えません")).mockResolvedValueOnce({ reply: "お答えします。" })
     render(<ChatInterface isOpen onClose={vi.fn()} />)

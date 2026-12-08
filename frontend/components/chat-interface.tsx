@@ -3,7 +3,7 @@
 import * as DialogPrimitive from "@radix-ui/react-dialog"
 import type React from "react"
 
-import { useState, useRef, useEffect } from "react"
+import { useState, useRef, useEffect, useCallback } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { ScrollArea } from "@/components/ui/scroll-area"
@@ -58,6 +58,26 @@ export function ChatInterface({ isOpen, onClose, triggerRef }: ChatInterfaceProp
       if (viewport) viewport.scrollTop = viewport.scrollHeight
     }
   }, [messages])
+
+  const resizeObserverRef = useRef<ResizeObserver | null>(null)
+  const attachScrollArea = useCallback((root: HTMLDivElement | null) => {
+    scrollAreaRef.current = root
+    resizeObserverRef.current?.disconnect()
+    if (!root || typeof ResizeObserver === "undefined") return
+    const viewport = () => root.querySelector<HTMLElement>("[data-slot=scroll-area-viewport]")
+    let previousHeight = viewport()?.clientHeight ?? 0
+    const observer = new ResizeObserver(() => {
+      const current = viewport()
+      if (!current) return
+      // 末尾を読んでいた場合は、モバイルのキーボードやアドレスバーで高さが変わっても最新回答を見失わない。
+      const wasAtBottom = current.scrollHeight - current.scrollTop - previousHeight <= 48
+      previousHeight = current.clientHeight
+      if (wasAtBottom) current.scrollTop = current.scrollHeight
+    })
+    resizeObserverRef.current = observer
+    observer.observe(root)
+  }, [])
+  useEffect(() => () => resizeObserverRef.current?.disconnect(), [])
 
   // 会話のうち、挨拶（最初の固定文）を除いたものを API に送る。長すぎる会話は直近の20件まで
   const send = async (history: Message[]) => {
@@ -130,7 +150,7 @@ export function ChatInterface({ isOpen, onClose, triggerRef }: ChatInterfaceProp
       </p>
 
       {/* Messages */}
-      <ScrollArea className="min-h-0 flex-1 p-4" ref={scrollAreaRef}>
+      <ScrollArea className="min-h-0 flex-1 p-4" ref={attachScrollArea}>
         <div className="space-y-4" role="log" aria-label="AIアシスタントとの会話" aria-live="polite">
           {messages.map((message) => (
             <div key={message.id} className={cn("flex", message.role === "user" ? "justify-end" : "justify-start")}>
