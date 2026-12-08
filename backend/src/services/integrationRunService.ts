@@ -68,7 +68,7 @@ export interface RunServiceDeps {
 }
 
 /** ホテルの未解決のアラート（ruleKey ごと）を開く。すでに開いていれば内容だけ直す。新しく開いたら true */
-async function openIntegrationAlert(
+export async function openIntegrationAlert(
   hotel: { id: string; tenantId: string },
   ruleKey: string,
   severity: AlertSeverity,
@@ -99,7 +99,7 @@ async function openIntegrationAlert(
   return true
 }
 
-async function resolveIntegrationAlerts(
+export async function resolveIntegrationAlerts(
   hotelId: string,
   ruleKey: string | { startsWith: string }
 ): Promise<number> {

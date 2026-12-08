@@ -36,14 +36,19 @@ export function findOtbRowErrors(rows: ImportOtbInput['rows'], capturedDate: str
         `宿泊日 ${row.stayDate} が取込日 ${capturedDate} より前です（過去の宿泊日は日次実績として取り込んでください）`
       )
     }
-    if (row.roomsBooked > totalRooms) {
+    if (row.roomsBooked != null && row.roomsBooked > totalRooms) {
       errors.add(index, 'roomsBooked', `予約室数 ${row.roomsBooked} がホテルの客室数 ${totalRooms} を超えています`)
     }
   })
   return errors.list
 }
 
-export type ImportOtbResult = ImportSummary & { capturedDate: string }
+/** OTB の受信日時（純関数）。今日の取得は今の時刻、過去の取得日はその日の 00:00（UTC） */
+export function otbCapturedAt(capturedDate: string, today: string, now: Date): Date {
+  return capturedDate < today ? toDate(capturedDate) : now
+}
+
+export type ImportOtbResult = ImportSummary & { capturedDate: string; skippedNoData: number }
 
 export async function importOtbService(input: ImportOtbInput): Promise<ImportOtbResult> {
   const hotel = await loadImportHotel(input.hotelId)
@@ -54,16 +59,20 @@ export async function importOtbService(input: ImportOtbInput): Promise<ImportOtb
   rejectRows(findOtbRowErrors(input.rows, capturedDate, hotel.totalRooms))
 
   const captured = toDate(capturedDate)
-  const keyed = input.rows.map((row) => {
+  // 「データ無し」（null）の行は書かない。0室として残すと、本当に0室だった日として予測が学ぶ（P2-3）
+  const present = input.rows.filter((row): row is typeof row & { roomsBooked: number } => row.roomsBooked != null)
+  const keyed = present.map((row) => {
     const stayDate = toDate(row.stayDate)
     return { stayDate, daysBefore: Math.round((stayDate.getTime() - captured.getTime()) / DAY_MS), roomsBooked: row.roomsBooked }
   })
-  const capturedAt = new Date()
+  // 受信日時は「その時点の予約数」の時点。過去の取得日で送り直した分は、その日にする（P2-5）。
+  // 今の時刻にすると、取得が止まっていても「今日取得した」に見え、古いデータを今の値として使ってしまう
+  const capturedAt = otbCapturedAt(capturedDate, today, new Date())
   return commitImport({
     hotel,
     dryRun: input.dryRun,
-    dates: input.rows.map((r) => r.stayDate),
-    extra: { capturedDate },
+    dates: present.map((r) => r.stayDate),
+    extra: { capturedDate, skippedNoData: input.rows.length - present.length },
     existing: await prisma.bookingCurveData.count({
       where: { hotelId: hotel.id, OR: keyed.map((k) => ({ stayDate: k.stayDate, daysBefore: k.daysBefore })) },
     }),
@@ -110,7 +119,7 @@ export function findBookingCurveRowErrors(rows: ImportBookingCurveInput['rows'],
     if (daysBefore < 0) errors.add(index, 'capturedDate', `取得日 ${row.capturedDate} が宿泊日 ${row.stayDate} より後です`)
     if (daysBefore > MAX_CURVE_DAYS_BEFORE) errors.add(index, 'daysBefore', `残日数は ${MAX_CURVE_DAYS_BEFORE} 日までです`)
     errors.duplicate(index, 'stayDate', `${row.stayDate}:${daysBefore}`, `宿泊日 ${row.stayDate}・残日数 ${daysBefore}`)
-    if (row.roomsBooked > totalRooms) {
+    if (row.roomsBooked != null && row.roomsBooked > totalRooms) {
       errors.add(index, 'roomsBooked', `予約室数 ${row.roomsBooked} がホテルの客室数 ${totalRooms} を超えています`)
     }
   })

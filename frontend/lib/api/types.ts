@@ -42,6 +42,8 @@ export interface ActualSummary {
   dor: number
   guestUnitPrice: number
   actualDays: number
+  /** 期間のうち実績の無い日数（年度累計のみ。稼働率・REV-Per の分母から除いている — P2-2） */
+  missingDays?: number
 }
 
 export interface DashboardKpi {

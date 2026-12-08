@@ -10,6 +10,7 @@ import { purgeExpiredTrialsService } from '../services/trialsService.js'
 import { purgeOldAuditLogsService } from '../services/auditService.js'
 import { purgeOldIntegrationRunsService } from '../services/integrationRunService.js'
 import { evaluateAlertsService } from '../services/alertRulesService.js'
+import { checkDataFreshnessService } from '../services/dataFreshnessService.js'
 import { config } from '../lib/config.js'
 import { loadStoredHolidays } from '../services/externalSignals/holidays.js'
 import { createAgentClient } from '../services/externalSignals/agent/collect.js'
@@ -44,6 +45,8 @@ interface HotelJobResult {
   forecastCount?: number
   simulationActualDays?: number
   alerts?: { created: number; updated: number; resolved: number }
+  /** データが古いときの理由（P2-1）。予測・着地は最後に届いた値で計算している */
+  staleData?: string[]
   error?: string
 }
 
@@ -72,6 +75,18 @@ export async function runDailyJob(): Promise<{ succeeded: number; failed: number
 
   for (const hotel of hotels) {
     try {
+      // 予約・実績が止まっていないか（P2-1）。古ければダッシュボードにアラートを出し、計算は最後に届いた値で続ける。
+      // 確かめに失敗しても予測は止めない
+      let staleData: string[] | undefined
+      try {
+        const freshness = await checkDataFreshnessService(hotel.id, today)
+        if (freshness.reasons.length > 0) {
+          staleData = freshness.reasons
+          logger.warn({ hotelId: hotel.id, freshness }, `${hotel.name}: データが古くなっています`)
+        }
+      } catch (error) {
+        logger.error({ err: error, hotelId: hotel.id }, `${hotel.name}: データの古さを確かめられませんでした`)
+      }
       const forecast = await recomputeForecastService(hotel.id)
       let simulation: Awaited<ReturnType<typeof recomputeSimulationService>> | null = null
       for (const target of months) {
@@ -87,6 +102,7 @@ export async function runDailyJob(): Promise<{ succeeded: number; failed: number
         forecastCount: forecast.count,
         simulationActualDays: simulation?.actualDays,
         alerts,
+        staleData,
       })
       logger.info(
         {

@@ -130,6 +130,8 @@ export function KpiProgressSection({
     [kpi, comparisonAxis]
   )
 
+  const axisMissingDays = kpi?.comparison?.actualSummary?.[comparisonAxis]?.missingDays ?? 0
+
   // KPI進捗テーブル用の行（実データのみ。バックエンドが提供しない比較値は「-」表示）
   const kpiRows = useMemo(() => {
     if (!kpi) return []
@@ -345,7 +347,9 @@ export function KpiProgressSection({
             {axisActualDays == null
               ? ""
               : axisActualDays > 0
-                ? `${axisActualDays}日分の実績を集計${comparisonAxis === "fiscalYear" ? "（年度累計）" : ""}`
+                ? `${axisActualDays}日分の実績を集計${comparisonAxis === "fiscalYear" ? "（年度累計）" : ""}${
+                    axisMissingDays > 0 ? `。実績の無い${axisMissingDays}日は稼働率・REV-Per の分母から除いています（売上の予算比は低めに出ます）` : ""
+                  }`
                 : "この期間の実績は未登録です（0は実績ゼロではありません）"}
           </p>
         </div>

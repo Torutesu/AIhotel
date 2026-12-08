@@ -612,10 +612,12 @@ export const importOtbSchema = z.object({
     .array(
       z.object({
         stayDate: importDateSchema,
+        // null は「データ無し」（PMS が止まっていた日など — P2-3）。0室と分けて送り、取り込まない
         roomsBooked: z
           .number({ error: '予約室数は数値で入力してください' })
           .int('予約室数は整数で入力してください')
-          .min(0, '予約室数は0以上で入力してください'),
+          .min(0, '予約室数は0以上で入力してください')
+          .nullable(),
       })
     )
     .min(1, '取り込む行がありません')
