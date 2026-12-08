@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import {
   LayoutDashboard,
   TrendingUp,
@@ -17,6 +17,7 @@ import {
   PanelLeftOpen,
   AlertCircle,
 } from "lucide-react"
+import * as DialogPrimitive from "@radix-ui/react-dialog"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import { DashboardTab } from "@/components/tabs/dashboard-tab"
@@ -67,6 +68,7 @@ export function MainLayout() {
   const [chatOpen, setChatOpen] = useState(false)
   const [collapsed, setCollapsed] = useState(false)
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
+  const mobileMenuRef = useRef<HTMLButtonElement>(null)
   // 分析タブの日付からダイナミックプライシングへ遷移する際の対象日
   const [pricingFocusDate, setPricingFocusDate] = useState<Date | null>(null)
   // ログアウト確認ダイアログ（F-5）
@@ -105,10 +107,18 @@ export function MainLayout() {
     setMobileNavOpen(false)
   }
 
+  // 画面幅を戻したとき、モバイル用のフォーカストラップを残さない。
+  useEffect(() => {
+    const desktop = window.matchMedia("(min-width: 768px)")
+    const closeOnDesktop = () => { if (desktop.matches) setMobileNavOpen(false) }
+    desktop.addEventListener("change", closeOnDesktop)
+    return () => desktop.removeEventListener("change", closeOnDesktop)
+  }, [])
+
   if (loading) {
     return (
       <div className="flex h-screen items-center justify-center bg-background">
-        <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
+        <div role="status" className="flex flex-col items-center gap-3 text-sm text-muted-foreground"><Loader2 className="h-6 w-6 animate-spin" aria-hidden /><span>画面を読み込んでいます</span></div>
       </div>
     )
   }
@@ -142,26 +152,7 @@ export function MainLayout() {
     return <NoHotelState />
   }
 
-  return (
-    <div className="flex h-screen bg-background overflow-hidden">
-      {/* モバイル用オーバーレイ背景 */}
-      {mobileNavOpen && (
-        <div
-          className="fixed inset-0 z-40 bg-black/40 md:hidden"
-          onClick={() => setMobileNavOpen(false)}
-          aria-hidden
-        />
-      )}
-
-      {/* Left Sidebar Navigation */}
-      <aside
-        className={cn(
-          "z-50 flex w-72 flex-col border-r border-sidebar-border bg-sidebar transition-all duration-200",
-          "fixed inset-y-0 left-0 md:static md:w-66",
-          collapsed && "md:w-[72px]",
-          mobileNavOpen ? "translate-x-0" : "-translate-x-full md:translate-x-0",
-        )}
-      >
+  const sidebarContent = <>
         <div
           className={cn(
             "flex items-center border-b border-sidebar-border py-5",
@@ -197,7 +188,7 @@ export function MainLayout() {
           <Button
             variant="ghost"
             size="icon"
-            className="h-8 w-8 flex-shrink-0 text-sidebar-foreground hover:bg-sidebar-accent md:hidden"
+            className="h-11 w-11 flex-shrink-0 text-sidebar-foreground hover:bg-sidebar-accent md:hidden"
             onClick={() => setMobileNavOpen(false)}
             title="メニューを閉じる"
             aria-label="メニューを閉じる"
@@ -213,7 +204,7 @@ export function MainLayout() {
           </div>
         )}
 
-        <nav className="flex-1 space-y-1 overflow-y-auto p-4">
+        <nav aria-label="メインメニュー" className="flex-1 space-y-1 overflow-y-auto p-4">
           {tabs.map((tab) => {
             const Icon = tab.icon
             const isActive = activeTab === tab.id
@@ -223,9 +214,10 @@ export function MainLayout() {
                 key={tab.id}
                 onClick={() => selectTab(tab.id)}
                 title={collapsed ? tab.label : undefined}
+                aria-label={tab.label}
                 aria-current={isActive ? "page" : undefined}
                 className={cn(
-                  "flex w-full items-center gap-3 whitespace-nowrap rounded-lg px-4 py-2.5 text-sm font-medium transition-colors",
+                  "flex w-full items-center gap-3 whitespace-nowrap rounded-lg px-4 py-2.5 text-sm font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring focus-visible:ring-offset-2 focus-visible:ring-offset-sidebar",
                   collapsed && "md:justify-center md:px-0",
                   isActive
                     ? "bg-sidebar-primary text-sidebar-primary-foreground"
@@ -243,8 +235,10 @@ export function MainLayout() {
           <button
             onClick={() => selectTab("settings")}
             title={collapsed ? "設定" : undefined}
+            aria-label="設定"
+            aria-current={activeTab === "settings" ? "page" : undefined}
             className={cn(
-              "flex w-full items-center gap-3 rounded-lg px-4 py-2.5 text-sm font-medium transition-colors",
+              "flex w-full items-center gap-3 rounded-lg px-4 py-2.5 text-sm font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring focus-visible:ring-offset-2 focus-visible:ring-offset-sidebar",
               collapsed && "md:justify-center md:px-0",
               activeTab === "settings"
                 ? "bg-sidebar-primary text-sidebar-primary-foreground"
@@ -281,7 +275,28 @@ export function MainLayout() {
             <p>© 2026 {APP_NAME}</p>
           </div>
         </div>
+  </>
+
+  return (
+    <div className="flex h-dvh bg-background overflow-hidden">
+      <a href="#main-content" className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[150] focus:rounded-lg focus:bg-primary focus:px-4 focus:py-3 focus:text-primary-foreground">本文へ移動</a>
+      <aside className={cn("hidden shrink-0 flex-col border-r border-sidebar-border bg-sidebar md:flex", collapsed ? "w-[72px]" : "w-66")}>
+        {sidebarContent}
       </aside>
+      <DialogPrimitive.Root open={mobileNavOpen} onOpenChange={setMobileNavOpen}>
+        <DialogPrimitive.Portal>
+          <DialogPrimitive.Overlay className="fixed inset-0 z-40 bg-black/40" />
+          <DialogPrimitive.Content
+            aria-describedby={undefined}
+            className="fixed inset-y-0 left-0 z-50 flex w-72 max-w-[calc(100%-2rem)] flex-col border-r border-sidebar-border bg-sidebar outline-none"
+            onCloseAutoFocus={(event) => { event.preventDefault(); mobileMenuRef.current?.focus() }}
+          >
+            <DialogPrimitive.Title className="sr-only">メニュー</DialogPrimitive.Title>
+            {sidebarContent}
+          </DialogPrimitive.Content>
+        </DialogPrimitive.Portal>
+      </DialogPrimitive.Root>
+
 
       <div className="flex min-w-0 flex-1 flex-col">
         {/* モバイル用トップバー */}
@@ -289,7 +304,10 @@ export function MainLayout() {
           <Button
             variant="ghost"
             size="icon"
-            className="h-8 w-8 flex-shrink-0"
+            className="h-11 w-11 flex-shrink-0"
+            ref={mobileMenuRef}
+            aria-expanded={mobileNavOpen}
+            aria-haspopup="dialog"
             onClick={() => setMobileNavOpen(true)}
             title="メニューを開く"
             aria-label="メニューを開く"
@@ -312,7 +330,7 @@ export function MainLayout() {
         <TrialBanner />
 
         {/* Main Content Area */}
-        <main className="flex-1 overflow-auto">
+        <main id="main-content" tabIndex={-1} aria-label={TAB_TITLES[activeTab]} className="min-h-0 flex-1 overflow-auto pb-24 outline-none">
           {/* タブごとにエラー境界で囲む。key でタブを切り替えたら境界の状態も戻す（#91） */}
           <ErrorBoundary key={activeTab}>
             {activeTab === "dashboard" && <DashboardTab onAlertNavigate={handleAlertNavigate} />}

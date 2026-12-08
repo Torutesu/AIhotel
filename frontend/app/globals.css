@@ -21,8 +21,8 @@
   --accent-foreground: #181818;
   --destructive: #dc2626;
   --destructive-foreground: #ffffff;
-  --border: #ededed; /* mist gray hairline */
-  --input: #ededed;
+  --border: #e1e1e1; /* mist gray hairline */
+  --input: #8b8b8b;
   --ring: #0d0d0d; /* neutral ink — no chromatic accent on controls */
   /* グラフ/データ指標色は元のパレットに戻す */
   --chart-1: oklch(0.55 0.18 250);
@@ -69,7 +69,7 @@
   --destructive: #f87171;
   --destructive-foreground: #0d0d0d;
   --border: #2e2e2e;
-  --input: #2e2e2e;
+  --input: #737373;
   --ring: #ededed;
   --chart-1: oklch(0.72 0.16 250);
   --chart-2: oklch(0.78 0.13 200);
@@ -160,6 +160,8 @@
   }
   /* KPI・実績値が縦に並ぶ画面のため、表内の数字は等幅で桁を揃える */
   table {
+    /* 読み上げ用の絶対配置ラベルを表内に留める（WebKitのページ横はみ出し防止）。 */
+    position: relative;
     font-variant-numeric: tabular-nums;
   }
 }
@@ -184,4 +186,16 @@
     padding: 2px 8px;
     font-weight: 500;
   }
+}
+
+/* UI-Q2: 共通の操作性。モード固有の見た目はここに追加しない。 */
+@layer base {
+  body { -webkit-font-smoothing: antialiased; }
+  :where(button, a, input, textarea, select) { -webkit-tap-highlight-color: transparent; }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-slot="dialog-content"], [data-slot="dialog-overlay"],
+  [data-slot="alert-dialog-content"], [data-slot="alert-dialog-overlay"],
+  [data-slot="select-content"] { animation: none !important; }
+  [data-slot="button"] { transition: none; }
 }

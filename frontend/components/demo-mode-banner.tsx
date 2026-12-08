@@ -25,7 +25,7 @@ export function DemoModeBanner() {
     >
       <Info className="h-3.5 w-3.5 flex-shrink-0" aria-hidden />
       <span>
-        デモモードで表示しています。バックエンドに接続できないため、画面のデータはすべてサンプルです。
+        デモデータを表示しています。実際のホテルの数値とは異なります。
       </span>
     </div>
   )
