@@ -57,6 +57,7 @@ model Tenant {
   priceBoundPeriods        PriceBoundPeriod[]
   hotelIntegrations        HotelIntegration[]
   integrationKeys          IntegrationKey[]
+  integrationRuns          IntegrationRun[]
   competitorObservations   CompetitorRateObservation[]
   competitorFetchRuns      CompetitorFetchRun[]
   weatherForecasts         WeatherForecast[]
@@ -212,6 +213,7 @@ model Hotel {
   pricingLockPeriods       PricingLockPeriod[]
   hotelIntegrations        HotelIntegration[]
   integrationKeys          IntegrationKey[]
+  integrationRuns          IntegrationRun[]
   aiPriceRecommendations   AiPriceRecommendation[]
   monthlyLandingSimulation MonthlyLandingSimulation[]
   alerts                   Alert[]
@@ -285,9 +287,50 @@ model IntegrationKey {
   lastUsedAt      DateTime?
   lastUsedIp      String?
   createdAt       DateTime  @default(now())
+  runs            IntegrationRun[]
 
   @@index([tenantId])
   @@index([hotelId])
+}
+
+// 受信の記録（#141・#144 — P0-2）。連携キーの受け口が受けた取り込み1回ごと、と、
+// 取得 PC が送ってくる実行の報告（成功・失敗・中断）1回ごとに1行。
+// 「最後にいつ届いたか」と「止まっていないか」をここから判断し、届かなければ通知する（job integration-watch）。
+// 本文（予約明細など）は残さない。件数・結果・メッセージだけ。保持は INTEGRATION_RUN_RETENTION_DAYS（既定400日 — 要件書 III 3.5 の「最低1年」）
+model IntegrationRun {
+  id               String               @id @default(cuid())
+  tenantId         String
+  tenant           Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  hotelId          String
+  hotel            Hotel                @relation(fields: [hotelId], references: [id], onDelete: Cascade)
+  integrationKeyId String?
+  integrationKey   IntegrationKey?      @relation(fields: [integrationKeyId], references: [id], onDelete: SetNull)
+  // reservations / otb / daily-data（受け口での取り込み）、agent-report（PC からの実行の報告）
+  kind             String
+  status           IntegrationRunStatus
+  // 試行（dryRun）は「届いた」に数えない
+  dryRun           Boolean              @default(false)
+  // 受け取った行数（取り込み）
+  rowCount         Int?
+  httpStatus       Int?
+  // 結果のメッセージ・エラーの要約（500文字まで。本文の値は入れない）
+  message          String?
+  // PC の実行の開始・終了（agent-report のとき）
+  startedAt        DateTime?
+  finishedAt       DateTime?
+  clientIp         String?
+  createdAt        DateTime             @default(now())
+
+  @@index([tenantId])
+  @@index([hotelId, createdAt])
+  @@index([integrationKeyId])
+}
+
+enum IntegrationRunStatus {
+  SUCCEEDED
+  FAILED
+  // PC が PMS の夜間バッチの未完了などで、取得を始めずに止めた
+  ABORTED
 }
 
 enum IntegrationKind {

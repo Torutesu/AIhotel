@@ -8,6 +8,7 @@ import { recomputeForecastService } from '../services/forecast/forecastService.j
 import { purgeExpiredRefreshTokensService } from '../services/authService.js'
 import { purgeExpiredTrialsService } from '../services/trialsService.js'
 import { purgeOldAuditLogsService } from '../services/auditService.js'
+import { purgeOldIntegrationRunsService } from '../services/integrationRunService.js'
 import { evaluateAlertsService } from '../services/alertRulesService.js'
 import { config } from '../lib/config.js'
 import { loadStoredHolidays } from '../services/externalSignals/holidays.js'
@@ -146,6 +147,14 @@ export async function runDailyJob(): Promise<{ succeeded: number; failed: number
     }
   }
 
+  // 保持期間を過ぎた受信の記録の削除（#141。INTEGRATION_RUN_RETENTION_DAYS、既定400日）
+  let purgedIntegrationRuns = 0
+  try {
+    purgedIntegrationRuns = (await purgeOldIntegrationRunsService(config.INTEGRATION_RUN_RETENTION_DAYS)).deleted
+  } catch (error) {
+    logger.error({ err: error }, '保持期間を過ぎた受信の記録の削除に失敗しました')
+  }
+
   const failed = results.filter((r) => r.error).length
   const succeeded = results.length - failed
 
@@ -157,6 +166,7 @@ export async function runDailyJob(): Promise<{ succeeded: number; failed: number
       purgedRefreshTokens,
       purgedTrials,
       purgedAuditLogs,
+      purgedIntegrationRuns,
       aiComments: aiClient ? { failed: aiCommentFailures } : 'disabled',
       failures: results.filter((r) => r.error).map((r) => ({ hotelId: r.hotelId, error: r.error })),
     },

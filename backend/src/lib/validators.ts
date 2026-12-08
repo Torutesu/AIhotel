@@ -587,6 +587,28 @@ export const upsertIntegrationSchema = z.object({
 
 export const integrationKindParamSchema = z.object({ kind: integrationKindSchema })
 
+// 取得 PC からの実行の報告（#141・#144）。成功・失敗・中断（PMS の夜間バッチが終わっていないなど）
+export const integrationRunReportSchema = z
+  .object({
+    hotelId: entityIdSchema,
+    status: z.enum(['SUCCEEDED', 'FAILED', 'ABORTED']),
+    startedAt: z.string().datetime({ offset: true, message: '開始日時は ISO 8601 形式で入力してください' }).optional(),
+    finishedAt: z.string().datetime({ offset: true, message: '終了日時は ISO 8601 形式で入力してください' }).optional(),
+    // 何が起きたかの要約（予約の中身や個人情報は入れない）
+    message: z.string().trim().max(500, 'メッセージは500文字以内にしてください').optional(),
+  })
+  .refine((d) => !d.startedAt || !d.finishedAt || Date.parse(d.startedAt) <= Date.parse(d.finishedAt), {
+    ...ifFieldsValid,
+    path: ['finishedAt'],
+    message: '終了日時は開始日時より後にしてください',
+  })
+
+// 受信の記録の一覧（設定タブ）
+export const integrationRunsQuerySchema = z.object({
+  hotelId: entityIdSchema,
+  limit: z.coerce.number().int().min(1).max(200).default(50),
+})
+
 // 連携キー（#141 — 受け口の最小版）。発行は ADMIN（と運営）だけ
 export const createIntegrationKeySchema = z.object({
   hotelId: entityIdSchema,
@@ -1052,6 +1074,8 @@ export type UpdateNewHotelInput = z.infer<typeof updateNewHotelSchema>
 export type ImportNewHotelsInput = z.infer<typeof importNewHotelsSchema>
 export type UpsertIntegrationInput = z.infer<typeof upsertIntegrationSchema>
 export type CreateIntegrationKeyInput = z.infer<typeof createIntegrationKeySchema>
+export type IntegrationRunReportInput = z.infer<typeof integrationRunReportSchema>
+export type IntegrationRunsQuery = z.infer<typeof integrationRunsQuerySchema>
 export type CopyHotelSettingsInput = z.infer<typeof copyHotelSettingsSchema>
 export type ImportSetupWorkbookInput = z.infer<typeof importSetupWorkbookSchema>
 export type CreateTenantInput = z.infer<typeof createTenantSchema>

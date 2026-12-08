@@ -20,8 +20,9 @@ import {
   copyHotelSettingsSchema,
   updateIpRestrictionSchema,
   createIntegrationKeySchema,
+  integrationRunsQuerySchema,
 } from '../lib/validators.js'
-import { getIntegrationKeys, createIntegrationKey, revokeIntegrationKey } from '../controllers/integrationKeysController.js'
+import { getIntegrationKeys, createIntegrationKey, revokeIntegrationKey, getIntegrationRuns } from '../controllers/integrationKeysController.js'
 import { getIpRestriction, updateIpRestriction } from '../controllers/ipRestrictionController.js'
 import {
   getIntegrations,
@@ -281,6 +282,16 @@ settingsRouter.delete(
   validate(hotelIdQuerySchema, 'query'),
   requireHotelAccess((req) => req.query.hotelId),
   revokeIntegrationKey
+)
+
+// 受信の記録（#141・#144）。最後に届いた日時と PC からの報告。ADMIN・MANAGER（と運営）
+// GET /api/v1/settings/integration-runs?hotelId=&limit=
+settingsRouter.get(
+  '/integration-runs',
+  requireRole('ADMIN', 'MANAGER'),
+  validate(integrationRunsQuerySchema, 'query'),
+  requireHotelAccess((req) => req.query.hotelId),
+  getIntegrationRuns
 )
 
 // POST /api/v1/settings/copy-from — 既存ホテルから設定を複製（#13）。

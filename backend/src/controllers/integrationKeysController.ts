@@ -7,7 +7,8 @@ import {
   listIntegrationKeysService,
   revokeIntegrationKeyService,
 } from '../services/integrationKeyService.js'
-import type { CreateIntegrationKeyInput } from '../lib/validators.js'
+import { recordIntegrationRunService, getIntegrationRunsService } from '../services/integrationRunService.js'
+import type { CreateIntegrationKeyInput, IntegrationRunReportInput, IntegrationRunsQuery } from '../lib/validators.js'
 
 /**
  * 連携キーの一覧（#141）
@@ -71,4 +72,34 @@ export const getIntegrationStatus = asyncHandler(async (req: Request, res: Respo
     hotelName: principal.hotelName,
     serverTime: new Date().toISOString(),
   })
+})
+
+/**
+ * 取得 PC からの実行の報告（#141・#144）。失敗・中断なら、その日の最初の1回だけアラートと通知
+ * POST /api/v1/integrations/runs
+ */
+export const reportIntegrationRun = asyncHandler(async (req: Request, res: Response) => {
+  const principal = req.integration!
+  const input = req.body as IntegrationRunReportInput
+  const result = await recordIntegrationRunService({
+    tenantId: principal.tenantId,
+    hotelId: principal.hotelId,
+    integrationKeyId: principal.keyId,
+    kind: 'agent-report',
+    status: input.status,
+    message: input.message ?? null,
+    startedAt: input.startedAt ? new Date(input.startedAt) : null,
+    finishedAt: input.finishedAt ? new Date(input.finishedAt) : null,
+    clientIp: req.ip ?? null,
+  })
+  sendSuccess(res, { id: result.id, alertCreated: result.alertCreated }, 201, '実行の報告を受け付けました')
+})
+
+/**
+ * 受信の記録（#141・#144）。最後に届いた日時と、新しい順の記録
+ * GET /api/v1/settings/integration-runs?hotelId=&limit=
+ */
+export const getIntegrationRuns = asyncHandler(async (req: Request, res: Response) => {
+  const { hotelId, limit } = req.query as unknown as IntegrationRunsQuery
+  sendSuccess(res, await getIntegrationRunsService(hotelId, limit))
 })
