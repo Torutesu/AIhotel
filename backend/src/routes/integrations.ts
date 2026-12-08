@@ -1,0 +1,102 @@
+import express, { Router, type Router as ExpressRouter } from 'express'
+import { importGroups } from '../controllers/groupsAndChannelsController.js'
+import { authenticateIntegrationKey, bindHotelFromIntegrationKey } from '../middlewares/integrationAuth.js'
+import { validate } from '../middlewares/validate.js'
+import {
+  importDailyDataSchema,
+  importOtbSchema,
+  importReservationsSchema,
+  importRoomClosuresSchema,
+  importGroupBookingsSchema,
+  integrationRunReportSchema,
+  importOtaPromotionsSchema,
+} from '../lib/validators.js'
+import { importOtaPromotions } from '../controllers/otaPromotionsController.js'
+import { importRoomClosures } from '../controllers/roomClosuresController.js'
+import { importDailyData, importOtb, importReservations } from '../controllers/importsController.js'
+import { getIntegrationStatus, reportIntegrationRun } from '../controllers/integrationKeysController.js'
+import { recordIntegrationRun } from '../middlewares/integrationRunRecorder.js'
+
+/**
+ * 連携キーの受け口（#141 — 最小版）。ホテルの PC の取得プログラムが、人のログインなしで呼ぶ。
+ *
+ * 認証は authenticate（人の JWT）ではなく authenticateIntegrationKey（連携キー）。
+ * 鍵は1つのホテルに固定されていて、本文の hotelId は鍵のホテルに揃える（別のホテルなら 403）。
+ * 入力の形・取り込みの処理・監査ログは、人の取り込み（/api/v1/imports）と同じものを使う。
+ * 取り込みは1回ごとに受信の記録（IntegrationRun）に残す（成功・失敗とも。届かないときの通知に使う）。
+ */
+export const integrationsRouter: ExpressRouter = Router()
+
+integrationsRouter.use(authenticateIntegrationKey)
+// 本文は鍵を確かめてから読む（app.ts はここの本文を読まない）。予約明細は62日分・1万行まで送れて、
+// 1MB では足りないので 10MB まで（はいむるぶし導入計画 P0-5）。
+// 取り込みでは受信の記録（recordIntegrationRun）の後に読む。本文が大きすぎる（413）・JSON が壊れている（400）ときも、
+// エラーの応答が記録に残る（PC 側の送り方の誤りに画面で気づける）
+const jsonBody = express.json({ limit: '10mb' })
+
+// GET /api/v1/integrations/status — 鍵と回線の確認
+integrationsRouter.get('/status', getIntegrationStatus)
+
+// POST /api/v1/integrations/imports/reservations — 予約明細（D-13）
+integrationsRouter.post(
+  '/imports/reservations',
+  recordIntegrationRun('reservations'),
+  jsonBody,
+  bindHotelFromIntegrationKey,
+  validate(importReservationsSchema),
+  importReservations
+)
+
+// POST /api/v1/integrations/imports/otb — その時点の予約積上室数（#24 E2）
+integrationsRouter.post(
+  '/imports/otb',
+  recordIntegrationRun('otb'),
+  jsonBody,
+  bindHotelFromIntegrationKey,
+  validate(importOtbSchema),
+  importOtb
+)
+
+// POST /api/v1/integrations/imports/daily-data — 日次実績（#82）
+integrationsRouter.post(
+  '/imports/daily-data',
+  recordIntegrationRun('daily-data'),
+  jsonBody,
+  bindHotelFromIntegrationKey,
+  validate(importDailyDataSchema),
+  importDailyData
+)
+
+// POST /api/v1/integrations/imports/room-closures — PMS の故障部屋（販売停止 — P1-3）
+integrationsRouter.post(
+  '/imports/room-closures',
+  recordIntegrationRun('room-closures'),
+  jsonBody,
+  bindHotelFromIntegrationKey,
+  validate(importRoomClosuresSchema),
+  importRoomClosures
+)
+
+// POST /api/v1/integrations/imports/groups — PMS の団体（団体コード・種別・代理店・確度 — P1-4）
+integrationsRouter.post(
+  '/imports/groups',
+  recordIntegrationRun('groups'),
+  jsonBody,
+  bindHotelFromIntegrationKey,
+  validate(importGroupBookingsSchema),
+  importGroups
+)
+
+// POST /api/v1/integrations/imports/ota-promotions — OTA の実績管理画面の販促と、OTA ごとの取得の結果（c分析06）
+integrationsRouter.post(
+  '/imports/ota-promotions',
+  recordIntegrationRun('ota-promotions'),
+  jsonBody,
+  bindHotelFromIntegrationKey,
+  validate(importOtaPromotionsSchema),
+  importOtaPromotions
+)
+
+// POST /api/v1/integrations/runs — 取得 PC からの実行の報告（成功・失敗・中断）。
+// PMS の夜間バッチが終わっていなくて取得を始めなかったときも、ここに ABORTED で送る
+integrationsRouter.post('/runs', jsonBody, bindHotelFromIntegrationKey, validate(integrationRunReportSchema), reportIntegrationRun)

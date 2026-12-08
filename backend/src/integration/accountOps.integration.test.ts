@@ -16,7 +16,7 @@ const TENANT_A = `${PREFIX}-tenant-a`
 const TENANT_B = `${PREFIX}-tenant-b`
 const HOTEL_A = `${PREFIX}-hotel-a`
 const HOTEL_B = `${PREFIX}-hotel-b`
-const PASSWORD = 'Test123456'
+const PASSWORD = 'Test123456!'
 const EMAILS = {
   admin: `${PREFIX}-admin@example.com`,
   manager: `${PREFIX}-manager@example.com`,
@@ -101,7 +101,7 @@ describeIntegration('アカウント運用（#89）', () => {
       const res = await request(app)
         .put('/api/v1/auth/password')
         .set(auth(tokens.selfService))
-        .send({ currentPassword: 'Wrong1234', newPassword: 'NewPass123' })
+        .send({ currentPassword: 'Wrong1234', newPassword: 'NewPass123!' })
       expect(res.status).toBe(400)
       expect(res.body.errors[0].field).toBe('currentPassword')
     })
@@ -113,14 +113,14 @@ describeIntegration('アカウント運用（#89）', () => {
       const res = await request(app)
         .put('/api/v1/auth/password')
         .set(auth(tokens.selfService))
-        .send({ currentPassword: PASSWORD, newPassword: 'NewPass123' })
+        .send({ currentPassword: PASSWORD, newPassword: 'NewPass123!' })
       expect(res.status, JSON.stringify(res.body)).toBe(200)
       expect(res.body.data.tokens.refreshToken).toBeTruthy()
 
       expect((await request(app).post('/api/v1/auth/refresh').send({ refreshToken: otherRefresh })).status).toBe(401)
       expect((await request(app).post('/api/v1/auth/refresh').send({ refreshToken: res.body.data.tokens.refreshToken })).status).toBe(200)
       expect((await login(EMAILS.selfService, PASSWORD)).status).toBe(401)
-      expect((await login(EMAILS.selfService, 'NewPass123')).status).toBe(200)
+      expect((await login(EMAILS.selfService, 'NewPass123!')).status).toBe(200)
     })
   })
 
@@ -142,7 +142,7 @@ describeIntegration('アカウント運用（#89）', () => {
       const mail = [...mailbox.sent].reverse().find((m) => m.to === EMAILS.operator)
       expect(mail?.subject).toContain('一時パスワード')
       const temporary = mail!.text.match(/一時パスワード: (\S+)/)![1]
-      expect(temporary).toMatch(/^(?=.*[A-Z])(?=.*[a-z])(?=.*[0-9]).{12}$/)
+      expect(temporary).toMatch(/^(?=.*[A-Z])(?=.*[a-z])(?=.*[0-9])(?=.*[#$%&+=?@]).{12}$/)
 
       // 元のパスワードは使えない
       expect((await login(EMAILS.operator, PASSWORD)).status).toBe(401)
@@ -158,10 +158,132 @@ describeIntegration('アカウント運用（#89）', () => {
       const changed = await request(app)
         .put('/api/v1/auth/password')
         .set(auth(token))
-        .send({ currentPassword: temporary, newPassword: 'Operator99' })
+        .send({ currentPassword: temporary, newPassword: 'Operator99!' })
       expect(changed.status).toBe(200)
       expect(changed.body.data.user.mustChangePassword).toBe(false)
       expect((await request(app).get('/api/v1/hotels').set(auth(token))).status).toBe(200)
+    })
+  })
+
+  describe('パスワードの履歴（直近3世代）', () => {
+    const EMAIL = `${PREFIX}-history@example.com`
+    let token = ''
+    let userId = ''
+    const change = (currentPassword: string, newPassword: string) =>
+      request(app).put('/api/v1/auth/password').set(auth(token)).send({ currentPassword, newPassword })
+
+    beforeAll(async () => {
+      const user = await prisma.user.create({
+        data: { email: EMAIL, password: await bcrypt.hash('Gen1pass!!', 10), name: '履歴', role: 'OPERATOR', tenantId: TENANT_A, hotelId: HOTEL_A },
+      })
+      userId = user.id
+      token = (await login(EMAIL, 'Gen1pass!!')).body.data.tokens.accessToken
+    })
+
+    it('今と直前2回のパスワードには戻せず、4世代前なら使える', async () => {
+      for (const [from, to] of [['Gen1pass!!', 'Gen2pass!!'], ['Gen2pass!!', 'Gen3pass!!']]) {
+        const res = await change(from, to)
+        expect(res.status, JSON.stringify(res.body)).toBe(200)
+        token = res.body.data.tokens.accessToken
+      }
+      // 今 = Gen3、直前 = Gen2・Gen1
+      for (const reused of ['Gen1pass!!', 'Gen2pass!!']) {
+        const res = await change('Gen3pass!!', reused)
+        expect(res.status).toBe(400)
+        expect(res.body.errors).toEqual([{ field: 'newPassword', message: '直近3回分のパスワードは使えません' }])
+      }
+      const res = await change('Gen3pass!!', 'Gen4pass!!')
+      expect(res.status).toBe(200)
+      token = res.body.data.tokens.accessToken
+      // 今 = Gen4、直前 = Gen3・Gen2。Gen1 は3世代の外なので使える
+      expect(await prisma.passwordHistory.count({ where: { userId } })).toBe(2)
+      const back = await change('Gen4pass!!', 'Gen1pass!!')
+      expect(back.status, JSON.stringify(back.body)).toBe(200)
+      token = back.body.data.tokens.accessToken
+    })
+
+    it('管理者の一時パスワードは世代に数えず、元のパスワードには戻せない', async () => {
+      // 今 = Gen1、直前 = Gen4・Gen3
+      const issued = await request(app).post(`/api/v1/users/${userId}/reset-password`).set(auth(tokens.admin))
+      expect(issued.status, JSON.stringify(issued.body)).toBe(200)
+      const mail = [...mailbox.sent].reverse().find((m) => m.to === EMAIL)
+      const temporary = issued.body.data.temporaryPassword ?? mail!.text.match(/一時パスワード: (\S+)/)![1]
+      token = (await login(EMAIL, temporary)).body.data.tokens.accessToken
+      // 一時パスワードを発行する前の Gen1 は履歴に入っている
+      expect((await change(temporary, 'Gen1pass!!')).status).toBe(400)
+      const ok = await change(temporary, 'Gen5pass!!')
+      expect(ok.status, JSON.stringify(ok.body)).toBe(200)
+      // 履歴は Gen1・Gen4（一時パスワードは入らない）
+      token = ok.body.data.tokens.accessToken
+      expect((await change('Gen5pass!!', 'Gen4pass!!')).status).toBe(400)
+      expect(await prisma.passwordHistory.count({ where: { userId } })).toBe(2)
+    })
+
+    it('同時に2回変えても片方だけ通り、履歴に同じパスワードが2回入らない', async () => {
+      // 今 = Gen5
+      const results = await Promise.all([change('Gen5pass!!', 'Gen6pass!!'), change('Gen5pass!!', 'Gen7pass!!')])
+      const statuses = results.map((r) => r.status).sort()
+      expect(statuses[0]).toBe(200)
+      // 後の方は「別の操作で変わった」（409）か、今のパスワードが合わない（400）
+      expect([400, 409]).toContain(statuses[1])
+      const history = await prisma.passwordHistory.findMany({ where: { userId } })
+      expect(new Set(history.map((h) => h.passwordHash)).size).toBe(history.length)
+    })
+  })
+
+  describe('パスワードの有効期限（チェックシート 22-5）', () => {
+    it('最後の変更から90日を過ぎたらログインはできるが、変更するまでほかの API は使えない', async () => {
+      const email = `${PREFIX}-expired@example.com`
+      await prisma.user.create({
+        data: {
+          email,
+          password: await bcrypt.hash(PASSWORD, 10),
+          name: '期限切れ',
+          role: 'OPERATOR',
+          tenantId: TENANT_A,
+          hotelId: HOTEL_A,
+          passwordChangedAt: new Date(Date.now() - 91 * 86_400_000),
+        },
+      })
+      const loggedIn = await login(email)
+      expect(loggedIn.status).toBe(200)
+      expect(loggedIn.body.data.user.mustChangePassword).toBe(true)
+      const token = loggedIn.body.data.tokens.accessToken
+      expect((await request(app).get('/api/v1/hotels').set(auth(token))).status).toBe(403)
+
+      const user = await prisma.user.findUniqueOrThrow({ where: { email } })
+      const logs = await prisma.auditLog.findMany({ where: { userId: user.id, action: 'PASSWORD_EXPIRED' } })
+      expect(logs).toHaveLength(1)
+
+      const changed = await request(app)
+        .put('/api/v1/auth/password')
+        .set(auth(token))
+        .send({ currentPassword: PASSWORD, newPassword: 'Renewed123!' })
+      expect(changed.status, JSON.stringify(changed.body)).toBe(200)
+      expect(changed.body.data.user.mustChangePassword).toBe(false)
+      expect((await request(app).get('/api/v1/hotels').set(auth(token))).status).toBe(200)
+      const after = await prisma.user.findUniqueOrThrow({ where: { email } })
+      expect(Date.now() - after.passwordChangedAt.getTime()).toBeLessThan(60_000)
+    })
+
+    it('ログインしたまま期限を過ぎても、次のリクエストから変更を求める', async () => {
+      const user = await prisma.user.findUniqueOrThrow({ where: { email: EMAILS.manager } })
+      try {
+        await prisma.user.update({
+          where: { id: user.id },
+          data: { passwordChangedAt: new Date(Date.now() - 90 * 86_400_000 - 1000) },
+        })
+        const res = await request(app).get('/api/v1/hotels').set(auth(tokens.manager))
+        expect(res.status).toBe(403)
+        expect(res.body.error).toContain('パスワードの変更が必要です')
+        const me = await request(app).get('/api/v1/auth/me').set(auth(tokens.manager))
+        expect(me.body.data.mustChangePassword).toBe(true)
+      } finally {
+        await prisma.user.update({
+          where: { id: user.id },
+          data: { passwordChangedAt: user.passwordChangedAt, mustChangePassword: false },
+        })
+      }
     })
   })
 
@@ -220,7 +342,7 @@ describeIntegration('アカウント運用（#89）', () => {
       const actions = res.body.data.items.map((i: { action: string }) => i.action)
       expect(actions).toContain('PASSWORD_RESET')
       expect(actions).toContain('PASSWORD_CHANGED')
-      expect(JSON.stringify(res.body)).not.toContain('Operator99')
+      expect(JSON.stringify(res.body)).not.toContain('Operator99!')
       const times = res.body.data.items.map((i: { createdAt: string }) => i.createdAt)
       expect([...times].sort().reverse()).toEqual(times)
     })

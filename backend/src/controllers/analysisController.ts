@@ -14,9 +14,12 @@ import { getDayOfWeekBreakdownService, getDayTypeBreakdownService } from '../ser
 import {
   getBookingWindowsService,
   getGuestCountsService,
+  getSegmentCurvesService,
   getStayMonthCurveService,
 } from '../services/reservationAnalysis.js'
 import { getFreeAnalysisService } from '../services/freeAnalysis.js'
+import { getSegmentCrossService } from '../services/segmentCross.js'
+import type { SegmentCrossQuery } from '../lib/validators.js'
 import type { FreeAnalysisQuery } from '../lib/validators.js'
 
 /**
@@ -54,6 +57,7 @@ export const getReviewScores = asyncHandler(async (req: Request, res: Response) 
 })
 
 type MonthQuery = { hotelId: string; year: number; month: number }
+type SegmentCurvesQuery = MonthQuery & { by: 'channel' | 'roomType' }
 
 /**
  * チャネル別の実績（#88）
@@ -136,4 +140,15 @@ export const getStayMonthCurve = asyncHandler(async (req: Request, res: Response
  */
 export const getFreeAnalysis = asyncHandler(async (req: Request, res: Response) => {
   sendSuccess(res, await getFreeAnalysisService(req.query as unknown as FreeAnalysisQuery))
+})
+
+/** GET /api/v1/analysis/segment-curves?hotelId=&year=&month=&by=channel|roomType — 区分ごとの月の予約の積み上がり（D-13） */
+export const getSegmentCurves = asyncHandler(async (req: Request, res: Response) => {
+  const { hotelId, year, month, by } = req.query as unknown as SegmentCurvesQuery
+  sendSuccess(res, await getSegmentCurvesService(hotelId, year, month, by))
+})
+
+/** GET /api/v1/analysis/segment-cross?hotelId=&from=&to=&key=&scope=&cancelled=&includeRoomType= — セグメント別クロス分析（予約明細から） */
+export const getSegmentCross = asyncHandler(async (req: Request, res: Response) => {
+  sendSuccess(res, await getSegmentCrossService(req.query as unknown as SegmentCrossQuery))
 })

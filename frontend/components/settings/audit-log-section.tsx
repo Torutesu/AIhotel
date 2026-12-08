@@ -31,6 +31,7 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   ACCOUNT_LOCKED: "アカウントのロック",
   TOKEN_REUSE_DETECTED: "トークンの再利用を検知",
   PASSWORD_CHANGED: "パスワード変更",
+  PASSWORD_EXPIRED: "パスワードの期限切れ",
   PASSWORD_RESET: "一時パスワードの発行",
 }
 

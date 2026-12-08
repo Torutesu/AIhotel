@@ -1,0 +1,169 @@
+import { describe, it, expect, beforeAll, afterAll } from 'vitest'
+import request from 'supertest'
+import type { Express } from 'express'
+import bcrypt from 'bcryptjs'
+import { PrismaClient } from '@prisma/client'
+
+// OTA 販促（c分析06）の統合テスト。
+// - 画面からの登録は MANAGER 以上。前年の同じ名前の販促から前年の参加を出す
+// - 取得 PC からの取り込みはチャネル＋販促番号で更新し、OTA ごとの取得の結果（失敗・パスワードの期限）を残す
+// - 画面の「更新」ボタンの依頼は GET /integrations/status で取得 PC に渡り、取り込みで消える
+// - 他のテナントの販促は見えない
+// DATABASE_URL が無ければスキップする。データはプレフィクス otatest で作って消す。
+
+const hasDatabase = Boolean(process.env.DATABASE_URL)
+const describeIntegration = hasDatabase ? describe : describe.skip
+
+const PREFIX = 'otatest'
+const PASSWORD = 'Test123456'
+const TENANT = `${PREFIX}-tenant`
+const OTHER_TENANT = `${PREFIX}-other`
+const HOTEL = `${PREFIX}-hotel`
+const OTHER_HOTEL = `${PREFIX}-other-hotel`
+const MANAGER = `${PREFIX}-manager@example.com`
+const OPERATOR = `${PREFIX}-operator@example.com`
+const ADMIN = `${PREFIX}-admin@example.com`
+const OTHER_ADMIN = `${PREFIX}-other-admin@example.com`
+
+describeIntegration('OTA 販促', () => {
+  let app: Express
+  let prisma: PrismaClient
+  const tokens: Record<string, string> = {}
+
+  async function cleanup() {
+    const users = await prisma.user.findMany({ where: { email: { startsWith: PREFIX } }, select: { id: true } })
+    await prisma.auditLog.deleteMany({ where: { OR: [{ tenantId: { startsWith: PREFIX } }, { userId: { in: users.map((u) => u.id) } }] } })
+    await prisma.user.deleteMany({ where: { email: { startsWith: PREFIX } } })
+    await prisma.tenant.deleteMany({ where: { id: { startsWith: PREFIX } } })
+  }
+  const login = async (email: string) =>
+    (await request(app).post('/api/v1/auth/login').send({ email, password: PASSWORD })).body.data.tokens.accessToken as string
+  const auth = (who: string) => ({ Authorization: `Bearer ${tokens[who]}` })
+
+  beforeAll(async () => {
+    app = (await import('../app.js')).app as unknown as Express
+    prisma = new PrismaClient()
+    await cleanup()
+    await prisma.tenant.createMany({ data: [{ id: TENANT, code: TENANT, name: 'テナント' }, { id: OTHER_TENANT, code: OTHER_TENANT, name: '別' }] })
+    await prisma.hotel.createMany({
+      data: [
+        { id: HOTEL, tenantId: TENANT, name: 'ホテル', totalRooms: 100 },
+        { id: OTHER_HOTEL, tenantId: OTHER_TENANT, name: '別ホテル', totalRooms: 50 },
+      ],
+    })
+    const password = await bcrypt.hash(PASSWORD, 10)
+    await prisma.user.createMany({
+      data: [
+        { email: MANAGER, password, name: 'マネージャー', role: 'MANAGER', tenantId: TENANT },
+        { email: OPERATOR, password, name: 'オペレーター', role: 'OPERATOR', tenantId: TENANT },
+        { email: ADMIN, password, name: '管理者', role: 'ADMIN', tenantId: TENANT },
+        { email: OTHER_ADMIN, password, name: '別の管理者', role: 'ADMIN', tenantId: OTHER_TENANT },
+      ],
+    })
+    tokens.manager = await login(MANAGER)
+    tokens.operator = await login(OPERATOR)
+    tokens.admin = await login(ADMIN)
+    tokens.other = await login(OTHER_ADMIN)
+  })
+
+  afterAll(async () => {
+    if (!prisma) return
+    await cleanup()
+    await prisma.$disconnect()
+  })
+
+  it('画面から販促を登録し、前年の同じ名前の販促から前年の参加を出す', async () => {
+    const base = { hotelId: HOTEL, channel: '楽天トラベル', startDate: '2029-12-01', endDate: '2029-12-10', participation: 'JOINED' }
+    const denied = await request(app).post('/api/v1/settings/ota-promotions').set(auth('operator')).send({ ...base, name: '楽天スーパーSALE 2029' })
+    expect(denied.status).toBe(403)
+    const last = await request(app).post('/api/v1/settings/ota-promotions').set(auth('manager')).send({ ...base, name: '楽天スーパーSALE 2029' })
+    expect(last.status, JSON.stringify(last.body)).toBe(201)
+    const bad = await request(app)
+      .post('/api/v1/settings/ota-promotions')
+      .set(auth('manager'))
+      .send({ ...base, name: 'x', startDate: '2030-12-10', endDate: '2030-12-01' })
+    expect(bad.status).toBe(400)
+    const now = await request(app)
+      .post('/api/v1/settings/ota-promotions')
+      .set(auth('manager'))
+      .send({ ...base, name: '楽天スーパーSALE 2030', startDate: '2030-12-02', endDate: '2030-12-11', deadline: '2030-11-01', stayStartDate: '2030-12-02', stayEndDate: '2031-01-31', participation: 'UNDECIDED', soldRooms: 12, sales: 240000, cost: 24000 })
+    expect(now.status).toBe(201)
+
+    const list = await request(app).get('/api/v1/settings/ota-promotions').query({ hotelId: HOTEL, from: '2030-01-01' }).set(auth('operator'))
+    expect(list.status).toBe(200)
+    expect(list.body.data).toHaveLength(1)
+    expect(list.body.data[0]).toMatchObject({
+      name: '楽天スーパーSALE 2030',
+      participation: 'UNDECIDED',
+      lastYearParticipation: 'JOINED',
+      lastYearSource: 'matched',
+      soldRooms: 12,
+      sales: 240000,
+      fromOta: false,
+      stayStartDate: '2030-12-02',
+    })
+
+    const id = now.body.data.id
+    const updated = await request(app)
+      .put(`/api/v1/settings/ota-promotions/${id}`)
+      .set(auth('manager'))
+      .send({ ...base, name: '楽天スーパーSALE 2030', startDate: '2030-12-02', endDate: '2030-12-11', participation: 'DECLINED' })
+    expect(updated.status).toBe(200)
+    expect(updated.body.data.participation).toBe('DECLINED')
+  })
+
+  it('取得 PC から販促と OTA ごとの取得結果を取り込み、取り直しの依頼を受け渡す', async () => {
+    const key = (await request(app).post('/api/v1/settings/integration-keys').set(auth('admin')).send({ hotelId: HOTEL, name: '取得PC' })).body.data.key as string
+    const account = await request(app).put('/api/v1/settings/ota-accounts').set(auth('manager')).send({ hotelId: HOTEL, channel: 'じゃらん', facilityId: 'J-1' })
+    expect(account.status, JSON.stringify(account.body)).toBe(201)
+    const refresh = await request(app).post(`/api/v1/settings/ota-accounts/${account.body.data.id}/refresh`).query({ hotelId: HOTEL }).set(auth('manager'))
+    expect(refresh.status).toBe(200)
+    const status = await request(app).get('/api/v1/integrations/status').set('Authorization', `Bearer ${key}`)
+    expect(status.body.data.otaRefreshRequests).toEqual(['じゃらん'])
+
+    const promo = { name: 'じゃらん冬クーポン', channel: 'じゃらん', startDate: '2030-12-01', endDate: '2030-12-31', participation: 'JOINED' }
+    const send = (body: object) => request(app).post('/api/v1/integrations/imports/ota-promotions').set('Authorization', `Bearer ${key}`).send(body)
+    const first = await send({
+      rows: [{ ...promo, externalCode: 'C1', redeemed: 30 }],
+      accounts: [
+        { channel: 'じゃらん', status: 'OK', passwordExpiresOn: '2031-03-01' },
+        { channel: '一休.com', status: 'FAILED', message: 'パスワードの更新が必要です' },
+      ],
+    })
+    expect(first.status, JSON.stringify(first.body)).toBe(200)
+    expect(first.body.data).toMatchObject({ total: 1, created: 1, updated: 0, failedChannels: ['一休.com'] })
+    const second = await send({ rows: [{ ...promo, externalCode: 'C1', redeemed: 45 }] })
+    expect(second.body.data).toMatchObject({ created: 0, updated: 1 })
+    const dup = await send({ rows: [{ ...promo, externalCode: 'X' }, { ...promo, externalCode: 'X' }] })
+    expect(dup.status).toBe(400)
+
+    const after = await request(app).get('/api/v1/integrations/status').set('Authorization', `Bearer ${key}`)
+    expect(after.body.data.otaRefreshRequests).toEqual([])
+    const accounts = await request(app).get('/api/v1/settings/ota-accounts').query({ hotelId: HOTEL }).set(auth('operator'))
+    expect(accounts.body.data.map((a: { channel: string; status: string }) => [a.channel, a.status])).toEqual([
+      ['じゃらん', 'OK'],
+      ['一休.com', 'FAILED'],
+    ])
+    expect(accounts.body.data[0]).toMatchObject({ facilityId: 'J-1', passwordExpiresOn: '2031-03-01' })
+    expect(accounts.body.data[1].message).toBe('パスワードの更新が必要です')
+
+    const list = await request(app).get('/api/v1/settings/ota-promotions').query({ hotelId: HOTEL, from: '2030-01-01' }).set(auth('operator'))
+    const imported = list.body.data.find((p: { name: string }) => p.name === 'じゃらん冬クーポン')
+    expect(imported).toMatchObject({ redeemed: 45, fromOta: true, lastYearParticipation: 'NONE' })
+    // OTA から取り込んだ販促は画面で直さない
+    const edit = await request(app).put(`/api/v1/settings/ota-promotions/${imported.id}`).set(auth('manager')).send({ hotelId: HOTEL, ...promo })
+    expect(edit.status).toBe(400)
+    const runs = await prisma.integrationRun.findMany({ where: { hotelId: HOTEL, kind: 'ota-promotions' } })
+    expect(runs.length).toBeGreaterThanOrEqual(2)
+  })
+
+  it('他のテナントの販促・アカウントは見えない', async () => {
+    const list = await request(app).get('/api/v1/settings/ota-promotions').query({ hotelId: HOTEL }).set(auth('other'))
+    expect(list.status).toBe(403)
+    const accounts = await request(app).get('/api/v1/settings/ota-accounts').query({ hotelId: HOTEL }).set(auth('other'))
+    expect(accounts.status).toBe(403)
+    const mine = await prisma.campaign.findFirst({ where: { hotelId: HOTEL } })
+    const del = await request(app).delete(`/api/v1/settings/ota-promotions/${mine!.id}`).query({ hotelId: OTHER_HOTEL }).set(auth('other'))
+    expect(del.status).toBe(404)
+  })
+})

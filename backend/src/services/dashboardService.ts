@@ -13,6 +13,8 @@ export interface ActualDayRecord {
   totalRevenue: number | null
   soldRooms: number | null
   guests: number | null
+  /** 販売可能室数（故障・休館を除く — P1-3）。無ければ客室数 */
+  availableRooms?: number | null
 }
 
 /** 予算・前年実績（MonthlyBudgetのうち比較に使う項目のみ） */
@@ -238,7 +240,15 @@ export function computeSummary(
   const totalRevenue = actualDays.reduce((sum, d) => sum + (d.totalRevenue ?? 0), 0)
   const soldRooms = actualDays.reduce((sum, d) => sum + (d.soldRooms ?? 0), 0)
   const guests = actualDays.reduce((sum, d) => sum + (d.guests ?? 0), 0)
-  const roomNights = totalRooms * periodDays
+  // 分母は販売可能室数の合計（A-03）。実績の無い日（periodDays が実績の日数より多いとき）は客室数で数える。
+  // periodDays が実績の日数より少ないときは、実績の日の販売可能室数の平均 × periodDays
+  const available = actualDays.reduce((sum, d) => sum + (d.availableRooms ?? totalRooms), 0)
+  const roomNights =
+    periodDays >= actualDays.length
+      ? available + (periodDays - actualDays.length) * totalRooms
+      : actualDays.length > 0
+        ? (available / actualDays.length) * periodDays
+        : 0
   const adr = soldRooms > 0 ? totalRevenue / soldRooms : 0
   const occupancyRate = roomNights > 0 ? soldRooms / roomNights : 0
   const revPar = roomNights > 0 ? totalRevenue / roomNights : 0
@@ -267,6 +277,7 @@ export async function getDashboardKpiService(hotelId: string, year: number, mont
   const { start, end } = monthRange(year, month)
 
   // 年度累計（F-DASH-02 第3軸）: 年度開始月から当月末までを集計対象にする
+  // 起算月はホテルごと（P1-12、レビュー M-08）
   const fiscalStart = fiscalYearStart(year, month, hotel.fiscalYearStartMonth)
   const fiscalStartDate = new Date(Date.UTC(fiscalStart.year, fiscalStart.month - 1, 1))
 
@@ -355,10 +366,15 @@ export async function getDashboardKpiService(hotelId: string, year: number, mont
 
     // 年度累計: 年度開始月から当月実績までの累計どうしを比較
     const fiscalActualDays = fiscalDailyData.filter((d) => d.totalRevenue != null)
-    // 実績・予算の双方で稼働率／REV-Per の分母を暦日ベースの経過日数に揃える（C-1 / #54）。
-    // 実績行の件数を分母にすると、未入力日があるぶん年度累計の稼働率だけが高く出てしまう。
+    // 予算は暦日ベースの経過日数で按分する（C-1 / #54）。実績の稼働率・REV-Per は実績のある日で割る（P2-2）
     const fiscalElapsedDays = elapsedDaysInFiscalPeriod(fiscalStart, year, month)
-    const fiscalSummary = computeSummary(fiscalActualDays, hotel.totalRooms, fiscalElapsedDays)
+    // 稼働率・REV-Per の分母は実績のある日の販売可能室数（P2-2）。暦日で割ると、データの無い日の分だけ低く出る。
+    // 予算側（aggregateBudgets）は月の率を日数で重み付けするので、データの無い日に引きずられない。
+    // データの無い日数は missingDays で返し、画面に出す
+    const fiscalSummary = {
+      ...computeSummary(fiscalActualDays, hotel.totalRooms),
+      missingDays: Math.max(0, fiscalElapsedDays - fiscalActualDays.length),
+    }
     const fiscalTargets = aggregateBudgets(fiscalBudgets, hotel.totalRooms, fiscalElapsedDays)
     const fiscalYear = buildComparisonAxis(
       {

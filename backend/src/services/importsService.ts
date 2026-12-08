@@ -1,6 +1,7 @@
 import { prisma } from '../lib/prisma.js'
 import { commitImport, loadImportHotel, rejectRows, RowErrors, toDate, type ImportSummary, type RowError } from './imports/importKit.js'
 import type { ImportDailyDataInput } from '../lib/validators.js'
+import { loadRoomClosures, sellableRooms } from './capacity.js'
 
 // 日次実績の取り込み（#82）。PMS 連携（Phase 4、#6 / #18）ができるまでのつなぎ。
 //
@@ -16,12 +17,15 @@ export interface DailyRowMetrics {
   revPar: number
 }
 
-/** 販売室数・室料売上・客室数から KPI を算出する（純関数） */
-export function computeDailyMetrics(soldRooms: number, totalRevenue: number, totalRooms: number): DailyRowMetrics {
+/**
+ * 販売室数・室料売上・販売可能室数から KPI を算出する（純関数）。
+ * 稼働率と RevPAR は販売可能室数で割る（A-03。OCC × ADR では出さない）。販売可能室数が0の日（休館）は 0
+ */
+export function computeDailyMetrics(soldRooms: number, totalRevenue: number, availableRooms: number): DailyRowMetrics {
   return {
-    occupancy: Math.round((soldRooms / totalRooms) * 1000) / 1000,
+    occupancy: availableRooms > 0 ? Math.round((soldRooms / availableRooms) * 1000) / 1000 : 0,
     adr: soldRooms > 0 ? Math.round(totalRevenue / soldRooms) : null,
-    revPar: Math.round(totalRevenue / totalRooms),
+    revPar: availableRooms > 0 ? Math.round(totalRevenue / availableRooms) : 0,
   }
 }
 
@@ -36,6 +40,9 @@ export function findImportRowErrors(rows: ImportDailyDataInput['rows'], totalRoo
       errors.add(index, 'soldRooms', `販売室数 ${row.soldRooms} がホテルの客室数 ${totalRooms} を超えています`)
     }
     if (row.soldRooms === 0 && row.totalRevenue > 0) errors.add(index, 'totalRevenue', '販売室数が0なのに室料売上があります')
+    if (row.availableRooms != null && row.availableRooms > totalRooms) {
+      errors.add(index, 'availableRooms', `販売可能室数 ${row.availableRooms} がホテルの客室数 ${totalRooms} を超えています`)
+    }
   })
   return errors.list
 }
@@ -47,6 +54,9 @@ export async function importDailyDataService(input: ImportDailyDataInput): Promi
   rejectRows(findImportRowErrors(input.rows, hotel.totalRooms))
 
   const dates = input.rows.map((row) => toDate(row.date))
+  // 販売可能室数を送らなかった日は、販売停止の登録から決める
+  const sorted = [...dates].sort((a, b) => a.getTime() - b.getTime())
+  const closures = await loadRoomClosures(hotel.id, sorted[0], sorted[sorted.length - 1])
   return commitImport({
     hotel,
     dryRun: input.dryRun,
@@ -54,11 +64,13 @@ export async function importDailyDataService(input: ImportDailyDataInput): Promi
     existing: await prisma.dailyData.count({ where: { hotelId: hotel.id, date: { in: dates } } }),
     write: async (tx) => {
       for (const [index, row] of input.rows.entries()) {
+        const availableRooms = row.availableRooms ?? sellableRooms(hotel.totalRooms, closures, dates[index])
         const values = {
           soldRooms: row.soldRooms,
           totalRevenue: row.totalRevenue,
           guests: row.guests ?? null,
-          ...computeDailyMetrics(row.soldRooms, row.totalRevenue, hotel.totalRooms),
+          availableRooms,
+          ...computeDailyMetrics(row.soldRooms, row.totalRevenue, availableRooms),
         }
         await tx.dailyData.upsert({
           where: { hotelId_date: { hotelId: hotel.id, date: dates[index] } },

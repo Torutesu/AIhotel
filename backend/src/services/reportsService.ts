@@ -6,6 +6,7 @@ import { storage } from '../lib/storage.js'
 import { NotFoundError } from '../middlewares/errorHandler.js'
 import { APP_NAME, APP_NAME_EN } from '../lib/brand.js'
 import { DEFAULT_WEEKEND_DAYS, monthRange, todayJst } from '../lib/date.js'
+import { loadSellableRooms } from './capacity.js'
 
 // 月次レポート生成（F-REP-01: Excel / F-REP-02: PDF）。
 // DailyData / MonthlyBudget / MonthlyLandingSimulation を集計し、
@@ -42,6 +43,8 @@ interface MonthlyReportData {
   year: number
   month: number
   totalRooms: number
+  /** 実績のある日の販売可能室数の合計（稼働率・RevPAR の分母） */
+  roomNights: number
   summary: {
     roomRevenue: number
     soldRooms: number
@@ -61,7 +64,7 @@ interface MonthlyReportData {
 /**
  * 月次レポートの元データを集計する（Excel/PDF共通）
  */
-async function buildMonthlyReportData(hotelId: string, year: number, month: number): Promise<MonthlyReportData> {
+export async function buildMonthlyReportData(hotelId: string, year: number, month: number): Promise<MonthlyReportData> {
   const hotel = await prisma.hotel.findFirst({ where: { id: hotelId, isActive: true } })
   if (!hotel) throw new NotFoundError('ホテル')
 
@@ -106,7 +109,9 @@ async function buildMonthlyReportData(hotelId: string, year: number, month: numb
   const totalRevenue = actualDays.reduce((sum, d) => sum + (d.totalRevenue ?? 0), 0)
   const soldRooms = actualDays.reduce((sum, d) => sum + (d.soldRooms ?? 0), 0)
   const guests = actualDays.reduce((sum, d) => sum + (d.guests ?? 0), 0)
-  const roomNights = hotel.totalRooms * actualDays.length
+  // 稼働率・RevPAR の分母は実績のある日の販売可能室数（故障・休館を除く — P1-3）
+  const sellableOf = await loadSellableRooms(hotelId, hotel.totalRooms, start, new Date(end.getTime() - 86_400_000))
+  const roomNights = actualDays.reduce((sum, d) => sum + sellableOf(d.date), 0)
   const adr = soldRooms > 0 ? totalRevenue / soldRooms : 0
   const occupancyRate = roomNights > 0 ? soldRooms / roomNights : 0
   const revPar = roomNights > 0 ? totalRevenue / roomNights : 0
@@ -117,6 +122,7 @@ async function buildMonthlyReportData(hotelId: string, year: number, month: numb
     year,
     month,
     totalRooms: hotel.totalRooms,
+    roomNights,
     summary: {
       roomRevenue: Math.round(totalRevenue),
       soldRooms,
@@ -370,21 +376,27 @@ export async function getMonthlyReportService(
       where: { hotelId, date: { gte: start, lt: end } },
       _max: { updatedAt: true },
     })
-    // レポートは DailyData に加えて MonthlyBudget（予算比）と
-    // Hotel（施設名・総客室数・週末定義）を参照するため、3つとも版に含める
-    const [budget, hotelRow] = await Promise.all([
+    // レポートは DailyData に加えて MonthlyBudget（予算比）・Hotel（施設名・総客室数・週末定義）・
+    // RoomClosure（販売可能室数の分母 — P1-3）を参照するため、すべて版に含める。
+    // 販売停止は削除すると updatedAt の最大値が変わらないことがあるので、件数も版に入れる
+    const [budget, hotelRow, closures] = await Promise.all([
       prisma.monthlyBudget.findUnique({
         where: { hotelId_year_month: { hotelId, year, month } },
         select: { updatedAt: true },
       }),
       prisma.hotel.findUnique({ where: { id: hotelId }, select: { updatedAt: true } }),
+      prisma.roomClosure.aggregate({
+        where: { hotelId, startDate: { lt: end }, endDate: { gte: start } },
+        _max: { updatedAt: true },
+        _count: { _all: true },
+      }),
     ])
     key = reportStorageKey(
       hotelId,
       year,
       month,
       format,
-      dataVersionKey(latest._max.updatedAt, budget?.updatedAt, hotelRow?.updatedAt)
+      `${dataVersionKey(latest._max.updatedAt, budget?.updatedAt, hotelRow?.updatedAt, closures._max.updatedAt)}-c${closures._count._all}`
     )
 
     if (await storage.exists(key)) {
@@ -399,5 +411,240 @@ export async function getMonthlyReportService(
     await storage.put(key, buffer, contentType)
   }
 
+  return { buffer, contentType, filename }
+}
+
+// ======================================
+// 期間レポート（四半期・年次・カスタム — F-REP-01/02 の拡張）
+// ======================================
+
+export interface PeriodSummaryRow {
+  year: number
+  month: number
+  roomRevenue: number
+  soldRooms: number
+  adr: number
+  occupancyRate: number
+  revPar: number
+  guests: number
+  daysWithActuals: number
+  budgetRevenue: number | null
+  budgetRatio: number | null
+  lastYearRevenue: number | null
+  lastYearRatio: number | null
+}
+
+/** 月ごとの数字を期間の合計にする（純関数）。ADR・稼働率・RevPAR は合計から出し直す（月の値の平均にしない） */
+export function totalPeriod(rows: Array<PeriodSummaryRow & { roomNights: number }>): Omit<PeriodSummaryRow, 'year' | 'month'> {
+  const sum = (pick: (r: PeriodSummaryRow & { roomNights: number }) => number) => rows.reduce((acc, r) => acc + pick(r), 0)
+  const revenue = sum((r) => r.roomRevenue)
+  const sold = sum((r) => r.soldRooms)
+  const nights = sum((r) => r.roomNights)
+  // 予算・前年は全部の月にあるときだけ比べる（欠けた月があると比が大きく出る）
+  const budgets = rows.map((r) => r.budgetRevenue)
+  const lastYears = rows.map((r) => r.lastYearRevenue)
+  const budgetRevenue = budgets.every((b) => b != null) && rows.length > 0 ? budgets.reduce<number>((a, b) => a + (b as number), 0) : null
+  const lastYearRevenue = lastYears.every((b) => b != null) && rows.length > 0 ? lastYears.reduce<number>((a, b) => a + (b as number), 0) : null
+  const ratio = (base: number | null) => (base != null && base > 0 ? Math.round((revenue / base) * 1000) / 1000 : null)
+  return {
+    roomRevenue: revenue,
+    soldRooms: sold,
+    adr: sold > 0 ? Math.round(revenue / sold) : 0,
+    occupancyRate: nights > 0 ? Math.round((sold / nights) * 1000) / 1000 : 0,
+    revPar: nights > 0 ? Math.round(revenue / nights) : 0,
+    guests: sum((r) => r.guests),
+    daysWithActuals: sum((r) => r.daysWithActuals),
+    budgetRevenue,
+    budgetRatio: ratio(budgetRevenue),
+    lastYearRevenue,
+    lastYearRatio: ratio(lastYearRevenue),
+  }
+}
+
+/** 開始の年月から months か月の年月（純関数） */
+export function periodMonths(fromYear: number, fromMonth: number, months: number): Array<{ year: number; month: number }> {
+  return Array.from({ length: months }, (_, i) => {
+    const index = fromMonth - 1 + i
+    return { year: fromYear + Math.floor(index / 12), month: (index % 12) + 1 }
+  })
+}
+
+interface PeriodReportData {
+  hotelName: string
+  label: string
+  rows: PeriodSummaryRow[]
+  total: Omit<PeriodSummaryRow, 'year' | 'month'>
+  dailyRows: DailyReportRow[]
+}
+
+async function buildPeriodReportData(hotelId: string, fromYear: number, fromMonth: number, months: number): Promise<PeriodReportData> {
+  const list = periodMonths(fromYear, fromMonth, months)
+  const monthly: MonthlyReportData[] = []
+  // 月ごとに順に集める（並べると接続を食い尽くす）
+  for (const { year, month } of list) monthly.push(await buildMonthlyReportData(hotelId, year, month))
+  const rows = monthly.map((m) => ({ year: m.year, month: m.month, roomNights: m.roomNights, ...m.summary }))
+  const last = list[list.length - 1]
+  return {
+    hotelName: monthly[0].hotelName,
+    label: `${fromYear}年${fromMonth}月〜${last.year}年${last.month}月`,
+    rows: rows.map(({ roomNights: _roomNights, ...r }) => r),
+    total: totalPeriod(rows),
+    dailyRows: monthly.flatMap((m) => m.dailyRows),
+  }
+}
+
+const SUMMARY_COLUMNS: Array<{ header: string; key: keyof PeriodSummaryRow | 'label'; width: number }> = [
+  { header: '年月', key: 'label', width: 12 },
+  { header: '売上（室料）', key: 'roomRevenue', width: 14 },
+  { header: '販売室数', key: 'soldRooms', width: 10 },
+  { header: 'ADR', key: 'adr', width: 10 },
+  { header: '稼働率', key: 'occupancyRate', width: 10 },
+  { header: 'RevPAR', key: 'revPar', width: 10 },
+  { header: '宿泊人数', key: 'guests', width: 10 },
+  { header: '予算売上', key: 'budgetRevenue', width: 14 },
+  { header: '予算比', key: 'budgetRatio', width: 10 },
+  { header: '前年売上', key: 'lastYearRevenue', width: 14 },
+  { header: '前年比', key: 'lastYearRatio', width: 10 },
+  { header: '実績日数', key: 'daysWithActuals', width: 10 },
+]
+
+function summaryCells(label: string, r: Omit<PeriodSummaryRow, 'year' | 'month'>): string[] {
+  const yen = (v: number | null) => (v == null ? '—' : Math.round(v).toLocaleString())
+  return [
+    label,
+    yen(r.roomRevenue),
+    r.soldRooms.toLocaleString(),
+    yen(r.adr),
+    formatPercent(r.occupancyRate),
+    yen(r.revPar),
+    r.guests.toLocaleString(),
+    yen(r.budgetRevenue),
+    formatPercent(r.budgetRatio),
+    yen(r.lastYearRevenue),
+    formatPercent(r.lastYearRatio),
+    String(r.daysWithActuals),
+  ]
+}
+
+async function generatePeriodExcel(data: PeriodReportData, title: string): Promise<Buffer> {
+  const workbook = new ExcelJS.Workbook()
+  workbook.creator = `${APP_NAME} (${APP_NAME_EN})`
+  workbook.created = new Date()
+
+  const summary = workbook.addWorksheet('月別サマリー')
+  summary.addRow([`${title} ${data.label}`])
+  summary.addRow([data.hotelName])
+  summary.addRow([])
+  summary.addRow(SUMMARY_COLUMNS.map((c) => c.header)).font = { bold: true }
+  SUMMARY_COLUMNS.forEach((c, i) => (summary.getColumn(i + 1).width = c.width))
+  const numeric = (r: Omit<PeriodSummaryRow, 'year' | 'month'>, label: string) => [
+    label,
+    r.roomRevenue,
+    r.soldRooms,
+    r.adr,
+    formatPercent(r.occupancyRate),
+    r.revPar,
+    r.guests,
+    r.budgetRevenue ?? '—',
+    formatPercent(r.budgetRatio),
+    r.lastYearRevenue ?? '—',
+    formatPercent(r.lastYearRatio),
+    r.daysWithActuals,
+  ]
+  for (const r of data.rows) summary.addRow(numeric(r, `${r.year}年${r.month}月`))
+  summary.addRow(numeric(data.total, '合計')).font = { bold: true }
+
+  const daily = workbook.addWorksheet('日別明細')
+  daily.columns = [
+    { header: '日付', key: 'date', width: 12 },
+    { header: '曜日', key: 'dayOfWeek', width: 6 },
+    { header: '週末', key: 'isWeekend', width: 6 },
+    { header: '祝日', key: 'isHoliday', width: 6 },
+    { header: '稼働率', key: 'occupancy', width: 10 },
+    { header: 'ADR', key: 'adr', width: 10 },
+    { header: 'RevPAR', key: 'revPar', width: 10 },
+    { header: '売上', key: 'totalRevenue', width: 12 },
+    { header: '販売室数', key: 'soldRooms', width: 10 },
+    { header: '宿泊人数', key: 'guests', width: 10 },
+  ]
+  daily.getRow(1).font = { bold: true }
+  for (const row of data.dailyRows) {
+    daily.addRow({
+      date: row.date,
+      dayOfWeek: row.dayOfWeek,
+      isWeekend: row.isWeekend ? '○' : '',
+      isHoliday: row.isHoliday ? '○' : '',
+      occupancy: row.occupancy != null ? formatPercent(row.occupancy) : '—',
+      adr: row.adr ?? '—',
+      revPar: row.revPar ?? '—',
+      totalRevenue: row.totalRevenue ?? '—',
+      soldRooms: row.soldRooms ?? '—',
+      guests: row.guests ?? '—',
+    })
+  }
+  return Buffer.from(await workbook.xlsx.writeBuffer())
+}
+
+/** PDF は月別サマリーの表（日別明細は Excel で出す。年次で 365 行を PDF に並べても読めない） */
+async function generatePeriodPdf(data: PeriodReportData, title: string): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const doc = new PDFDocument({ size: 'A4', layout: 'landscape', margin: 36 })
+    const chunks: Buffer[] = []
+    doc.on('data', (chunk: Buffer) => chunks.push(chunk))
+    doc.on('end', () => resolve(Buffer.concat(chunks)))
+    doc.on('error', reject)
+
+    doc.registerFont('NotoSansJP', FONT_PATH)
+    doc.font('NotoSansJP')
+    doc.fontSize(18).text(`${title} ${data.label}`)
+    doc.fontSize(12).text(data.hotelName)
+    doc.moveDown()
+
+    const widths = [70, 80, 55, 55, 50, 55, 55, 80, 50, 80, 50, 50]
+    const startX = doc.page.margins.left
+    const pageBottom = doc.page.height - doc.page.margins.bottom
+    const drawRow = (cells: string[], y: number) => {
+      let x = startX
+      cells.forEach((cell, i) => {
+        doc.text(cell, x, y, { width: widths[i] - 4 })
+        x += widths[i]
+      })
+      return y + 16
+    }
+    doc.fontSize(8)
+    let y = drawRow(SUMMARY_COLUMNS.map((c) => c.header), doc.y)
+    for (const r of data.rows) {
+      if (y > pageBottom - 16) {
+        doc.addPage()
+        y = drawRow(SUMMARY_COLUMNS.map((c) => c.header), doc.page.margins.top)
+      }
+      y = drawRow(summaryCells(`${r.year}年${r.month}月`, r), y)
+    }
+    drawRow(summaryCells('合計', data.total), y + 4)
+    doc.moveDown(2)
+    doc.text('稼働率・RevPAR は実績のある日の販売可能室数（故障・休館を除く）で割っています。日別明細は Excel 版にあります。', startX)
+    doc.end()
+  })
+}
+
+/**
+ * 期間レポート（四半期・年次・カスタム）。開始の年月から months か月の月別サマリーと合計、Excel は日別明細も。
+ * 期間がまたぐ月の実績は直る可能性があるのでキャッシュしない（集計は月次と同じ）
+ */
+export async function getPeriodReportService(
+  hotelId: string,
+  fromYear: number,
+  fromMonth: number,
+  months: number,
+  format: 'pdf' | 'excel',
+  title = '期間レポート'
+): Promise<{ buffer: Buffer; contentType: string; filename: string }> {
+  const data = await buildPeriodReportData(hotelId, fromYear, fromMonth, months)
+  const buffer = format === 'excel' ? await generatePeriodExcel(data, title) : await generatePeriodPdf(data, title)
+  const contentType =
+    format === 'excel' ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' : 'application/pdf'
+  const last = periodMonths(fromYear, fromMonth, months)[months - 1]
+  const ym = (y: number, m: number) => `${y}-${String(m).padStart(2, '0')}`
+  const filename = `period-report-${hotelId}-${ym(fromYear, fromMonth)}_${ym(last.year, last.month)}.${format === 'excel' ? 'xlsx' : 'pdf'}`
   return { buffer, contentType, filename }
 }

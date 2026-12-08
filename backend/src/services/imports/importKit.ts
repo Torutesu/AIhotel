@@ -18,12 +18,14 @@ export interface ImportHotel {
   id: string
   tenantId: string
   totalRooms: number
+  /** COMP を販売室数に含めるか（A-01） */
+  compCountsAsSold: boolean
 }
 
 export async function loadImportHotel(hotelId: string): Promise<ImportHotel> {
   const hotel = await prisma.hotel.findFirst({
     where: { id: hotelId, isActive: true },
-    select: { id: true, tenantId: true, totalRooms: true },
+    select: { id: true, tenantId: true, totalRooms: true, compCountsAsSold: true },
   })
   if (!hotel) throw new NotFoundError('ホテル')
   return hotel

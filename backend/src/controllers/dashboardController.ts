@@ -10,7 +10,8 @@ import {
   updateAlertStatusService,
   createKpiSnapshotService,
 } from '../services/dashboardService.js'
-import type { UpdateAlertStatusInput, MonthTargetInput } from '../lib/validators.js'
+import { getInventoryService } from '../services/inventoryService.js'
+import type { UpdateAlertStatusInput, MonthTargetInput, InventoryQuery } from '../lib/validators.js'
 
 /**
  * 月別KPI取得
@@ -108,4 +109,13 @@ export const postKpiSnapshot = asyncHandler(async (req: Request, res: Response) 
   })
 
   sendCreated(res, snapshot, 'KPIスナップショットを保存しました')
+})
+
+/**
+ * 在庫表（F-DASH-08）
+ * GET /api/v1/dashboard/inventory?hotelId=&start=&days=&compareDays=
+ */
+export const getInventory = asyncHandler(async (req: Request, res: Response) => {
+  const { hotelId, start, days, compareDays } = req.query as unknown as InventoryQuery
+  sendSuccess(res, await getInventoryService(hotelId, start, days, compareDays))
 })

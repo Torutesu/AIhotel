@@ -69,7 +69,7 @@ describe("validateGuardrailForm（#17）", () => {
   it("範囲外・下限＞上限を弾き、空欄は制限なしとして通す", () => {
     expect(validateGuardrailForm(baseForm)).toBeNull()
     expect(validateGuardrailForm({ ...baseForm, competitorOffsetPct: "31" })).toContain("-30〜+30")
-    expect(validateGuardrailForm({ ...baseForm, minRank: "41" })).toContain("1〜40")
+    expect(validateGuardrailForm({ ...baseForm, minRank: "101" })).toContain("1〜100")
     expect(validateGuardrailForm({ ...baseForm, minRank: "10", maxRank: "5" })).toContain("下限は上限以下")
     expect(validateGuardrailForm({ ...baseForm, hysteresisRanks: "6" })).toContain("0〜5")
     expect(validateGuardrailForm({ ...baseForm, maxDailyRankChange: "" })).toBeNull()

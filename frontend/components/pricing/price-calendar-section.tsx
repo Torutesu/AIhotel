@@ -28,9 +28,9 @@ import {
   demandBadgeClass,
   eventsOnDate,
   getRankBadgeColor,
-  holidayNameOf,
+  calendarDayLabels,
+  DAY_CLASS_LABELS,
   saleOpenStatus,
-  specialDayNameOf,
   type MonthCalendar,
 } from "@/components/pricing/pricing-constants"
 import { DAY_NAMES, monthLabel as monthLabelOf, parseDateStr } from "@/lib/date"
@@ -101,8 +101,10 @@ export function summarizeCalendar(days: PricingCalendarDay[], totalRooms: number
   const budgetRevenue = sum(days.map((d) => d.budgetRevenue))
   return {
     budgetAdr: adrOf(days.map((d) => [d.budgetRevenue, d.budgetRooms])) ?? days.find((d) => d.budgetAdr != null)?.budgetAdr ?? null,
-    // 現在ADR は売上の分かる日だけで出す（先の日の予約の売上は PMS 連携後）
-    currentAdr: adrOf(days.map((d) => [d.currentRevenue, d.onHandRooms])),
+    // 現在ADR は売上の分かる日だけで出す。先の日の売上は予約明細の室料のある予約だけなので、室数は 売上 ÷ その日の ADR で戻す
+    currentAdr: adrOf(
+      days.map((d) => [d.currentRevenue, d.currentRevenue != null && d.onHandAdr ? d.currentRevenue / d.onHandAdr : null]),
+    ),
     expectedAdr: adrOf(days.map((d) => [d.expectedRevenue, aiRoomsOf(d)])),
     budgetOccupancy: occ(days.map((d) => d.budgetRooms)),
     currentOccupancy: occ(days.map((d) => d.onHandRooms)),
@@ -187,7 +189,7 @@ export function PriceCalendarSection({
   const tableRooms = selectedType ? (typeData?.totalRooms ?? null) : totalRooms
   const summary = useMemo(() => summarizeCalendar(days, tableRooms), [days, tableRooms])
   const hasPending = days.some((d) => d.onHandAdr == null && d.actualAdr == null)
-  // タイプ別の先の日の予約は PMS／サイトコントローラー連携まで無い
+  // タイプ別の先の日の予約は、部屋タイプの入った予約明細が無い日は無い
   const typeOnHandPending = selectedType != null && days.some((d) => d.onHandRooms == null && d.actualAdr == null)
 
   return (
@@ -236,7 +238,7 @@ export function PriceCalendarSection({
             </div>
             <p className="text-xs text-muted-foreground" role="status">{filteredDays.length}日 / {days.length}日（月集計は全日）</p>
           </div>
-          <p className="text-xs text-muted-foreground">日曜・祝日は赤、土曜は青。特日は曜日の下に名称を表示します。日付と見出しを固定し、表の中を縦横にスクロールできます。</p>
+          <p className="text-xs text-muted-foreground">日曜・祝日は赤、土曜は青。特日は曜日の下に名称を表示します（設定タブで休日・平日に指定した日はその指定に従います）。日付と見出しを固定し、表の中を縦横にスクロールできます。</p>
 
           {monthData.calendar.length === 0 ? (
             <p className="text-sm text-muted-foreground py-8 text-center">この月のデータがありません。</p>
@@ -255,7 +257,7 @@ export function PriceCalendarSection({
                     </th>
                     <th className="text-right py-2 px-2 font-medium whitespace-nowrap bg-muted/40">予算ADR</th>
                     <th className="text-right py-2 px-2 font-medium whitespace-nowrap">
-                      <HeaderHelp label="現在ADR" help="結果の出た日は実績ADR、先の日は予約（オンハンド）のADRです。予約の単価は PMS 連携後に入ります。" />
+                      <HeaderHelp label="現在ADR" help="結果の出た日は実績ADR、先の日は予約（オンハンド）のADRです。先の日は取り込んだ予約明細の室料から出します（明細の無い日は「-」）。" />
                     </th>
                     <th className="text-right py-2 px-2 font-medium whitespace-nowrap">推奨ADR</th>
                     <th className="text-right py-2 px-2 font-medium whitespace-nowrap bg-muted/40">予算稼働率</th>
@@ -311,13 +313,14 @@ export function PriceCalendarSection({
                     const [, , dayNum] = day.date.split("-")
                     const dateObj = parseDateStr(day.date)
                     const dow = dateObj.getDay()
-                    const holiday = holidayNameOf(dateObj)
-                    const special = specialDayNameOf(dateObj)
+                    const { holiday, special } = calendarDayLabels(dateObj, day)
                     const isActualDay = day.actualAdr != null
                     const dayEvents = eventsOnDate(events, day.date)
-                    const dayColorClass = holiday || dow === 0
+                    // 日曜・祝日は赤、土曜は青（ホテルの指定を反映: 休日の指定は赤、平日の指定は色を付けない）
+                    const weekdayDesignated = day.dayClass === "WEEKDAY"
+                    const dayColorClass = holiday || (dow === 0 && !weekdayDesignated)
                       ? "text-negative font-semibold"
-                      : dow === 6 ? "text-blue-700 dark:text-blue-300 font-semibold" : ""
+                      : dow === 6 && !weekdayDesignated ? "text-blue-700 dark:text-blue-300 font-semibold" : ""
                     return (
                       <tr
                         key={day.date}
@@ -363,6 +366,11 @@ export function PriceCalendarSection({
                           {(special || holiday) && (
                             <span className="block text-[9px] leading-tight">{special ?? holiday}</span>
                           )}
+                          {day.dayClass && (
+                            <span className="block text-[9px] leading-tight text-muted-foreground" title="設定タブ「休前日・休日の指定」で指定した日">
+                              {DAY_CLASS_LABELS[day.dayClass]}に指定
+                            </span>
+                          )}
                         </td>
                         <td className="text-center py-2 px-2">
                           <DayTypeBadge dayType={day.dayType} model={day.dayTypeModel} typicalOccupancy={day.dayTypeTypicalOccupancy} />
@@ -386,7 +394,7 @@ export function PriceCalendarSection({
                         </td>
                         <td className="text-center py-2 px-2">
                           {day.rankLabel ? (
-                            <Badge className={`${getRankBadgeColor(day.recommendedRank ?? 0)} text-xs font-bold px-2`}>
+                            <Badge className={`${getRankBadgeColor(day.recommendedRank ?? 0, monthData.maxRank)} text-xs font-bold px-2`}>
                               {day.rankLabel}
                             </Badge>
                           ) : (
@@ -434,12 +442,12 @@ export function PriceCalendarSection({
               </table>
               {!typeLoading && !typeError && hasPending && (
                 <p className="mt-2 text-[11px] text-muted-foreground">
-                  「-」の現在ADR・現在売上は、予約の単価・売上を PMS から受け取れるようになってから表示します（今は結果の出た日だけ）。
+                  「-」の現在ADR・現在売上は、室料の入った予約明細を取り込むと表示します（今は結果の出た日だけ）。
                 </p>
               )}
               {!typeLoading && !typeError && typeOnHandPending && (
                 <p className="mt-1 text-[11px] text-muted-foreground">
-                  タイプ別の先の日の予約（現在稼働率・現在ADR・現在売上）は、PMS／サイトコントローラー連携後に表示します。結果の出た日はタイプ別の実績です。
+                  タイプ別の先の日の予約（現在稼働率・現在ADR・現在売上）は、部屋タイプの入った予約明細を取り込むと表示します。結果の出た日はタイプ別の実績です。
                 </p>
               )}
             </DataTableViewport>

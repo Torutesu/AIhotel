@@ -1,8 +1,8 @@
 import { Router, type Router as ExpressRouter } from 'express'
 import { authenticate, requireHotelAccess } from '../middlewares/auth.js'
 import { validate } from '../middlewares/validate.js'
-import { monthlyReportQuerySchema } from '../lib/validators.js'
-import { getMonthlyReport } from '../controllers/reportsController.js'
+import { monthlyReportQuerySchema, periodReportQuerySchema } from '../lib/validators.js'
+import { getMonthlyReport, getPeriodReport } from '../controllers/reportsController.js'
 
 export const reportsRouter: ExpressRouter = Router()
 
@@ -15,4 +15,12 @@ reportsRouter.get(
   validate(monthlyReportQuerySchema, 'query'),
   requireHotelAccess((req) => req.query.hotelId),
   getMonthlyReport
+)
+
+// GET /api/v1/reports/period?hotelId=&fromYear=&fromMonth=&months=&format=pdf|excel&kind=quarterly|annual|custom
+reportsRouter.get(
+  '/period',
+  validate(periodReportQuerySchema, 'query'),
+  requireHotelAccess((req) => req.query.hotelId),
+  getPeriodReport
 )

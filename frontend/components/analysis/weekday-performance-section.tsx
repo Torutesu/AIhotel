@@ -37,7 +37,7 @@ export function WeekdayPerformanceSection() {
         <CardTitle className="text-base font-medium">曜日別パフォーマンス（{monthLabel(year, month)}）</CardTitle>
         <p className="text-xs text-muted-foreground">
           前月以前は実績、当月以降は 実績＋予約（今の予約室数）で曜日ごとに集計します。（ ）内は予約の室数です。
-          ADR・REV-Per・室料売上は結果の出た日だけで出します（予約の単価は PMS 連携後）。週末はホテル設定の週末定義で判定します。
+          ADR・REV-Per・室料売上は、結果の出た日の実績と、先の日は取り込んだ予約明細の室料で出します（明細の無い日は数えません）。週末はホテル設定の週末定義で判定します。
           行をクリックすると対象の日を表示します。
         </p>
       </CardHeader>

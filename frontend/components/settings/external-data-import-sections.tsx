@@ -110,7 +110,7 @@ export function ReservationImportSection() {
           <p>
             PMS・サイトコントローラーの予約明細（2年分が目安）から、どの残日数の時点で何室入っていたかを作ります。対象の月の泊にかかる予約をすべて含めてください。
             取消日のある予約は、取り消すまでの時点だけに数えます。宿泊月ごとに1つずつ取り込みます（前月から泊まり続ける予約も含めます）。
-            予約番号・人数・室料・チャネルの列（任意）があると、分析タブの予約動向・利用人数別にも使います。
+            予約番号・人数・室料・チャネルの列（任意）があると、分析タブの予約動向・利用人数別にも使います。部屋タイプ（部屋タイプのコード）・区分（個人／団体）・団体種別・団体コード・利用区分（販売／COMP／ハウスユース）・ノーショー（1）・マーケット・ソースの列も読みます。ハウスユースは販売室数に数えません。
           </p>
           <LabeledMonthPicker id="reservation-import-month" label="対象の宿泊月" value={monthStr} onChange={setMonthStr} yearOffsets={[-3, -2, -1, 0]} />
         </div>
@@ -120,9 +120,12 @@ export function ReservationImportSection() {
       maxRows={10000}
       parse={parseReservationCsv}
       submit={(hotelId, rows, dryRun) => api.importReservations(hotelId, stayFrom, stayTo, rows, dryRun)}
-      describe={(summary, phase) =>
-        `${phase === "preview" ? "作る予約の推移" : "取り込んだ予約の推移"}（宿泊日×残日数）: 新規 ${summary.created}件・${phase === "preview" ? "既存のデータを上書き" : "更新"} ${summary.updated}件`
-      }
+      describe={(summary, phase) => {
+        const curve = `${phase === "preview" ? "作る予約の推移" : "取り込んだ予約の推移"}（宿泊日×残日数）: 新規 ${summary.created}件・${phase === "preview" ? "既存のデータを上書き" : "更新"} ${summary.updated}件`
+        // 対象の月のどの泊にもかからない明細は保存しない（送り直しで重複させない）。全期間の明細を送ったときに件数を知らせる
+        const outOfRange = (summary as typeof summary & { outOfRange?: number }).outOfRange ?? 0
+        return outOfRange > 0 ? `${curve}。対象の月にかからない明細 ${outOfRange}件は取り込みません` : curve
+      }}
     />
   )
 }

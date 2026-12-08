@@ -2,6 +2,7 @@ import { prisma } from '../lib/prisma.js'
 import { NotFoundError } from '../middlewares/errorHandler.js'
 import { addUtcDays, eachUtcDay, todayJst } from '../lib/date.js'
 import { loadMonthContext } from './dayContextService.js'
+import { loadSellableRooms } from './capacity.js'
 import { lastYearSameWeekday } from './forecast/pace.js'
 import { loadStayDateSeries } from './reservationAnalysis.js'
 
@@ -15,7 +16,7 @@ export async function getBookingCurveService(hotelId: string, stayDate: Date) {
   if (!hotel) throw new NotFoundError('ホテル')
   const totalRooms = hotel.totalRooms
 
-  const [points, context, recommendation, actual, reservationSeries] = await Promise.all([
+  const [points, context, recommendation, actual, reservationSeries, sellableOf] = await Promise.all([
     prisma.bookingCurveData.findMany({
       where: { hotelId, stayDate },
       orderBy: { daysBefore: 'desc' },
@@ -32,9 +33,12 @@ export async function getBookingCurveService(hotelId: string, stayDate: Date) {
     }),
     // 予約明細があれば ADR の推移と利用人数別の内訳（D-13）。部屋タイプは明細に無いので出さない
     loadStayDateSeries(hotelId, stayDate, todayJst()),
+    loadSellableRooms(hotelId, totalRooms, stayDate, stayDate),
   ])
 
-  const occupancyOf = (rooms: number) => (totalRooms > 0 ? Math.round((rooms / totalRooms) * 1000) / 1000 : 0)
+  // 稼働率は販売可能室数で割る（故障・休館を除く — P1-3）
+  const availableRooms = sellableOf(stayDate)
+  const occupancyOf = (rooms: number) => (availableRooms > 0 ? Math.round((rooms / availableRooms) * 1000) / 1000 : 0)
   const budget = context.budgets[context.days.findIndex((d) => d.getTime() === stayDate.getTime())]
   const lastYearDate = lastYearSameWeekday(stayDate)
   const lastYear = context.lastYearDaily.get(lastYearDate.getTime())
@@ -44,6 +48,7 @@ export async function getBookingCurveService(hotelId: string, stayDate: Date) {
     hotelId,
     stayDate: stayDate.toISOString().slice(0, 10),
     totalRooms,
+    availableRooms,
     points: points.map((p) => ({
       daysBefore: p.daysBefore,
       roomsBooked: p.roomsBooked,
@@ -71,7 +76,11 @@ export async function getBookingCurveService(hotelId: string, stayDate: Date) {
         : null,
     actual: actual ? { soldRooms: actual.soldRooms, occupancy: actual.occupancy, adr: actual.adr } : null,
     ...(reservationSeries
-      ? { adrHistory: reservationSeries.adrHistory, breakdowns: { roomType: [], guests: reservationSeries.guests } }
+      ? {
+          adrHistory: reservationSeries.adrHistory,
+          ...(reservationSeries.groupRooms ? { groupRooms: reservationSeries.groupRooms } : {}),
+          breakdowns: { roomType: reservationSeries.roomType, guests: reservationSeries.guests },
+        }
       : {}),
   }
 }

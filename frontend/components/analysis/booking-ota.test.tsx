@@ -1,9 +1,10 @@
 import { describe, it, expect, vi } from "vitest"
-import { render, screen, within } from "@testing-library/react"
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 
 import { BookingPeriodAnalysisSection } from "./booking-period-analysis-section"
 import { GuestCountAnalysisSection } from "./guest-count-analysis-section"
-import { OtaPromotionSection, lastTuesday, sampleOtaPromotions } from "./ota-promotion-section"
+import { OtaPromotionSection, accountsNeedingAttention, latestFetch, toPromotionInput } from "./ota-promotion-section"
+import { mockOtaAccounts, mockOtaPromotions } from "@/lib/api/demo-ota"
 import { buildPeriodData, LEAD_TIME_WINDOWS } from "@/lib/api/demo-reservations-sample"
 import { mockBookingWindows, mockGuestCounts } from "@/lib/api/demo-reservations"
 
@@ -12,13 +13,20 @@ import { mockBookingWindows, mockGuestCounts } from "@/lib/api/demo-reservations
 const bookingWindows = vi.fn()
 const guestCounts = vi.fn()
 vi.mock("@/components/app-state-provider", () => ({ usePeriod: () => ({ periodMonth: "2026-10", setPeriodMonth: vi.fn() }) }))
-vi.mock("@/components/auth-provider", () => ({ useAuth: () => ({ hotelId: "h1" }) }))
+const role = { current: "MANAGER" }
+vi.mock("@/components/auth-provider", () => ({ useAuth: () => ({ hotelId: "h1", user: { role: role.current } }) }))
+const otaPromotions = vi.fn()
+const otaAccounts = vi.fn()
+const requestOtaRefresh = vi.fn()
 vi.mock("@/lib/api", async (orig) => ({
   ...(await orig<typeof import("@/lib/api")>()),
   api: {
     bookingWindows: (...a: unknown[]) => bookingWindows(...a),
     guestCounts: (...a: unknown[]) => guestCounts(...a),
     aiSummary: async () => null,
+    otaPromotions: (...a: unknown[]) => otaPromotions(...a),
+    otaAccounts: (...a: unknown[]) => otaAccounts(...a),
+    requestOtaRefresh: (...a: unknown[]) => requestOtaRefresh(...a),
   },
 }))
 
@@ -73,25 +81,52 @@ describe("利用人数別（予約明細の実データ — D-13）", () => {
   })
 })
 
-describe("OTA販促状況（サンプル）", () => {
-  it("販促内容一覧を OTA販促データ更新 より先に出し、処理期限を過ぎた販促に色を付ける", () => {
+describe("OTA販促状況（取り込んだ販促と OTA ごとの取得状況）", () => {
+  it("販促内容一覧を OTA販促データ更新 より先に出し、処理期限を過ぎた販促に色を付ける", async () => {
+    otaPromotions.mockResolvedValue(mockOtaPromotions(new Date(2026, 9, 20)))
+    otaAccounts.mockResolvedValue(mockOtaAccounts(new Date(2026, 9, 20)))
     render(<OtaPromotionSection />)
+    const table = await screen.findByTestId("ota-promotion-table")
+    expect(otaPromotions).toHaveBeenCalledWith("h1")
     const list = screen.getByText("販促内容一覧")
     const update = screen.getByText("OTA販促データ更新")
     expect(list.compareDocumentPosition(update) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    const table = screen.getByTestId("ota-promotion-table")
     const headers = within(table).getAllByRole("columnheader").map((h) => h.textContent).filter(Boolean)
     expect(headers).toEqual(["実績", "販促名", "チャネル", "内容", "処理期限", "実施期間", "予約対象期間", "参加状況", "前年実績", "販売室数", "販売額", "消費数", "実費用"])
     expect(table.querySelectorAll("[data-closed]").length).toBeGreaterThan(0)
     expect(screen.getByText(/毎週火曜日にデータを更新します/)).toBeTruthy()
-    expect(screen.getByRole("button", { name: "一休.comの販促データを更新" })).toBeTruthy()
     expect(screen.getByText("一休.comのデータが取得できませんでした。パスワードの更新が必要です。")).toBeTruthy()
+    expect(screen.queryByText(/サンプル/)).toBeNull()
   })
 
-  it("直近の火曜日（今日が火曜なら今日）を前回の更新日にする", () => {
-    expect(lastTuesday(new Date(2026, 9, 20)).getDate()).toBe(20) // 火曜
-    expect(lastTuesday(new Date(2026, 9, 22)).getDate()).toBe(20) // 木曜
-    expect(lastTuesday(new Date(2026, 9, 19)).getDate()).toBe(13) // 月曜
-    expect(sampleOtaPromotions(new Date(2026, 9, 20)).some((p) => p.deadline < "2026-10-20")).toBe(true)
+  it("更新ボタンで取得 PC に取り直しを頼む。オペレーターには出さない", async () => {
+    otaPromotions.mockResolvedValue([])
+    otaAccounts.mockResolvedValue(mockOtaAccounts(new Date(2026, 9, 20)))
+    requestOtaRefresh.mockResolvedValue({})
+    render(<OtaPromotionSection />)
+    expect(await screen.findByTestId("ota-promotion-empty")).toBeTruthy()
+    fireEvent.click(screen.getByRole("button", { name: "一休.comの販促データを更新" }))
+    await waitFor(() => expect(requestOtaRefresh).toHaveBeenCalledWith("ota-3", "h1"))
+  })
+
+  it("オペレーターには登録・更新のボタンを出さない", async () => {
+    role.current = "OPERATOR"
+    otaPromotions.mockResolvedValue([])
+    otaAccounts.mockResolvedValue([])
+    render(<OtaPromotionSection />)
+    expect(await screen.findByTestId("ota-account-empty")).toBeTruthy()
+    expect(screen.queryByRole("button", { name: "販促を登録" })).toBeNull()
+    role.current = "MANAGER"
+  })
+
+  it("確認が要るアカウントと最後の取得、入力の検証", () => {
+    const accounts = mockOtaAccounts(new Date(2026, 9, 20))
+    expect(accountsNeedingAttention(accounts).map((a) => a.channel)).toEqual(["楽天トラベル", "じゃらん", "一休.com"])
+    expect(latestFetch(accounts)).toBe(accounts[0].lastFetchedAt)
+    const form = { name: "冬SALE", channel: "楽天トラベル", description: "", deadline: "", startDate: "2026-12-01", endDate: "2026-12-10", stayStartDate: "", stayEndDate: "", participation: "JOINED" as const, soldRooms: "1,200", sales: "", redeemed: "", cost: "" }
+    expect(toPromotionInput(form).input).toMatchObject({ soldRooms: 1200, sales: null, stayStartDate: null })
+    expect(toPromotionInput({ ...form, endDate: "2026-11-30" }).error).toBe("実施期間の終わりは初め以降にしてください")
+    expect(toPromotionInput({ ...form, stayStartDate: "2026-12-01" }).error).toBe("予約対象期間は初めと終わりの両方を入力してください")
+    expect(toPromotionInput({ ...form, cost: "-1" }).error).toBe("実費用は0以上の整数で入力してください")
   })
 })

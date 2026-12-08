@@ -11,9 +11,13 @@ import { ApiClientError } from "./client"
 import { demoShared, demoSharedStatus } from "./demo-shared"
 import { demoAdmin, demoTrials } from "./demo-admin"
 import { mockAuditLogs, mockRoomTypes } from "./demo-data"
+import { mockOtaAccounts, mockOtaPromotions } from "./demo-ota"
 import type { CompetitorPriceCsvRow, OtbCsvRow } from "@/lib/import-csv"
 import type {
-  CopyableSettingsItem, HotelIntegration, HotelIntegrationInput, IntegrationKind, SetupWorkbookResult
+  CopyableSettingsItem, HotelIntegration, HotelIntegrationInput, IntegrationKind, SetupWorkbookResult,
+  IntegrationKeySummary, IssuedIntegrationKey, IntegrationRunsView,
+  RoomClosure, RoomClosureInput, GroupBookingsView, GroupBookingInput, GroupBooking, SalesChannel, SalesChannelInput,
+  OtaPromotion, OtaPromotionInput, OtaAccount, OtaAccountInput, DayClassOverride, DayClassValue,
 } from "./types"
 
 export const adminEndpoints = {
@@ -84,6 +88,45 @@ export const adminEndpoints = {
     return rawRequest(`/api/v1/settings/integrations/${kind}?hotelId=${hotelId}`, { method: "DELETE" })
   },
 
+  // ---- 連携キー（#141 — 受け口の最小版。ADMIN と運営だけ） ----
+
+  /** ホテルの連携キーの一覧（失効したものも含む。鍵そのものは返らない） */
+  integrationKeys(hotelId: string): Promise<IntegrationKeySummary[]> {
+    return withDemoFallback(
+      () => rawRequest(`/api/v1/settings/integration-keys?hotelId=${hotelId}`),
+      () => []
+    )
+  },
+
+  /** 連携キーを発行する。戻り値の key は、この1回しか取り出せない */
+  createIntegrationKey(hotelId: string, name: string, expiresInDays?: number): Promise<IssuedIntegrationKey> {
+    return rawRequest("/api/v1/settings/integration-keys", {
+      method: "POST",
+      body: JSON.stringify({ hotelId, name, expiresInDays }),
+    })
+  },
+
+  /** 連携キーを失効させる（すぐに使えなくなる） */
+  revokeIntegrationKey(hotelId: string, id: string): Promise<IntegrationKeySummary> {
+    return rawRequest(`/api/v1/settings/integration-keys/${id}?hotelId=${hotelId}`, { method: "DELETE" })
+  },
+
+  /** 受信の記録（#141・#144。ADMIN・MANAGER と運営）。最後に届いた日時と新しい順の記録 */
+  integrationRuns(hotelId: string, limit = 50): Promise<IntegrationRunsView> {
+    return withDemoFallback(
+      () => rawRequest(`/api/v1/settings/integration-runs?hotelId=${hotelId}&limit=${limit}`),
+      () => ({
+        lastReceivedAt: null,
+        lastReceivedByKind: { reservations: null, otb: null, "daily-data": null },
+        lastReport: null,
+        staleHours: 30,
+        stale: false,
+        hasActiveKey: false,
+        runs: [],
+      })
+    )
+  },
+
   /** 同じテナントの既存ホテルから設定を複製する（複製先に既にある項目は 400） */
   copyHotelSettings(
     hotelId: string,
@@ -152,6 +195,109 @@ export const adminEndpoints = {
 
   deleteRoomType(id: string, hotelId: string): Promise<void> {
     return rawRequest(`/api/v1/settings/room-types/${id}?hotelId=${hotelId}`, { method: "DELETE" })
+  },
+
+  /** 販売停止（故障・改装・休館 — はいむるぶし導入計画 P1-3）。既定は30日前から先 */
+  roomClosures(hotelId: string): Promise<RoomClosure[]> {
+    return withDemoFallback(() => rawRequest(`/api/v1/settings/room-closures?hotelId=${hotelId}`), () => [])
+  },
+
+  createRoomClosure(hotelId: string, input: RoomClosureInput): Promise<RoomClosure> {
+    return rawRequest("/api/v1/settings/room-closures", { method: "POST", body: JSON.stringify({ hotelId, ...input }) })
+  },
+
+  updateRoomClosure(id: string, hotelId: string, input: RoomClosureInput): Promise<RoomClosure> {
+    return rawRequest(`/api/v1/settings/room-closures/${id}`, { method: "PUT", body: JSON.stringify({ hotelId, ...input }) })
+  },
+
+  deleteRoomClosure(id: string, hotelId: string): Promise<void> {
+    return rawRequest(`/api/v1/settings/room-closures/${id}?hotelId=${hotelId}`, { method: "DELETE" })
+  },
+
+  /** 日の区分の指定（休前日・休日・平日）。from〜to（yyyy-MM-dd、両端を含む） */
+  dayClasses(hotelId: string, from: string, to: string): Promise<DayClassOverride[]> {
+    return withDemoFallback(
+      () => rawRequest(`/api/v1/settings/day-classes?hotelId=${hotelId}&from=${from}&to=${to}`),
+      () => [],
+    )
+  },
+
+  /** 1日の区分を指定する（MANAGER 以上）。dayClass: null で指定を外して自動に戻す */
+  setDayClass(hotelId: string, date: string, dayClass: DayClassValue | null, note?: string | null): Promise<DayClassOverride | { date: string; dayClass: null }> {
+    return rawRequest("/api/v1/settings/day-classes", {
+      method: "PUT",
+      body: JSON.stringify({ hotelId, date, dayClass, note: note ?? null }),
+    })
+  },
+
+  /** 団体（P1-4）。既定は30日前から先に泊まる団体。実予約（団体コードで照合）と使う wash 率つき */
+  groupBookings(hotelId: string): Promise<GroupBookingsView> {
+    return withDemoFallback(() => rawRequest(`/api/v1/settings/groups?hotelId=${hotelId}`), () => ({ groups: [], historicalWashRates: {}, groupTypes: [] }))
+  },
+
+  createGroupBooking(hotelId: string, input: GroupBookingInput): Promise<GroupBooking> {
+    return rawRequest("/api/v1/settings/groups", { method: "POST", body: JSON.stringify({ hotelId, ...input }) })
+  },
+
+  updateGroupBooking(id: string, hotelId: string, input: GroupBookingInput): Promise<GroupBooking> {
+    return rawRequest(`/api/v1/settings/groups/${id}`, { method: "PUT", body: JSON.stringify({ hotelId, ...input }) })
+  },
+
+  deleteGroupBooking(id: string, hotelId: string): Promise<void> {
+    return rawRequest(`/api/v1/settings/groups/${id}?hotelId=${hotelId}`, { method: "DELETE" })
+  },
+
+  /** 販売チャネルのマスタ（P1-5・A-06） */
+  salesChannels(hotelId: string): Promise<SalesChannel[]> {
+    return withDemoFallback(() => rawRequest(`/api/v1/settings/sales-channels?hotelId=${hotelId}`), () => [])
+  },
+
+  createSalesChannel(hotelId: string, input: SalesChannelInput): Promise<SalesChannel> {
+    return rawRequest("/api/v1/settings/sales-channels", { method: "POST", body: JSON.stringify({ hotelId, ...input }) })
+  },
+
+  updateSalesChannel(id: string, hotelId: string, input: SalesChannelInput): Promise<SalesChannel> {
+    return rawRequest(`/api/v1/settings/sales-channels/${id}`, { method: "PUT", body: JSON.stringify({ hotelId, ...input }) })
+  },
+
+  deleteSalesChannel(id: string, hotelId: string): Promise<void> {
+    return rawRequest(`/api/v1/settings/sales-channels/${id}?hotelId=${hotelId}`, { method: "DELETE" })
+  },
+
+  /** OTA 販促（c分析06）。既定は実施期間が1年前以降に終わる販促。前年の参加つき */
+  otaPromotions(hotelId: string): Promise<OtaPromotion[]> {
+    return withDemoFallback(() => rawRequest(`/api/v1/settings/ota-promotions?hotelId=${hotelId}`), () => mockOtaPromotions())
+  },
+
+  createOtaPromotion(hotelId: string, input: OtaPromotionInput): Promise<OtaPromotion> {
+    return rawRequest("/api/v1/settings/ota-promotions", { method: "POST", body: JSON.stringify({ hotelId, ...input }) })
+  },
+
+  updateOtaPromotion(id: string, hotelId: string, input: OtaPromotionInput): Promise<OtaPromotion> {
+    return rawRequest(`/api/v1/settings/ota-promotions/${id}`, { method: "PUT", body: JSON.stringify({ hotelId, ...input }) })
+  },
+
+  deleteOtaPromotion(id: string, hotelId: string): Promise<void> {
+    return rawRequest(`/api/v1/settings/ota-promotions/${id}?hotelId=${hotelId}`, { method: "DELETE" })
+  },
+
+  /** OTA のアカウント（取得元）。取得の結果・パスワードの期限・取り直しの依頼 */
+  otaAccounts(hotelId: string): Promise<OtaAccount[]> {
+    return withDemoFallback(() => rawRequest(`/api/v1/settings/ota-accounts?hotelId=${hotelId}`), () => mockOtaAccounts())
+  },
+
+  /** チャネルごとに登録・更新（同じチャネルがあれば更新） */
+  saveOtaAccount(hotelId: string, input: OtaAccountInput): Promise<OtaAccount> {
+    return rawRequest("/api/v1/settings/ota-accounts", { method: "PUT", body: JSON.stringify({ hotelId, ...input }) })
+  },
+
+  deleteOtaAccount(id: string, hotelId: string): Promise<void> {
+    return rawRequest(`/api/v1/settings/ota-accounts/${id}?hotelId=${hotelId}`, { method: "DELETE" })
+  },
+
+  /** 取得 PC に、その OTA の取り直しを頼む */
+  requestOtaRefresh(id: string, hotelId: string): Promise<OtaAccount> {
+    return rawRequest(`/api/v1/settings/ota-accounts/${id}/refresh?hotelId=${hotelId}`, { method: "POST" })
   },
 
   /** テナント一覧（運営のみ） */

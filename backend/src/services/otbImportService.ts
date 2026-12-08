@@ -2,7 +2,7 @@ import type { Prisma } from '@prisma/client'
 import { prisma } from '../lib/prisma.js'
 import { todayJst } from '../lib/date.js'
 import type { ImportBookingCurveInput, ImportOtbInput, ImportReservationsInput } from '../lib/validators.js'
-import { reservationsToCurve } from './imports/reservationCurve.js'
+import { countsAsSold, overlapsStayRange, reservationsToCurve } from './imports/reservationCurve.js'
 import {
   commitImport,
   loadImportHotel,
@@ -36,31 +36,43 @@ export function findOtbRowErrors(rows: ImportOtbInput['rows'], capturedDate: str
         `宿泊日 ${row.stayDate} が取込日 ${capturedDate} より前です（過去の宿泊日は日次実績として取り込んでください）`
       )
     }
-    if (row.roomsBooked > totalRooms) {
+    if (row.roomsBooked != null && row.roomsBooked > totalRooms) {
       errors.add(index, 'roomsBooked', `予約室数 ${row.roomsBooked} がホテルの客室数 ${totalRooms} を超えています`)
     }
   })
   return errors.list
 }
 
-export type ImportOtbResult = ImportSummary & { capturedDate: string }
+/** OTB の受信日時（純関数）。今日の取得は今の時刻、過去の取得日はその日の 00:00（UTC） */
+export function otbCapturedAt(capturedDate: string, today: string, now: Date): Date {
+  return capturedDate < today ? toDate(capturedDate) : now
+}
+
+export type ImportOtbResult = ImportSummary & { capturedDate: string; skippedNoData: number }
 
 export async function importOtbService(input: ImportOtbInput): Promise<ImportOtbResult> {
   const hotel = await loadImportHotel(input.hotelId)
-  const capturedDate = input.capturedDate ?? todayJst().toISOString().slice(0, 10)
+  const today = todayJst().toISOString().slice(0, 10)
+  const capturedDate = input.capturedDate ?? today
+  // 先の日付の取得日は、まだ来ていない時点の予約数になる（P0-3 と同じ理由で受け付けない）
+  if (capturedDate > today) rejectRows([{ field: 'capturedDate', message: `取得日 ${capturedDate} が今日 ${today} より後です` }])
   rejectRows(findOtbRowErrors(input.rows, capturedDate, hotel.totalRooms))
 
   const captured = toDate(capturedDate)
-  const keyed = input.rows.map((row) => {
+  // 「データ無し」（null）の行は書かない。0室として残すと、本当に0室だった日として予測が学ぶ（P2-3）
+  const present = input.rows.filter((row): row is typeof row & { roomsBooked: number } => row.roomsBooked != null)
+  const keyed = present.map((row) => {
     const stayDate = toDate(row.stayDate)
     return { stayDate, daysBefore: Math.round((stayDate.getTime() - captured.getTime()) / DAY_MS), roomsBooked: row.roomsBooked }
   })
-  const capturedAt = new Date()
+  // 受信日時は「その時点の予約数」の時点。過去の取得日で送り直した分は、その日にする（P2-5）。
+  // 今の時刻にすると、取得が止まっていても「今日取得した」に見え、古いデータを今の値として使ってしまう
+  const capturedAt = otbCapturedAt(capturedDate, today, new Date())
   return commitImport({
     hotel,
     dryRun: input.dryRun,
-    dates: input.rows.map((r) => r.stayDate),
-    extra: { capturedDate },
+    dates: present.map((r) => r.stayDate),
+    extra: { capturedDate, skippedNoData: input.rows.length - present.length },
     existing: await prisma.bookingCurveData.count({
       where: { hotelId: hotel.id, OR: keyed.map((k) => ({ stayDate: k.stayDate, daysBefore: k.daysBefore })) },
     }),
@@ -107,7 +119,7 @@ export function findBookingCurveRowErrors(rows: ImportBookingCurveInput['rows'],
     if (daysBefore < 0) errors.add(index, 'capturedDate', `取得日 ${row.capturedDate} が宿泊日 ${row.stayDate} より後です`)
     if (daysBefore > MAX_CURVE_DAYS_BEFORE) errors.add(index, 'daysBefore', `残日数は ${MAX_CURVE_DAYS_BEFORE} 日までです`)
     errors.duplicate(index, 'stayDate', `${row.stayDate}:${daysBefore}`, `宿泊日 ${row.stayDate}・残日数 ${daysBefore}`)
-    if (row.roomsBooked > totalRooms) {
+    if (row.roomsBooked != null && row.roomsBooked > totalRooms) {
       errors.add(index, 'roomsBooked', `予約室数 ${row.roomsBooked} がホテルの客室数 ${totalRooms} を超えています`)
     }
   })
@@ -145,68 +157,196 @@ export async function importBookingCurveService(input: ImportBookingCurveInput):
 // 予約明細から作る（D-13 — 過去の予約の推移を入れる推奨の方法）
 // ======================================
 
-export function findReservationRowErrors(rows: ImportReservationsInput['rows'], totalRooms: number): RowError[] {
+export function findReservationRowErrors(rows: ImportReservationsInput['rows'], totalRooms: number, today: string): RowError[] {
   const errors = new RowErrors()
   rows.forEach((row, index) => {
     if (row.bookedDate > row.checkInDate) errors.add(index, 'bookedDate', `予約日 ${row.bookedDate} がチェックイン日 ${row.checkInDate} より後です`)
     if (row.cancelledDate && row.cancelledDate < row.bookedDate) errors.add(index, 'cancelledDate', `取消日 ${row.cancelledDate} が予約日より前です`)
+    // 明細は取り出した日までの記録なので、先の日付の予約・取消は日付の取り違え（未来の時点の予約数を作らない — P0-3）
+    if (row.bookedDate > today) errors.add(index, 'bookedDate', `予約日 ${row.bookedDate} が今日 ${today} より後です`)
+    if (row.cancelledDate && row.cancelledDate > today) errors.add(index, 'cancelledDate', `取消日 ${row.cancelledDate} が今日 ${today} より後です`)
     if (row.rooms > totalRooms) errors.add(index, 'rooms', `室数 ${row.rooms} がホテルの客室数 ${totalRooms} を超えています`)
   })
   return errors.list
 }
 
-export async function importReservationsService(input: ImportReservationsInput): Promise<ImportSummary & { reservations: number }> {
+/** 予約番号で更新するとき（upsert）の検証。全行に予約番号が要り、同じ番号は1行だけ */
+export function findUpsertRowErrors(rows: ImportReservationsInput['rows']): RowError[] {
+  const errors = new RowErrors()
+  rows.forEach((row, index) => {
+    if (!row.reservationCode) {
+      errors.add(index, 'reservationCode', '予約番号で更新する取り込みでは、全行に予約番号が要ります')
+      return
+    }
+    errors.duplicate(index, 'reservationCode', row.reservationCode, `予約番号 ${row.reservationCode}`)
+  })
+  return errors.list
+}
+
+type ReservationInputRow = ImportReservationsInput['rows'][number]
+
+const RESERVATION_SELECT = {
+  id: true,
+  reservationCode: true,
+  bookedDate: true,
+  checkInDate: true,
+  nights: true,
+  rooms: true,
+  cancelledDate: true,
+  usage: true,
+} as const
+
+const iso = (d: Date) => d.toISOString().slice(0, 10)
+
+export async function importReservationsService(input: ImportReservationsInput): Promise<
+  ImportSummary & { reservations: number; outOfRange: number; updatedReservations: number; unknownRoomTypeCodes: string[] }
+> {
   const hotel = await loadImportHotel(input.hotelId)
-  rejectRows(findReservationRowErrors(input.rows, hotel.totalRooms))
-  const curve = reservationsToCurve(input.rows, input.stayFrom, input.stayTo)
+  const today = todayJst().toISOString().slice(0, 10)
+  const upsert = input.mode === 'upsert'
+  rejectRows([
+    ...findReservationRowErrors(input.rows, hotel.totalRooms, today),
+    ...(upsert ? findUpsertRowErrors(input.rows) : []),
+  ])
+  // 宿泊日の範囲のどの泊にもかからない明細は保存しない。送り直しでは範囲にかかる明細しか消さないため、
+  // 保存すると送るたびに重複する（全期間の明細を月ごとに送る使い方で起きる — はいむるぶし導入計画 P0-4）
+  const inRange = input.rows.filter((r) => overlapsStayRange(r, input.stayFrom, input.stayTo))
+
+  // 予約番号で更新するときは、同じ番号の既存の明細（宿泊日が動いていても）を更新し、送らなかった明細は残す。
+  // 予約の推移は、残る明細と送った明細を合わせて作り直す。
+  // 範囲の外へ泊が動いた予約（送った行は範囲外）も番号で照合し、範囲内に残った古い明細を新しい内容で置き換える
+  const codes = upsert ? input.rows.map((r) => r.reservationCode as string) : []
+  const sameCode = codes.length > 0
+    ? await prisma.reservation.findMany({ where: { hotelId: hotel.id, reservationCode: { in: codes } }, select: RESERVATION_SELECT })
+    : []
+  const kept = upsert ? (await findOverlappingReservations(prisma, hotel.id, input.stayFrom, input.stayTo)).filter(
+    (r) => !r.reservationCode || !codes.includes(r.reservationCode)
+  ) : []
+  const curveRows = [
+    ...kept.map((r) => ({
+      bookedDate: iso(r.bookedDate),
+      checkInDate: iso(r.checkInDate),
+      nights: r.nights,
+      rooms: r.rooms,
+      cancelledDate: r.cancelledDate ? iso(r.cancelledDate) : null,
+      usage: r.usage,
+    })),
+    ...inRange,
+  ].filter((r) => countsAsSold(r, hotel.compCountsAsSold))
+
+  const curve = curveRows.length === 0 ? [] : reservationsToCurve(curveRows, input.stayFrom, input.stayTo, today)
   if (curve.length === 0) rejectRows([{ field: 'stayFrom', message: '指定した宿泊日の範囲に、作れる予約の推移がありません（予約日が宿泊日より後の明細しかない）' }])
   const over = curve.find((p) => p.roomsBooked > hotel.totalRooms)
   if (over) {
     rejectRows([{ field: 'rows', message: `宿泊日 ${over.stayDate} の${over.daysBefore}日前の予約が ${over.roomsBooked} 室で、客室数を超えます（重複した明細が無いか確かめてください）` }])
   }
+
+  // 部屋タイプのコードを部屋タイプに結びつける。登録の無いコードはコードだけ残し、結果で知らせる
+  const roomTypes = await prisma.roomType.findMany({ where: { hotelId: hotel.id }, select: { id: true, code: true } })
+  const roomTypeIdOf = new Map(roomTypes.map((t) => [t.code.toUpperCase(), t.id]))
+  const unknownRoomTypeCodes = [
+    ...new Set(inRange.map((r) => r.roomTypeCode?.toUpperCase()).filter((c): c is string => !!c && !roomTypeIdOf.has(c))),
+  ].slice(0, 20)
+
   const points = curve.map((p) => ({ stayDate: toDate(p.stayDate), daysBefore: p.daysBefore, roomsBooked: p.roomsBooked }))
+  const updatedReservations = new Set(sameCode.map((r) => r.reservationCode)).size
   return commitImport({
     hotel,
     dryRun: input.dryRun,
     dates: curve.map((p) => p.stayDate),
-    extra: { reservations: input.rows.length },
+    extra: { reservations: inRange.length, outOfRange: input.rows.length - inRange.length, updatedReservations, unknownRoomTypeCodes },
     existing: points.length === 0 ? 0 : await prisma.bookingCurveData.count({
       where: { hotelId: hotel.id, OR: points.map((p) => ({ stayDate: p.stayDate, daysBefore: p.daysBefore })) },
     }),
     write: async (tx) => {
+      await deleteFutureCurvePoints(tx, hotel, input.stayFrom, input.stayTo, today)
       await upsertCurvePoints(tx, hotel, points, (p) => new Date(p.stayDate.getTime() - p.daysBefore * DAY_MS))
-      await replaceReservations(tx, hotel, input)
+      const data = (r: ReservationInputRow) => reservationData(hotel, r, roomTypeIdOf)
+      if (!upsert) {
+        await replaceReservations(tx, hotel, input, inRange.map(data))
+        return
+      }
+      const idsByCode = new Map<string, string[]>()
+      for (const r of sameCode) idsByCode.set(r.reservationCode as string, [...(idsByCode.get(r.reservationCode as string) ?? []), r.id])
+      const inRangeRows = new Set(inRange)
+      for (const row of input.rows) {
+        const [first, ...dupes] = idsByCode.get(row.reservationCode as string) ?? []
+        if (dupes.length > 0) await tx.reservation.deleteMany({ where: { id: { in: dupes } } })
+        if (first) await tx.reservation.update({ where: { id: first }, data: data(row) })
+        // 範囲の外の新しい予約は作らない（その範囲を送ったときに入る）
+        else if (inRangeRows.has(row)) await tx.reservation.create({ data: data(row) })
+      }
     },
   })
+}
+
+function reservationData(hotel: ImportHotel, r: ReservationInputRow, roomTypeIdOf: Map<string, string>) {
+  return {
+    tenantId: hotel.tenantId,
+    hotelId: hotel.id,
+    reservationCode: r.reservationCode ?? null,
+    bookedDate: toDate(r.bookedDate),
+    checkInDate: toDate(r.checkInDate),
+    nights: r.nights,
+    rooms: r.rooms,
+    guests: r.guests ?? null,
+    revenue: r.revenue ?? null,
+    channel: r.channel ?? null,
+    cancelledDate: r.cancelledDate ? toDate(r.cancelledDate) : null,
+    roomTypeCode: r.roomTypeCode ?? null,
+    roomTypeId: r.roomTypeCode ? (roomTypeIdOf.get(r.roomTypeCode.toUpperCase()) ?? null) : null,
+    segment: r.segment ?? 'INDIVIDUAL',
+    groupType: r.groupType ?? null,
+    groupCode: r.groupCode ?? null,
+    usage: r.usage ?? 'SALE',
+    noShow: r.noShow ?? false,
+    market: r.market ?? null,
+    source: r.source ?? null,
+    region: r.region ?? null,
+  }
+}
+
+/** 宿泊日の範囲のどれかの泊にかかる明細（泊数は最大60泊） */
+async function findOverlappingReservations(
+  db: Prisma.TransactionClient | typeof prisma,
+  hotelId: string,
+  stayFrom: string,
+  stayTo: string
+) {
+  const from = toDate(stayFrom)
+  const to = toDate(stayTo)
+  const candidates = await db.reservation.findMany({
+    where: { hotelId, checkInDate: { lte: to, gte: new Date(from.getTime() - 60 * DAY_MS) } },
+    select: RESERVATION_SELECT,
+  })
+  return candidates.filter((r) => r.checkInDate.getTime() + (r.nights - 1) * DAY_MS >= from.getTime())
+}
+
+/**
+ * 宿泊日の範囲で、時点（宿泊日 − 残日数）が今日より後の点を消す。
+ * P0-3 を直す前の取り込みで作られた点で、今の予約数が最終結果として残っている。正しい取り込みでは作られない
+ */
+async function deleteFutureCurvePoints(tx: Prisma.TransactionClient, hotel: ImportHotel, stayFrom: string, stayTo: string, today: string) {
+  const limit = toDate(today).getTime()
+  const rows = await tx.bookingCurveData.findMany({
+    where: { hotelId: hotel.id, stayDate: { gte: toDate(stayFrom), lte: toDate(stayTo) } },
+    select: { id: true, stayDate: true, daysBefore: true },
+  })
+  const future = rows.filter((r) => r.stayDate.getTime() - r.daysBefore * DAY_MS > limit).map((r) => r.id)
+  if (future.length > 0) await tx.bookingCurveData.deleteMany({ where: { id: { in: future } } })
 }
 
 /**
  * 明細そのものも保存する（予約動向・利用人数別の集計 — D-13）。宿泊日の範囲にかかる既存の明細を消してから入れ直す
  * （取り込みは「その範囲の泊にかかる予約をすべて含める」約束なので、入れ替えで同じ結果になる）
  */
-async function replaceReservations(tx: Prisma.TransactionClient, hotel: ImportHotel, input: ImportReservationsInput) {
-  const from = toDate(input.stayFrom)
-  const to = toDate(input.stayTo)
-  // 範囲にかかる = チェックイン日 ≦ 範囲の終わり かつ 最終泊（チェックイン日 + 泊数 − 1）≧ 範囲の初め。泊数は最大60泊
-  const candidates = await tx.reservation.findMany({
-    where: { hotelId: hotel.id, checkInDate: { lte: to, gte: new Date(from.getTime() - 60 * DAY_MS) } },
-    select: { id: true, checkInDate: true, nights: true },
-  })
-  const overlapping = candidates.filter((r) => r.checkInDate.getTime() + (r.nights - 1) * DAY_MS >= from.getTime()).map((r) => r.id)
+async function replaceReservations(
+  tx: Prisma.TransactionClient,
+  hotel: ImportHotel,
+  input: ImportReservationsInput,
+  data: Prisma.ReservationCreateManyInput[]
+) {
+  const overlapping = (await findOverlappingReservations(tx, hotel.id, input.stayFrom, input.stayTo)).map((r) => r.id)
   if (overlapping.length > 0) await tx.reservation.deleteMany({ where: { id: { in: overlapping } } })
-  await tx.reservation.createMany({
-    data: input.rows.map((r) => ({
-      tenantId: hotel.tenantId,
-      hotelId: hotel.id,
-      reservationCode: r.reservationCode ?? null,
-      bookedDate: toDate(r.bookedDate),
-      checkInDate: toDate(r.checkInDate),
-      nights: r.nights,
-      rooms: r.rooms,
-      guests: r.guests ?? null,
-      revenue: r.revenue ?? null,
-      channel: r.channel ?? null,
-      cancelledDate: r.cancelledDate ? toDate(r.cancelledDate) : null,
-    })),
-  })
+  await tx.reservation.createMany({ data })
 }

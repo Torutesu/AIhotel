@@ -72,6 +72,13 @@ export interface ApiResponse<T = unknown> {
 // Error Handler Middleware
 // ======================================
 
+/** express.json（body-parser）のエラーの種類。ほかのエラーなら undefined */
+function bodyParserErrorType(err: unknown): string | undefined {
+  if (typeof err !== 'object' || err === null || !('type' in err)) return undefined
+  const type = (err as { type: unknown }).type
+  return typeof type === 'string' ? type : undefined
+}
+
 export function errorHandler(
   err: Error,
   req: Request,
@@ -122,6 +129,15 @@ export function errorHandler(
   } else if (err instanceof Prisma.PrismaClientValidationError) {
     statusCode = 400
     message = '入力データが不正です'
+    isOperational = true
+  } else if (bodyParserErrorType(err) === 'entity.too.large') {
+    // express.json の上限超え。以前は 500 になっていた
+    statusCode = 413
+    message = '送信データが大きすぎます'
+    isOperational = true
+  } else if (bodyParserErrorType(err) === 'entity.parse.failed') {
+    statusCode = 400
+    message = 'JSON の形式が正しくありません'
     isOperational = true
   }
 
