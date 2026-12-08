@@ -9,7 +9,7 @@
 
 import { useSearchParams } from "next/navigation"
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
-import { api, getAccessToken, ApiClientError, AUTH_EXPIRED_EVENT, type Hotel } from "@/lib/api"
+import { api, getAccessToken, clearTokens, ApiClientError, AUTH_EXPIRED_EVENT, type Hotel } from "@/lib/api"
 import { useAppState } from "@/components/app-state-provider"
 import type { User } from "@shared/types"
 
@@ -113,10 +113,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
       const invitation = linkLogin.current?.trialId === trialParam ? linkLogin.current : null
       try {
-        if (!getAccessToken() && !invitation) {
+        // 個別リンクのCookieを優先し、端末に残る別アカウントの表示情報を引き継がない。
+        if (!invitation && (trialParam || !getAccessToken())) {
           const resumed = trialParam ? await api.resumeTrialSession(trialParam) : null
           const resolvedHotels = resumed ? await hotelsFor(resumed.user) : []
           if (cancelled) return
+          if (trialParam && !resumed) clearTokens()
           setUser(resumed?.user ?? null)
           setHotels(resolvedHotels)
           setRestoreError(null)
