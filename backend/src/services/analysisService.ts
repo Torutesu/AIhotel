@@ -1,7 +1,7 @@
 import { prisma } from '../lib/prisma.js'
 import { channelLookup, listSalesChannelsService } from './salesChannelService.js'
 import { getSegmentCurvesService } from './reservationAnalysis.js'
-import { loadSellableRooms } from './capacity.js'
+import { loadSellableRooms, sellableRoomNights } from './capacity.js'
 import { loadOnHandRevenue } from './onHandRevenue.js'
 import { NotFoundError } from '../middlewares/errorHandler.js'
 import {maxOf, median, minOf} from '../lib/stats.js'
@@ -30,6 +30,8 @@ export async function getMonthlyTrendService(hotelId: string, year: number) {
     where: { hotelId, year },
   })
   const budgetByMonth = new Map(budgets.map((b) => [b.month, b]))
+  // 稼働率・RevPAR の分母は販売可能室数（故障・休館を除く — 表示ルール A-01・A-03）
+  const sellableOf = await loadSellableRooms(hotelId, hotel.totalRooms, start, new Date(end.getTime() - 86_400_000))
 
   const months = []
   for (let month = 1; month <= 12; month++) {
@@ -37,7 +39,7 @@ export async function getMonthlyTrendService(hotelId: string, year: number) {
     const revenue = rows.reduce((sum, d) => sum + (d.totalRevenue ?? 0), 0)
     const soldRooms = rows.reduce((sum, d) => sum + (d.soldRooms ?? 0), 0)
     const guests = rows.reduce((sum, d) => sum + (d.guests ?? 0), 0)
-    const roomNights = hotel.totalRooms * rows.length
+    const roomNights = rows.reduce((sum, d) => sum + sellableOf(d.date), 0)
     const budget = budgetByMonth.get(month)
 
     months.push({
@@ -258,8 +260,12 @@ export async function getChannelBreakdownService(hotelId: string, year: number, 
   ])
   const lookup = channelLookup(channels)
   if (current.length > 0) {
-    const days = new Set(current.map((r) => r.date.getTime())).size
-    const rows = aggregateChannels(current, lastYear, hotel.totalRooms * days, lookup)
+    const dates = [...new Set(current.map((r) => r.date.getTime()))]
+    const days = dates.length
+    // 稼働率の分母は販売可能室数（表示ルール A-01）
+    const sellableOf = await loadSellableRooms(hotelId, hotel.totalRooms, start, new Date(end.getTime() - 86_400_000))
+    const capacity = dates.reduce((sum, t) => sum + sellableOf(new Date(t)), 0)
+    const rows = aggregateChannels(current, lastYear, capacity, lookup)
     return { hotelId, year, month, totalRooms: hotel.totalRooms, days, source: 'daily' as const, channels: rows, categories: aggregateChannelCategories(rows), hasChannelMaster: channels.length > 0 }
   }
   // チャネル別の日次実績が無い月は、予約明細（チャネルつき）から作る。先の日は予約済みの室数（オンハンド）
@@ -268,10 +274,11 @@ export async function getChannelBreakdownService(hotelId: string, year: number, 
   const toRows = (segments: typeof fromReservations.segments) =>
     segments.map((seg) => ({ channel: seg.key, roomsSold: seg.roomNights, revenue: seg.revenue }))
   const days = fromReservations.reservations > 0 ? Math.round((end.getTime() - start.getTime()) / 86_400_000) : 0
+  const sellableOf = await loadSellableRooms(hotelId, hotel.totalRooms, start, new Date(end.getTime() - 86_400_000))
   const rows = aggregateChannels(
     toRows(fromReservations.segments),
     lastYearReservations ? toRows(lastYearReservations.segments) : lastYear,
-    hotel.totalRooms * days,
+    sellableRoomNights(sellableOf, start, days),
     lookup
   )
   return {

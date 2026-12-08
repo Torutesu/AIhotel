@@ -1,6 +1,7 @@
 import { prisma } from '../lib/prisma.js'
 import { monthRange } from '../lib/date.js'
 import { loadReservationHotel, soldReservationWhere } from './reservationScope.js'
+import { loadSellableRooms, sellableRoomNights } from './capacity.js'
 
 // 予約明細の集計（D-13 — 分析タブの「予約動向（リードタイム・キャンセル）」と「利用人数別」を実データにする）。
 // 対象月の泊（ルームナイト）を、予約ごとに次の区分で分ける:
@@ -118,12 +119,14 @@ export interface AggregateInput {
   start: Date
   end: Date
   totalRooms: number
+  /** 月の販売可能室数の合計（故障・休館を除く — 表示ルール A-01）。省略時は客室数 × 日数 */
+  sellableRoomNights?: number
 }
 
 /** 予約動向（リードタイム別の予約とキャンセル） */
-export function aggregateBookingWindows({ rows, lastYearRows, start, end, totalRooms }: AggregateInput) {
+export function aggregateBookingWindows({ rows, lastYearRows, start, end, totalRooms, sellableRoomNights }: AggregateInput) {
   const days = Math.round((end.getTime() - start.getTime()) / DAY_MS)
-  const capacity = totalRooms * days
+  const capacity = sellableRoomNights ?? totalRooms * days
   const parts = monthParts(rows, start, end)
   const lyStart = new Date(Date.UTC(start.getUTCFullYear() - 1, start.getUTCMonth(), 1))
   const lyEnd = new Date(Date.UTC(end.getUTCFullYear() - 1, end.getUTCMonth(), 1))
@@ -194,9 +197,9 @@ function roomsAsOfLead(parts: MonthPart[], lead: number): number {
 }
 
 /** 利用人数別（需要構成の表と同じ項目）と、区分ごとの月の予約の積み上がり */
-export function aggregateGuestCounts({ rows, lastYearRows, start, end, totalRooms }: AggregateInput) {
+export function aggregateGuestCounts({ rows, lastYearRows, start, end, totalRooms, sellableRoomNights }: AggregateInput) {
   const days = Math.round((end.getTime() - start.getTime()) / DAY_MS)
-  const capacity = totalRooms * days
+  const capacity = sellableRoomNights ?? totalRooms * days
   const parts = monthParts(rows, start, end)
   const lyStart = new Date(Date.UTC(start.getUTCFullYear() - 1, start.getUTCMonth(), 1))
   const lyEnd = new Date(Date.UTC(end.getUTCFullYear() - 1, end.getUTCMonth(), 1))
@@ -243,7 +246,9 @@ async function loadMonth(hotelId: string, year: number, month: number) {
     prisma.reservation.findMany({ where: { hotelId, ...sold, checkInDate: { gte: new Date(start.getTime() - 60 * DAY_MS), lt: end } }, select }),
     prisma.reservation.findMany({ where: { hotelId, ...sold, checkInDate: { gte: new Date(ly.start.getTime() - 60 * DAY_MS), lt: ly.end } }, select }),
   ])
-  return { rows, lastYearRows, start, end, totalRooms: hotel.totalRooms }
+  const sellableOf = await loadSellableRooms(hotelId, hotel.totalRooms, start, new Date(end.getTime() - DAY_MS))
+  const days = Math.round((end.getTime() - start.getTime()) / DAY_MS)
+  return { rows, lastYearRows, start, end, totalRooms: hotel.totalRooms, sellableRoomNights: sellableRoomNights(sellableOf, start, days) }
 }
 
 // ---- 区分（チャネル・部屋タイプ）ごとの月の予約の積み上がり（分析タブの需要構成 — D-13） ----

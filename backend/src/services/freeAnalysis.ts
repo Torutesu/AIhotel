@@ -1,6 +1,7 @@
 import { prisma } from '../lib/prisma.js'
 import { monthRange } from '../lib/date.js'
 import { loadReservationHotel, soldReservationWhere } from './reservationScope.js'
+import { loadSellableRooms } from './capacity.js'
 import type { FreeAnalysisQuery } from '../lib/validators.js'
 import { GUEST_SEGMENTS, LEAD_WINDOWS, guestSegment, type ReservationRecord } from './reservationAnalysis.js'
 
@@ -35,8 +36,7 @@ interface Cell {
   days: Set<number>
 }
 
-export function aggregateFree(rows: FreeRecord[], q: Pick<FreeAnalysisQuery, 'axis1' | 'axis2' | 'metric'>, start: Date, end: Date, totalRooms: number) {
-  const daysInMonth = Math.round((end.getTime() - start.getTime()) / DAY_MS)
+export function aggregateFree(rows: FreeRecord[], q: Pick<FreeAnalysisQuery, 'axis1' | 'axis2' | 'metric'>, start: Date, end: Date, sellableOf: (date: Date) => number) {
   // チャネルの上位（室数の多い順）
   const channelRooms = new Map<string, number>()
   const nights: Array<{ r: FreeRecord; d: Date }> = []
@@ -102,19 +102,23 @@ export function aggregateFree(rows: FreeRecord[], q: Pick<FreeAnalysisQuery, 'ax
     cells.set(id, cell)
   }
 
-  // 稼働率・REV-Per の分母の日数: 曜日・日付の軸があればその区分の月内の日数
+  // 稼働率・REV-Per の分母: 販売可能室数（故障・休館を除く — 表示ルール A-01・A-03）を、
+  // 曜日・日付の軸があればその区分の月内の日だけ足す
   const dayAxis = q.axis1 === 'dayofweek' || q.axis1 === 'date' ? 'axis1' : q.axis2 === 'dayofweek' ? 'axis2' : null
-  const daysFor = (k1: string, k2: string) => {
-    if (!dayAxis) return daysInMonth
-    const axis = dayAxis === 'axis1' ? q.axis1 : q.axis2
+  const capacityFor = (k1: string, k2: string) => {
+    const axis = dayAxis === 'axis1' ? q.axis1 : dayAxis === 'axis2' ? q.axis2 : null
     const key = dayAxis === 'axis1' ? k1 : k2
-    if (axis === 'date') return 1
-    let count = 0
-    for (let t = start.getTime(); t < end.getTime(); t += DAY_MS) if (weekdayOf(new Date(t)) === key) count++
-    return count
+    let total = 0
+    for (let t = start.getTime(); t < end.getTime(); t += DAY_MS) {
+      const d = new Date(t)
+      if (axis === 'date' && iso(d) !== key) continue
+      if (axis === 'dayofweek' && weekdayOf(d) !== key) continue
+      total += sellableOf(d)
+    }
+    return total
   }
   const valueOf = (metric: Metric, cell: Cell | undefined, capacity: number): number | null => {
-    if (!cell) return metric === 'adr' ? null : 0
+    if (!cell) return metric === 'adr' || ((metric === 'occupancy' || metric === 'revpar') && capacity <= 0) ? null : 0
     const priced = cell.pricedRoomNights > 0
     switch (metric) {
       case 'rooms':
@@ -137,7 +141,7 @@ export function aggregateFree(rows: FreeRecord[], q: Pick<FreeAnalysisQuery, 'ax
   const result: Array<{ axis1: string; axis2: string | null; value: number | null }> = []
   for (const k1 of axis1Values) {
     for (const k2 of q.axis2 ? axis2Values : ['']) {
-      result.push({ axis1: k1, axis2: q.axis2 ? k2 : null, value: valueOf(q.metric, cells.get(`${k1}\u0000${k2}`), totalRooms * daysFor(k1, k2)) })
+      result.push({ axis1: k1, axis2: q.axis2 ? k2 : null, value: valueOf(q.metric, cells.get(`${k1}\u0000${k2}`), capacityFor(k1, k2)) })
     }
   }
   return { axis1Values, axis2Values, rows: result, reservations: new Set(nights.map((n) => n.r)).size }
@@ -147,9 +151,10 @@ export function aggregateFree(rows: FreeRecord[], q: Pick<FreeAnalysisQuery, 'ax
 export async function getFreeAnalysisService(q: FreeAnalysisQuery) {
   const hotel = await loadReservationHotel(q.hotelId)
   const { start, end } = monthRange(q.year, q.month)
+  const sellableOf = await loadSellableRooms(q.hotelId, hotel.totalRooms, start, new Date(end.getTime() - DAY_MS))
   const rows = await prisma.reservation.findMany({
     where: { hotelId: q.hotelId, ...soldReservationWhere(hotel.compCountsAsSold), checkInDate: { gte: new Date(start.getTime() - 60 * DAY_MS), lt: end } },
     select: { bookedDate: true, checkInDate: true, nights: true, rooms: true, guests: true, revenue: true, cancelledDate: true, channel: true },
   })
-  return { year: q.year, month: q.month, axis1: q.axis1, axis2: q.axis2 ?? null, metric: q.metric, ...aggregateFree(rows, q, start, end, hotel.totalRooms) }
+  return { year: q.year, month: q.month, axis1: q.axis1, axis2: q.axis2 ?? null, metric: q.metric, ...aggregateFree(rows, q, start, end, sellableOf) }
 }

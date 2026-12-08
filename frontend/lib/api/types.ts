@@ -384,7 +384,8 @@ export interface RecommendationRationale {
 export interface BookingCurvePoint {
   daysBefore: number
   roomsBooked: number
-  occupancy: number
+  /** 販売可能室数が0の日（休館）は null（A-10） */
+  occupancy: number | null
 }
 
 export interface BookingCurve {

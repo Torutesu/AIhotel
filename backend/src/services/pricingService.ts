@@ -3,14 +3,14 @@ import { ApiError, NotFoundError } from '../middlewares/errorHandler.js'
 import { addUtcDays, monthRange, todayJst } from '../lib/date.js'
 import {maxOf, median, minOf} from '../lib/stats.js'
 import { loadMonthContext } from './dayContextService.js'
-import { loadSellableRooms } from './capacity.js'
+import { loadSellableRooms, sellableRoomNights } from './capacity.js'
 import { loadOnHandRevenue } from './onHandRevenue.js'
 import { buildDayTypeTimeline } from './forecast/dayType.js'
 import { leadDaysBetween, otbAtLead } from './forecast/pace.js'
 import { loadDayTypeModel } from './dayTypeService.js'
 import { loadDayClassOverrides } from './dayClassService.js'
 import { specialDayName } from './forecast/specialDays.js'
-import { roomTypeMixFrom, toRoomTypeDay } from '@hotel-revenue-system/shared/pricing'
+import { kpiRatio, roomTypeMixFrom, roundRate, roundYen, toRoomTypeDay } from '@hotel-revenue-system/shared/pricing'
 
 /** タイプ別の AI 想定値に使う、過去の販売構成を見る日数 */
 export const ROOM_TYPE_MIX_DAYS = 90
@@ -403,8 +403,9 @@ export interface LandingProjection {
   projectedRevenue: number
   projectedRooms: number
   projectedAdr: number | null
-  projectedOccupancy: number
-  projectedRevPar: number
+  /** 分母（販売可能室数）が 0 のときは null（表示ルール A-10） */
+  projectedOccupancy: number | null
+  projectedRevPar: number | null
   /** 内訳（UI で「実績◯日＋予測◯日」と出せるように返す） */
   actualDays: number
   predictedDays: number
@@ -426,7 +427,9 @@ export function computeLandingProjection(
   actuals: ProjectionActualDay[],
   predictions: ProjectionPredictedDay[],
   totalRooms: number,
-  daysInMonth: number
+  daysInMonth: number,
+  /** 月の販売可能室数の合計（故障・休館を除く — 表示ルール A-01・A-03）。省略時は客室数 × 日数 */
+  sellableRoomNights?: number
 ): LandingProjection {
   let revenue = 0
   let rooms = 0
@@ -446,14 +449,14 @@ export function computeLandingProjection(
     predictedDays += 1
   }
 
-  const roomNights = totalRooms * daysInMonth
+  const roomNights = sellableRoomNights ?? totalRooms * daysInMonth
 
   return {
     projectedRevenue: Math.round(revenue),
     projectedRooms: rooms,
     projectedAdr: rooms > 0 ? Math.round(revenue / rooms) : null,
-    projectedOccupancy: roomNights > 0 ? Math.round((rooms / roomNights) * 1000) / 1000 : 0,
-    projectedRevPar: roomNights > 0 ? Math.round(revenue / roomNights) : 0,
+    projectedOccupancy: roundRate(kpiRatio(rooms, roomNights)),
+    projectedRevPar: roundYen(kpiRatio(revenue, roomNights)),
     actualDays: actuals.length,
     predictedDays,
   }
@@ -489,7 +492,14 @@ export async function recomputeSimulationService(hotelId: string, year: number, 
     (r) => !actualDates.has(r.date.toISOString().slice(0, 10))
   )
 
-  const projection = computeLandingProjection(actuals, predictions, hotel.totalRooms, daysInMonth)
+  const sellableOf = await loadSellableRooms(hotelId, hotel.totalRooms, start, new Date(end.getTime() - 86_400_000))
+  const projection = computeLandingProjection(
+    actuals,
+    predictions,
+    hotel.totalRooms,
+    daysInMonth,
+    sellableRoomNights(sellableOf, start, daysInMonth)
+  )
 
   const simulation = await prisma.monthlyLandingSimulation.upsert({
     where: { hotelId_year_month: { hotelId, year, month } },

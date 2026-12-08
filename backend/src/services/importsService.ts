@@ -12,20 +12,20 @@ import { loadRoomClosures, sellableRooms } from './capacity.js'
 // 行番号つきのエラーを返す（一部だけ取り込まれた状態を作らない — 流れは imports/importKit.ts の共通部品）。
 
 export interface DailyRowMetrics {
-  occupancy: number
+  occupancy: number | null
   adr: number | null
-  revPar: number
+  revPar: number | null
 }
 
 /**
  * 販売室数・室料売上・販売可能室数から KPI を算出する（純関数）。
- * 稼働率と RevPAR は販売可能室数で割る（A-03。OCC × ADR では出さない）。販売可能室数が0の日（休館）は 0
+ * 稼働率と RevPAR は販売可能室数で割る（A-03。OCC × ADR では出さない）。販売可能室数が0の日（休館）は null（A-10。表示は「-」）
  */
 export function computeDailyMetrics(soldRooms: number, totalRevenue: number, availableRooms: number): DailyRowMetrics {
   return {
-    occupancy: availableRooms > 0 ? Math.round((soldRooms / availableRooms) * 1000) / 1000 : 0,
+    occupancy: availableRooms > 0 ? Math.round((soldRooms / availableRooms) * 1000) / 1000 : null,
     adr: soldRooms > 0 ? Math.round(totalRevenue / soldRooms) : null,
-    revPar: availableRooms > 0 ? Math.round(totalRevenue / availableRooms) : 0,
+    revPar: availableRooms > 0 ? Math.round(totalRevenue / availableRooms) : null,
   }
 }
 
