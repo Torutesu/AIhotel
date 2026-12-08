@@ -39,7 +39,8 @@ import { ConfirmDialog } from "@/components/confirm-dialog"
 import { HotelSwitcher } from "@/components/hotel-switcher"
 import type { Tab } from "@shared/types"
 import type { AlertLinkTarget } from "@/lib/alert-link"
-import { APP_NAME, APP_NAME_EN } from "@/lib/brand"
+import { BrandLockup } from "@/components/brand-lockup"
+import { APP_NAME } from "@/lib/brand"
 import { parseDateStr } from "@/lib/date"
 
 const tabs = [
@@ -68,6 +69,7 @@ export function MainLayout() {
   const [chatOpen, setChatOpen] = useState(false)
   const [collapsed, setCollapsed] = useState(false)
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
+  const chatButtonRef = useRef<HTMLButtonElement>(null)
   const mobileMenuRef = useRef<HTMLButtonElement>(null)
   // 分析タブの日付からダイナミックプライシングへ遷移する際の対象日
   const [pricingFocusDate, setPricingFocusDate] = useState<Date | null>(null)
@@ -155,18 +157,12 @@ export function MainLayout() {
   const sidebarContent = <>
         <div
           className={cn(
-            "flex items-center border-b border-sidebar-border py-5",
-            collapsed ? "justify-center px-3" : "justify-between px-6",
+            "flex items-center border-b border-sidebar-border py-6",
+            collapsed ? "justify-between px-5 md:flex-col md:gap-3 md:px-3" : "justify-between px-5",
           )}
         >
-          <div className={cn("flex min-w-0 items-start gap-2", collapsed && "md:hidden")}>
-            {/* 印はカタカナの行にそろえる（英字名はその下の行） */}
-            <span className="mt-1.5 inline-block h-2 w-2 flex-shrink-0 rounded-full bg-primary" aria-hidden />
-            <h1 className="min-w-0 font-heading text-[15px] font-medium leading-tight tracking-tight text-sidebar-foreground">
-              <span className="block truncate">{APP_NAME}</span>
-              <span className="block truncate text-[11px] font-normal tracking-normal text-muted-foreground">{APP_NAME_EN}</span>
-            </h1>
-          </div>
+          <BrandLockup className={cn(collapsed && "md:hidden")} />
+          {collapsed && <BrandLockup compact className="hidden md:inline-flex" />}
 
           {/* デスクトップ: 折りたたみ切り替え */}
           <Button
@@ -204,7 +200,8 @@ export function MainLayout() {
           </div>
         )}
 
-        <nav aria-label="メインメニュー" className="flex-1 space-y-1 overflow-y-auto p-4">
+        <nav aria-label="メインメニュー" className="flex-1 space-y-1 overflow-y-auto px-3 py-5">
+          <p className={cn("mb-3 px-3 text-[10px] font-semibold tracking-widest text-muted-foreground", collapsed && "md:hidden")}>ワークスペース</p>
           {tabs.map((tab) => {
             const Icon = tab.icon
             const isActive = activeTab === tab.id
@@ -217,41 +214,41 @@ export function MainLayout() {
                 aria-label={tab.label}
                 aria-current={isActive ? "page" : undefined}
                 className={cn(
-                  "flex w-full items-center gap-3 whitespace-nowrap rounded-lg px-4 py-2.5 text-sm font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring focus-visible:ring-offset-2 focus-visible:ring-offset-sidebar",
+                  "flex w-full items-center gap-3 whitespace-nowrap rounded-lg px-3 py-3 text-[13px] font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring focus-visible:ring-offset-2 focus-visible:ring-offset-sidebar",
                   collapsed && "md:justify-center md:px-0",
                   isActive
-                    ? "bg-sidebar-primary text-sidebar-primary-foreground"
+                    ? "bg-sidebar-primary text-sidebar-primary-foreground shadow-xs"
                     : "text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
                 )}
               >
-                <Icon className="h-5 w-5 flex-shrink-0" aria-hidden />
+                <Icon className="h-[18px] w-[18px] flex-shrink-0" aria-hidden />
                 <span className={cn(collapsed && "md:hidden")}>{tab.label}</span>
               </button>
             )
           })}
         </nav>
 
-        <div className="space-y-2 border-t border-sidebar-border p-4">
+        <div className="space-y-3 border-t border-sidebar-border p-3">
           <button
             onClick={() => selectTab("settings")}
             title={collapsed ? "設定" : undefined}
             aria-label="設定"
             aria-current={activeTab === "settings" ? "page" : undefined}
             className={cn(
-              "flex w-full items-center gap-3 rounded-lg px-4 py-2.5 text-sm font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring focus-visible:ring-offset-2 focus-visible:ring-offset-sidebar",
+              "flex w-full items-center gap-3 rounded-lg px-3 py-3 text-[13px] font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring focus-visible:ring-offset-2 focus-visible:ring-offset-sidebar",
               collapsed && "md:justify-center md:px-0",
               activeTab === "settings"
-                ? "bg-sidebar-primary text-sidebar-primary-foreground"
+                ? "bg-sidebar-primary text-sidebar-primary-foreground shadow-xs"
                 : "text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
             )}
           >
-            <Settings className="h-5 w-5 flex-shrink-0" aria-hidden />
+            <Settings className="h-[18px] w-[18px] flex-shrink-0" aria-hidden />
             <span className={cn(collapsed && "md:hidden")}>設定</span>
           </button>
 
           <div
             className={cn(
-              "flex items-center gap-2 rounded-lg px-2 py-2",
+              "flex items-center gap-3 rounded-lg border border-sidebar-border bg-sidebar-accent/40 px-3 py-3",
               collapsed ? "md:justify-center" : "justify-between",
             )}
           >
@@ -271,7 +268,7 @@ export function MainLayout() {
             </Button>
           </div>
 
-          <div className={cn("pt-2 text-xs text-muted-foreground", collapsed && "md:hidden")}>
+          <div className={cn("px-3 pb-1 text-[10px] text-muted-foreground", collapsed && "md:hidden")}>
             <p>© 2026 {APP_NAME}</p>
           </div>
         </div>
@@ -300,7 +297,7 @@ export function MainLayout() {
 
       <div className="flex min-w-0 flex-1 flex-col">
         {/* モバイル用トップバー */}
-        <div className="flex items-center gap-3 border-b border-sidebar-border bg-sidebar px-4 py-3 md:hidden">
+        <div className="flex min-h-16 shrink-0 items-center gap-3 border-b border-sidebar-border bg-sidebar px-3 py-2 md:hidden">
           <Button
             variant="ghost"
             size="icon"
@@ -314,13 +311,7 @@ export function MainLayout() {
           >
             <Menu className="h-5 w-5" aria-hidden />
           </Button>
-          <div className="flex min-w-0 items-start gap-2">
-            <span className="mt-1.5 inline-block h-2 w-2 flex-shrink-0 rounded-full bg-primary" aria-hidden />
-            <h1 className="min-w-0 font-heading text-[15px] font-medium leading-tight tracking-tight text-sidebar-foreground">
-              <span className="block truncate">{APP_NAME}</span>
-              <span className="block truncate text-[11px] font-normal tracking-normal text-muted-foreground">{APP_NAME_EN}</span>
-            </h1>
-          </div>
+          <BrandLockup size="small" />
           {/* ホテル切替（複数ホテルにアクセスできるユーザーのみ表示 — X-5） */}
           <HotelSwitcher compact className="ml-auto min-w-0 max-w-[55%]" />
         </div>
@@ -358,7 +349,8 @@ export function MainLayout() {
       {/* Chat Button - Bottom Right */}
       <Button
         size="icon"
-        className="fixed bottom-6 right-6 z-30 h-14 w-14 rounded-full shadow-xs"
+        className="fixed bottom-5 right-5 z-30 h-12 w-12 rounded-2xl border border-primary/10 shadow-lg md:bottom-6 md:right-6"
+        ref={chatButtonRef}
         onClick={() => setChatOpen(!chatOpen)}
         aria-label={chatOpen ? "AIアシスタントを閉じる" : "AIアシスタントを開く"}
         aria-expanded={chatOpen}
@@ -367,7 +359,7 @@ export function MainLayout() {
       </Button>
 
       {/* Chat Interface */}
-      <ChatInterface isOpen={chatOpen} onClose={() => setChatOpen(false)} />
+      <ChatInterface triggerRef={chatButtonRef} isOpen={chatOpen} onClose={() => setChatOpen(false)} />
 
       {/* ログアウトの確認（F-5） */}
       <ConfirmDialog

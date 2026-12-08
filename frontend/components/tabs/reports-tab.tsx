@@ -1,5 +1,7 @@
 "use client"
 
+import { PageHeading } from "@/components/page-heading"
+
 // レポートタブ（U-4 / F-REP-01・F-REP-02）
 // GET /api/v1/reports/monthly?format=pdf|excel を呼び、返ってきたバイナリを
 // ブラウザのダウンロードとして保存する。架空の「最近のレポート」「定期レポート設定」
@@ -84,19 +86,13 @@ export function ReportsTab() {
   }
 
   return (
-    <div className="p-4 space-y-3">
-      {/* Header */}
-      <div>
-        <h2 className="text-2xl font-heading font-medium tracking-tight text-balance">レポート</h2>
-        <p className="text-sm text-muted-foreground mt-0.5">
-          対象月の実績・予算・日別明細をPDFまたはExcelで出力します
-        </p>
-      </div>
+    <div className="workspace-page workspace-page-narrow">
+      <PageHeading title="レポート" description="対象月の実績・予算・日別明細を、PDFまたはExcelで出力します。" />
 
       <Card>
-        <CardContent className="py-3 px-4">
-          <div className="flex items-end gap-3 flex-wrap">
-            <div className="flex items-center gap-2">
+        <CardContent className="px-5 py-1 sm:px-6">
+          <div className="flex flex-wrap items-end gap-x-6 gap-y-5">
+            <div className="flex flex-col items-start gap-2">
               <Label htmlFor="report-type" className="text-xs whitespace-nowrap">
                 レポートタイプ
               </Label>
@@ -116,13 +112,14 @@ export function ReportsTab() {
             </div>
 
             <LabeledMonthPicker
+              stacked
               id="report-period"
               label="対象期間"
               value={periodMonth}
               onChange={setPeriodMonth}
             />
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-col items-start gap-2">
               <Label htmlFor="report-format" className="text-xs whitespace-nowrap">
                 出力形式
               </Label>
@@ -143,8 +140,8 @@ export function ReportsTab() {
               </Select>
             </div>
 
-            <div className="ml-auto">
-              <Button size="sm" onClick={handleDownload} disabled={!canDownload || downloading}>
+            <div className="w-full sm:ml-auto sm:w-auto">
+              <Button className="h-10 w-full sm:w-auto" onClick={handleDownload} disabled={!canDownload || downloading}>
                 {downloading ? (
                   <Loader2 className="w-4 h-4 mr-2 animate-spin" aria-hidden />
                 ) : (

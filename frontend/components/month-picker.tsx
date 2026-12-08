@@ -83,11 +83,12 @@ export function MonthPicker({
 /** ラベル付きの MonthPicker（「対象月 [2026年][9月]」のひとまとまり） */
 export function LabeledMonthPicker({
   label,
+  stacked = false,
   id,
   ...props
-}: MonthPickerProps & { label: string; id: string }) {
+}: MonthPickerProps & { label: string; id: string; stacked?: boolean }) {
   return (
-    <div className="flex items-center gap-1.5">
+    <div className={cn("flex gap-2", stacked ? "flex-col items-start" : "items-center")}>
       <Label htmlFor={id} className="whitespace-nowrap text-xs">
         {label}
       </Label>

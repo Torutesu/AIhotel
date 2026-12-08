@@ -1,5 +1,7 @@
 "use client"
 
+import { PageHeading } from "@/components/page-heading"
+
 // 設定タブ（U-11 / U-12 / U-15）
 //
 // 保存先が無い（＝入力しても捨てられる）設定は置かない方針。
@@ -137,13 +139,13 @@ export function SettingsTab() {
   }
 
   return (
-    <div className="mx-auto max-w-6xl space-y-6 p-6">
-      <div>
-        <h1 className="font-heading text-2xl font-medium tracking-tight">設定</h1>
-        <p className="mt-1 text-sm text-muted-foreground">
-          ホテル情報・部屋タイプ・料金ランク・価格戦略の初期値・予算・競合ホテル・ユーザー・画面表示の設定を管理します
-        </p>
-      </div>
+    <div className="workspace-page workspace-page-narrow">
+      <PageHeading title="設定" description="ホテルの基本情報、料金・予算、データ連携、アカウントを管理します。" />
+      <nav aria-label="設定内の移動" className="sticky top-0 z-20 flex gap-1 overflow-x-auto rounded-xl border bg-card p-2 shadow-sm">
+        {[["hotel", "施設"], ["pricing", "料金・予算"], ["data", "データ取込"], ["competitors", "競合"], ["accounts", "アカウント"], ["appearance", "表示"]].map(([id, label]) => <Button key={id} variant="ghost" size="sm" onClick={() => { const target = document.getElementById(`settings-${id}`); target?.scrollIntoView({ block: "start" }); target?.focus({ preventScroll: true }) }}>{label}</Button>)}
+      </nav>
+      <section id="settings-hotel" tabIndex={-1} aria-label="施設の設定" className="settings-group outline-none">
+      <h2 className="settings-group-title">施設の基本情報</h2>
 
       <HotelSettingsCard />
 
@@ -158,6 +160,9 @@ export function SettingsTab() {
 
       <RoomTypeSection />
 
+      </section>
+      <section id="settings-pricing" tabIndex={-1} aria-label="料金・予算" className="settings-group outline-none">
+      <h2 className="settings-group-title">料金・予算</h2>
       <PriceRankSection />
 
       {/* 価格戦略の初期値（ヒアリング内容に応じて設定。2026-10 PDF b01 で料金設定画面から移した） */}
@@ -179,6 +184,9 @@ export function SettingsTab() {
       <DailyBudgetSection />
 
       {/* 日次実績の CSV 取り込み（PMS 連携までのつなぎ — #82） */}
+      </section>
+      <section id="settings-data" tabIndex={-1} aria-label="データの取り込み" className="settings-group outline-none">
+      <h2 className="settings-group-title">データの取り込み</h2>
       <DailyDataImportSection />
 
       {/* 予約数（OTB）の取り込み（#24 E2） */}
@@ -188,6 +196,9 @@ export function SettingsTab() {
       <ReservationImportSection />
       <BookingCurveImportSection />
 
+      </section>
+      <section id="settings-competitors" tabIndex={-1} aria-label="競合ホテル" className="settings-group outline-none">
+      <h2 className="settings-group-title">競合ホテル</h2>
       <CompetitorSection />
 
       {/* 競合価格の取得状況（取得元ごとの最後の取得・連続失敗 — #9 段階C） */}
@@ -197,6 +208,9 @@ export function SettingsTab() {
       <CompetitorPriceImportSection />
 
       {/* ユーザー管理（管理者 / マネージャー / 運営のみ。OPERATOR では何も描画されない — X-3） */}
+      </section>
+      <section id="settings-accounts" tabIndex={-1} aria-label="アカウント・セキュリティ" className="settings-group outline-none">
+      <h2 className="settings-group-title">アカウント・セキュリティ</h2>
       <UserManagementSection />
 
       {/* 監査ログ（管理者・運営のみ — #89） */}
@@ -215,6 +229,9 @@ export function SettingsTab() {
       {user?.role === "PLATFORM_ADMIN" && <TrialManagementSection />}
       {user?.role === "PLATFORM_ADMIN" && process.env.NEXT_PUBLIC_DEMO_MODE === "true" && process.env.NEXT_PUBLIC_DEMO_ADMIN_CONSOLE === "true" && <OperatorAccountsSection />}
 
+      </section>
+      <section id="settings-appearance" tabIndex={-1} aria-label="表示設定" className="settings-group outline-none">
+      <h2 className="settings-group-title">画面の表示</h2>
       {/* 外観（テーマ）— next-themes が localStorage に保存し、即座に反映される */}
       <Card>
         <CardHeader>
@@ -322,6 +339,7 @@ export function SettingsTab() {
           </fieldset>
         </CardContent>
       </Card>
+      </section>
     </div>
   )
 }

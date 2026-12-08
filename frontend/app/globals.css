@@ -5,9 +5,9 @@
 
 :root {
   /* OpenAI Developers style reference — stark white laboratory */
-  --background: #ffffff; /* paper white canvas */
+  --background: #f7f7f8; /* paper white canvas */
   --foreground: #282828; /* graphite — repeated body/UI text */
-  --card: #f9f9f9; /* fog white */
+  --card: #ffffff; /* fog white */
   --card-foreground: #282828;
   --popover: #ffffff;
   --popover-foreground: #282828;
@@ -52,9 +52,9 @@
 /* ダークテーマのトークン（U-12）。ライトの :root と同じキーを同じ役割で上書きする。
    グラフ色は暗い背景でも見分けがつくよう、明度を上げた同系色にしている。 */
 .dark {
-  --background: #0d0d0d;
+  --background: #101112;
   --foreground: #ededed;
-  --card: #181818;
+  --card: #191a1c;
   --card-foreground: #ededed;
   --popover: #181818;
   --popover-foreground: #ededed;
@@ -198,4 +198,17 @@
   [data-slot="alert-dialog-content"], [data-slot="alert-dialog-overlay"],
   [data-slot="select-content"] { animation: none !important; }
   [data-slot="button"] { transition: none; }
+}
+
+/* UI-Q3: 全画面で共有する余白・セクション階層。業務表は幅を制限しない。 */
+@layer components {
+  .workspace-page { width: 100%; max-width: 100rem; margin-inline: auto; padding: 1.25rem 1rem 2rem; }
+  .workspace-page > * + * { margin-top: 1.5rem; }
+  .workspace-page-wide { max-width: none; }
+  .workspace-page-narrow { max-width: 76rem; }
+  .settings-group { scroll-margin-top: 5rem; }
+  .settings-group > * + * { margin-top: 1.25rem; }
+  .settings-group-title { font-size: .875rem; font-weight: 600; letter-spacing: .02em; color: var(--muted-foreground); padding-block: .25rem; }
+  @media (min-width: 768px) { .workspace-page { padding: 1.75rem 1.5rem 2.5rem; } }
+  @media (min-width: 1280px) { .workspace-page { padding-inline: 2rem; } }
 }

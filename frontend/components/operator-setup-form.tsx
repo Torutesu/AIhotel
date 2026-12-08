@@ -1,5 +1,6 @@
 "use client"
 
+import { BrandLockup } from "@/components/brand-lockup"
 import Link from "next/link"
 import { useEffect, useRef, useState, type FormEvent } from "react"
 import { PASSWORD_MIN_LENGTH, PASSWORD_MAX_LENGTH } from "@shared/validation"
@@ -38,10 +39,11 @@ export function OperatorSetupForm() {
     } catch (err) { setError(err instanceof ApiClientError ? err.message : "設定に失敗しました。もう一度お試しください") }
     finally { setBusy(false) }
   }
-  return <main className="flex min-h-screen items-center justify-center bg-background p-4">
-    <Card className="w-full max-w-md">
+  return <main className="flex min-h-dvh items-center justify-center bg-background p-4">
+    <Card className="w-full max-w-md rounded-2xl py-8 shadow-sm">
       <CardHeader>
-        <CardTitle>運営アカウントの設定</CardTitle>
+        <BrandLockup className="mb-5" />
+        <CardTitle className="text-xl">運営アカウントの設定</CardTitle>
         <CardDescription>招待または再設定リンクの対象アカウントにパスワードを設定します。再設定が完了すると、このアカウントの以前のパスワードとログイン状態は無効になります。他のアカウントは変更されません。</CardDescription>
       </CardHeader>
       <CardContent>

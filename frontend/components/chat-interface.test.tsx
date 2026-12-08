@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest"
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 import { fireEvent, render, screen } from "@testing-library/react"
 
 import { ChatInterface } from "./chat-interface"
@@ -19,7 +19,11 @@ function ask(text: string) {
 }
 
 describe("ChatInterface", () => {
-  beforeEach(() => chat.mockReset())
+  beforeEach(() => {
+    chat.mockReset()
+    vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })))
+  })
+  afterEach(() => vi.unstubAllGlobals())
 
   it("挨拶を除いた会話を送り、AI の答えを出す", async () => {
     chat.mockResolvedValueOnce({ reply: "今月の着地見込みは予算比 95.0% です。" }).mockResolvedValueOnce({ reply: "12/5（金）です。" })
@@ -35,6 +39,19 @@ describe("ChatInterface", () => {
       { role: "assistant", content: "今月の着地見込みは予算比 95.0% です。" },
       { role: "user", content: "上げる日は？" },
     ])
+  })
+
+  it("日本語変換の確定Enterでは送信せず、通常のEnterで送信する", async () => {
+    chat.mockResolvedValue({ reply: "回答" })
+    render(<ChatInterface isOpen onClose={vi.fn()} />)
+    const input = screen.getByLabelText("AIアシスタントへの質問")
+    fireEvent.change(input, { target: { value: "今月の予算" } })
+    fireEvent.keyDown(input, { key: "Enter", isComposing: true })
+    fireEvent.keyDown(input, { key: "Enter", keyCode: 229 })
+    expect(chat).not.toHaveBeenCalled()
+    fireEvent.keyDown(input, { key: "Enter", keyCode: 13 })
+    expect(await screen.findByText("回答")).toBeTruthy()
+    expect(chat).toHaveBeenCalledTimes(1)
   })
 
   it("失敗したらエラーを出し、もう一度送れる", async () => {

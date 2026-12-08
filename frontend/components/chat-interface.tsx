@@ -1,5 +1,6 @@
 "use client"
 
+import * as DialogPrimitive from "@radix-ui/react-dialog"
 import type React from "react"
 
 import { useState, useRef, useEffect } from "react"
@@ -18,9 +19,17 @@ const GREETING_ID = "greeting"
 type ChatInterfaceProps = {
   isOpen: boolean
   onClose: () => void
+  triggerRef?: React.RefObject<HTMLButtonElement | null>
 }
 
-export function ChatInterface({ isOpen, onClose }: ChatInterfaceProps) {
+export function ChatInterface({ isOpen, onClose, triggerRef }: ChatInterfaceProps) {
+  const [mobile, setMobile] = useState(false)
+  useEffect(() => {
+    const query = window.matchMedia("(max-width: 767px)")
+    const update = () => setMobile(query.matches)
+    update(); query.addEventListener("change", update)
+    return () => query.removeEventListener("change", update)
+  }, [])
   const { hotelId } = useAuth()
   const [error, setError] = useState<string | null>(null)
   const [messages, setMessages] = useState<Message[]>([
@@ -45,7 +54,8 @@ export function ChatInterface({ isOpen, onClose }: ChatInterfaceProps) {
 
   useEffect(() => {
     if (scrollAreaRef.current) {
-      scrollAreaRef.current.scrollTop = scrollAreaRef.current.scrollHeight
+      const viewport = scrollAreaRef.current.querySelector("[data-slot=scroll-area-viewport]")
+      if (viewport) viewport.scrollTop = viewport.scrollHeight
     }
   }, [messages])
 
@@ -80,7 +90,7 @@ export function ChatInterface({ isOpen, onClose }: ChatInterfaceProps) {
 
   // onKeyPress は非推奨（React 17+ / DOM 仕様）のため onKeyDown を使う
   const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === "Enter" && !e.shiftKey) {
+    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
       e.preventDefault()
       handleSend()
     }
@@ -96,7 +106,9 @@ export function ChatInterface({ isOpen, onClose }: ChatInterfaceProps) {
   if (!isOpen) return null
 
   return (
-    <div className="fixed inset-0 md:inset-auto md:bottom-24 md:right-6 w-full md:w-[420px] h-full md:h-[600px] bg-card border-0 md:border border-border rounded-none md:rounded-lg shadow-xs flex flex-col overflow-hidden z-30">
+    <DialogPrimitive.Root open={isOpen} modal={mobile} onOpenChange={open => { if (!open) onClose() }}>
+    <DialogPrimitive.Portal>
+    <DialogPrimitive.Content aria-describedby="chat-scope" onCloseAutoFocus={event => { event.preventDefault(); triggerRef?.current?.focus() }} onInteractOutside={event => { if (!mobile) event.preventDefault() }} className="fixed inset-0 md:inset-auto md:bottom-24 md:right-6 w-full md:w-[420px] h-dvh md:h-[min(600px,calc(100dvh-7rem))] bg-card border-0 md:border border-border rounded-none md:rounded-2xl shadow-xl outline-none flex flex-col overflow-hidden z-50">
       {/* Header */}
       <div className="flex items-center justify-between p-4 border-b border-border bg-muted/50">
         <div className="flex items-center gap-3">
@@ -104,7 +116,7 @@ export function ChatInterface({ isOpen, onClose }: ChatInterfaceProps) {
             <Sparkles className="w-5 h-5 text-foreground" />
           </div>
           <div>
-            <h3 className="font-heading font-medium tracking-tight">AIアシスタント</h3>
+            <DialogPrimitive.Title className="font-heading font-semibold tracking-tight">AIアシスタント</DialogPrimitive.Title>
             <p className="text-xs text-muted-foreground">収益管理をサポート</p>
           </div>
         </div>
@@ -113,12 +125,12 @@ export function ChatInterface({ isOpen, onClose }: ChatInterfaceProps) {
         </Button>
       </div>
 
-      <p className="border-b border-border px-4 py-2 text-[11px] text-muted-foreground">
+      <p id="chat-scope" className="border-b border-border px-4 py-3 text-xs leading-relaxed text-muted-foreground">
         AI がこのホテルのデータ（予算と着地・30日の推奨・アラート・イベント・分析の集計）だけをもとに答えます。価格の変更はできません。
       </p>
 
       {/* Messages */}
-      <ScrollArea className="flex-1 p-4" ref={scrollAreaRef}>
+      <ScrollArea className="min-h-0 flex-1 p-4" ref={scrollAreaRef}>
         <div className="space-y-4">
           {messages.map((message) => (
             <div key={message.id} className={cn("flex", message.role === "user" ? "justify-end" : "justify-start")}>
@@ -173,7 +185,7 @@ export function ChatInterface({ isOpen, onClose }: ChatInterfaceProps) {
               <button
                 key={index}
                 onClick={() => setInput(question)}
-                className="text-xs px-3 py-1.5 rounded-full bg-muted hover:bg-muted/80 transition-colors"
+                className="rounded-lg border bg-card px-3 py-2 text-left text-xs leading-relaxed transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 {question}
               </button>
@@ -190,6 +202,7 @@ export function ChatInterface({ isOpen, onClose }: ChatInterfaceProps) {
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={handleKeyDown}
+            aria-label="AIアシスタントへの質問"
             placeholder="質問を入力してください..."
             className="flex-1"
           />
@@ -203,6 +216,8 @@ export function ChatInterface({ isOpen, onClose }: ChatInterfaceProps) {
           </Button>
         </div>
       </div>
-    </div>
+    </DialogPrimitive.Content>
+    </DialogPrimitive.Portal>
+    </DialogPrimitive.Root>
   )
 }

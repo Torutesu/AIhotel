@@ -1,5 +1,7 @@
 "use client"
 
+import { PageHeading } from "@/components/page-heading"
+
 // ダイナミックプライシングタブ（U-15 で各セクションを components/pricing/* へ分割したコンテナ）
 //
 // 実データ: GET /pricing/calendar・GET/PUT /pricing/strategy・GET /pricing/simulation・
@@ -174,17 +176,14 @@ export function PricingTab({ focusDate, onFocusDateHandled }: PricingTabProps = 
   }
 
   return (
-    <div className="space-y-4 p-4">
-      <div>
-        <h2 className="text-balance text-2xl font-semibold">ダイナミックプライシング</h2>
-        <p className="mt-1 text-sm text-muted-foreground">需要予測に基づく最適価格設定</p>
-      </div>
+    <div className="workspace-page workspace-page-wide">
+      <PageHeading title="ダイナミックプライシング" description="需要予測と予約の進み方をもとに、日ごとの価格を確認・調整します。" />
 
       {/* AI価格最適化の提案（日次バッチが Claude API で作る — D-13） */}
       <AiPricingProposals hotelId={hotelId} />
 
       {/* 価格戦略の重み付け・推奨の調整・価格の幅・固定期間は、ヒアリングで決める初期値として設定画面へ移した（2026-10 PDF b01） */}
-      <p className="text-xs text-muted-foreground">
+      <p className="rounded-lg border border-dashed px-4 py-3 text-xs leading-relaxed text-muted-foreground">
         価格戦略の重み付け・推奨の調整（価格の幅・推奨を固定する期間）は、ヒアリング内容に応じた初期値として
         <Button variant="link" className="h-auto px-1 py-0 text-xs" onClick={() => setTab("settings")}>
           設定画面の「価格戦略の初期値」
