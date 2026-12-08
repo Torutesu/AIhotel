@@ -181,6 +181,8 @@ export interface PricingCalendarDay {
   onHandAdr: number | null
   /** 現在売上（結果の出た日は実績。先の日は予約明細の売上） */
   currentRevenue: number | null
+  /** 販売可能室数（客室数から故障・休館を除いた室数 — P1-3）。API が返さないとき（デモ）は undefined */
+  availableRooms?: number | null
   /** 想定売上 = AI の予測稼働率 × 客室数 × 予測ADR */
   expectedRevenue: number | null
   /**

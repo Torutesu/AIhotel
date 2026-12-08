@@ -13,6 +13,12 @@ describe('reservation balances at a past booking date',()=>{
   const b=bookingBalance([{...row,revenue:null,guests:null}],2026,12,'2026-10-01',100)
   expect(b.revenue).toBeNull();expect(b.adr).toBeNull();expect(b.guests).toBeNull();expect(b.roomNights).toBe(4)
  })
+ it('divides occupancy and RevPAR by sellable room nights when given (P1-10)',()=>{
+  const all=bookingBalance([row],2026,12,'2026-10-01',100)
+  const sellable=bookingBalance([row],2026,12,'2026-10-01',100,2000)
+  expect(sellable.occupancy!).toBeGreaterThan(all.occupancy!)
+  expect(sellable.revPar).toBe(20)
+ })
  it('rejects future and impossible comparison dates',()=>{
   for(const baseDate of ['2099-01-01','2026-02-30','2000-01-01'])expect(bookingComparisonQuerySchema.safeParse({hotelId:'h',year:2026,month:12,baseDate}).success).toBe(false)
  })
