@@ -6,7 +6,7 @@ import { PrismaClient } from '@prisma/client'
 
 // 受信の記録と通知（#141・#144 — P0-2）の統合テスト。
 // - 受け口の取り込みは、成功・失敗とも1回ずつ記録される（本文の値は残さない）
-// - 失敗・中断はその日の最初の1回だけアラート。取り込みが成功すると「届いていない」アラートは解決する
+// - 失敗・中断は種類ごとにその日の最初の1回だけアラート。同じ種類が成功すると解決する（「届いていない」アラートも）
 // - 一定時間届かなければ、監視がアラートを立てて通知する。止まっている間は最初の1回だけ
 //
 // DATABASE_URL が無ければスキップする。データはプレフィクス irtest で作って消す。
@@ -132,6 +132,36 @@ describeIntegration('受信の記録と通知（#141・#144）', () => {
       expect(alerts[0]).toMatchObject({ severity: 'YELLOW', level: 5, linkTab: 'settings' })
     })
 
+    it('失敗のアラートは同じ種類が成功したら解決し、そのあとの失敗はまたアラートになる', async () => {
+      const { key } = keys[HOTEL_INGEST]
+      // 別の種類（PC の報告）の成功では解決しない
+      const report = await request(app).post('/api/v1/integrations/runs').set('Authorization', `Bearer ${key}`).send({ status: 'SUCCEEDED' })
+      expect(report.status, JSON.stringify(report.body)).toBe(201)
+      expect(report.body.data.alertsResolved).toBe(0)
+      expect(await openAlerts(HOTEL_INGEST, 'INTEGRATION_FAILED:')).toHaveLength(1)
+
+      // 試行（dryRun）の成功でも解決しない
+      const valid = { rows: [{ stayDate: '2026-12-20', roomsBooked: 3 }] }
+      const dry = await request(app).post('/api/v1/integrations/imports/otb').set('Authorization', `Bearer ${key}`).send({ ...valid, dryRun: true })
+      expect(dry.status, JSON.stringify(dry.body)).toBe(200)
+      expect(await openAlerts(HOTEL_INGEST, 'INTEGRATION_FAILED:')).toHaveLength(1)
+
+      const ok = await request(app).post('/api/v1/integrations/imports/otb').set('Authorization', `Bearer ${key}`).send(valid)
+      expect(ok.status, JSON.stringify(ok.body)).toBe(200)
+      expect(await openAlerts(HOTEL_INGEST, 'INTEGRATION_FAILED:')).toHaveLength(0)
+      const resolved = await prisma.alert.findMany({ where: { hotelId: HOTEL_INGEST, ruleKey: { startsWith: 'INTEGRATION_FAILED:' } } })
+      expect(resolved).toHaveLength(1)
+      expect(resolved[0].status).toBe('RESOLVED')
+      expect(resolved[0].resolvedAt).not.toBeNull()
+
+      const again = await request(app)
+        .post('/api/v1/integrations/imports/otb')
+        .set('Authorization', `Bearer ${key}`)
+        .send({ rows: [{ stayDate: 'not-a-date', roomsBooked: 1 }] })
+      expect(again.status).toBe(400)
+      expect(await openAlerts(HOTEL_INGEST, 'INTEGRATION_FAILED:otb:')).toHaveLength(1)
+    })
+
     it('一覧は MANAGER まで見られて、OPERATOR は見られない', async () => {
       const res = await request(app)
         .get('/api/v1/settings/integration-runs')
@@ -142,7 +172,8 @@ describeIntegration('受信の記録と通知（#141・#144）', () => {
       expect(res.body.data.stale).toBe(false)
       expect(res.body.data.lastReceivedAt).not.toBeNull()
       expect(res.body.data.lastReceivedByKind['daily-data']).not.toBeNull()
-      expect(res.body.data.lastReceivedByKind.otb).toBeNull()
+      expect(res.body.data.lastReceivedByKind.otb).not.toBeNull()
+      expect(res.body.data.lastReceivedByKind.reservations).toBeNull()
       expect(res.body.data.runs[0].integrationKeyName).toBe('取得PC')
 
       const forbidden = await request(app)
@@ -189,6 +220,18 @@ describeIntegration('受信の記録と通知（#141・#144）', () => {
         .set('Authorization', `Bearer ${key}`)
         .send({ status: 'DONE' })
       expect(res.status).toBe(400)
+    })
+
+    it('中断のアラートは、次に成功を報告したら解決する', async () => {
+      const { key } = keys[HOTEL_REPORT]
+      expect(await openAlerts(HOTEL_REPORT, 'INTEGRATION_FAILED:agent-report:')).toHaveLength(1)
+      const res = await request(app)
+        .post('/api/v1/integrations/runs')
+        .set('Authorization', `Bearer ${key}`)
+        .send({ status: 'SUCCEEDED', message: '再実行で取得できた' })
+      expect(res.status, JSON.stringify(res.body)).toBe(201)
+      expect(res.body.data.alertsResolved).toBe(1)
+      expect(await openAlerts(HOTEL_REPORT, 'INTEGRATION_FAILED:')).toHaveLength(0)
     })
   })
 

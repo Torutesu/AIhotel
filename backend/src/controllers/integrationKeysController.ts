@@ -92,7 +92,7 @@ export const reportIntegrationRun = asyncHandler(async (req: Request, res: Respo
     finishedAt: input.finishedAt ? new Date(input.finishedAt) : null,
     clientIp: req.ip ?? null,
   })
-  sendSuccess(res, { id: result.id, alertCreated: result.alertCreated }, 201, '実行の報告を受け付けました')
+  sendSuccess(res, { id: result.id, alertCreated: result.alertCreated, alertsResolved: result.failedResolved }, 201, '実行の報告を受け付けました')
 })
 
 /**

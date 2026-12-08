@@ -28,7 +28,12 @@ const KIND_LABELS: Record<IntegrationRunKind, string> = {
 }
 
 export const RULE_INTEGRATION_STALE = 'INTEGRATION_STALE'
+/** 失敗・中断のアラートの ruleKey は `INTEGRATION_FAILED:<種類>:<JST の日付>`。同じ種類の成功で解決する */
 export const RULE_INTEGRATION_FAILED_PREFIX = 'INTEGRATION_FAILED:'
+
+export function integrationFailedRuleKey(kind: string, day: string): string {
+  return `${RULE_INTEGRATION_FAILED_PREFIX}${kind}:${day}`
+}
 
 /** メッセージは500文字まで（本文の値を入れないよう、呼び出し側は要約だけを渡す） */
 const MAX_MESSAGE_LENGTH = 500
@@ -89,7 +94,10 @@ async function openIntegrationAlert(
   return true
 }
 
-async function resolveIntegrationAlerts(hotelId: string, ruleKey: string): Promise<number> {
+async function resolveIntegrationAlerts(
+  hotelId: string,
+  ruleKey: string | { startsWith: string }
+): Promise<number> {
   const result = await prisma.alert.updateMany({
     where: { hotelId, ruleKey, status: { in: ['OPEN', 'ACKNOWLEDGED'] } },
     data: { status: 'RESOLVED', resolvedAt: new Date() },
@@ -112,13 +120,14 @@ async function sendNotice(hotelId: string, title: string, message: string, deps:
 }
 
 /**
- * 受信を1回記録する。失敗・中断ならその日の最初の1回だけアラートと通知、
- * 取り込みの成功なら「届いていない」アラートを解決する
+ * 受信を1回記録する。失敗・中断なら種類ごとにその日の最初の1回だけアラートと通知する。
+ * 成功なら、同じ種類の失敗・中断のアラート（前日以前のものも）と、取り込みなら「届いていない」アラートを解決する。
+ * 解決したあとにまた失敗したら、新しいアラートとして通知する
  */
 export async function recordIntegrationRunService(
   input: RecordIntegrationRunInput,
   deps: RunServiceDeps = {}
-): Promise<{ id: string; alertCreated: boolean; staleResolved: number }> {
+): Promise<{ id: string; alertCreated: boolean; staleResolved: number; failedResolved: number }> {
   const message = input.message ? input.message.slice(0, MAX_MESSAGE_LENGTH) : null
   const run = await prisma.integrationRun.create({
     data: {
@@ -139,29 +148,32 @@ export async function recordIntegrationRunService(
   })
 
   // 試行（dryRun）は運用の状態を変えない
-  if (input.dryRun) return { id: run.id, alertCreated: false, staleResolved: 0 }
+  if (input.dryRun) return { id: run.id, alertCreated: false, staleResolved: 0, failedResolved: 0 }
 
   const hotel = { id: input.hotelId, tenantId: input.tenantId }
   if (input.status === 'SUCCEEDED') {
     const staleResolved = (INGEST_KINDS as readonly string[]).includes(input.kind)
       ? await resolveIntegrationAlerts(input.hotelId, RULE_INTEGRATION_STALE)
       : 0
-    return { id: run.id, alertCreated: false, staleResolved }
+    const failedResolved = await resolveIntegrationAlerts(input.hotelId, {
+      startsWith: `${RULE_INTEGRATION_FAILED_PREFIX}${input.kind}:`,
+    })
+    return { id: run.id, alertCreated: false, staleResolved, failedResolved }
   }
 
   const day = todayJst(deps.now ?? run.createdAt).toISOString().slice(0, 10)
   const title = input.status === 'ABORTED' ? '取得 PC が取得を中止しました' : 'データの取り込みに失敗しました'
   const detail = message ? `：${message}` : ''
-  const alertMessage = `${KIND_LABELS[input.kind]}${detail}（${formatJst(run.createdAt)}）。同じ日の2回目以降は通知しません。`
+  const alertMessage = `${KIND_LABELS[input.kind]}${detail}（${formatJst(run.createdAt)}）。同じ日の2回目以降は通知しません。次に成功すると自動で解決します。`
   const alertCreated = await openIntegrationAlert(
     hotel,
-    `${RULE_INTEGRATION_FAILED_PREFIX}${day}`,
+    integrationFailedRuleKey(input.kind, day),
     'YELLOW',
     title,
     alertMessage
   )
   if (alertCreated) await sendNotice(input.hotelId, title, alertMessage, deps)
-  return { id: run.id, alertCreated, staleResolved: 0 }
+  return { id: run.id, alertCreated, staleResolved: 0, failedResolved: 0 }
 }
 
 export interface IntegrationRunsView {
