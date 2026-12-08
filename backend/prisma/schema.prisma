@@ -150,6 +150,8 @@ model UserPreference {
   // ダッシュボードの表示設定（showTopSitesSection / kpiItems）。
   // 読み出し側で必ず正規化する（services/preferencesService.ts）
   dashboard Json     @default("{}")
+  // セグメント別クロス分析の設定（期間・表示・分析ごとの項目 — 分析タブ）。読み出し側で正規化する
+  analysis  Json     @default("{}")
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -749,6 +751,8 @@ model Reservation {
   // 集計コード（Market・Source — P1-5）
   market          String?
   source          String?
+  // 地域（都道府県・国など。セグメント別クロス分析の地域別）
+  region          String?
   updatedAt       DateTime           @default(now()) @updatedAt
 
   @@index([tenantId])

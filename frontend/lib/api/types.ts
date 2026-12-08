@@ -1190,3 +1190,60 @@ export interface SalesChannelInput {
   category: string | null
   commissionRate: number | null
 }
+
+// ---- セグメント別クロス分析（GET /analysis/segment-cross・GET/PUT /preferences/analysis） ----
+
+export type CrossKey = "channel" | "region" | "segment" | "roomType" | "typeGroup" | "market" | "source"
+export type CrossScope = "individual" | "group" | "total"
+
+export interface SegmentCrossRow {
+  key: string
+  /** 部屋タイプを掛け合わせたときの部屋タイプ名 */
+  roomType: string | null
+  roomNights: number
+  guestNights: number | null
+  revenue: number | null
+  adr: number | null
+  reservations: number
+  /** 室泊の構成比（%） */
+  share: number
+}
+
+export interface SegmentCross {
+  key: CrossKey
+  from: string
+  to: string
+  scope: CrossScope
+  cancelled: boolean
+  includeRoomType: boolean
+  /** 期間にかかりうる予約明細の件数（0 なら取り込み前） */
+  reservations: number
+  rows: SegmentCrossRow[]
+  daily: Array<{ date: string; values: Record<string, number> }>
+  totalRoomNights: number
+}
+
+export interface CrossAnalysisItem {
+  selection: "全体" | "主要チャネルまで" | "カスタム選択"
+  showRooms: boolean
+  showGuests: boolean
+  showADR: boolean
+  showReservations: boolean
+  individualGroupTotal: CrossScope
+  includeRoomType?: boolean
+  otherKey?: CrossKey
+}
+
+export interface AnalysisPreference {
+  dateFrom: string
+  dateTo: string
+  displayMode: "table" | "graph"
+  graphType: "total" | "daily"
+  channelAnalysis: CrossAnalysisItem
+  regionAnalysis: CrossAnalysisItem
+  groupAnalysis: CrossAnalysisItem
+  cancelAnalysis: CrossAnalysisItem
+  otherAnalysis: CrossAnalysisItem
+  reservationTypeView: "reservation" | "group"
+  includeBatch: boolean
+}

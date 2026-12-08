@@ -124,6 +124,42 @@ describeIntegration('在庫表', () => {
     expect(d1).toMatchObject({ onHandRooms: 15, currentOccupancy: 0.5, onHandAdr: 4000, currentRevenue: 60000 }) // 1件 20,000円 × 3件 ÷ 15室
   })
 
+  it('セグメント別クロス分析と、その設定の保存（本人の分）', async () => {
+    const res = await request(app)
+      .get('/api/v1/analysis/segment-cross')
+      .query({ hotelId: HOTEL, from: iso(day(1)), to: iso(day(1)), key: 'segment', scope: 'total', includeRoomType: 'true' })
+      .set('Authorization', `Bearer ${token}`)
+    expect(res.status, JSON.stringify(res.body)).toBe(200)
+    expect(res.body.data.rows.map((r: { key: string; roomType: string }) => `${r.key}/${r.roomType}`)).toEqual(['団体（AGT団体）/ツイン', '個人/ツイン'])
+    expect(res.body.data.totalRoomNights).toBe(15)
+    const bad = await request(app)
+      .get('/api/v1/analysis/segment-cross')
+      .query({ hotelId: HOTEL, from: iso(day(2)), to: iso(day(1)), key: 'channel' })
+      .set('Authorization', `Bearer ${token}`)
+    expect(bad.status).toBe(400)
+
+    const empty = await request(app).get('/api/v1/preferences/analysis').query({ hotelId: HOTEL }).set('Authorization', `Bearer ${token}`)
+    expect(empty.body.data.analysis).toBeNull()
+    const item = { selection: '全体', showRooms: true, showGuests: true, showADR: true, showReservations: true, individualGroupTotal: 'individual' }
+    const analysis = {
+      dateFrom: iso(day(1)),
+      dateTo: iso(day(10)),
+      displayMode: 'graph',
+      graphType: 'daily',
+      channelAnalysis: { ...item, includeRoomType: true },
+      regionAnalysis: item,
+      groupAnalysis: item,
+      cancelAnalysis: item,
+      otherAnalysis: { ...item, otherKey: 'market' },
+      reservationTypeView: 'group',
+      includeBatch: false,
+    }
+    const saved = await request(app).put('/api/v1/preferences/analysis').set('Authorization', `Bearer ${token}`).send({ hotelId: HOTEL, analysis })
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200)
+    const loaded = await request(app).get('/api/v1/preferences/analysis').query({ hotelId: HOTEL }).set('Authorization', `Bearer ${token}`)
+    expect(loaded.body.data.analysis).toEqual(analysis)
+  })
+
   it('他テナントのホテルは見られない', async () => {
     const res = await request(app)
       .get('/api/v1/dashboard/inventory')

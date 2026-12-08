@@ -18,6 +18,8 @@ import {
   getStayMonthCurveService,
 } from '../services/reservationAnalysis.js'
 import { getFreeAnalysisService } from '../services/freeAnalysis.js'
+import { getSegmentCrossService } from '../services/segmentCross.js'
+import type { SegmentCrossQuery } from '../lib/validators.js'
 import type { FreeAnalysisQuery } from '../lib/validators.js'
 
 /**
@@ -144,4 +146,9 @@ export const getFreeAnalysis = asyncHandler(async (req: Request, res: Response) 
 export const getSegmentCurves = asyncHandler(async (req: Request, res: Response) => {
   const { hotelId, year, month, by } = req.query as unknown as SegmentCurvesQuery
   sendSuccess(res, await getSegmentCurvesService(hotelId, year, month, by))
+})
+
+/** GET /api/v1/analysis/segment-cross?hotelId=&from=&to=&key=&scope=&cancelled=&includeRoomType= — セグメント別クロス分析（予約明細から） */
+export const getSegmentCross = asyncHandler(async (req: Request, res: Response) => {
+  sendSuccess(res, await getSegmentCrossService(req.query as unknown as SegmentCrossQuery))
 })

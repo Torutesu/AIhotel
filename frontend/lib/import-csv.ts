@@ -283,6 +283,7 @@ export interface ReservationCsvRow {
   noShow?: boolean
   market?: string
   source?: string
+  region?: string
 }
 
 const SEGMENT_VALUES: Record<string, "INDIVIDUAL" | "GROUP"> = {
@@ -321,6 +322,7 @@ const RESERVATION_ALIASES = {
   noShow: ["noshow", "ノーショー"],
   market: ["market", "マーケット"],
   source: ["source", "ソース"],
+  region: ["region", "地域", "都道府県"],
 }
 
 export function parseReservationCsv(text: string): { rows: ReservationCsvRow[]; errors: CsvParseError[] } {
@@ -356,14 +358,15 @@ export function parseReservationCsv(text: string): { rows: ReservationCsvRow[]; 
       groupCode: text(index.groupCode),
       market: text(index.market),
       source: text(index.source),
+      region: text(index.region),
     }
 
     const problems: string[] = []
     if (segmentRaw !== "" && !segment) problems.push("区分は「個人」か「団体」で入力してください")
     if (usageRaw !== "" && !usage) problems.push("利用区分は「販売」「COMP」「ハウスユース」のどれかで入力してください")
     if (noShow === undefined) problems.push("ノーショーは「1」か空欄で入力してください")
-    if (extras.roomTypeCode.length > 50 || extras.groupType.length > 50 || extras.market.length > 50 || extras.source.length > 50) {
-      problems.push("部屋タイプ・団体種別・マーケット・ソースは50文字以内で入力してください")
+    if (extras.roomTypeCode.length > 50 || extras.groupType.length > 50 || extras.market.length > 50 || extras.source.length > 50 || extras.region.length > 50) {
+      problems.push("部屋タイプ・団体種別・マーケット・ソース・地域は50文字以内で入力してください")
     }
     if (extras.groupCode.length > 100) problems.push("団体コードは100文字以内で入力してください")
     if (!bookedDate) problems.push("予約日は YYYY-MM-DD または YYYY/M/D 形式で入力してください")

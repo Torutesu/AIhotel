@@ -611,6 +611,7 @@ export const importReservationsSchema = z
           noShow: z.boolean().optional(),
           market: z.string().trim().max(50).nullable().optional(),
           source: z.string().trim().max(50).nullable().optional(),
+          region: z.string().trim().max(50).nullable().optional(),
         })
       )
       .min(1, '取り込む行がありません')
@@ -1153,6 +1154,50 @@ const dashboardKpiItemSchema = z.enum([
   'dor',
   'guestUnitPrice',
 ])
+
+// ---- セグメント別クロス分析（分析タブ） ----
+export const CROSS_KEY_VALUES = ['channel', 'region', 'segment', 'roomType', 'typeGroup', 'market', 'source'] as const
+export const segmentCrossQuerySchema = z
+  .object({
+    hotelId: entityIdSchema,
+    from: importDateSchema,
+    to: importDateSchema,
+    key: z.enum(CROSS_KEY_VALUES),
+    scope: z.enum(['individual', 'group', 'total']).default('total'),
+    cancelled: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
+    includeRoomType: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
+  })
+  .refine((d) => d.from <= d.to, { ...ifFieldsValid, path: ['to'], message: '終了日は開始日以降にしてください' })
+  .refine((d) => (Date.parse(d.to) - Date.parse(d.from)) / 86_400_000 <= 366, { ...ifFieldsValid, path: ['to'], message: '期間は1年以内にしてください' })
+export type SegmentCrossQuery = z.infer<typeof segmentCrossQuerySchema>
+
+const crossAnalysisItemSchema = z.object({
+  selection: z.enum(['全体', '主要チャネルまで', 'カスタム選択']),
+  showRooms: z.boolean(),
+  showGuests: z.boolean(),
+  showADR: z.boolean(),
+  showReservations: z.boolean(),
+  individualGroupTotal: z.enum(['individual', 'group', 'total']),
+  includeRoomType: z.boolean().optional(),
+  /** 「その他」の分析キー（マーケット・ソース・部屋タイプなど） */
+  otherKey: z.enum(CROSS_KEY_VALUES).optional(),
+})
+export const analysisPreferenceSchema = z.object({
+  dateFrom: importDateSchema,
+  dateTo: importDateSchema,
+  displayMode: z.enum(['table', 'graph']),
+  graphType: z.enum(['total', 'daily']),
+  channelAnalysis: crossAnalysisItemSchema,
+  regionAnalysis: crossAnalysisItemSchema,
+  groupAnalysis: crossAnalysisItemSchema,
+  cancelAnalysis: crossAnalysisItemSchema,
+  otherAnalysis: crossAnalysisItemSchema,
+  reservationTypeView: z.enum(['reservation', 'group']),
+  includeBatch: z.boolean(),
+})
+export const updateAnalysisPreferenceSchema = z.object({ hotelId: entityIdSchema, analysis: analysisPreferenceSchema })
+export type AnalysisPreference = z.infer<typeof analysisPreferenceSchema>
+export type UpdateAnalysisPreferenceInput = z.infer<typeof updateAnalysisPreferenceSchema>
 
 export const updatePreferencesSchema = z.object({
   hotelId: entityIdSchema,

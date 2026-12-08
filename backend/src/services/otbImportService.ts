@@ -290,6 +290,7 @@ function reservationData(hotel: ImportHotel, r: ReservationInputRow, roomTypeIdO
     noShow: r.noShow ?? false,
     market: r.market ?? null,
     source: r.source ?? null,
+    region: r.region ?? null,
   }
 }
 

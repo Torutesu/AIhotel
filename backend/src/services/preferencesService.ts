@@ -1,7 +1,7 @@
 import type { Prisma } from '@prisma/client'
 import { prisma } from '../lib/prisma.js'
 import { NotFoundError } from '../middlewares/errorHandler.js'
-import type { UpdatePreferencesInput } from '../lib/validators.js'
+import { analysisPreferenceSchema, type AnalysisPreference, type UpdateAnalysisPreferenceInput, type UpdatePreferencesInput } from '../lib/validators.js'
 
 // 利用者ごとの画面表示設定（#51-2）。
 //
@@ -122,4 +122,29 @@ export async function updatePreferencesService(
     hotelId: input.hotelId,
     dashboard: normalizeDashboard(saved.dashboard),
   }
+}
+
+// ---- セグメント別クロス分析の設定（分析タブ）。利用者ごと・ホテルごと ----
+
+/** 保存された設定（形が合わなければ null = 画面の既定値） */
+function normalizeAnalysis(value: unknown): AnalysisPreference | null {
+  const parsed = analysisPreferenceSchema.safeParse(value)
+  return parsed.success ? parsed.data : null
+}
+
+export async function getAnalysisPreferenceService(userId: string, hotelId: string): Promise<{ hotelId: string; analysis: AnalysisPreference | null }> {
+  const preference = await prisma.userPreference.findUnique({ where: { userId_hotelId: { userId, hotelId } }, select: { analysis: true } })
+  return { hotelId, analysis: normalizeAnalysis(preference?.analysis) }
+}
+
+export async function updateAnalysisPreferenceService(userId: string, input: UpdateAnalysisPreferenceInput) {
+  const tenantId = await getHotelTenantId(input.hotelId)
+  const analysis = input.analysis as unknown as Prisma.InputJsonObject
+  const saved = await prisma.userPreference.upsert({
+    where: { userId_hotelId: { userId, hotelId: input.hotelId } },
+    create: { userId, hotelId: input.hotelId, tenantId, analysis },
+    update: { analysis },
+    select: { analysis: true },
+  })
+  return { hotelId: input.hotelId, analysis: normalizeAnalysis(saved.analysis) }
 }
