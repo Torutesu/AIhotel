@@ -35,7 +35,9 @@ pnpm --filter backend build && pnpm --filter frontend build
 ## 必須ルール（例外なし）
 
 **セキュリティ・テナント分離**（マルチテナントSaaS。違反は本番事故になる）:
-- 新しいAPIルートには `authenticate` を必ず適用。公開可は `/auth/login`・`/auth/refresh`・ヘルスチェックのみ
+- 新しいAPIルートには `authenticate` を必ず適用。公開可は `/auth/login`・`/auth/refresh`・ヘルスチェックのみ。
+  例外は連携キーの受け口 `/api/v1/integrations/*`（#141）で、`authenticate` の代わりに `authenticateIntegrationKey` を使う。
+  鍵は1ホテル・取り込みだけに効く。ここに取り込み以外のルートを足さない
 - hotelId を受けるルートには `requireHotelAccess(...)`、変更系には `requireRole('ADMIN','MANAGER')` ＋ `writeAuditLog()`
 - **ADMIN を含め、テナントを越えたアクセスは `PLATFORM_ADMIN`（運営）以外に許さない**（#62）。
   ロールで早期 return してテナント判定を飛ばしてよいのは `PLATFORM_ADMIN` だけ。`role === 'ADMIN'` を

@@ -56,6 +56,7 @@ model Tenant {
   pricingLockPeriods       PricingLockPeriod[]
   priceBoundPeriods        PriceBoundPeriod[]
   hotelIntegrations        HotelIntegration[]
+  integrationKeys          IntegrationKey[]
   competitorObservations   CompetitorRateObservation[]
   competitorFetchRuns      CompetitorFetchRun[]
   weatherForecasts         WeatherForecast[]
@@ -210,6 +211,7 @@ model Hotel {
   pricingStrategyConfigs   PricingStrategyConfig[]
   pricingLockPeriods       PricingLockPeriod[]
   hotelIntegrations        HotelIntegration[]
+  integrationKeys          IntegrationKey[]
   aiPriceRecommendations   AiPriceRecommendation[]
   monthlyLandingSimulation MonthlyLandingSimulation[]
   alerts                   Alert[]
@@ -260,6 +262,32 @@ model HotelIntegration {
 
   @@unique([hotelId, kind])
   @@index([tenantId])
+}
+
+// 連携キー（#141 — 受け口の最小版）。ホテルの PC の取得プログラムが、人のログインなしで
+// 取り込み API（/api/v1/integrations/*）を呼ぶための鍵。1つの鍵は1つのホテルにだけ効き、取り込みしかできない。
+// 鍵そのものは発行時に1回だけ返し、DB には SHA-256 のハッシュだけを残す（リフレッシュトークンと同じ — hashToken）
+model IntegrationKey {
+  id              String    @id @default(cuid())
+  tenantId        String
+  tenant          Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  hotelId         String
+  hotel           Hotel     @relation(fields: [hotelId], references: [id], onDelete: Cascade)
+  // 用途の名前（例: はいむるぶし 取得PC）
+  name            String
+  // 画面で見分けるための先頭部分（例: rsk_AbCd1234）。鍵として使えない長さだけ持つ
+  keyPrefix       String
+  keyHash         String    @unique
+  createdByUserId String?
+  expiresAt       DateTime?
+  revokedAt       DateTime?
+  // 最後に使われた日時と接続元（受信が止まっていないかを見る — #144）
+  lastUsedAt      DateTime?
+  lastUsedIp      String?
+  createdAt       DateTime  @default(now())
+
+  @@index([tenantId])
+  @@index([hotelId])
 }
 
 enum IntegrationKind {

@@ -22,6 +22,7 @@ import { usersRouter } from './routes/users.js'
 import { preferencesRouter } from './routes/preferences.js'
 import { platformRouter } from './routes/platform.js'
 import { importsRouter } from './routes/imports.js'
+import { integrationsRouter } from './routes/integrations.js'
 import { auditLogsRouter } from './routes/auditLogs.js'
 import { externalSignalsRouter } from './routes/externalSignals.js'
 import { chatRouter } from './routes/chat.js'
@@ -194,6 +195,7 @@ app.use('/api/v1/users', usersRouter)
 app.use('/api/v1/preferences', preferencesRouter)
 app.use('/api/v1/platform', platformRouter)
 app.use('/api/v1/imports', importsRouter)
+app.use('/api/v1/integrations', integrationsRouter)
 app.use('/api/v1/audit-logs', auditLogsRouter)
 app.use('/api/v1/external-signals', externalSignalsRouter)
 app.use('/api/v1/chat', chatRouter)

@@ -19,7 +19,9 @@ import {
   integrationKindParamSchema,
   copyHotelSettingsSchema,
   updateIpRestrictionSchema,
+  createIntegrationKeySchema,
 } from '../lib/validators.js'
+import { getIntegrationKeys, createIntegrationKey, revokeIntegrationKey } from '../controllers/integrationKeysController.js'
 import { getIpRestriction, updateIpRestriction } from '../controllers/ipRestrictionController.js'
 import {
   getIntegrations,
@@ -250,6 +252,35 @@ settingsRouter.delete(
   validate(hotelIdQuerySchema, 'query'),
   requireHotelAccess((req) => req.query.hotelId),
   deleteIntegration
+)
+
+// 連携キー（#141 — 受け口の最小版）。ホテルの PC の取得プログラムが使う鍵。発行・失効・一覧は ADMIN（と運営）だけ
+// GET /api/v1/settings/integration-keys?hotelId=
+settingsRouter.get(
+  '/integration-keys',
+  requireRole('ADMIN'),
+  validate(hotelIdQuerySchema, 'query'),
+  requireHotelAccess((req) => req.query.hotelId),
+  getIntegrationKeys
+)
+
+// POST /api/v1/settings/integration-keys
+settingsRouter.post(
+  '/integration-keys',
+  requireRole('ADMIN'),
+  validate(createIntegrationKeySchema),
+  requireHotelAccess((req) => req.body?.hotelId),
+  createIntegrationKey
+)
+
+// DELETE /api/v1/settings/integration-keys/:id?hotelId=
+settingsRouter.delete(
+  '/integration-keys/:id',
+  requireRole('ADMIN'),
+  validate(idParamSchema, 'params'),
+  validate(hotelIdQuerySchema, 'query'),
+  requireHotelAccess((req) => req.query.hotelId),
+  revokeIntegrationKey
 )
 
 // POST /api/v1/settings/copy-from — 既存ホテルから設定を複製（#13）。

@@ -19,7 +19,7 @@ description: このリポジトリ（AIレベニュー管理システム）で�
 
 新しいAPIルートを追加するとき:
 
-1. `authenticate` ミドルウェアを必ず適用する（公開してよいのは `/auth/login`・`/auth/refresh`・ヘルスチェックのみ）。
+1. `authenticate` ミドルウェアを必ず適用する（公開してよいのは `/auth/login`・`/auth/refresh`・ヘルスチェックのみ。連携キーの受け口 `/api/v1/integrations/*` だけは `authenticateIntegrationKey` — #141）。
 2. hotelId を受け取るエンドポイントには `requireHotelAccess((req) => ...)` を適用する
    （自ホテル、hotelId が null なら自テナント内の全ホテル）。
    **ADMIN を含め、テナントを越えたアクセスは `PLATFORM_ADMIN`（運営）以外に許さない**（#62）。

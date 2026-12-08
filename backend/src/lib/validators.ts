@@ -587,6 +587,14 @@ export const upsertIntegrationSchema = z.object({
 
 export const integrationKindParamSchema = z.object({ kind: integrationKindSchema })
 
+// 連携キー（#141 — 受け口の最小版）。発行は ADMIN（と運営）だけ
+export const createIntegrationKeySchema = z.object({
+  hotelId: entityIdSchema,
+  name: z.string().trim().min(1, '名前は必須です').max(100, '名前は100文字以内で入力してください'),
+  // 有効期限（日数）。省略すると期限なし（失効させるまで使える）
+  expiresInDays: z.number().int('日数は整数で入力してください').min(1, '1日以上で入力してください').max(730, '有効期限は730日までです').optional(),
+})
+
 export const copyHotelSettingsSchema = z.object({
   hotelId: entityIdSchema,
   sourceHotelId: entityIdSchema,
@@ -1043,6 +1051,7 @@ export type CreateNewHotelInput = z.infer<typeof createNewHotelSchema>
 export type UpdateNewHotelInput = z.infer<typeof updateNewHotelSchema>
 export type ImportNewHotelsInput = z.infer<typeof importNewHotelsSchema>
 export type UpsertIntegrationInput = z.infer<typeof upsertIntegrationSchema>
+export type CreateIntegrationKeyInput = z.infer<typeof createIntegrationKeySchema>
 export type CopyHotelSettingsInput = z.infer<typeof copyHotelSettingsSchema>
 export type ImportSetupWorkbookInput = z.infer<typeof importSetupWorkbookSchema>
 export type CreateTenantInput = z.infer<typeof createTenantSchema>
