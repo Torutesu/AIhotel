@@ -18,9 +18,13 @@ test("個人別アカウントの招待・本人設定・再設定・停止が�
     await person.goto(url)
     await person.getByLabel("新しいパスワード",{exact:true}).fill(password)
     await person.getByLabel("パスワード（確認）",{exact:true}).fill(password)
-    const response = person.waitForResponse(res => res.url().endsWith("/api/demo/admin/activate") && res.request().method() === "POST")
-    await person.getByRole("button",{name:"設定して有効にする"}).click()
-    expect((await response).status(), "設定APIの認証・入力検証が成功すること").toBe(200)
+    await expect(person.getByLabel("新しいパスワード",{exact:true})).toHaveValue(password)
+    await expect(person.getByLabel("パスワード（確認）",{exact:true})).toHaveValue(password)
+    const [response] = await Promise.all([
+      person.waitForResponse(res => res.url().endsWith("/api/demo/admin/activate") && res.request().method() === "POST", { timeout: 20_000 }),
+      person.getByRole("button",{name:"設定して有効にする"}).click(),
+    ])
+    expect(response.status(), "設定APIの認証・入力検証が成功すること").toBe(200)
     await expect(person.getByText(/設定が完了しました/)).toBeVisible()
   }
   await setup(invite,"PersonBefore123")

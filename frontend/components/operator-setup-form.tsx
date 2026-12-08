@@ -28,6 +28,8 @@ export function OperatorSetupForm() {
     // 招待トークンをURLや履歴に残さず、この画面のメモリだけに保持する
     window.history.replaceState(null, "", window.location.pathname)
   }, [])
+  // HTMLだけが先に表示された間の入力を、初期化後の空stateで消さない。
+  // 入力と表示切替は招待の読み込み完了後に有効化する。
   async function submit(event: FormEvent) {
     event.preventDefault()
     if (!invite || busy) return
@@ -49,9 +51,9 @@ export function OperatorSetupForm() {
       <CardContent>
         {email ? <div className="space-y-4"><p>設定が完了しました。ログインID：{email}</p><Button asChild><Link href="/">ログイン画面へ</Link></Button></div> :
           <form onSubmit={submit} className="space-y-4">
-            <div className="space-y-2"><Label htmlFor="operator-new-password">新しいパスワード</Label><PasswordInput id="operator-new-password" visibilityLabel="新しいパスワード" autoComplete="new-password" minLength={PASSWORD_MIN_LENGTH} maxLength={PASSWORD_MAX_LENGTH} required value={password} onChange={event => setPassword(event.target.value)} /></div>
+            <div className="space-y-2"><Label htmlFor="operator-new-password">新しいパスワード</Label><PasswordInput id="operator-new-password" visibilityLabel="新しいパスワード" disabled={!invite || busy} autoComplete="new-password" minLength={PASSWORD_MIN_LENGTH} maxLength={PASSWORD_MAX_LENGTH} required value={password} onChange={event => setPassword(event.target.value)} /></div>
             <p className="text-sm text-muted-foreground">{PASSWORD_MIN_LENGTH}文字以上で英大文字・英小文字・数字を含めてください。</p>
-            <div className="space-y-2"><Label htmlFor="operator-confirm-password">パスワード（確認）</Label><PasswordInput id="operator-confirm-password" visibilityLabel="確認用パスワード" autoComplete="new-password" required value={confirmation} onChange={event => setConfirmation(event.target.value)} /></div>
+            <div className="space-y-2"><Label htmlFor="operator-confirm-password">パスワード（確認）</Label><PasswordInput id="operator-confirm-password" visibilityLabel="確認用パスワード" disabled={!invite || busy} autoComplete="new-password" required value={confirmation} onChange={event => setConfirmation(event.target.value)} /></div>
             {error && <div><p role="alert" className="text-sm text-destructive">{error}</p><Link className="underline" href="/">設定済みの方はログイン画面へ</Link></div>}
             <Button type="submit" disabled={!invite || busy} className="w-full">{busy ? "設定中…" : "設定して有効にする"}</Button>
           </form>}
