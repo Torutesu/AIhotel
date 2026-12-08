@@ -922,6 +922,8 @@ export const monthQuerySchema = z.object({
 // フリー分析（GET /analysis/free — 予約明細から。D-13）。日付は軸1だけ（クロスすると表が大きくなりすぎる）
 export const FREE_ANALYSIS_AXES = ['channel', 'booking', 'guests', 'dayofweek', 'date'] as const
 export const FREE_ANALYSIS_METRICS = ['rooms', 'occupancy', 'adr', 'revpar', 'revenue', 'bookings'] as const
+export const segmentCurvesQuerySchema = monthQuerySchema.extend({ by: z.enum(['channel', 'roomType']) })
+export type SegmentCurvesQuery = z.infer<typeof segmentCurvesQuerySchema>
 export const freeAnalysisQuerySchema = monthQuerySchema
   .extend({
     axis1: z.enum(FREE_ANALYSIS_AXES),

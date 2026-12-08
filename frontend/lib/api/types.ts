@@ -796,11 +796,27 @@ export interface ChannelCategoryRow {
 }
 
 /** GET /api/v1/analysis/room-types（#88） */
+/** GET /api/v1/analysis/segment-curves — チャネル・部屋タイプごとの月の予約の積み上がり（予約明細から） */
+export interface SegmentCurves {
+  by: "channel" | "roomType"
+  /** 対象月にかかる予約明細の件数（0 なら取り込み前） */
+  reservations: number
+  segments: Array<{
+    /** チャネルの値、または部屋タイプの ID（不明は「（不明）」） */
+    key: string
+    roomNights: number
+    revenue: number | null
+    curve: Array<{ lead: number; rooms: number; lastYear: number | null }>
+  }>
+}
+
 export interface RoomTypeBreakdown {
   hotelId: string
   year: number
   month: number
   actualDays: number
+  /** daily = 部屋タイプ別の日次実績、reservations = 予約明細から（先の日は予約済みの室数） */
+  source?: "daily" | "reservations"
   roomTypes: Array<{
     roomTypeId: string
     name: string

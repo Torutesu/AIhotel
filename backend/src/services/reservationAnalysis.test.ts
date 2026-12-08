@@ -128,3 +128,31 @@ describe('aggregateStayMonthCurve（月単位のブッキングカーブ）', ()
     expect(k(0).segments).toMatchObject({ '1名': 2, '2名': 4 }) // 2室2名は1室1名
   })
 })
+
+describe('aggregateSegmentCurves（チャネル・部屋タイプごとの月の積み上がり）', () => {
+  it('区分ごとに対象月の室泊・売上と、残日数ごとの予約済みの室数を出す', async () => {
+    const { aggregateSegmentCurves, SEGMENT_CURVE_LEADS } = await import('./reservationAnalysis.js')
+    const d = (s: string) => new Date(`${s}T00:00:00Z`)
+    const row = (channel: string, booked: string, checkIn: string, nights: number, cancelled: string | null = null) => ({
+      bookedDate: d(booked), checkInDate: d(checkIn), nights, rooms: 1, guests: 2, revenue: 10000 * nights, cancelledDate: cancelled ? d(cancelled) : null, channel,
+    })
+    const rows = [
+      row('楽天', '2026-11-01', '2026-12-10', 2),
+      row('楽天', '2026-12-08', '2026-12-10', 1),
+      row('公式', '2026-11-20', '2026-12-31', 2), // 12月は1泊ぶん
+      row('公式', '2026-11-01', '2026-12-05', 1, '2026-11-30'),
+    ]
+    const { segments, reservations } = aggregateSegmentCurves(
+      { rows, lastYearRows: [], start: d('2026-12-01'), end: d('2027-01-01') },
+      (r) => r.channel
+    )
+    expect(reservations).toBe(4)
+    const rakuten = segments.find((s) => s.key === '楽天')!
+    expect(rakuten).toMatchObject({ roomNights: 3, revenue: 30000 })
+    const at = (lead: number) => rakuten.curve[SEGMENT_CURVE_LEADS.indexOf(lead)]
+    expect(at(0).rooms).toBe(3)
+    expect(at(7).rooms).toBe(2) // 12/8 の予約はまだ
+    expect(at(0).lastYear).toBeNull()
+    expect(segments.find((s) => s.key === '公式')).toMatchObject({ roomNights: 1 })
+  })
+})

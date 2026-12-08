@@ -96,6 +96,21 @@ describeIntegration('在庫表', () => {
     expect(data.rows[1].segments['AGT団体']).toEqual({ booked: 0, wash: 0, expected: 0 })
   })
 
+  it('部屋タイプ別の日次実績が無い月は予約明細から部屋タイプ別を出し、区分ごとの月の積み上がりも出す', async () => {
+    const target = day(1)
+    const q = { hotelId: HOTEL, year: target.getUTCFullYear(), month: target.getUTCMonth() + 1 }
+    const types = await request(app).get('/api/v1/analysis/room-types').query(q).set('Authorization', `Bearer ${token}`)
+    expect(types.status, JSON.stringify(types.body)).toBe(200)
+    expect(types.body.data.source).toBe('reservations')
+    expect(types.body.data.roomTypes.find((t: { code: string }) => t.code === 'TWN')).toMatchObject({ soldRooms: 15 })
+
+    const curves = await request(app).get('/api/v1/analysis/segment-curves').query({ ...q, by: 'roomType' }).set('Authorization', `Bearer ${token}`)
+    expect(curves.status, JSON.stringify(curves.body)).toBe(200)
+    const twn = curves.body.data.segments.find((s: { key: string }) => s.key === types.body.data.roomTypes.find((t: { code: string }) => t.code === 'TWN').roomTypeId)
+    expect(twn.roomNights).toBe(15)
+    expect(twn.curve.at(-1)).toMatchObject({ lead: 0, rooms: 15 })
+  })
+
   it('他テナントのホテルは見られない', async () => {
     const res = await request(app)
       .get('/api/v1/dashboard/inventory')

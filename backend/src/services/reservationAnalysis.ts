@@ -246,6 +246,64 @@ async function loadMonth(hotelId: string, year: number, month: number) {
   return { rows, lastYearRows, start, end, totalRooms: hotel.totalRooms }
 }
 
+// ---- 区分（チャネル・部屋タイプ）ごとの月の予約の積み上がり（分析タブの需要構成 — D-13） ----
+
+export type SegmentAxis = 'channel' | 'roomType'
+export const UNKNOWN_SEGMENT = '（不明）'
+
+/** 区分ごとの販売室泊・売上と、月の予約の積み上がり（純関数）。keyOf が区分の値を返す */
+export function aggregateSegmentCurves<R extends ReservationRecord>(
+  { rows, lastYearRows, start, end }: { rows: R[]; lastYearRows: R[]; start: Date; end: Date },
+  keyOf: (r: R) => string
+) {
+  const parts = monthParts(rows, start, end)
+  const lyStart = new Date(Date.UTC(start.getUTCFullYear() - 1, start.getUTCMonth(), 1))
+  const lyEnd = new Date(Date.UTC(end.getUTCFullYear() - 1, end.getUTCMonth(), 1))
+  const lyParts = monthParts(lastYearRows, lyStart, lyEnd)
+  const keys = [...new Set(parts.map((p) => keyOf(p.r as R)))]
+  const segments = keys.map((key) => {
+    const mine = parts.filter((p) => keyOf(p.r as R) === key)
+    const lyMine = lyParts.filter((p) => keyOf(p.r as R) === key)
+    const m = metrics(mine.filter((p) => !p.cancelled))
+    return {
+      key,
+      roomNights: m.roomNights,
+      revenue: m.revenue,
+      curve: SEGMENT_CURVE_LEADS.map((lead) => ({
+        lead,
+        rooms: roomsAsOfLead(mine, lead),
+        lastYear: lyParts.length > 0 ? roomsAsOfLead(lyMine, lead) : null,
+      })),
+    }
+  })
+  return { segments: segments.sort((a, b) => b.roomNights - a.roomNights), reservations: parts.length }
+}
+
+/** GET /analysis/segment-curves?by=channel|roomType */
+export async function getSegmentCurvesService(hotelId: string, year: number, month: number, by: SegmentAxis) {
+  const hotel = await loadReservationHotel(hotelId)
+  const sold = soldReservationWhere(hotel.compCountsAsSold)
+  const { start, end } = monthRange(year, month)
+  const ly = monthRange(year - 1, month)
+  const select = {
+    bookedDate: true,
+    checkInDate: true,
+    nights: true,
+    rooms: true,
+    guests: true,
+    revenue: true,
+    cancelledDate: true,
+    channel: true,
+    roomTypeId: true,
+  } as const
+  const [rows, lastYearRows] = await Promise.all([
+    prisma.reservation.findMany({ where: { hotelId, ...sold, checkInDate: { gte: new Date(start.getTime() - 60 * DAY_MS), lt: end } }, select }),
+    prisma.reservation.findMany({ where: { hotelId, ...sold, checkInDate: { gte: new Date(ly.start.getTime() - 60 * DAY_MS), lt: ly.end } }, select }),
+  ])
+  const keyOf = (r: (typeof rows)[number]) => (by === 'channel' ? r.channel?.trim() : r.roomTypeId) || UNKNOWN_SEGMENT
+  return { by, ...aggregateSegmentCurves({ rows, lastYearRows, start, end }, keyOf) }
+}
+
 /** GET /analysis/booking-windows */
 export async function getBookingWindowsService(hotelId: string, year: number, month: number) {
   return aggregateBookingWindows(await loadMonth(hotelId, year, month))

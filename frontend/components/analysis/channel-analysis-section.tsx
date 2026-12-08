@@ -3,7 +3,7 @@
 // チャネル別（#88 / GET /analysis/channels）。対象月の実績を販売チャネルごとに集計する。
 // 2026-10 PDF c分析02: 表とグラフを部屋タイプ別・利用人数別と同じ見方にそろえ、前月比ではなく前年同月比を出す。
 // チャネルは 100 を超えることもあるため上位10社を出し、残りは「その他」にまとめる。
-// チャネル別の実績は PMS/OTA 連携（Phase 4）まで CSV 取り込みや seed で入る。
+// チャネル別の実績は PMS/OTA 連携（Phase 4）まで CSV 取り込みや seed で入る。月の予約の積み上がりは予約明細から（GET /analysis/segment-curves）。
 
 import { useMemo } from "react"
 
@@ -16,6 +16,7 @@ import { api, type ChannelBreakdown, type ChannelCategoryRow } from "@/lib/api"
 import { monthLabel, parseMonthStr } from "@/lib/date"
 import { useTargetPeriod, type AnalysisSectionProps } from "@/components/analysis/section-props"
 import {
+  attachCurves,
   CompositionShareCharts,
   CompositionTable,
   SegmentMonthCurveChart,
@@ -36,11 +37,17 @@ export function ChannelAnalysisSection(props: AnalysisSectionProps) {
     [hotelId, year, month],
     "チャネル別の実績の取得に失敗しました",
   )
+  const curves = useApiQuery(
+    hotelId ? () => api.segmentCurves(hotelId, year, month, "channel") : null,
+    [hotelId, year, month],
+    "チャネル別の予約の積み上がりの取得に失敗しました",
+  )
   const channels = useMemo(() => data?.channels ?? [], [data])
   const rows = useMemo<CompositionRow[]>(
     () =>
       topWithOthers(
-        channels.map((c) => ({
+        attachCurves(
+          channels.map((c) => ({
           key: c.channel,
           name: c.name ?? c.channel,
           soldRooms: c.roomsSold,
@@ -55,12 +62,14 @@ export function ChannelAnalysisSection(props: AnalysisSectionProps) {
           avgNights: null,
           yoy: c.revenueYoy,
           lastYearRevenue: c.lastYearRevenue,
-        })),
+          })),
+          curves.data,
+        ),
         TOP_CHANNELS,
         "社",
         true,
       ),
-    [channels],
+    [channels, curves.data],
   )
 
   return (

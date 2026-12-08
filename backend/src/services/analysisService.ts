@@ -1,5 +1,6 @@
 import { prisma } from '../lib/prisma.js'
 import { channelLookup, listSalesChannelsService } from './salesChannelService.js'
+import { getSegmentCurvesService } from './reservationAnalysis.js'
 import { loadSellableRooms } from './capacity.js'
 import { loadOnHandRevenue } from './onHandRevenue.js'
 import { NotFoundError } from '../middlewares/errorHandler.js'
@@ -342,7 +343,23 @@ export async function getRoomTypeBreakdownService(hotelId: string, year: number,
     }),
   ])
   const actualDays = new Set(rows.map((r) => r.dailyDataId)).size
-  return { hotelId, year, month, actualDays, roomTypes: aggregateRoomTypes(roomTypes, rows, actualDays, lastYearRows) }
+  if (rows.length > 0) {
+    return { hotelId, year, month, actualDays, source: 'daily' as const, roomTypes: aggregateRoomTypes(roomTypes, rows, actualDays, lastYearRows) }
+  }
+  // 部屋タイプ別の日次実績が無い月は、予約明細（部屋タイプつき）から作る。先の日は予約済みの室数（オンハンド）
+  const fromReservations = await getSegmentCurvesService(hotelId, year, month, 'roomType')
+  const lastYear = await getSegmentCurvesService(hotelId, year - 1, month, 'roomType')
+  const toRows = (segments: typeof fromReservations.segments) =>
+    segments.map((seg) => ({ roomTypeId: seg.key, soldRooms: seg.roomNights, revenue: seg.revenue }))
+  const days = Math.round((end.getTime() - start.getTime()) / 86_400_000)
+  return {
+    hotelId,
+    year,
+    month,
+    actualDays: fromReservations.reservations > 0 ? days : 0,
+    source: fromReservations.reservations > 0 ? ('reservations' as const) : ('daily' as const),
+    roomTypes: aggregateRoomTypes(roomTypes, toRows(fromReservations.segments), days, toRows(lastYear.segments)),
+  }
 }
 
 // ======================================

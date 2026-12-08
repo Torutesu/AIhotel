@@ -17,6 +17,7 @@ import type {
   MonthCurve,
   MonthPace,
   RoomTypeBreakdown,
+  SegmentCurves,
 } from "./types"
 
 const monthQuery = (hotelId: string, year: number, month: number) =>
@@ -68,6 +69,14 @@ export const analysisEndpoints = {
     return withDemoFallback(
       () => rawRequest(`/api/v1/analysis/channels?${monthQuery(hotelId, year, month)}`),
       () => mockChannelBreakdown(hotelId, year, month)
+    )
+  },
+
+  /** チャネル・部屋タイプごとの月の予約の積み上がり（予約明細から）。デモでは区分なし（サンプルの形を出す） */
+  segmentCurves(hotelId: string, year: number, month: number, by: "channel" | "roomType"): Promise<SegmentCurves> {
+    return withDemoFallback(
+      () => rawRequest(`/api/v1/analysis/segment-curves?${monthQuery(hotelId, year, month)}&by=${by}`),
+      () => ({ by, reservations: 0, segments: [] })
     )
   },
 
