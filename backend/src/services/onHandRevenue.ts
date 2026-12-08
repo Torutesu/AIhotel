@@ -56,11 +56,14 @@ export async function loadOnHandRevenue(
   hotelId: string,
   from: Date,
   to: Date,
-  compCountsAsSold: boolean
+  compCountsAsSold: boolean,
+  /** 指定するとその部屋タイプの予約だけ */
+  roomTypeId?: string
 ): Promise<Map<number, OnHandRevenueDay>> {
   const rows = await prisma.reservation.findMany({
     where: {
       hotelId,
+      ...(roomTypeId ? { roomTypeId } : {}),
       ...soldReservationWhere(compCountsAsSold),
       cancelledDate: null,
       checkInDate: { gte: new Date(from.getTime() - 60 * DAY_MS), lt: to },

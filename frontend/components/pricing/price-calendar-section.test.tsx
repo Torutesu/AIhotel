@@ -186,8 +186,8 @@ describe("PriceCalendarSection", () => {
     expect(cells[9]).toBe("60.0%")
     // 月計の稼働率はタイプの室数（50室）に対して: 結果の出た日 20室 ÷ 50室
     expect(screen.getByText(/稼働率は月のタイプの室数に対して/)).toBeTruthy()
-    // 先の日のタイプ別の予約は PMS 連携後
-    expect(screen.getByText(/タイプ別の先の日の予約（現在稼働率・現在ADR・現在売上）は、PMS／サイトコントローラー連携後に表示します/)).toBeTruthy()
+    // 先の日のタイプ別の予約は、部屋タイプの入った予約明細が無いと出ない
+    expect(screen.getByText(/タイプ別の先の日の予約（現在稼働率・現在ADR・現在売上）は、部屋タイプの入った予約明細を取り込むと表示します/)).toBeTruthy()
     expect(screen.getByText("オンハンド状況")).toBeTruthy()
   })
 

@@ -186,6 +186,14 @@ export async function getPricingCalendarService(hotelId: string, year: number, m
     activeCount > 0 ? roomType.count / activeCount : 0
   )
   const typeActualByDate = new Map(typeActuals.map((a) => [a.dailyData.date.toISOString().slice(0, 10), a]))
+  // 結果の出ていない日のタイプ別の予約（予約明細から）。その日にホテル全体の予約明細があれば、このタイプの予約が無い日は 0 室
+  const typeOnHand = await loadOnHandRevenue(hotelId, start > today ? start : today, end, hotel.compCountsAsSold, roomType.id)
+  const typeOnHandOf = (date: string) => {
+    const t = new Date(`${date}T00:00:00Z`).getTime()
+    if (t < today.getTime() || !onHandRevenue.has(t)) return null
+    const r = typeOnHand.get(t)
+    return { rooms: r?.rooms ?? 0, revenue: r?.revenue ?? 0, revenueRooms: r?.roomsWithRevenue ?? 0 }
+  }
 
   return {
     hotelId,
@@ -195,7 +203,13 @@ export async function getPricingCalendarService(hotelId: string, year: number, m
     totalRooms: roomType.count,
     roomType: { id: roomType.id, name: roomType.name, count: roomType.count },
     calendar: calendar.map((day) =>
-      toRoomTypeDay(day, { count: roomType.count, hotelRooms: totalRooms, mix, actual: typeActualByDate.get(day.date) ?? null })
+      toRoomTypeDay(day, {
+        count: roomType.count,
+        hotelRooms: totalRooms,
+        mix,
+        actual: typeActualByDate.get(day.date) ?? null,
+        onHand: typeActualByDate.has(day.date) ? null : typeOnHandOf(day.date),
+      })
     ),
   }
 }

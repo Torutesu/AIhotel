@@ -111,6 +111,19 @@ describeIntegration('在庫表', () => {
     expect(twn.curve.at(-1)).toMatchObject({ lead: 0, rooms: 15 })
   })
 
+  it('価格カレンダーのタイプ別は、先の日の予約を予約明細から出す', async () => {
+    const target = day(1)
+    const types = await prisma.roomType.findMany({ where: { hotelId: HOTEL }, select: { id: true, code: true } })
+    const twn = types.find((t) => t.code === 'TWN')!
+    const res = await request(app)
+      .get('/api/v1/pricing/calendar')
+      .query({ hotelId: HOTEL, year: target.getUTCFullYear(), month: target.getUTCMonth() + 1, roomTypeId: twn.id })
+      .set('Authorization', `Bearer ${token}`)
+    expect(res.status, JSON.stringify(res.body)).toBe(200)
+    const d1 = res.body.data.calendar.find((d: { date: string }) => d.date === iso(target))
+    expect(d1).toMatchObject({ onHandRooms: 15, currentOccupancy: 0.5, onHandAdr: 4000, currentRevenue: 60000 }) // 1件 20,000円 × 3件 ÷ 15室
+  })
+
   it('他テナントのホテルは見られない', async () => {
     const res = await request(app)
       .get('/api/v1/dashboard/inventory')

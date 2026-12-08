@@ -187,7 +187,7 @@ export function PriceCalendarSection({
   const tableRooms = selectedType ? (typeData?.totalRooms ?? null) : totalRooms
   const summary = useMemo(() => summarizeCalendar(days, tableRooms), [days, tableRooms])
   const hasPending = days.some((d) => d.onHandAdr == null && d.actualAdr == null)
-  // タイプ別の先の日の予約は PMS／サイトコントローラー連携まで無い
+  // タイプ別の先の日の予約は、部屋タイプの入った予約明細が無い日は無い
   const typeOnHandPending = selectedType != null && days.some((d) => d.onHandRooms == null && d.actualAdr == null)
 
   return (
@@ -435,12 +435,12 @@ export function PriceCalendarSection({
               </table>
               {!typeLoading && !typeError && hasPending && (
                 <p className="mt-2 text-[11px] text-muted-foreground">
-                  「-」の現在ADR・現在売上は、予約の単価・売上を PMS から受け取れるようになってから表示します（今は結果の出た日だけ）。
+                  「-」の現在ADR・現在売上は、室料の入った予約明細を取り込むと表示します（今は結果の出た日だけ）。
                 </p>
               )}
               {!typeLoading && !typeError && typeOnHandPending && (
                 <p className="mt-1 text-[11px] text-muted-foreground">
-                  タイプ別の先の日の予約（現在稼働率・現在ADR・現在売上）は、PMS／サイトコントローラー連携後に表示します。結果の出た日はタイプ別の実績です。
+                  タイプ別の先の日の予約（現在稼働率・現在ADR・現在売上）は、部屋タイプの入った予約明細を取り込むと表示します。結果の出た日はタイプ別の実績です。
                 </p>
               )}
             </div>
