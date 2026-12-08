@@ -186,14 +186,13 @@ describeIntegration('自ホテルの hotelId と他のレコード ID の組み�
     it.each(cases({} as RecordIds).map((c) => c.name))('%s', async (name) => {
       const c = cases(other).find((x) => x.name === name)!
       const before = await snapshot(prisma, other)
+      const auditsBefore = await prisma.auditLog.count({ where: { tenantId: TENANT_B } })
       const res = await send(c)
       expect(res.status, JSON.stringify(res.body)).toBe(404)
       expect(res.body.success).toBe(false)
       expect(await snapshot(prisma, other)).toEqual(before)
-    })
-
-    it('他テナントのレコードを操作しようとしたことは、監査ログに変更として残らない', async () => {
-      expect(await prisma.auditLog.count({ where: { tenantId: TENANT_B } })).toBe(0)
+      // 相手のテナントの監査ログに「変更した」記録が残らない
+      expect(await prisma.auditLog.count({ where: { tenantId: TENANT_B } })).toBe(auditsBefore)
     })
   })
 
