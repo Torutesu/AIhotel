@@ -1085,6 +1085,16 @@ export const monthlyReportQuerySchema = z.object({
   format: z.enum(['pdf', 'excel']),
 })
 
+/** 期間レポート（四半期・年次・カスタム）。開始の年月から months か月（24か月まで） */
+export const periodReportQuerySchema = z.object({
+  hotelId: entityIdSchema,
+  fromYear: z.coerce.number().int().min(2020).max(2100),
+  fromMonth: z.coerce.number().int().min(1).max(12),
+  months: z.coerce.number().int().min(1).max(24, '期間は24か月までにしてください'),
+  format: z.enum(['pdf', 'excel']),
+  kind: z.enum(['quarterly', 'annual', 'custom']).optional(),
+})
+
 // ======================================
 // Forecast Validators（F-DP-05 / F-DP-03）
 // ======================================

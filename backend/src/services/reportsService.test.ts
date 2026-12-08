@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { dataVersionKey, isReportCacheable, monthsElapsedSince } from './reportsService.js'
+import { dataVersionKey, isReportCacheable, monthsElapsedSince, periodMonths, totalPeriod } from './reportsService.js'
 
 const today = new Date(Date.UTC(2026, 8, 11)) // 2026-09-11
 
@@ -82,5 +82,39 @@ describe('dataVersionKey (C-2)', () => {
     const b = new Date('2026-07-01T00:00:00Z')
     expect(dataVersionKey(a, b)).toBe(dataVersionKey(b, a))
     expect(dataVersionKey(a, b)).toBe(`v${b.getTime()}`)
+  })
+})
+
+describe('期間レポート', () => {
+  it('年をまたいで月を並べる', () => {
+    expect(periodMonths(2026, 11, 3)).toEqual([
+      { year: 2026, month: 11 },
+      { year: 2026, month: 12 },
+      { year: 2027, month: 1 },
+    ])
+  })
+
+  it('ADR・稼働率・RevPAR は合計から出し直し、予算は全部の月にあるときだけ比べる', () => {
+    const row = (roomRevenue: number, soldRooms: number, roomNights: number, budgetRevenue: number | null) => ({
+      year: 2026,
+      month: 1,
+      roomRevenue,
+      soldRooms,
+      roomNights,
+      adr: 0,
+      occupancyRate: 0,
+      revPar: 0,
+      guests: soldRooms * 2,
+      daysWithActuals: 30,
+      budgetRevenue,
+      budgetRatio: null,
+      lastYearRevenue: 1000,
+      lastYearRatio: null,
+    })
+    const total = totalPeriod([row(1_000_000, 100, 200, 900_000), row(3_000_000, 150, 300, null)])
+    expect(total).toMatchObject({ roomRevenue: 4_000_000, soldRooms: 250, adr: 16000, occupancyRate: 0.5, revPar: 8000, guests: 500, daysWithActuals: 60 })
+    expect(total.budgetRevenue).toBeNull()
+    expect(total.budgetRatio).toBeNull()
+    expect(total.lastYearRevenue).toBe(2000)
   })
 })

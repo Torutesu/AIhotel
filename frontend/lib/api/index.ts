@@ -466,6 +466,17 @@ export const api = {
     )
   },
 
+  /** 期間レポート（四半期・年次・カスタム）。開始の年月から months か月（24か月まで） */
+  periodReport(
+    hotelId: string,
+    range: { fromYear: number; fromMonth: number; months: number; kind: "quarterly" | "annual" | "custom" },
+    format: "pdf" | "excel"
+  ): Promise<BinaryDownload> {
+    return rawBinaryRequest(
+      `/api/v1/reports/period?hotelId=${hotelId}&fromYear=${range.fromYear}&fromMonth=${range.fromMonth}&months=${range.months}&kind=${range.kind}&format=${format}`
+    )
+  },
+
   bookingCurve(hotelId: string, date: string): Promise<BookingCurve> {
     return withDemoFallback(
       () => rawRequest(`/api/v1/daily/booking-curve?hotelId=${hotelId}&date=${date}`),
