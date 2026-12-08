@@ -161,7 +161,7 @@ function DayAnalysisContent({ day, onClose }: { day: PricingCalendarDay; onClose
               <CardContent>
                 <div className="text-2xl font-semibold text-primary">{yen(day.recommendedPrice)}</div>
                 <div className="mt-1 flex items-center gap-2">
-                  {day.rankLabel && <Badge className={`${getRankBadgeColor(day.recommendedRank ?? 0)} text-sm font-bold`}>{day.rankLabel}</Badge>}
+                  {day.rankLabel && <Badge className={`${getRankBadgeColor(day.recommendedRank ?? 0, ranks?.length ? Math.max(...ranks.map((r) => r.rank)) : null)} text-sm font-bold`}>{day.rankLabel}</Badge>}
                 </div>
               </CardContent>
             </Card>

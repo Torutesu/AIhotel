@@ -19,7 +19,7 @@ describe('aggregateBookingWindows', () => {
   const rows = [
     r({ bookedDate: d('2026-12-10') }), // 当日
     r({ bookedDate: d('2026-12-08'), rooms: 2, revenue: 50000, guests: 4 }), // 1-3日前
-    r({ bookedDate: d('2026-11-01'), checkInDate: d('2026-12-30'), nights: 3, revenue: 60000 }), // 31-60日前。12/30・12/31 の2泊だけが対象月
+    r({ bookedDate: d('2026-11-01'), checkInDate: d('2026-12-30'), nights: 3, revenue: 60000 }), // 46-60日前。12/30・12/31 の2泊だけが対象月
     r({ bookedDate: d('2026-12-07'), cancelledDate: d('2026-12-09') }), // 1-3日前のキャンセル
   ]
   const result = aggregateBookingWindows({ rows, lastYearRows: [], ...month })
@@ -30,7 +30,7 @@ describe('aggregateBookingWindows', () => {
     const short = result.bookings.find((b) => b.window === '1-3日前')!
     expect(short).toMatchObject({ soldRooms: 2, adr: 25000, guestUnitPrice: 12500, dor: 2 })
     expect(short.cancelRate).toBeCloseTo(33.3, 1) // 取消1室 ÷（2 + 1）
-    const long = result.bookings.find((b) => b.window === '31-60日前')!
+    const long = result.bookings.find((b) => b.window === '46-60日前')!
     expect(long).toMatchObject({ soldRooms: 2, revenue: 40000, avgNights: 3 })
     // 室料の構成比: 20,000 + 50,000 + 40,000 = 110,000
     expect(sameDay.revenueShare).toBeCloseTo(18.2, 1)
@@ -126,5 +126,55 @@ describe('aggregateStayMonthCurve（月単位のブッキングカーブ）', ()
     expect(k(0)).toMatchObject({ cumulative: 6, monthly: 2 }) // 月末: 12/3 の2泊。泊のあとの取消は数えたまま
     expect(k(0).lastYearCumulative).toBeNull()
     expect(k(0).segments).toMatchObject({ '1名': 2, '2名': 4 }) // 2室2名は1室1名
+  })
+})
+
+describe('aggregateSegmentCurves（チャネル・部屋タイプごとの月の積み上がり）', () => {
+  it('区分ごとに対象月の室泊・売上と、残日数ごとの予約済みの室数を出す', async () => {
+    const { aggregateSegmentCurves, SEGMENT_CURVE_LEADS } = await import('./reservationAnalysis.js')
+    const d = (s: string) => new Date(`${s}T00:00:00Z`)
+    const row = (channel: string, booked: string, checkIn: string, nights: number, cancelled: string | null = null) => ({
+      bookedDate: d(booked), checkInDate: d(checkIn), nights, rooms: 1, guests: 2, revenue: 10000 * nights, cancelledDate: cancelled ? d(cancelled) : null, channel,
+    })
+    const rows = [
+      row('楽天', '2026-11-01', '2026-12-10', 2),
+      row('楽天', '2026-12-08', '2026-12-10', 1),
+      row('公式', '2026-11-20', '2026-12-31', 2), // 12月は1泊ぶん
+      row('公式', '2026-11-01', '2026-12-05', 1, '2026-11-30'),
+    ]
+    const { segments, reservations } = aggregateSegmentCurves(
+      { rows, lastYearRows: [], start: d('2026-12-01'), end: d('2027-01-01') },
+      (r) => r.channel
+    )
+    expect(reservations).toBe(4)
+    const rakuten = segments.find((s) => s.key === '楽天')!
+    expect(rakuten).toMatchObject({ roomNights: 3, revenue: 30000 })
+    const at = (lead: number) => rakuten.curve[SEGMENT_CURVE_LEADS.indexOf(lead)]
+    expect(at(0).rooms).toBe(3)
+    expect(at(7).rooms).toBe(2) // 12/8 の予約はまだ
+    expect(at(0).lastYear).toBeNull()
+    expect(segments.find((s) => s.key === '公式')).toMatchObject({ roomNights: 1 })
+  })
+})
+
+describe('aggregateStayDateBreakdowns（宿泊日の団体・部屋タイプ別）', () => {
+  it('残日数ごとの団体の室数と、部屋タイプ別の室数・ADR を出す', async () => {
+    const { aggregateStayDateBreakdowns } = await import('./reservationAnalysis.js')
+    const d = (s: string) => new Date(`${s}T00:00:00Z`)
+    const base = { nights: 1, guests: 2, cancelledDate: null, checkInDate: d('2026-12-20') }
+    const rows = [
+      { ...base, bookedDate: d('2026-12-01'), rooms: 5, revenue: 100000, segment: 'GROUP' as const, roomTypeId: 'TWN' },
+      { ...base, bookedDate: d('2026-12-18'), rooms: 1, revenue: 30000, segment: 'INDIVIDUAL' as const, roomTypeId: 'TWN' },
+      { ...base, bookedDate: d('2026-12-10'), rooms: 2, revenue: 50000, segment: 'INDIVIDUAL' as const, roomTypeId: null },
+    ]
+    const { groupRooms, roomType } = aggregateStayDateBreakdowns(rows, d('2026-12-20'), 0, [
+      { id: 'TWN', name: 'ツイン' },
+      { id: 'STE', name: 'スイート' },
+    ])
+    expect(groupRooms?.find((p) => p.daysBefore === 0)?.rooms).toBe(5)
+    expect(groupRooms?.find((p) => p.daysBefore === 30)?.rooms).toBe(0)
+    expect(roomType.map((s) => s.label)).toEqual(['ツイン'])
+    expect(roomType[0].points.find((p) => p.daysBefore === 0)).toEqual({ daysBefore: 0, roomsBooked: 6, adr: Math.round(130000 / 6) })
+    expect(roomType[0].points.find((p) => p.daysBefore === 5)).toMatchObject({ roomsBooked: 5, adr: 20000 })
   })
 })

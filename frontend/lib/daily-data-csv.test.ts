@@ -38,4 +38,12 @@ describe("parseDailyDataCsv（#82）", () => {
     expect(errors[0]).toMatchObject({ line: 1 })
     expect(errors[0].message).toContain("室料売上")
   })
+  it("販売可能室数の列（任意）を読む。空欄は付けない", () => {
+    const { rows, errors } = parseDailyDataCsv("日付,販売室数,室料売上,販売可能室数\n2026-09-01,80,1600000,95\n2026-09-02,60,1200000,\n2026-09-03,60,1200000,-1\n")
+    expect(rows).toEqual([
+      { date: "2026-09-01", soldRooms: 80, totalRevenue: 1600000, guests: null, availableRooms: 95 },
+      { date: "2026-09-02", soldRooms: 60, totalRevenue: 1200000, guests: null },
+    ])
+    expect(errors[0].message).toContain("販売可能室数")
+  })
 })

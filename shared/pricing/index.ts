@@ -76,9 +76,12 @@ export function toRoomTypeDay<
     mix: RoomTypeMix
     /** その日のタイプ別の実績。無ければ null */
     actual: { soldRooms: number | null; revenue: number | null } | null
+    /** 結果の出ていない日のタイプ別の予約（予約明細から）。revenue は室料のある予約の分だけ、revenueRooms はその室数 */
+    onHand?: { rooms: number; revenue: number; revenueRooms: number } | null
   }
 ): Omit<T, keyof RoomTypeDayValues> & RoomTypeDayValues {
   const { count, hotelRooms, mix, actual } = ctx
+  const onHand = actual ? null : (ctx.onHand ?? null)
   const sold = actual?.soldRooms ?? null
   const actualOccupancy = sold != null && count > 0 ? round3(sold / count) : null
   const actualAdr = sold != null && sold > 0 && actual?.revenue != null ? Math.round(actual.revenue / sold) : null
@@ -99,10 +102,10 @@ export function toRoomTypeDay<
     budgetRevenue: null,
     actualOccupancy,
     actualAdr,
-    onHandRooms: sold,
-    currentOccupancy: actualOccupancy,
-    onHandAdr: actualAdr,
-    currentRevenue: sold != null ? (actual?.revenue ?? null) : null,
+    onHandRooms: onHand ? onHand.rooms : sold,
+    currentOccupancy: onHand ? (count > 0 ? round3(onHand.rooms / count) : null) : actualOccupancy,
+    onHandAdr: onHand ? (onHand.revenueRooms > 0 ? Math.round(onHand.revenue / onHand.revenueRooms) : null) : actualAdr,
+    currentRevenue: onHand ? (onHand.revenueRooms > 0 ? Math.round(onHand.revenue) : null) : sold != null ? (actual?.revenue ?? null) : null,
     predictedOccupancy,
     predictedAdr,
     expectedRevenue,

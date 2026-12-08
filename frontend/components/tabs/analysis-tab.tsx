@@ -83,7 +83,7 @@ export function AnalysisTab({ onNavigateToPricing }: AnalysisTabProps = {}) {
             分析に戻る
           </Button>
         </div>
-        {/* onSave は省略可（保存 API は未接続。B-1 で追加予定） */}
+        {/* 予約明細から集計し、設定は本人の分として保存する（GET /analysis/segment-cross・PUT /preferences/analysis） */}
         <SegmentCrossAnalysisSettings />
       </div>
     )

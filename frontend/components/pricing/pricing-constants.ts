@@ -1,7 +1,7 @@
 // ダイナミックプライシング画面の共通定数・表示ヘルパー（U-15 で pricing-tab.tsx から分割）
 
 import { EVENT_TYPE_OPTIONS } from "@/components/pricing/event-dialog"
-import type { PricingCalendarDay } from "@/lib/api"
+import type { DayClassValue, PricingCalendarDay } from "@/lib/api"
 import type { Event as HotelEvent } from "@shared/types"
 import { JP_HOLIDAYS } from "@/lib/jp-holidays-data"
 
@@ -55,10 +55,12 @@ export function eventsOnDate(events: HotelEvent[], date: string): HotelEvent[] {
   return events.filter((ev) => eventDateKey(ev.startDate) <= date && date <= eventDateKey(ev.endDate))
 }
 
-// 料金ランクのバッジカラー（バックエンドは40段階でランクを管理 — backend/prisma/seed.ts の PRICE_RANK_COUNT）
-export const PRICE_RANK_COUNT = 40
-export function getRankBadgeColor(rank: number): string {
-  const band = Math.ceil((rank / PRICE_RANK_COUNT) * 5)
+// 料金ランクのバッジカラー。ホテルのいちばん上のランク（maxRank）を5つの帯に分ける。
+// 段階数はホテルごとに違う（最大 MAX_PRICE_RANKS — F-SET-02）。分からないときは seed と同じ40段階とみなす
+export const DEFAULT_PRICE_RANK_COUNT = 40
+export function getRankBadgeColor(rank: number, maxRank?: number | null): string {
+  const count = maxRank != null && maxRank > 0 ? maxRank : DEFAULT_PRICE_RANK_COUNT
+  const band = Math.ceil((rank / count) * 5)
   if (band <= 1) return "bg-primary text-primary-foreground"
   if (band <= 2) return "bg-[color:var(--chart-2)] text-white dark:text-black"
   if (band <= 3) return "bg-[color:var(--chart-4)] text-white dark:text-black"
@@ -123,6 +125,30 @@ export function specialDayNameOf(date: Date): string | null {
   return null
 }
 
+/** 日の区分の指定の表示名（設定タブ「休前日・休日の指定」） */
+export const DAY_CLASS_LABELS: Record<DayClassValue, string> = {
+  HOLIDAY_EVE: "休前日",
+  HOLIDAY: "休日",
+  WEEKDAY: "平日",
+}
+
+/**
+ * 料金カレンダーの曜日欄に出す祝日・特日。API が返した特日（ホテルの指定を反映）を優先し、無ければ画面で判定する。
+ * - holiday: 祝日（赤）。休日の指定なら「休日（指定）」、平日の指定なら null
+ * - special: 祝前日・お盆など（祝日の名前は holiday に出すので除く）
+ * - weekendOff: 平日の指定で、週末の色を付けない
+ */
+export function calendarDayLabels(
+  date: Date,
+  day: { specialDay?: string | null; dayClass?: DayClassValue | null },
+): { holiday: string | null; special: string | null; weekendOff: boolean } {
+  const dayClass = day.dayClass ?? null
+  const holiday =
+    dayClass === "WEEKDAY" ? null : dayClass === "HOLIDAY" ? holidayNameOf(date) ?? "休日（指定）" : holidayNameOf(date)
+  const special = day.specialDay !== undefined ? (day.specialDay === holiday ? null : day.specialDay) : specialDayNameOf(date)
+  return { holiday, special, weekendOff: dayClass === "WEEKDAY" || dayClass === "HOLIDAY" }
+}
+
 // AI価格最適化の提案の優先度の表示（提案そのものは日次バッチが Claude API で作る — D-13）
 export const PROPOSAL_LEVEL_STYLE: Record<string, { label: string; className: string }> = {
   high: { label: "レベル高", className: "bg-negative text-white dark:text-black" },
@@ -136,6 +162,8 @@ export interface MonthCalendar {
   month: number
   /** 客室数（API が返せば） */
   totalRooms?: number
+  /** そのホテルの料金ランクのいちばん上（ランクの色分けの基準） */
+  maxRank?: number | null
   calendar: PricingCalendarDay[]
 }
 

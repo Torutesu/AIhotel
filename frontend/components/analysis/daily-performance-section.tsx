@@ -3,7 +3,7 @@
 // 日別パフォーマンス＋月間サマリー（U-7 / U-11 / U-15）
 // 月間サマリーは事実のみ（PDF c分析01実績推移1）: 前月以前は実績、当月以降は 実績＋今の予約。AI の予測は含めない。
 // 販売室数・稼働率は GET /api/v1/analysis/daily-performance の実績＋予約実数、ADR・REV-Per・売上と対予算・対前年は
-// GET /api/v1/dashboard/kpi の summary / comparison（結果の出た日だけ。予約の単価は PMS 連携後）。
+// GET /api/v1/dashboard/kpi の summary / comparison（結果の出た日だけ）。予約明細の売上がある月は、先の日の予約の売上も足す（P2-6）。
 // 日別の表とグラフは GET /api/v1/analysis/daily-performance（2026-10 の画面修正）:
 // 実数と想定値／差異の表、月のグラフ（差異の推移）、日のグラフ（180日前 → 結果）。
 
@@ -195,7 +195,9 @@ export function DailyPerformanceSection({
             )}
             <p className="ml-auto text-[10px] text-muted-foreground">
               ※ 事実のみを集計しています（AIの予測は含みません）。前月以前は実績、当月以降は 実績＋今の予約 のため、先の月は低く出ます。
-              ADR・REV-Per・売上は結果の出た日だけです（予約の単価は PMS 連携後）
+              {booked?.includesOnHandRevenue
+                ? "ADR・REV-Per・売上は 実績＋予約明細の予約の売上 です"
+                : "ADR・REV-Per・売上は結果の出た日だけです（予約明細を取り込むと先の日の予約の売上も足します）"}
             </p>
           </div>
 
@@ -246,7 +248,9 @@ export function DailyPerformanceSection({
 
               <div className="flex flex-col">
                 <p className="mb-0.5 text-xs text-muted-foreground">月間ADR</p>
-                <div className="mb-0.5 text-lg font-semibold">{hasActuals ? formatYen(summary?.adr) : "-"}</div>
+                <div className="mb-0.5 text-lg font-semibold">
+                  {booked?.includesOnHandRevenue ? formatYen(booked.cells.adr.value) : hasActuals ? formatYen(summary?.adr) : "-"}
+                </div>
                 {toDate?.budgetAdrRatio != null && (
                   <span className="flex items-center gap-1 text-xs text-muted-foreground">
                     <TrendingUp className="h-3 w-3" aria-hidden />
@@ -262,9 +266,12 @@ export function DailyPerformanceSection({
 
               <div className="flex flex-col">
                 <p className="mb-0.5 text-xs text-muted-foreground">月間REV-Per</p>
-                <div className="mb-0.5 text-lg font-semibold">{hasActuals ? formatYen(summary?.revPar) : "-"}</div>
+                <div className="mb-0.5 text-lg font-semibold">
+                  {booked?.includesOnHandRevenue ? formatYen(booked.cells.revPar.value) : hasActuals ? formatYen(summary?.revPar) : "-"}
+                </div>
                 <span className="text-xs text-muted-foreground">
-                  室料売上 {hasActuals ? formatYen(summary?.roomRevenue) : "-"}
+                  室料売上{" "}
+                  {booked?.includesOnHandRevenue ? formatYen(booked.cells.revenue.value) : hasActuals ? formatYen(summary?.roomRevenue) : "-"}
                 </span>
               </div>
             </div>

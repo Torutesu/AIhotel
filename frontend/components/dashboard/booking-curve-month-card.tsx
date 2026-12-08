@@ -5,8 +5,8 @@
 // 稼働率の月間推移グラフをこのブッキングカーブに置き換えた（表題はそのまま）。
 // 対象月の宿泊日を1日選び、予約日（横軸）ごとの予約室数の積み上がりを、前年同曜日の参考カーブ・客室数・予算ADRと並べる。
 // 左軸 = 室数、右軸 = 円。実データ: GET /daily/booking-curve。
-// ADR の推移・販売価格の履歴（HR）・団体（GROUP）は PMS・サイトコントローラー連携（Phase 4）で入る系列で、
-// 今はデモデータだけが持つ。実データに無いときは凡例から外し、その旨を表示する。
+// ADR の推移・団体（GROUP）は予約明細から作る（取り込まれていない日は無い）。販売価格の履歴（HR）はサイトコントローラー連携（Phase 4）で
+// 入る系列で、今はデモデータだけが持つ。実データに無いときは凡例から外し、その旨を表示する。
 
 import { useCallback, useMemo, useRef, useState } from "react"
 import { Download, ImageDown } from "lucide-react"
@@ -270,7 +270,7 @@ export function BookingCurveMonthCard({ year, month }: BookingCurveMonthCardProp
                   <ReferenceLine yAxisId="rooms" y={totalRooms} ifOverflow="extendDomain" stroke="currentColor" strokeWidth={2} label={{ value: `客室 ${totalRooms}`, position: "insideTopLeft", fontSize: 10 }} />
                 )}
                 {curve.budget?.adr != null && (
-                  // 実データでは円の軸に線が無いことがある（ADR・HR は PMS 連携後）。そのままだと軸の範囲外として消えるので広げる
+                  // 実データでは円の軸に線が無いことがある（予約明細が無い日の ADR・HR）。そのままだと軸の範囲外として消えるので広げる
                   <ReferenceLine yAxisId="yen" y={curve.budget.adr} ifOverflow="extendDomain" stroke="var(--chart-4)" strokeWidth={2} label={{ value: "予算ADR", position: "insideBottomRight", fontSize: 10 }} />
                 )}
                 <Line yAxisId="rooms" type="linear" dataKey="reference" name="参考カーブ（前年同曜日）" stroke="#f19a9a" strokeWidth={1.5} dot={false} connectNulls />
@@ -284,8 +284,14 @@ export function BookingCurveMonthCard({ year, month }: BookingCurveMonthCardProp
             </div>
             {(!hasAdr || !hasRate || !hasGroup) && (
               <p className="text-[11px] text-muted-foreground">
-                {[!hasAdr && "予約のADRの推移", !hasRate && "販売価格の履歴（HR）", !hasGroup && "団体（GROUP）"].filter(Boolean).join("・")}
-                は、PMS・サイトコントローラー連携後に表示します。
+                {[
+                  !hasAdr && "予約のADRの推移は、室料の入った予約明細を取り込むと表示します",
+                  !hasGroup && "団体（GROUP）は、区分の入った予約明細に団体の予約があると表示します",
+                  !hasRate && "販売価格の履歴（HR）は、サイトコントローラー連携後に表示します",
+                ]
+                  .filter(Boolean)
+                  .join("。")}
+                。
               </p>
             )}
           </>

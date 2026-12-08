@@ -21,6 +21,7 @@ import { useAuth } from "@/components/auth-provider"
 import { useApiQuery } from "@/hooks/use-api-query"
 import { api, ApiClientError, type PricingLockPeriod, type PricingStrategy } from "@/lib/api"
 import { canManage, ROLE_LABELS } from "@shared/types"
+import { MAX_PRICE_RANKS } from "@shared/validation"
 import { PriceBoundsSection } from "./price-bounds-section"
 
 /** フォームの値。数値欄は空文字＝「制限なし」 */
@@ -63,8 +64,8 @@ export function validateGuardrailForm(f: FormState): string | null {
     ["推奨ランクの上限", f.maxRank],
     ["1回の変動幅", f.maxDailyRankChange],
   ] as const) {
-    if (v.trim() !== "" && (!isInt(v) || Number(v) < 1 || Number(v) > 40)) {
-      return `${label}は 1〜40 の整数で入力してください（空欄は制限なし）`
+    if (v.trim() !== "" && (!isInt(v) || Number(v) < 1 || Number(v) > MAX_PRICE_RANKS)) {
+      return `${label}は 1〜${MAX_PRICE_RANKS} の整数で入力してください（空欄は制限なし）`
     }
   }
   if (!isInt(f.hysteresisRanks) || Number(f.hysteresisRanks) < 0 || Number(f.hysteresisRanks) > 5) {

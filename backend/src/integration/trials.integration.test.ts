@@ -156,11 +156,17 @@ describeIntegration('トライアル（デモ）アカウント', () => {
     expect(stop.body.data.status).toBe('SUSPENDED')
     expect((await login(trial.loginEmail, password)).status).toBe(401)
     await request(app).put(`/api/v1/platform/trials/${trial.id}`).set(auth(tokens.platform)).send({ isActive: true })
+    // 作成から日がたったトライアル（期限の起点が古い）
+    const longAgo = new Date(Date.now() - 89 * 86_400_000)
+    await prisma.user.updateMany({ where: { email: trial.loginEmail }, data: { passwordChangedAt: longAgo } })
 
     const reset = await request(app).post(`/api/v1/platform/trials/${trial.id}/reset-password`).set(auth(tokens.platform))
     expect(reset.status).toBe(200)
     expect((await login(trial.loginEmail, password)).status).toBe(401)
     expect((await login(trial.loginEmail, reset.body.data.password)).status).toBe(200)
+    // 再発行した日が90日の期限の起点になる（作成日のままだと、渡した直後に期限切れになる）
+    const user = await prisma.user.findUniqueOrThrow({ where: { email: trial.loginEmail } })
+    expect(user.passwordChangedAt.getTime()).toBeGreaterThan(longAgo.getTime() + 86_400_000)
 
     // 監査ログにパスワードは残らない
     const logs = await prisma.auditLog.findMany({ where: { entity: 'Trial', entityId: trial.id } })

@@ -1,7 +1,7 @@
 "use client"
 
 // 料金ランク設定（U-3 / U-11 / U-15 / F-SET-02）
-// 一覧・追加（POST）・編集（PUT）・削除（DELETE）。最大40段階をUIで強制する。
+// 一覧・追加（POST）・編集（PUT）・削除（DELETE）。上限（shared の MAX_PRICE_RANKS = 100段階）をUIで強制する。
 // 人数別価格は 1名 ≤ 2名 ≤ 3名 ≤ 4名 を zod でインライン検証する。
 
 import { useState, useMemo } from "react"
@@ -31,9 +31,8 @@ import { api, ApiClientError, type PriceRank } from "@/lib/api"
 import { formatYen } from "@/lib/format"
 import { ifFieldsValid, zodResolver } from "@/lib/zod-resolver"
 import { canManage as canManageRole, ROLE_LABELS } from "@shared/types"
-
-/** 料金ランクの上限（F-SET-02。バリデータ・seed と揃える） */
-export const MAX_PRICE_RANKS = 40
+// 料金ランクの上限（F-SET-02。backend のバリデータと同じ shared の定数）
+import { MAX_PRICE_RANKS } from "@shared/validation"
 
 const priceField = (label: string) =>
   z

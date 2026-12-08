@@ -35,7 +35,9 @@ pnpm --filter backend build && pnpm --filter frontend build
 ## 必須ルール（例外なし）
 
 **セキュリティ・テナント分離**（マルチテナントSaaS。違反は本番事故になる）:
-- 新しいAPIルートには `authenticate` を必ず適用。公開可は `/auth/login`・`/auth/refresh`・ヘルスチェックのみ
+- 新しいAPIルートには `authenticate` を必ず適用。公開可は `/auth/login`・`/auth/refresh`・ヘルスチェックのみ。
+  例外は連携キーの受け口 `/api/v1/integrations/*`（#141）で、`authenticate` の代わりに `authenticateIntegrationKey` を使う。
+  鍵は1ホテル・取り込みだけに効く。ここに取り込み以外のルートを足さない
 - hotelId を受けるルートには `requireHotelAccess(...)`、変更系には `requireRole('ADMIN','MANAGER')` ＋ `writeAuditLog()`
 - **ADMIN を含め、テナントを越えたアクセスは `PLATFORM_ADMIN`（運営）以外に許さない**（#62）。
   ロールで早期 return してテナント判定を飛ばしてよいのは `PLATFORM_ADMIN` だけ。`role === 'ADMIN'` を
@@ -59,7 +61,7 @@ pnpm --filter backend build && pnpm --filter frontend build
   （表示名の唯一の出所は `shared/types/index.ts` の `ROLE_LABELS`）
   - `PLATFORM_ADMIN`（運営）= サービス提供側。`tenantId` は null。テナントを越えられる唯一のロールで、顧客には渡さない
   - `ADMIN`（管理者）= テナント管理者。自テナント内で最上位だが、他テナントのデータには一切アクセスできない
-- 料金ランクは最大40段階、需要レベルはA〜E、週末=金・土（`Hotel.weekendDays` を参照しハードコードしない）
+- 料金ランクは最大100段階（`shared/validation` の `MAX_PRICE_RANKS`。2026-12-08 に40から上げた — はいむるぶし80段階）、需要レベルはA〜E、週末=金・土（`Hotel.weekendDays` を参照しハードコードしない）
 - 価格戦略の重み（稼働率/ADR/競合）は合計100%必須
 
 **API契約**: パスは `/api/v1/<領域>`。レスポンスは `utils/response.ts` / `errorHandler.ts` 経由で
@@ -77,7 +79,7 @@ PMS/OTA連携・Booking.com・Agoda の巡回の実ページでの確認（取�
 対応するDBテーブルとAPIの器は存在し、現在はseedデータ・CSV 取り込み（#82）・ルールベース予測で動作している。
 
 次は**実装済み**なので「未実装」と書かない:
-- PDF/Excel出力（`services/reportsService.ts`、`GET /reports/monthly?format=pdf|excel`。レポートタブから接続済み）
+- PDF/Excel出力（`services/reportsService.ts`、`GET /reports/monthly?format=pdf|excel`・四半期/年次/カスタムは `GET /reports/period`。レポートタブから接続済み）
 - 日次バッチ（`jobs/daily.ts`、コンテナは `job daily`）。スケジューラへの登録はデプロイ先の作業（`docs/運用手順書.md`）
 - 外部要因の取得（`job external-signals` — D-13）: 気象庁の天気・内閣府の祝日・外部要因エージェント（Claude API ＋ Web 検索で
   イベント・新規ホテル・市場の動きを集める。`ANTHROPIC_API_KEY` を設定したときだけ動く）
@@ -86,6 +88,7 @@ PMS/OTA連携・Booking.com・Agoda の巡回の実ページでの確認（取�
 - 需要予測 `rule-based-v6`（D-13）: 着地の4象限の日のタイプ、マイルストーン別のピックアップ型、似た日の着地、日別予算、
   予算への向き合い方、実績の少ないホテルのコールドスタート。ML ではなくルールと統計（k-means・近傍）で、閾値の多くは暫定値
 
-**画面の実装状況は要件定義書 §6 の表を正とする。** サンプルデータで表示しているのは、在庫表・OTA販促状況・
-セグメント×クロス分析の設定・チャネル別/部屋タイプ別の区分ごとの月のブッキングカーブ（PMS/OTA 連携や保存 API が要るもの）。
+**画面の実装状況は要件定義書 §6 の表を正とする。** 在庫表・OTA販促状況・セグメント×クロス分析・区分ごとの月のブッキングカーブは
+予約明細と取得 PC からの取り込みで実データ（2026-12-08）。サンプル表示が残るのは、サイトコントローラー連携が要る
+価格カレンダーの「現在の料金ランク（SC）」と販売価格の履歴（HR）、予約明細の無い区分のブッキングカーブ（典型の形）だけ。
 サンプル表示のセクションには必ずその旨をUIに明示し、実データのように見せない。

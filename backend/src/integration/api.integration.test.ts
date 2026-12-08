@@ -302,7 +302,7 @@ describeIntegration('API 統合テスト', () => {
         .set('Authorization', `Bearer ${tokens.manager}`)
         .send({
           email: mixedCase,
-          password: 'Created1234',
+          password: 'Created1234!',
           name: '大文字混じり登録',
           role: 'OPERATOR',
           hotelId: HOTEL_A,
@@ -317,7 +317,7 @@ describeIntegration('API 統合テスト', () => {
         .set('Authorization', `Bearer ${tokens.manager}`)
         .send({
           email: mixedCase.toLowerCase(),
-          password: 'Created1234',
+          password: 'Created1234!',
           name: '重複登録',
           role: 'OPERATOR',
           hotelId: HOTEL_A,
@@ -328,7 +328,7 @@ describeIntegration('API 統合テスト', () => {
       // 登録した大小文字のままでもログインできる
       const login = await request(app)
         .post('/api/v1/auth/login')
-        .send({ email: mixedCase, password: 'Created1234' })
+        .send({ email: mixedCase, password: 'Created1234!' })
       expect(login.status, JSON.stringify(login.body)).toBe(200)
     })
 
@@ -337,7 +337,7 @@ describeIntegration('API 統合テスト', () => {
         request(app)
           .post('/api/v1/auth/register')
           .set('Authorization', `Bearer ${tokens.manager}`)
-          .send({ email, password: 'Created1234', name: '重複登録', role: 'OPERATOR', hotelId: HOTEL_A })
+          .send({ email, password: 'Created1234!', name: '重複登録', role: 'OPERATOR', hotelId: HOTEL_A })
 
       const sameTenant = await register(EMAILS.operator)
       const otherTenant = await register(EMAILS.otherTenantManager)
@@ -538,7 +538,7 @@ describeIntegration('API 統合テスト', () => {
           .set('Authorization', `Bearer ${tokens.admin}`)
           .send({
             email,
-            password: 'Created1234',
+            password: 'Created1234!',
             name: 'ADMINテナント越え',
             role: 'OPERATOR',
             hotelId: HOTEL_B,
@@ -645,7 +645,7 @@ describeIntegration('API 統合テスト', () => {
           .set('Authorization', `Bearer ${tokens.admin}`)
           .send({
             email,
-            password: 'Created1234',
+            password: 'Created1234!',
             name: '運営を名乗る',
             role: 'PLATFORM_ADMIN',
             hotelId: HOTEL_A,
@@ -740,7 +740,7 @@ describeIntegration('API 統合テスト', () => {
         const res = await request(app)
           .post('/api/v1/auth/register')
           .set('Authorization', `Bearer ${tokens.platformAdmin}`)
-          .send({ email, password: 'Created1234', name: '新しい運営', role: 'PLATFORM_ADMIN' })
+          .send({ email, password: 'Created1234!', name: '新しい運営', role: 'PLATFORM_ADMIN' })
 
         expect(res.status).toBe(201)
         expect(res.body.data.role).toBe('PLATFORM_ADMIN')
@@ -751,7 +751,7 @@ describeIntegration('API 統合テスト', () => {
         const withHotel = await request(app)
           .post('/api/v1/auth/register')
           .set('Authorization', `Bearer ${tokens.platformAdmin}`)
-          .send({ email: `${PREFIX}-platform-hotel@example.com`, password: 'Created1234', name: '運営', role: 'PLATFORM_ADMIN', hotelId: HOTEL_A })
+          .send({ email: `${PREFIX}-platform-hotel@example.com`, password: 'Created1234!', name: '運営', role: 'PLATFORM_ADMIN', hotelId: HOTEL_A })
         expect(withHotel.status).toBe(400)
 
         const manager = await prisma.user.findUnique({ where: { email: EMAILS.otherTenantManager } })
@@ -775,7 +775,7 @@ describeIntegration('API 統合テスト', () => {
           const res = await request(app)
             .post('/api/v1/auth/register')
             .set('Authorization', `Bearer ${tokens.platformAdmin}`)
-            .send({ email: `${PREFIX}-suspended-tenant@example.com`, password: 'Created1234', name: '停止中', role: 'ADMIN', tenantId: TENANT_B })
+            .send({ email: `${PREFIX}-suspended-tenant@example.com`, password: 'Created1234!', name: '停止中', role: 'ADMIN', tenantId: TENANT_B })
           expect(res.status).toBe(400)
           expect(res.body.error).toContain('契約停止中')
         } finally {
@@ -1103,7 +1103,7 @@ describeIntegration('API 統合テスト', () => {
         .set('Authorization', `Bearer ${tokens.manager}`)
         .send({
           email: EMAILS.created,
-          password: 'Created1234',
+          password: 'Created1234!',
           name: '統合テスト新規ユーザー',
           role: 'OPERATOR',
           hotelId: HOTEL_A,
@@ -1124,7 +1124,7 @@ describeIntegration('API 統合テスト', () => {
         .set('Authorization', `Bearer ${tokens.tenantManager}`)
         .send({
           email: `${PREFIX}-cross@example.com`,
-          password: 'Created1234',
+          password: 'Created1234!',
           name: 'テナント越え',
           role: 'OPERATOR',
           hotelId: HOTEL_B,
@@ -1145,7 +1145,7 @@ describeIntegration('API 統合テスト', () => {
         .set('Authorization', `Bearer ${tokens.operator}`)
         .send({
           email: `${PREFIX}-byoperator@example.com`,
-          password: 'Created1234',
+          password: 'Created1234!',
           name: 'オペレーター作成',
           hotelId: HOTEL_A,
         })

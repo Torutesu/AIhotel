@@ -1,6 +1,6 @@
 import type { Request, Response } from 'express'
 import { asyncHandler } from '../middlewares/errorHandler.js'
-import { getMonthlyReportService } from '../services/reportsService.js'
+import { getMonthlyReportService, getPeriodReportService } from '../services/reportsService.js'
 
 /**
  * 月次レポート（Excel/PDF）ダウンロード（F-REP-01/02）
@@ -20,6 +20,27 @@ export const getMonthlyReport = asyncHandler(async (req: Request, res: Response)
 
   const { buffer, contentType, filename } = await getMonthlyReportService(hotelId, year, month, format)
 
+  res.setHeader('Content-Type', contentType)
+  res.setHeader('Content-Disposition', `attachment; filename="${filename}"`)
+  res.send(buffer)
+})
+
+const PERIOD_TITLES = { quarterly: '四半期レポート', annual: '年次レポート', custom: '期間レポート' } as const
+
+/**
+ * 期間レポート（四半期・年次・カスタム）のダウンロード
+ * GET /api/v1/reports/period?hotelId=&fromYear=&fromMonth=&months=&format=pdf|excel&kind=
+ */
+export const getPeriodReport = asyncHandler(async (req: Request, res: Response) => {
+  const { hotelId, fromYear, fromMonth, months, format, kind } = req.query as unknown as {
+    hotelId: string
+    fromYear: number
+    fromMonth: number
+    months: number
+    format: 'pdf' | 'excel'
+    kind?: keyof typeof PERIOD_TITLES
+  }
+  const { buffer, contentType, filename } = await getPeriodReportService(hotelId, fromYear, fromMonth, months, format, PERIOD_TITLES[kind ?? 'custom'])
   res.setHeader('Content-Type', contentType)
   res.setHeader('Content-Disposition', `attachment; filename="${filename}"`)
   res.send(buffer)

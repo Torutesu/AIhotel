@@ -23,8 +23,8 @@ test("招待の初期化が終わってから入力でき、入力したパス�
     await expect(page.getByRole("button", { name: "設定して有効にする" })).toBeDisabled()
     release()
     await expect(password).toBeEnabled()
-    await password.fill("ReadinessTest123")
-    await confirmation.fill("ReadinessTest123")
+    await password.fill("ReadinessTest123!")
+    await confirmation.fill("ReadinessTest123!")
     const [response] = await Promise.all([
       page.waitForResponse(res => res.url().endsWith("/api/demo/admin/activate") && res.request().method() === "POST", { timeout: 20_000 }),
       page.getByRole("button", { name: "設定して有効にする" }).click(),

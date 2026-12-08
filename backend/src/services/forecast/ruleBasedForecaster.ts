@@ -1,4 +1,5 @@
 import { prisma } from '../../lib/prisma.js'
+import { loadSellableRooms } from '../capacity.js'
 import { NotFoundError } from '../../middlewares/errorHandler.js'
 import type { DailyForecast, DemandForecaster, ForecastDemandLevel, ForecastInput } from './types.js'
 import {
@@ -36,6 +37,7 @@ import { patternBlendWeight, type PatternPrediction } from './dayPattern.js'
 import { coldStartOccupancy, MIN_OWN_HISTORY_DAYS, type ColdStartResult } from './coldStart.js'
 import { loadBudgetStances, modelForStance, monthsBetween } from '../budgetStance.js'
 import { loadDayTypeModel } from '../dayTypeService.js'
+import { loadDayClassOverrides, weekendPredicate } from '../dayClassService.js'
 import { computeEventImpact, computeMarketImpact, type EventImpactRecord, type MarketSignalRecord } from './eventImpact.js'
 
 export { computeEventImpact, type EventImpactRecord }
@@ -71,7 +73,7 @@ export const MODEL_VERSION = 'rule-based-v6'
 // ガードレールの既定値（設定を保存していないホテル向け。PricingStrategyConfig の列の既定値と揃える — #17）
 const DEFAULT_MAX_DAILY_RANK_CHANGE = 3
 const DEFAULT_HYSTERESIS_RANKS = 1
-const DEFAULT_MAX_RANK = 40 // F-SET-02: 料金ランクは最大40段階（PriceRank未設定時のフォールバック）
+const DEFAULT_MAX_RANK = 40 // PriceRank 未設定時のフォールバック（seed と同じ40段階。登録済みならその最大ランクを使う — F-SET-02）
 const MOVING_AVERAGE_WINDOW_DAYS = 28
 const YEAR_OVER_YEAR_TOLERANCE_DAYS = 3
 const FALLBACK_OCCUPANCY = 0.6
@@ -126,10 +128,17 @@ export function computeYearOverYearOccupancy(
 }
 
 /**
+ * 週末（需要の高い泊）の判定。曜日の一覧（Hotel.weekendDays）か、日付ごとの指定を反映した判定
+ * （dayClassService の weekendPredicate。休前日の指定・翌日が休日の指定の泊は週末扱い、平日の指定は週末扱いしない）
+ */
+export type WeekendSpec = readonly number[] | ((date: Date) => boolean)
+
+/**
  * 週末補正（Hotel.weekendDays 準拠。デフォルト値のハードコード禁止のため呼び出し側で渡す）
  */
-export function computeWeekendAdjustment(targetDate: Date, weekendDays: number[]): number {
-  return weekendDays.includes(targetDate.getUTCDay()) ? WEEKEND_ADJUSTMENT_PT : 0
+export function computeWeekendAdjustment(targetDate: Date, weekendDays: WeekendSpec): number {
+  const isWeekend = typeof weekendDays === 'function' ? weekendDays(targetDate) : weekendDays.includes(targetDate.getUTCDay())
+  return isWeekend ? WEEKEND_ADJUSTMENT_PT : 0
 }
 
 /**
@@ -197,7 +206,7 @@ export function computeDailyForecastCore(
   targetDate: Date,
   history: OccupancyRecord[],
   events: EventImpactRecord[],
-  weekendDays: number[],
+  weekendDays: WeekendSpec,
   maxRank = DEFAULT_MAX_RANK,
   pace?: PaceInput,
   pattern?: PatternInput,
@@ -280,9 +289,12 @@ async function loadForecastContext(input: Pick<ForecastInput, 'hotelId' | 'start
 
   const hotel = await prisma.hotel.findFirst({ where: { id: hotelId, isActive: true } })
   if (!hotel) throw new NotFoundError('ホテル')
-  const weekendDays = Array.isArray(hotel.weekendDays)
-    ? (hotel.weekendDays as number[])
-    : [...DEFAULT_WEEKEND_DAYS]
+  // 週末補正は曜日（Hotel.weekendDays）と、ホテルが日付ごとに指定した休前日・平日・休日で判定する
+  const weekendDays: WeekendSpec = weekendPredicate(
+    Array.isArray(hotel.weekendDays) ? (hotel.weekendDays as number[]) : [...DEFAULT_WEEKEND_DAYS],
+    // 翌日が休日の指定なら前の泊を週末扱いにするので、終わりの翌日まで読む
+    await loadDayClassOverrides(hotelId, startDate, addUtcDays(endDate, 1))
+  )
 
   // 移動平均(28日) + 前年同曜日比較(365日) の両方を賄えるだけ過去に遡って実績を取得
   const historyWindowStart = addUtcDays(startDate, -400)
@@ -442,6 +454,8 @@ async function loadForecastContext(input: Pick<ForecastInput, 'hotelId' | 'start
     dayTypeModel,
     budgetStances,
     marketSignals: marketSignals as MarketSignalRecord[],
+    // 販売可能室数（故障・休館を除く — P1-3）。予測の室数はこれを超えない
+    sellableOf: await loadSellableRooms(hotelId, hotel.totalRooms, startDate, endDate),
   }
 }
 
@@ -476,6 +490,7 @@ function computeForecasts(ctx: ForecastContext, modelOverride?: ForecastInput['m
     dayTypeModel,
     budgetStances,
     marketSignals,
+    sellableOf,
   } = ctx
   const totalDays = Math.round((endDate.getTime() - startDate.getTime()) / 86_400_000) + 1
   const results: DailyForecast[] = []
@@ -522,6 +537,10 @@ function computeForecasts(ctx: ForecastContext, modelOverride?: ForecastInput['m
       coldStart?.occupancy,
       market.impact
     )
+    // 止めている部屋の分は売れない。予測稼働率（客室数に対する割合）を販売可能室数の割合で頭打ちにする。
+    // 需要レベル・推奨ランクは需要の強さなので変えない（部屋が減っても需要は減らない）
+    const capacityShare = hotel.totalRooms > 0 ? sellableOf(date) / hotel.totalRooms : 1
+    if (core.predictedOccupancy > capacityShare) core.predictedOccupancy = Math.round(capacityShare * 1000) / 1000
 
     // 日のタイプで優先モデルを決め、初期値の重みを稼働寄り・単価寄りに寄せる（予約が進んで型が変わればモデルも変わる）
     const dayType = buildDayTypeTimeline({
@@ -633,7 +652,7 @@ function buildRationale(params: {
   competitorOccupancy: 1 | 2
   offsetPct: number
   events: EventImpactRecord[]
-  weekendDays: number[]
+  weekendDays: WeekendSpec
   pace?: PaceInput
   paceResult?: PaceResult
   prediction?: PatternPrediction | null

@@ -3,6 +3,7 @@ import type { HotelType } from '@prisma/client'
 import { prisma } from '../lib/prisma.js'
 import { BadRequestError, NotFoundError } from '../middlewares/errorHandler.js'
 import { MAX_COMPETITORS } from './settingsService.js'
+import { MAX_PRICE_RANKS } from '@hotel-revenue-system/shared/validation'
 
 // 初期設定の一括投入（#13）。1ホテル分の設定を1つの Excel ファイル（ヒアリングシート）でやり取りする。
 //
@@ -98,7 +99,7 @@ export async function buildSetupWorkbookService(hotelId: string): Promise<{ buff
     `・ホテルタイプは「${Object.keys(HOTEL_TYPE_BY_LABEL).join('」「')}」のいずれか`,
     '・都道府県コードは01〜47（例: 東京都=13）、市区町村コードは全国地方公共団体コードの6桁（任意）',
     '・部屋タイプの室数の合計は総客室数と一致させてください',
-    `・料金ランクは1〜40、競合は最大${MAX_COMPETITORS}社`,
+    `・料金ランクは1〜${MAX_PRICE_RANKS}、競合は最大${MAX_COMPETITORS}社`,
     '・予算の稼働率は % で入力してください（例: 85.5）',
   ].forEach((text) => guide.addRow([text]))
 
@@ -332,7 +333,7 @@ export function parseSetupWorkbook(wb: ExcelJS.Workbook): { content: SetupWorkbo
     const label = cellText(cells[1])
     const prices = [2, 3, 4, 5].map((i) => cellNumber(cells[i]))
     const problems: string[] = []
-    if (!isInt(rank) || rank < 1 || rank > 40) problems.push('ランクは1〜40の整数')
+    if (!isInt(rank) || rank < 1 || rank > MAX_PRICE_RANKS) problems.push(`ランクは1〜${MAX_PRICE_RANKS}の整数`)
     if (label === '' || label.length > 10) problems.push('ラベルは1〜10文字')
     if (!isInt(prices[0]) || prices[0] < 0) problems.push('1名料金は0以上の整数（必須）')
     if (!isInt(prices[1]) || prices[1] < 0) problems.push('2名料金は0以上の整数（必須）')

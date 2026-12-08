@@ -1,4 +1,8 @@
 import { prisma } from '../lib/prisma.js'
+import { channelLookup, listSalesChannelsService } from './salesChannelService.js'
+import { getSegmentCurvesService } from './reservationAnalysis.js'
+import { loadSellableRooms } from './capacity.js'
+import { loadOnHandRevenue } from './onHandRevenue.js'
 import { NotFoundError } from '../middlewares/errorHandler.js'
 import {maxOf, median, minOf} from '../lib/stats.js'
 import { eachUtcDay, monthRange, todayJst } from '../lib/date.js'
@@ -135,13 +139,64 @@ export interface ChannelRow {
   lastYearRevenue: number | null
   /** 室料売上の前年同月比（%）。前年の実績が無ければ null */
   revenueYoy: number | null
+  /** 販売チャネルのマスタ（設定 → 販売チャネル）の表示名・区分・手数料率。マスタに無ければ null */
+  name: string | null
+  category: string | null
+  commissionRate: number | null
+  /** 手数料を引いた売上・ネット ADR（A-06）。手数料率が未設定なら null */
+  netRevenue: number | null
+  netAdr: number | null
+}
+
+export interface ChannelMaster {
+  code: string
+  name: string
+  category: string | null
+  commissionRate: number | null
+}
+
+export interface ChannelCategoryRow {
+  category: string
+  roomsSold: number
+  revenue: number
+  adr: number | null
+  /** 手数料率が分かるチャネルだけで出したネットの売上（分からないチャネルは売上のまま足す） */
+  netRevenue: number
+  netAdr: number | null
+  revenueShare: number
+}
+
+/** 区分ごとの集計（純関数）。区分の無いチャネルは「未分類」 */
+export function aggregateChannelCategories(rows: ChannelRow[]): ChannelCategoryRow[] {
+  const sum = new Map<string, { roomsSold: number; revenue: number; netRevenue: number }>()
+  for (const r of rows) {
+    const key = r.category ?? '未分類'
+    const acc = sum.get(key) ?? { roomsSold: 0, revenue: 0, netRevenue: 0 }
+    acc.roomsSold += r.roomsSold
+    acc.revenue += r.revenue
+    acc.netRevenue += r.netRevenue ?? r.revenue
+    sum.set(key, acc)
+  }
+  const total = [...sum.values()].reduce((a, b) => a + b.revenue, 0)
+  return [...sum.entries()]
+    .map(([category, v]) => ({
+      category,
+      roomsSold: v.roomsSold,
+      revenue: v.revenue,
+      adr: v.roomsSold > 0 ? Math.round(v.revenue / v.roomsSold) : null,
+      netRevenue: Math.round(v.netRevenue),
+      netAdr: v.roomsSold > 0 ? Math.round(v.netRevenue / v.roomsSold) : null,
+      revenueShare: sharePercent(v.revenue, total),
+    }))
+    .sort((a, b) => b.revenue - a.revenue)
 }
 
 /** チャネル別の集計（純関数）。capacity = 客室数 × 実績のある日数 */
 export function aggregateChannels(
   current: Array<{ channel: string; roomsSold: number | null; revenue: number | null }>,
   lastYear: Array<{ channel: string; roomsSold: number | null; revenue: number | null }>,
-  capacity: number
+  capacity: number,
+  master: (channel: string) => ChannelMaster | undefined = () => undefined
 ): ChannelRow[] {
   const sumBy = (rows: typeof current) => {
     const sum = new Map<string, { roomsSold: number; revenue: number }>()
@@ -160,6 +215,9 @@ export function aggregateChannels(
   return [...sum.entries()]
     .map(([channel, v]) => {
       const before = ly.get(channel)
+      const m = master(channel)
+      const rate = m?.commissionRate ?? null
+      const netRevenue = rate != null ? Math.round(v.revenue * (1 - rate)) : null
       return {
         channel,
         roomsSold: v.roomsSold,
@@ -171,6 +229,11 @@ export function aggregateChannels(
         lastYearRoomsSold: before ? before.roomsSold : null,
         lastYearRevenue: before ? Math.round(before.revenue) : null,
         revenueYoy: yoyPercent(v.revenue, before?.revenue),
+        name: m?.name ?? null,
+        category: m?.category ?? null,
+        commissionRate: rate,
+        netRevenue,
+        netAdr: netRevenue != null && v.roomsSold > 0 ? Math.round(netRevenue / v.roomsSold) : null,
       }
     })
     .sort((a, b) => b.revenue - a.revenue)
@@ -182,7 +245,7 @@ export async function getChannelBreakdownService(hotelId: string, year: number, 
   const { start, end } = monthRange(year, month)
   const lastYearRange = monthRange(year - 1, month)
 
-  const [current, lastYear] = await Promise.all([
+  const [current, lastYear, channels] = await Promise.all([
     prisma.otaChannelData.findMany({
       where: { hotelId, date: { gte: start, lt: end } },
       select: { date: true, channel: true, roomsSold: true, revenue: true },
@@ -191,9 +254,37 @@ export async function getChannelBreakdownService(hotelId: string, year: number, 
       where: { hotelId, date: { gte: lastYearRange.start, lt: lastYearRange.end } },
       select: { channel: true, roomsSold: true, revenue: true },
     }),
+    listSalesChannelsService(hotelId),
   ])
-  const days = new Set(current.map((r) => r.date.getTime())).size
-  return { hotelId, year, month, totalRooms: hotel.totalRooms, days, channels: aggregateChannels(current, lastYear, hotel.totalRooms * days) }
+  const lookup = channelLookup(channels)
+  if (current.length > 0) {
+    const days = new Set(current.map((r) => r.date.getTime())).size
+    const rows = aggregateChannels(current, lastYear, hotel.totalRooms * days, lookup)
+    return { hotelId, year, month, totalRooms: hotel.totalRooms, days, source: 'daily' as const, channels: rows, categories: aggregateChannelCategories(rows), hasChannelMaster: channels.length > 0 }
+  }
+  // チャネル別の日次実績が無い月は、予約明細（チャネルつき）から作る。先の日は予約済みの室数（オンハンド）
+  const fromReservations = await getSegmentCurvesService(hotelId, year, month, 'channel')
+  const lastYearReservations = lastYear.length > 0 ? null : await getSegmentCurvesService(hotelId, year - 1, month, 'channel')
+  const toRows = (segments: typeof fromReservations.segments) =>
+    segments.map((seg) => ({ channel: seg.key, roomsSold: seg.roomNights, revenue: seg.revenue }))
+  const days = fromReservations.reservations > 0 ? Math.round((end.getTime() - start.getTime()) / 86_400_000) : 0
+  const rows = aggregateChannels(
+    toRows(fromReservations.segments),
+    lastYearReservations ? toRows(lastYearReservations.segments) : lastYear,
+    hotel.totalRooms * days,
+    lookup
+  )
+  return {
+    hotelId,
+    year,
+    month,
+    totalRooms: hotel.totalRooms,
+    days,
+    source: fromReservations.reservations > 0 ? ('reservations' as const) : ('daily' as const),
+    channels: rows,
+    categories: aggregateChannelCategories(rows),
+    hasChannelMaster: channels.length > 0,
+  }
 }
 
 export interface RoomTypeRow {
@@ -278,7 +369,23 @@ export async function getRoomTypeBreakdownService(hotelId: string, year: number,
     }),
   ])
   const actualDays = new Set(rows.map((r) => r.dailyDataId)).size
-  return { hotelId, year, month, actualDays, roomTypes: aggregateRoomTypes(roomTypes, rows, actualDays, lastYearRows) }
+  if (rows.length > 0) {
+    return { hotelId, year, month, actualDays, source: 'daily' as const, roomTypes: aggregateRoomTypes(roomTypes, rows, actualDays, lastYearRows) }
+  }
+  // 部屋タイプ別の日次実績が無い月は、予約明細（部屋タイプつき）から作る。先の日は予約済みの室数（オンハンド）
+  const fromReservations = await getSegmentCurvesService(hotelId, year, month, 'roomType')
+  const lastYear = await getSegmentCurvesService(hotelId, year - 1, month, 'roomType')
+  const toRows = (segments: typeof fromReservations.segments) =>
+    segments.map((seg) => ({ roomTypeId: seg.key, soldRooms: seg.roomNights, revenue: seg.revenue }))
+  const days = Math.round((end.getTime() - start.getTime()) / 86_400_000)
+  return {
+    hotelId,
+    year,
+    month,
+    actualDays: fromReservations.reservations > 0 ? days : 0,
+    source: fromReservations.reservations > 0 ? ('reservations' as const) : ('daily' as const),
+    roomTypes: aggregateRoomTypes(roomTypes, toRows(fromReservations.segments), days, toRows(lastYear.segments)),
+  }
 }
 
 // ======================================
@@ -312,13 +419,29 @@ export function aiDayMetrics(
   }
 }
 
-/** 結果の出ていない日の予約実数（今の予約室数。今日より前の日・記録の無い日は null）。純関数 */
-export function onHandMetrics(day: Date, today: Date, points: BookingCurvePoint[], totalRooms: number): DayMetrics | null {
+/**
+ * 結果の出ていない日の予約実数（今の予約室数。今日より前の日・記録の無い日は null）。純関数。
+ * 稼働率・REV-Per は販売可能室数で割る（P1-3）。予約の単価・売上は予約明細があるとき（reserved — onHandRevenue.ts）だけ
+ */
+export function onHandMetrics(
+  day: Date,
+  today: Date,
+  points: BookingCurvePoint[],
+  availableRooms: number,
+  reserved?: { roomsWithRevenue: number; revenue: number; adr: number | null }
+): DayMetrics | null {
   const lead = leadDaysBetween(today, day)
   if (lead < 0) return null
   const rooms = otbAtLead(points, lead)
   if (rooms == null) return null
-  return { soldRooms: rooms, occupancy: totalRooms > 0 ? Math.round((rooms / totalRooms) * 1000) / 1000 : null, adr: null, revPar: null, revenue: null }
+  const revenue = reserved && reserved.roomsWithRevenue > 0 ? reserved.revenue : null
+  return {
+    soldRooms: rooms,
+    occupancy: availableRooms > 0 ? Math.round((rooms / availableRooms) * 1000) / 1000 : null,
+    adr: reserved?.adr ?? null,
+    revPar: revenue != null && availableRooms > 0 ? Math.round(revenue / availableRooms) : null,
+    revenue,
+  }
 }
 
 /**
@@ -334,7 +457,7 @@ export async function getDailyPerformanceService(hotelId: string, year: number, 
   const today = todayJst()
   // 先の日の今の予約室数（予約実数）を出すため、今日以降の宿泊日の予約積上だけ読む
   const future = eachUtcDay(start, end).filter((d) => d >= today)
-  const [context, actuals, recommendations] = await Promise.all([
+  const [context, actuals, recommendations, sellableOf, reservedByDate] = await Promise.all([
     loadMonthContext(hotelId, totalRooms, year, month, { curves: future, lastYearCurves: false }),
     prisma.dailyData.findMany({
       where: { hotelId, date: { gte: start, lt: end } },
@@ -344,6 +467,8 @@ export async function getDailyPerformanceService(hotelId: string, year: number, 
       where: { hotelId, date: { gte: start, lt: end }, roomTypeId: null },
       select: { date: true, predictedOccupancy: true, predictedAdr: true, recommendedPrice: true },
     }),
+    loadSellableRooms(hotelId, totalRooms, start, end),
+    loadOnHandRevenue(hotelId, start > today ? start : today, end, hotel.compCountsAsSold),
   ])
 
   const actualByDate = new Map(actuals.map((a) => [a.date.getTime(), a]))
@@ -365,8 +490,10 @@ export async function getDailyPerformanceService(hotelId: string, year: number, 
             revenue: actual.totalRevenue == null ? null : Math.round(actual.totalRevenue),
           }
         : null,
-      // 予約実数（結果の出ていない日の今の予約室数）。予約の単価・売上は PMS 連携後
-      onHand: actual ? null : onHandMetrics(day, today, context.curves.get(day.getTime()) ?? [], totalRooms),
+      // 予約実数（結果の出ていない日の今の予約室数）。予約の単価・売上は予約明細から
+      onHand: actual
+        ? null
+        : onHandMetrics(day, today, context.curves.get(day.getTime()) ?? [], sellableOf(day), reservedByDate.get(day.getTime())),
       budget: { soldRooms: budget.rooms, occupancy: budget.occupancy, adr: budget.adr, revPar: budget.revPar, revenue: budget.revenue },
       ai: aiDayMetrics(recByDate.get(day.getTime()), totalRooms),
       lastYearDate: lastYearDate.toISOString().slice(0, 10),

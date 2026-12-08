@@ -17,6 +17,7 @@ import { ErrorState } from "@/components/error-state"
 import { useAuth } from "@/components/auth-provider"
 import { useApiQuery } from "@/hooks/use-api-query"
 import { api, ApiClientError, type PriceBoundPeriod } from "@/lib/api"
+import { MAX_PRICE_RANKS } from "@shared/validation"
 
 const WEEKDAY_LABELS = ["日", "月", "火", "水", "木", "金", "土"]
 
@@ -42,7 +43,7 @@ export function validatePriceBoundDraft(draft: PriceBoundDraft): string | null {
     ["下限", min],
     ["上限", max],
   ] as const) {
-    if (v != null && (!Number.isInteger(v) || v < 1 || v > 40)) return `${label}は 1〜40 の整数で入力してください`
+    if (v != null && (!Number.isInteger(v) || v < 1 || v > MAX_PRICE_RANKS)) return `${label}は 1〜${MAX_PRICE_RANKS} の整数で入力してください`
   }
   if (min == null && max == null) return "下限か上限の少なくとも一方を入力してください"
   if (min != null && max != null && min > max) return "下限は上限以下にしてください"

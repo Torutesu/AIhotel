@@ -2,7 +2,14 @@ import { z } from 'zod'
 import { MAX_IP_ALLOW_ENTRIES, parseCidr } from './ipAllowlist.js'
 import { dateOnly, todayJst } from './date.js'
 // オブジェクト全体のチェックを項目がすべて合格したときだけ動かす（zod 4 — frontend のフォームと共通）
-import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH, ifFieldsValid } from '@hotel-revenue-system/shared/validation'
+import {
+  MAX_PRICE_RANKS,
+  PASSWORD_CHAR_RULES,
+  PASSWORD_MAX_LENGTH,
+  PASSWORD_MIN_LENGTH,
+  ifFieldsValid,
+  passwordCharMessage,
+} from '@hotel-revenue-system/shared/validation'
 
 // ======================================
 // Common Validators
@@ -58,14 +65,14 @@ export const loginSchema = z.object({
   password: z.string().min(1, 'パスワードは必須です'),
 })
 
-/** パスワードの強度（登録・変更で共通 — #89。長さは shared の定数 — #142） */
-export const passwordSchema = z
-  .string()
-  .min(PASSWORD_MIN_LENGTH, `パスワードは${PASSWORD_MIN_LENGTH}文字以上である必要があります`)
-  .max(PASSWORD_MAX_LENGTH, `パスワードは${PASSWORD_MAX_LENGTH}文字以内で入力してください`)
-  .regex(/[A-Z]/, '大文字を含める必要があります')
-  .regex(/[a-z]/, '小文字を含める必要があります')
-  .regex(/[0-9]/, '数字を含める必要があります')
+/** パスワードの強度（登録・変更で共通 — #89。長さと文字の種類は shared の方針 — #142、チェックシート 22-5） */
+export const passwordSchema = PASSWORD_CHAR_RULES.reduce(
+  (schema, rule) => schema.regex(rule.pattern, passwordCharMessage(rule.label)),
+  z
+    .string()
+    .min(PASSWORD_MIN_LENGTH, `パスワードは${PASSWORD_MIN_LENGTH}文字以上である必要があります`)
+    .max(PASSWORD_MAX_LENGTH, `パスワードは${PASSWORD_MAX_LENGTH}文字以内で入力してください`)
+)
 
 export const changePasswordSchema = z
   .object({
@@ -149,10 +156,10 @@ export const updateHotelSchema = hotelBaseSchema
 // Price Rank Validators
 // ======================================
 
-// 料金ランクは最大40段階（F-SET-02）
+// 料金ランクは最大 MAX_PRICE_RANKS 段階（F-SET-02。shared/validation）
 export const createPriceRankSchema = z.object({
   hotelId: entityIdSchema,
-  rank: z.number().int().min(1).max(40, '料金ランクは最大40段階です'),
+  rank: z.number().int().min(1).max(MAX_PRICE_RANKS, `料金ランクは最大${MAX_PRICE_RANKS}段階です`),
   label: z.string().min(1).max(10),
   price1P: z.number().int().min(0),
   price2P: z.number().int().min(0),
@@ -223,7 +230,6 @@ const saleOpenDaysBeforeSchema = z
 const weatherAreaCodeSchema = z.string().regex(/^\d{6}$/, '気象庁の予報区のコードは6桁の数字で指定してください').nullable().optional()
 
 export const updateHotelSettingsSchema = z.object({
-  fiscalYearStartMonth: z.number().int().min(1).max(12).optional(),
   name: z.string().min(1, 'ホテル名は必須です').max(200).optional(),
   address: z.string().max(500).optional(),
   phone: z.string().max(20).optional(),
@@ -244,6 +250,10 @@ export const updateHotelSettingsSchema = z.object({
   weatherAreaCode: weatherAreaCodeSchema,
   // 開業日（D-13）。開業1年未満のホテルの初期設定の基準と需要予測に使う
   openedOn: dateOnlyInputSchema.nullable().optional(),
+  // 年度の起算月（1〜12 — P1-12）・客室売上の定義（P1-2）・COMP を販売室数に含めるか（A-01）
+  fiscalYearStartMonth: z.number().int().min(1, '起算月は1〜12で指定してください').max(12, '起算月は1〜12で指定してください').optional(),
+  revenueBasis: z.enum(['ROOM_NET', 'ROOM_GROSS', 'ROOM_MEAL_NET', 'ROOM_MEAL_GROSS']).optional(),
+  compCountsAsSold: z.boolean().optional(),
 }).refine(municipalityMatchesPrefecture, municipalityMismatch)
 
 
@@ -389,10 +399,189 @@ export const importDailyDataSchema = z.object({
         soldRooms: z.number({ error: '販売室数は数値で入力してください' }).int('販売室数は整数で入力してください').min(0, '販売室数は0以上で入力してください'),
         totalRevenue: z.number({ error: '室料売上は数値で入力してください' }).min(0, '室料売上は0以上で入力してください'),
         guests: z.number().int('宿泊人数は整数で入力してください').min(0, '宿泊人数は0以上で入力してください').nullable().optional(),
+        // 販売可能室数（客室数 − 故障部屋。省略すると販売停止の登録から決める — P1-3）
+        availableRooms: z.number().int('販売可能室数は整数で入力してください').min(0, '販売可能室数は0以上で入力してください').nullable().optional(),
       })
     )
     .min(1, '取り込む行がありません')
     .max(MAX_IMPORT_ROWS, `1回に取り込めるのは${MAX_IMPORT_ROWS}行までです`),
+})
+
+// 日の区分の手動指定（休前日・休日・平日）。dayClass を null にすると指定を外して自動に戻す
+export const setDayClassSchema = z.object({
+  hotelId: entityIdSchema,
+  date: importDateSchema,
+  dayClass: z.enum(['HOLIDAY_EVE', 'HOLIDAY', 'WEEKDAY']).nullable(),
+  note: z.string().trim().max(100, '理由は100文字以内で入力してください').nullable().optional(),
+})
+export const dayClassesQuerySchema = z
+  .object({
+    hotelId: entityIdSchema,
+    from: importDateSchema.optional(),
+    to: importDateSchema.optional(),
+  })
+  .refine((q) => !q.from || !q.to || q.from <= q.to, { ...ifFieldsValid, path: ['to'], message: '終了日は開始日以降にしてください' })
+
+// 販売停止（故障・改装・休館 — はいむるぶし導入計画 P1-3）
+const roomClosureFields = {
+  roomTypeId: entityIdSchema.nullable().optional(),
+  kind: z.enum(['OUT_OF_ORDER', 'RENOVATION', 'CLOSED']).optional(),
+  startDate: importDateSchema,
+  endDate: importDateSchema,
+  rooms: z.number().int('室数は整数で入力してください').min(1, '室数は1以上で入力してください'),
+  reason: z.string().trim().max(200).nullable().optional(),
+}
+const closureOrder = (d: { startDate: string; endDate: string }) => d.startDate <= d.endDate
+export const createRoomClosureSchema = z
+  .object({ hotelId: entityIdSchema, ...roomClosureFields })
+  .refine(closureOrder, { ...ifFieldsValid, path: ['endDate'], message: '終了日は開始日以降にしてください' })
+export const updateRoomClosureSchema = z
+  .object({ hotelId: entityIdSchema, ...roomClosureFields })
+  .refine(closureOrder, { ...ifFieldsValid, path: ['endDate'], message: '終了日は開始日以降にしてください' })
+export const roomClosuresQuerySchema = z.object({
+  hotelId: entityIdSchema,
+  from: importDateSchema.optional(),
+  to: importDateSchema.optional(),
+})
+/**
+ * 取得 PC からの販売停止の取り込み。externalCode（PMS の故障部屋の番号など）で更新し、
+ * replaceFrom〜replaceTo にかかる登録のうち、送らなかった externalCode のものは消す（PMS で解除された故障部屋）
+ */
+export const importRoomClosuresSchema = z
+  .object({
+    hotelId: entityIdSchema,
+    dryRun: z.boolean().optional(),
+    replaceFrom: importDateSchema,
+    replaceTo: importDateSchema,
+    rows: z
+      .array(
+        z
+          .object({
+            ...roomClosureFields,
+            roomTypeId: z.undefined().optional(),
+            roomTypeCode: z.string().trim().max(50).nullable().optional(),
+            externalCode: z.string().trim().min(1).max(100),
+          })
+          .refine(closureOrder, { ...ifFieldsValid, path: ['endDate'], message: '終了日は開始日以降にしてください' })
+      )
+      .max(2000, '1回に取り込めるのは2000行までです'),
+  })
+  .refine((d) => d.replaceFrom <= d.replaceTo, { ...ifFieldsValid, path: ['replaceTo'], message: '範囲の終わりは初め以降にしてください' })
+
+// ---- 団体（はいむるぶし導入計画 P1-4 — ヒアリング ID19〜30） ----
+const groupFields = {
+  code: z.string().trim().min(1).max(100).nullable().optional(),
+  name: z.string().trim().min(1, '団体名を入力してください').max(200),
+  groupType: z.string().trim().max(50).nullable().optional(),
+  agent: z.string().trim().max(100).nullable().optional(),
+  stayStartDate: importDateSchema,
+  stayEndDate: importDateSchema,
+  rooms: z.number().int('室数は整数で入力してください').min(0).max(10000),
+  guests: z.number().int().min(0).max(100000).nullable().optional(),
+  certainty: z.number().int().min(0).max(100).nullable().optional(),
+  washRate: z.number().min(0).max(1).nullable().optional(),
+  notes: z.string().trim().max(1000).nullable().optional(),
+  status: z.enum(['tentative', 'confirmed', 'cancelled']).optional(),
+}
+const groupOrder = (d: { stayStartDate: string; stayEndDate: string }) => d.stayStartDate <= d.stayEndDate
+export const groupBookingSchema = z
+  .object({ hotelId: entityIdSchema, ...groupFields })
+  .refine(groupOrder, { ...ifFieldsValid, path: ['stayEndDate'], message: 'チェックアウト日は到着日以降にしてください' })
+export const groupBookingsQuerySchema = z.object({
+  hotelId: entityIdSchema,
+  from: importDateSchema.optional(),
+  to: importDateSchema.optional(),
+})
+/** 取得 PC からの団体の取り込み（団体コードで更新。送らなかった団体は消さない） */
+export const importGroupBookingsSchema = z.object({
+  hotelId: entityIdSchema,
+  dryRun: z.boolean().optional(),
+  rows: z
+    .array(
+      z
+        .object({ ...groupFields, code: z.string().trim().min(1).max(100) })
+        .refine(groupOrder, { ...ifFieldsValid, path: ['stayEndDate'], message: 'チェックアウト日は到着日以降にしてください' })
+    )
+    .max(2000, '1回に取り込めるのは2000行までです'),
+})
+
+// ---- OTA 販促（2026-10 PDF c分析06 — OTA販促状況） ----
+export const OTA_PARTICIPATIONS = ['JOINED', 'DECLINED', 'UNDECIDED'] as const
+const count = (max: number) => z.number().int('整数で入力してください').min(0, '0以上で入力してください').max(max).nullable().optional()
+const otaPromotionFields = {
+  name: z.string().trim().min(1, '販促名を入力してください').max(200),
+  channel: z.string().trim().min(1, 'チャネルを入力してください').max(100),
+  description: z.string().trim().max(1000).nullable().optional(),
+  deadline: importDateSchema.nullable().optional(),
+  startDate: importDateSchema,
+  endDate: importDateSchema,
+  stayStartDate: importDateSchema.nullable().optional(),
+  stayEndDate: importDateSchema.nullable().optional(),
+  participation: z.enum(OTA_PARTICIPATIONS).optional(),
+  lastYearParticipation: z.enum(['JOINED', 'DECLINED', 'NONE']).nullable().optional(),
+  soldRooms: count(1_000_000),
+  sales: count(100_000_000_000),
+  redeemed: count(10_000_000),
+  cost: count(100_000_000_000),
+}
+type PromotionDates = { startDate: string; endDate: string; stayStartDate?: string | null; stayEndDate?: string | null }
+const promotionPeriodOrder = (d: PromotionDates) => d.startDate <= d.endDate
+const promotionStayOrder = (d: PromotionDates) =>
+  (d.stayStartDate == null) === (d.stayEndDate == null) && (d.stayStartDate == null || d.stayStartDate <= (d.stayEndDate as string))
+const otaPromotionObject = <T extends z.ZodRawShape>(shape: T) =>
+  z
+    .object(shape)
+    .refine((d) => promotionPeriodOrder(d as unknown as PromotionDates), { ...ifFieldsValid, path: ['endDate'], message: '実施期間の終わりは初め以降にしてください' })
+    .refine((d) => promotionStayOrder(d as unknown as PromotionDates), {
+      ...ifFieldsValid,
+      path: ['stayEndDate'],
+      message: '予約対象期間は初めと終わりの両方を、終わりを初め以降で入力してください',
+    })
+export const otaPromotionSchema = otaPromotionObject({ hotelId: entityIdSchema, ...otaPromotionFields })
+export const otaPromotionsQuerySchema = z.object({
+  hotelId: entityIdSchema,
+  /** この日以降に実施期間が終わる販促（既定は今日の1年前） */
+  from: importDateSchema.optional(),
+})
+export const otaAccountSchema = z.object({
+  hotelId: entityIdSchema,
+  channel: z.string().trim().min(1, 'チャネルを入力してください').max(100),
+  facilityId: z.string().trim().max(100).nullable().optional(),
+  passwordExpiresOn: importDateSchema.nullable().optional(),
+  sortOrder: z.number().int().min(0).max(10000).optional(),
+})
+/**
+ * 取得 PC からの OTA 販促の取り込み。チャネル＋販促番号で更新する（送らなかった販促は消さない）。
+ * accounts には OTA ごとの取得の結果（成功・失敗、パスワードの期限）を入れる
+ */
+export const importOtaPromotionsSchema = z.object({
+  hotelId: entityIdSchema,
+  dryRun: z.boolean().optional(),
+  accounts: z
+    .array(
+      z.object({
+        channel: z.string().trim().min(1).max(100),
+        facilityId: z.string().trim().max(100).nullable().optional(),
+        status: z.enum(['OK', 'FAILED']),
+        message: z.string().trim().max(500).nullable().optional(),
+        passwordExpiresOn: importDateSchema.nullable().optional(),
+      })
+    )
+    .max(50)
+    .optional(),
+  rows: z
+    .array(otaPromotionObject({ ...otaPromotionFields, externalCode: z.string().trim().min(1).max(100) }))
+    .max(2000, '1回に取り込めるのは2000行までです'),
+})
+
+// ---- 販売チャネルのマスタ（P1-5、A-06 — ネット ADR） ----
+export const salesChannelSchema = z.object({
+  hotelId: entityIdSchema,
+  code: z.string().trim().min(1, '予約明細のチャネルの値を入力してください').max(100),
+  name: z.string().trim().min(1, '表示名を入力してください').max(100),
+  category: z.string().trim().max(50).nullable().optional(),
+  commissionRate: z.number().min(0, '手数料率は0〜100%で入力してください').max(1, '手数料率は0〜100%で入力してください').nullable().optional(),
+  sortOrder: z.number().int().min(0).max(10000).optional(),
 })
 
 /** 競合価格の取り込みの最大行数。競合5社×90日×取得元8つを1回で入れられる（#9） */
@@ -445,10 +634,12 @@ export const importOtbSchema = z.object({
     .array(
       z.object({
         stayDate: importDateSchema,
+        // null は「データ無し」（PMS が止まっていた日など — P2-3）。0室と分けて送り、取り込まない
         roomsBooked: z
           .number({ error: '予約室数は数値で入力してください' })
           .int('予約室数は整数で入力してください')
-          .min(0, '予約室数は0以上で入力してください'),
+          .min(0, '予約室数は0以上で入力してください')
+          .nullable(),
       })
     )
     .min(1, '取り込む行がありません')
@@ -487,6 +678,8 @@ export const importReservationsSchema = z
   .object({
     hotelId: entityIdSchema,
     dryRun: z.boolean().optional(),
+    // replace（既定）: 範囲にかかる明細を全部入れ替える。upsert: 予約番号で更新・追加し、送らなかった明細は残す（P1-6）
+    mode: z.enum(['replace', 'upsert']).optional(),
     stayFrom: importDateSchema,
     stayTo: importDateSchema,
     rows: z
@@ -502,6 +695,16 @@ export const importReservationsSchema = z
           guests: z.number().int('宿泊人数は整数で入力してください').min(0, '宿泊人数は0以上で入力してください').nullable().optional(),
           revenue: z.number().min(0, '室料は0以上で入力してください').nullable().optional(),
           channel: z.string().trim().max(100).nullable().optional(),
+          // 部屋タイプ・個人/団体・COMP/ハウスユース・ノーショー・集計コード（はいむるぶし導入計画 P1-1・4・5・8・11）
+          roomTypeCode: z.string().trim().max(50).nullable().optional(),
+          segment: z.enum(['INDIVIDUAL', 'GROUP']).optional(),
+          groupType: z.string().trim().max(50).nullable().optional(),
+          groupCode: z.string().trim().max(100).nullable().optional(),
+          usage: z.enum(['SALE', 'COMP', 'HOUSE_USE']).optional(),
+          noShow: z.boolean().optional(),
+          market: z.string().trim().max(50).nullable().optional(),
+          source: z.string().trim().max(50).nullable().optional(),
+          region: z.string().trim().max(50).nullable().optional(),
         })
       )
       .min(1, '取り込む行がありません')
@@ -587,6 +790,36 @@ export const upsertIntegrationSchema = z.object({
 })
 
 export const integrationKindParamSchema = z.object({ kind: integrationKindSchema })
+
+// 取得 PC からの実行の報告（#141・#144）。成功・失敗・中断（PMS の夜間バッチが終わっていないなど）
+export const integrationRunReportSchema = z
+  .object({
+    hotelId: entityIdSchema,
+    status: z.enum(['SUCCEEDED', 'FAILED', 'ABORTED']),
+    startedAt: z.string().datetime({ offset: true, message: '開始日時は ISO 8601 形式で入力してください' }).optional(),
+    finishedAt: z.string().datetime({ offset: true, message: '終了日時は ISO 8601 形式で入力してください' }).optional(),
+    // 何が起きたかの要約（予約の中身や個人情報は入れない）
+    message: z.string().trim().max(500, 'メッセージは500文字以内にしてください').optional(),
+  })
+  .refine((d) => !d.startedAt || !d.finishedAt || Date.parse(d.startedAt) <= Date.parse(d.finishedAt), {
+    ...ifFieldsValid,
+    path: ['finishedAt'],
+    message: '終了日時は開始日時より後にしてください',
+  })
+
+// 受信の記録の一覧（設定タブ）
+export const integrationRunsQuerySchema = z.object({
+  hotelId: entityIdSchema,
+  limit: z.coerce.number().int().min(1).max(200).default(50),
+})
+
+// 連携キー（#141 — 受け口の最小版）。発行は ADMIN（と運営）だけ
+export const createIntegrationKeySchema = z.object({
+  hotelId: entityIdSchema,
+  name: z.string().trim().min(1, '名前は必須です').max(100, '名前は100文字以内で入力してください'),
+  // 有効期限（日数）。省略すると期限なし（失効させるまで使える）
+  expiresInDays: z.number().int('日数は整数で入力してください').min(1, '1日以上で入力してください').max(730, '有効期限は730日までです').optional(),
+})
 
 export const copyHotelSettingsSchema = z.object({
   hotelId: entityIdSchema,
@@ -783,6 +1016,8 @@ export const monthQuerySchema = z.object({
 // フリー分析（GET /analysis/free — 予約明細から。D-13）。日付は軸1だけ（クロスすると表が大きくなりすぎる）
 export const FREE_ANALYSIS_AXES = ['channel', 'booking', 'guests', 'dayofweek', 'date'] as const
 export const FREE_ANALYSIS_METRICS = ['rooms', 'occupancy', 'adr', 'revpar', 'revenue', 'bookings'] as const
+export const segmentCurvesQuerySchema = monthQuerySchema.extend({ by: z.enum(['channel', 'roomType']) })
+export type SegmentCurvesQuery = z.infer<typeof segmentCurvesQuerySchema>
 export const freeAnalysisQuerySchema = monthQuerySchema
   .extend({
     axis1: z.enum(FREE_ANALYSIS_AXES),
@@ -815,6 +1050,15 @@ export const monthTargetSchema = z.object({
   month: z.number().int().min(1).max(12),
 })
 
+// 在庫表（F-DASH-08）: start から days 日。比較時点は今日 − compareDays（前日・1週間前・1か月前）
+export const inventoryQuerySchema = z.object({
+  hotelId: z.string().min(1),
+  start: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, '日付は yyyy-MM-dd で指定してください'),
+  days: z.coerce.number().int().min(1).max(31).default(14),
+  compareDays: z.coerce.number().int().min(1).max(90).default(7),
+})
+export type InventoryQuery = z.infer<typeof inventoryQuerySchema>
+
 export const kpiComparisonQuerySchema = monthQuerySchema.extend({
   baseDate: dateOnlyInputSchema.optional(),
 })
@@ -839,7 +1083,7 @@ export const daySimulationQuerySchema = z.object({
   hotelId: entityIdSchema,
   date: dateOnlyInputSchema,
   // 指定するとそのランクでも試算する
-  rank: z.coerce.number().int().min(1, 'ランクは1以上です').max(40, 'ランクは40以下です').optional(),
+  rank: z.coerce.number().int().min(1, 'ランクは1以上です').max(MAX_PRICE_RANKS, `ランクは${MAX_PRICE_RANKS}以下です`).optional(),
 })
 
 export const competitorPricesQuerySchema = z.object({
@@ -863,6 +1107,16 @@ export const monthlyReportQuerySchema = z.object({
   year: z.coerce.number().int().min(2020).max(2100),
   month: z.coerce.number().int().min(1).max(12),
   format: z.enum(['pdf', 'excel']),
+})
+
+/** 期間レポート（四半期・年次・カスタム）。開始の年月から months か月（24か月まで） */
+export const periodReportQuerySchema = z.object({
+  hotelId: entityIdSchema,
+  fromYear: z.coerce.number().int().min(2020).max(2100),
+  fromMonth: z.coerce.number().int().min(1).max(12),
+  months: z.coerce.number().int().min(1).max(24, '期間は24か月までにしてください'),
+  format: z.enum(['pdf', 'excel']),
+  kind: z.enum(['quarterly', 'annual', 'custom']).optional(),
 })
 
 // ======================================
@@ -916,7 +1170,7 @@ export const recomputeForecastSchema = z.object({
 }, { when: ifFieldsValid.when })
 
 // 重み付けは合計100%（F-DP-02）
-const rankBoundSchema = z.number().int().min(1).max(40)
+const rankBoundSchema = z.number().int().min(1).max(MAX_PRICE_RANKS)
 
 export const updateStrategySchema = z.object({
   hotelId: entityIdSchema,
@@ -929,7 +1183,7 @@ export const updateStrategySchema = z.object({
   competitorOffsetPct: z.number().int().min(-30, '競合との価格差は-30%以上で指定してください').max(30, '競合との価格差は+30%以下で指定してください').optional(),
   minRank: rankBoundSchema.nullable().optional(),
   maxRank: rankBoundSchema.nullable().optional(),
-  maxDailyRankChange: z.number().int().min(1).max(40).nullable().optional(),
+  maxDailyRankChange: z.number().int().min(1).max(MAX_PRICE_RANKS).nullable().optional(),
   hysteresisRanks: z.number().int().min(0).max(5).optional(),
   // 日のタイプの優先モデルで日ごとに重みを寄せるか（2026-10）
   dayModelAdjust: z.boolean().optional(),
@@ -950,7 +1204,7 @@ export const updateStrategySchema = z.object({
 
 // 推奨を固定する期間（#17 のガードレール③）
 // 期間・曜日ごとの価格の幅（推奨ランクの下限・上限 — D-11）
-const rankSchema = z.number().int().min(1, 'ランクは1以上です').max(40, 'ランクは40以下です')
+const rankSchema = z.number().int().min(1, 'ランクは1以上です').max(MAX_PRICE_RANKS, `ランクは${MAX_PRICE_RANKS}以下です`)
 export const createPriceBoundSchema = z.object({
   hotelId: entityIdSchema,
   startDate: dateOnlyInputSchema,
@@ -1004,6 +1258,50 @@ const dashboardKpiItemSchema = z.enum([
   'guestUnitPrice',
 ])
 
+// ---- セグメント別クロス分析（分析タブ） ----
+export const CROSS_KEY_VALUES = ['channel', 'region', 'segment', 'roomType', 'typeGroup', 'market', 'source'] as const
+export const segmentCrossQuerySchema = z
+  .object({
+    hotelId: entityIdSchema,
+    from: importDateSchema,
+    to: importDateSchema,
+    key: z.enum(CROSS_KEY_VALUES),
+    scope: z.enum(['individual', 'group', 'total']).default('total'),
+    cancelled: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
+    includeRoomType: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
+  })
+  .refine((d) => d.from <= d.to, { ...ifFieldsValid, path: ['to'], message: '終了日は開始日以降にしてください' })
+  .refine((d) => (Date.parse(d.to) - Date.parse(d.from)) / 86_400_000 <= 366, { ...ifFieldsValid, path: ['to'], message: '期間は1年以内にしてください' })
+export type SegmentCrossQuery = z.infer<typeof segmentCrossQuerySchema>
+
+const crossAnalysisItemSchema = z.object({
+  selection: z.enum(['全体', '主要チャネルまで', 'カスタム選択']),
+  showRooms: z.boolean(),
+  showGuests: z.boolean(),
+  showADR: z.boolean(),
+  showReservations: z.boolean(),
+  individualGroupTotal: z.enum(['individual', 'group', 'total']),
+  includeRoomType: z.boolean().optional(),
+  /** 「その他」の分析キー（マーケット・ソース・部屋タイプなど） */
+  otherKey: z.enum(CROSS_KEY_VALUES).optional(),
+})
+export const analysisPreferenceSchema = z.object({
+  dateFrom: importDateSchema,
+  dateTo: importDateSchema,
+  displayMode: z.enum(['table', 'graph']),
+  graphType: z.enum(['total', 'daily']),
+  channelAnalysis: crossAnalysisItemSchema,
+  regionAnalysis: crossAnalysisItemSchema,
+  groupAnalysis: crossAnalysisItemSchema,
+  cancelAnalysis: crossAnalysisItemSchema,
+  otherAnalysis: crossAnalysisItemSchema,
+  reservationTypeView: z.enum(['reservation', 'group']),
+  includeBatch: z.boolean(),
+})
+export const updateAnalysisPreferenceSchema = z.object({ hotelId: entityIdSchema, analysis: analysisPreferenceSchema })
+export type AnalysisPreference = z.infer<typeof analysisPreferenceSchema>
+export type UpdateAnalysisPreferenceInput = z.infer<typeof updateAnalysisPreferenceSchema>
+
 export const updatePreferencesSchema = z.object({
   hotelId: entityIdSchema,
   dashboard: z.object({
@@ -1037,6 +1335,20 @@ export type UpdateCompetitorInput = z.infer<typeof updateCompetitorSchema>
 export type ChangePasswordInput = z.infer<typeof changePasswordSchema>
 export type AuditLogQuery = z.infer<typeof auditLogQuerySchema>
 export type ImportDailyDataInput = z.infer<typeof importDailyDataSchema>
+export type SetDayClassInput = z.infer<typeof setDayClassSchema>
+export type DayClassesQuery = z.infer<typeof dayClassesQuerySchema>
+export type CreateRoomClosureInput = z.infer<typeof createRoomClosureSchema>
+export type UpdateRoomClosureInput = z.infer<typeof updateRoomClosureSchema>
+export type RoomClosuresQuery = z.infer<typeof roomClosuresQuerySchema>
+export type ImportRoomClosuresInput = z.infer<typeof importRoomClosuresSchema>
+export type GroupBookingInput = z.infer<typeof groupBookingSchema>
+export type GroupBookingsQuery = z.infer<typeof groupBookingsQuerySchema>
+export type ImportGroupBookingsInput = z.infer<typeof importGroupBookingsSchema>
+export type SalesChannelInput = z.infer<typeof salesChannelSchema>
+export type OtaPromotionInput = z.infer<typeof otaPromotionSchema>
+export type OtaPromotionsQuery = z.infer<typeof otaPromotionsQuerySchema>
+export type OtaAccountInput = z.infer<typeof otaAccountSchema>
+export type ImportOtaPromotionsInput = z.infer<typeof importOtaPromotionsSchema>
 export type ImportCompetitorPricesInput = z.infer<typeof importCompetitorPricesSchema>
 export type ImportOtbInput = z.infer<typeof importOtbSchema>
 export type ImportEventsInput = z.infer<typeof importEventsSchema>
@@ -1044,6 +1356,9 @@ export type CreateNewHotelInput = z.infer<typeof createNewHotelSchema>
 export type UpdateNewHotelInput = z.infer<typeof updateNewHotelSchema>
 export type ImportNewHotelsInput = z.infer<typeof importNewHotelsSchema>
 export type UpsertIntegrationInput = z.infer<typeof upsertIntegrationSchema>
+export type CreateIntegrationKeyInput = z.infer<typeof createIntegrationKeySchema>
+export type IntegrationRunReportInput = z.infer<typeof integrationRunReportSchema>
+export type IntegrationRunsQuery = z.infer<typeof integrationRunsQuerySchema>
 export type CopyHotelSettingsInput = z.infer<typeof copyHotelSettingsSchema>
 export type ImportSetupWorkbookInput = z.infer<typeof importSetupWorkbookSchema>
 export type CreateTenantInput = z.infer<typeof createTenantSchema>

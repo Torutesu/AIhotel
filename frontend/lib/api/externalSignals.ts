@@ -176,7 +176,8 @@ export const externalSignalsEndpoints = {
 
   /**
    * 予約明細から過去の予約の推移を作って取り込む（推奨の方法 — MANAGER 以上、1回10,000行まで）。
-   * stayFrom〜stayTo（62日以内。画面は1か月ずつ）の泊にかかる予約をすべて含めて送る。reservations は送った明細の件数
+   * stayFrom〜stayTo（62日以内。画面は1か月ずつ）の泊にかかる予約をすべて含めて送る。
+   * reservations は保存した明細（範囲の泊にかかるもの）の件数、outOfRange は範囲のどの泊にもかからず保存しなかった件数
    */
   importReservations(
     hotelId: string,
@@ -184,7 +185,7 @@ export const externalSignalsEndpoints = {
     stayTo: string,
     rows: Array<{ bookedDate: string; checkInDate: string; nights: number; rooms: number; cancelledDate?: string | null }>,
     dryRun: boolean,
-  ): Promise<{ dryRun: boolean; total: number; created: number; updated: number; startDate: string; endDate: string; reservations: number }> {
+  ): Promise<{ dryRun: boolean; total: number; created: number; updated: number; startDate: string; endDate: string; reservations: number; outOfRange: number }> {
     return rawRequest("/api/v1/imports/reservations", {
       method: "POST",
       body: JSON.stringify({ hotelId, stayFrom, stayTo, rows, dryRun }),

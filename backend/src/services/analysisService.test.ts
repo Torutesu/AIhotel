@@ -29,6 +29,11 @@ describe('aggregateChannels（#88。2026-10: 前年同月比・構成比・稼�
         lastYearRoomsSold: 18,
         lastYearRevenue: 320_000,
         revenueYoy: 25,
+        name: null,
+        category: null,
+        commissionRate: null,
+        netRevenue: null,
+        netAdr: null,
       },
       {
         channel: '楽天',
@@ -41,6 +46,11 @@ describe('aggregateChannels（#88。2026-10: 前年同月比・構成比・稼�
         lastYearRoomsSold: null,
         lastYearRevenue: null,
         revenueYoy: null,
+        name: null,
+        category: null,
+        commissionRate: null,
+        netRevenue: null,
+        netAdr: null,
       },
     ])
   })
@@ -85,5 +95,40 @@ describe('onHandMetrics（予約実数 — 2026-10）', () => {
     expect(onHandMetrics(stay, today, points, 100)).toEqual({ soldRooms: 42, occupancy: 0.42, adr: null, revPar: null, revenue: null })
     expect(onHandMetrics(d(2026, 10, 19), today, points, 100)).toBeNull()
     expect(onHandMetrics(stay, today, [], 100)).toBeNull()
+    // 販売可能室数で割り、予約明細があれば単価・売上・REV-Per も出す
+    expect(onHandMetrics(stay, today, points, 84, { roomsWithRevenue: 40, revenue: 800000, adr: 20000 })).toEqual({
+      soldRooms: 42,
+      occupancy: 0.5,
+      adr: 20000,
+      revPar: 9524,
+      revenue: 800000,
+    })
+  })
+})
+
+describe('ネット ADR・区分（販売チャネルのマスタ — A-06）', () => {
+  it('手数料率のあるチャネルは手数料を引いた売上と ADR、区分ごとにも集計する', async () => {
+    const { aggregateChannelCategories } = await import('./analysisService.js')
+    const { channelLookup } = await import('./salesChannelService.js')
+    const lookup = channelLookup([
+      { code: 'RAKUTEN', name: '楽天トラベル', category: 'OTA', commissionRate: 0.1 },
+      { code: 'JTB', name: 'JTB', category: 'リアルAGT', commissionRate: 0.15 },
+    ])
+    const rows = aggregateChannels(
+      [
+        { channel: '楽天トラベル', roomsSold: 10, revenue: 200000 },
+        { channel: 'jtb', roomsSold: 5, revenue: 100000 },
+        { channel: '公式', roomsSold: 5, revenue: 120000 },
+      ],
+      [],
+      100,
+      lookup
+    )
+    const rakuten = rows.find((r) => r.channel === '楽天トラベル')!
+    expect(rakuten).toMatchObject({ category: 'OTA', commissionRate: 0.1, netRevenue: 180000, netAdr: 18000 })
+    expect(rows.find((r) => r.channel === '公式')).toMatchObject({ category: null, netRevenue: null, netAdr: null })
+    const cats = aggregateChannelCategories(rows)
+    expect(cats.find((c) => c.category === 'リアルAGT')).toMatchObject({ netRevenue: 85000, netAdr: 17000 })
+    expect(cats.find((c) => c.category === '未分類')).toMatchObject({ netRevenue: 120000 })
   })
 })

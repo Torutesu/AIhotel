@@ -57,6 +57,14 @@ export function topWithOthers(rows: CompositionRow[], limit: number, unit: strin
   const soldRooms = sum((r) => r.soldRooms)
   const revenue = sum((r) => r.revenue)
   const lastYearRevenue = rest.every((r) => r.lastYearRevenue != null) ? sum((r) => r.lastYearRevenue) : null
+  // 積み上がりはまとめる区分すべてにあるときだけ足す（一部だけ足すと小さく見える）
+  const curve = rest.every((r) => r.curve)
+    ? rest[0].curve!.map((p, i) => ({
+        lead: p.lead,
+        rooms: rest.reduce((a, r) => a + (r.curve![i]?.rooms ?? 0), 0),
+        lastYear: rest.every((r) => r.curve![i]?.lastYear != null) ? rest.reduce((a, r) => a + (r.curve![i].lastYear ?? 0), 0) : null,
+      }))
+    : undefined
   const round1 = (v: number) => Math.round(v * 10) / 10
   return [
     ...top,
@@ -74,8 +82,20 @@ export function topWithOthers(rows: CompositionRow[], limit: number, unit: strin
       avgNights: null,
       yoy: revenue != null && lastYearRevenue != null && lastYearRevenue > 0 ? round1(((revenue - lastYearRevenue) / lastYearRevenue) * 100) : null,
       lastYearRevenue,
+      curve,
     },
   ]
+}
+
+/** 区分の積み上がり（GET /analysis/segment-curves）を行に付ける（純関数）。予約明細が無ければそのまま */
+export function attachCurves<T extends { key: string }>(
+  rows: T[],
+  curves: { reservations: number; segments: Array<{ key: string; curve: CompositionRow["curve"] }> } | null | undefined,
+): Array<T & { curve?: CompositionRow["curve"] }> {
+  if (!curves || curves.reservations === 0) return rows
+  const empty = curves.segments[0]?.curve?.map((p) => ({ lead: p.lead, rooms: 0, lastYear: p.lastYear == null ? null : 0 }))
+  const byKey = new Map(curves.segments.map((s) => [s.key, s.curve]))
+  return rows.map((r) => ({ ...r, curve: byKey.get(r.key) ?? empty }))
 }
 
 function signClass(value: number | null): string {
@@ -246,7 +266,7 @@ export function SegmentMonthCurveChart({ rows, title }: { rows: CompositionRow[]
         </div>
       </div>
       {!current.curve && (
-        <SampleDataNotice detail="区分ごとの予約の入り方は予約データ（PMS/サイトコントローラー）連携後に表示します。いまは最終の販売室数に典型的な形を当てたサンプルです。" />
+        <SampleDataNotice detail="この区分の予約明細が取り込まれていないため、最終の販売室数に典型的な形を当てたサンプルです。予約明細（予約日つき）を取り込むと実際の入り方を表示します。" />
       )}
       <ResponsiveContainer width="100%" height={200}>
         <LineChart data={data} margin={{ top: 6, right: 16, left: 4, bottom: 4 }}>

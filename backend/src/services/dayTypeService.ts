@@ -2,8 +2,8 @@ import { prisma } from '../lib/prisma.js'
 import { addUtcDays, DEFAULT_WEEKEND_DAYS } from '../lib/date.js'
 import { buildDayTypes, CURVE_GRID_LEADS, type DayCategory, type DayTypeHistoryDay, type DayTypeProfile } from './forecast/dayType.js'
 import { isInRanges, PACE_MAX_CAPTURE_GAP_DAYS, type BookingCurvePoint, type DateRange } from './forecast/pace.js'
-import { specialDayName } from './forecast/specialDays.js'
-import { holidayRunOf } from '../lib/jpHolidays.js'
+import { holidayRunWith, specialDayName, type DayClassOverrides } from './forecast/specialDays.js'
+import { loadDayClassOverrides } from './dayClassService.js'
 import { travelSeasonsOf } from '../lib/travelSeasons.js'
 import { computeEventImpact } from './forecast/eventImpact.js'
 import {
@@ -50,8 +50,19 @@ export function weatherClassOf(code: string | null | undefined): WeatherClass | 
   return head >= 1 && head <= 4 ? (head as WeatherClass) : null
 }
 
-export function dayCategoryOf(date: Date, weekendDays: readonly number[], specialRanges: DateRange[]): DayCategory {
-  if (specialDayName(date) != null || isInRanges(date, specialRanges)) return 'special'
+/**
+ * 日の区分。特殊日のイベント → 特日、ホテルが平日と指定した日 → 平日、祝日・特日（指定の休日・休前日を含む）→ 特日、
+ * 週末の曜日（Hotel.weekendDays）→ 週末、ほか → 平日
+ */
+export function dayCategoryOf(
+  date: Date,
+  weekendDays: readonly number[],
+  specialRanges: DateRange[],
+  overrides?: DayClassOverrides
+): DayCategory {
+  if (isInRanges(date, specialRanges)) return 'special'
+  if (overrides?.get(date.getTime()) === 'WEEKDAY') return 'weekday'
+  if (specialDayName(date, overrides) != null) return 'special'
   return weekendDays.includes(date.getUTCDay()) ? 'weekend' : 'weekday'
 }
 
@@ -78,7 +89,7 @@ export async function loadDayTypeModel(hotelId: string, today: Date): Promise<Da
   const from = addUtcDays(today, -DAY_TYPE_HISTORY_DAYS)
   const until = addUtcDays(today, DAY_TYPE_FUTURE_DAYS)
 
-  const [daily, events, curveRows, weatherRows] = await Promise.all([
+  const [daily, events, curveRows, weatherRows, overrides] = await Promise.all([
     prisma.dailyData.findMany({
       where: { hotelId, date: { gte: from, lt: today } },
       select: { date: true, soldRooms: true, occupancy: true, adr: true },
@@ -97,14 +108,16 @@ export async function loadDayTypeModel(hotelId: string, today: Date): Promise<Da
       where: { hotelId, date: { gte: from, lte: until } },
       select: { date: true, weatherCode: true },
     }),
+    // ホテルが指定した休前日・休日・平日（前後1日の祝前日・連休の判定に使うので範囲を少し広げる）
+    loadDayClassOverrides(hotelId, addUtcDays(from, -1), addUtcDays(until, 17)),
   ])
   const specialEvents = events.filter((e) => e.excludeFromHistory)
   const weatherByDate = new Map(weatherRows.map((w) => [w.date.getTime(), weatherClassOf(w.weatherCode)]))
   const contextOf = (date: Date): DayContext => ({
     date,
-    category: dayCategoryOf(date, weekendDays, specialEvents),
+    category: dayCategoryOf(date, weekendDays, specialEvents, overrides),
     eventImpact: computeEventImpact(events, date),
-    holiday: holidayRunOf(date),
+    holiday: holidayRunWith(date, overrides),
     seasons: travelSeasonsOf(date),
     weather: weatherByDate.get(date.getTime()) ?? null,
   })
@@ -126,7 +139,7 @@ export async function loadDayTypeModel(hotelId: string, today: Date): Promise<Da
     if (finalRooms == null || occupancy == null) continue
     history.push({
       date: d.date,
-      category: dayCategoryOf(d.date, weekendDays, specialEvents),
+      category: dayCategoryOf(d.date, weekendDays, specialEvents, overrides),
       occupancy: Math.min(1, occupancy),
       adr: d.adr,
       finalRooms,
@@ -146,7 +159,7 @@ export async function loadDayTypeModel(hotelId: string, today: Date): Promise<Da
   const types = buildDayTypes(history)
   const paceClustering = clusterPickupCurves(patternHistory.map((h) => h.pickup))
   paceClustering.assignments.forEach((id, i) => (patternHistory[i].paceCluster = id))
-  const categoryOf = (date: Date) => dayCategoryOf(date, weekendDays, specialEvents)
+  const categoryOf = (date: Date) => dayCategoryOf(date, weekendDays, specialEvents, overrides)
   return {
     types,
     categoryOf,

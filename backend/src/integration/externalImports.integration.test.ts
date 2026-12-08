@@ -173,5 +173,22 @@ describeIntegration('競合価格と OTB の取り込み（#9 / #24）', () => {
       expect(bad.status).toBe(400)
       expect(bad.body.errors.map((e: { field: string }) => e.field)).toEqual(['rows.0.stayDate', 'rows.1.roomsBooked'])
     })
+
+    it('データ無し（null）の行は書かず、過去の取得日の受信日時はその日にする（P2-3・P2-5）', async () => {
+      const past = addUtcDays(today, -3)
+      const res = await post('/api/v1/imports/otb', 'manager', {
+        hotelId: HOTEL,
+        capturedDate: iso(past),
+        rows: [
+          { stayDate: iso(addUtcDays(today, 70)), roomsBooked: 7 },
+          { stayDate: iso(addUtcDays(today, 71)), roomsBooked: null },
+        ],
+      })
+      expect(res.status, JSON.stringify(res.body)).toBe(200)
+      expect(res.body.data).toMatchObject({ total: 1, skippedNoData: 1 })
+      const saved = await prisma.bookingCurveData.findMany({ where: { hotelId: HOTEL, stayDate: { in: [addUtcDays(today, 70), addUtcDays(today, 71)] } } })
+      expect(saved).toHaveLength(1)
+      expect(saved[0].capturedAt.toISOString()).toBe(past.toISOString())
+    })
   })
 })

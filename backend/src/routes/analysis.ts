@@ -6,6 +6,8 @@ import {
   hotelIdQuerySchema,
   competitorPricesQuerySchema,
   monthQuerySchema,
+  segmentCurvesQuerySchema,
+  segmentCrossQuerySchema,
   freeAnalysisQuerySchema,
 } from '../lib/validators.js'
 import {
@@ -19,6 +21,8 @@ import {
   getMonthPace,
   getBookingWindows,
   getGuestCounts,
+  getSegmentCurves,
+  getSegmentCross,
   getStayMonthCurve,
   getFreeAnalysis,
   getDayTypeBreakdown,
@@ -62,6 +66,12 @@ analysisRouter.get('/month-pace', validate(monthQuerySchema, 'query'), getMonthP
 analysisRouter.get('/booking-windows', validate(monthQuerySchema, 'query'), getBookingWindows)
 // GET /api/v1/analysis/guest-counts?hotelId=&year=&month= — 利用人数別（予約明細から — D-13）
 analysisRouter.get('/guest-counts', validate(monthQuerySchema, 'query'), getGuestCounts)
+
+// GET /api/v1/analysis/segment-curves?hotelId=&year=&month=&by=channel|roomType — チャネル・部屋タイプごとの月の予約の積み上がり（予約明細から）
+analysisRouter.get('/segment-curves', validate(segmentCurvesQuerySchema, 'query'), getSegmentCurves)
+
+// GET /api/v1/analysis/segment-cross — セグメント別クロス分析（チャネル・地域・個人/団体・部屋タイプ・タイプグループ・マーケット・ソース）
+analysisRouter.get('/segment-cross', validate(segmentCrossQuerySchema, 'query'), getSegmentCross)
 // GET /api/v1/analysis/month-curve?hotelId=&year=&month= — 月単位のブッキングカーブ（予約明細から — D-13）
 analysisRouter.get('/month-curve', validate(monthQuerySchema, 'query'), getStayMonthCurve)
 // GET /api/v1/analysis/free?hotelId=&year=&month=&axis1=&axis2=&metric= — フリー分析（予約明細から — D-13）

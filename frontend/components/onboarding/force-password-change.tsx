@@ -1,6 +1,6 @@
 "use client"
 
-// 一時パスワードでログインした直後の画面（#89）。
+// 一時パスワードでログインした直後、またはパスワードの有効期限が切れたときの画面（#89、チェックシート 22-5）。
 // バックエンドはパスワードを変更するまで他の API を 403 にするため、アプリ本体の代わりにこれを出す。
 
 import { LogOut } from "lucide-react"
@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { useAuth } from "@/components/auth-provider"
 import { PasswordChangeForm } from "@/components/settings/password-change-form"
+import { PASSWORD_MAX_AGE_DAYS } from "@shared/validation"
 
 export function ForcePasswordChange() {
   const { user, logout } = useAuth()
@@ -26,11 +27,12 @@ export function ForcePasswordChange() {
           <CardHeader>
             <CardTitle className="text-base">新しいパスワードを設定してください</CardTitle>
             <CardDescription>
-              管理者が発行した一時パスワードでログインしています。続けるには、ご自身だけが知るパスワードに変更してください。
+              管理者が発行した一時パスワードでログインしたか、パスワードの有効期限（最後の変更から{PASSWORD_MAX_AGE_DAYS}日）が切れました。
+              続けるには、ご自身だけが知る新しいパスワードに変更してください。
             </CardDescription>
           </CardHeader>
           <CardContent>
-            <PasswordChangeForm currentLabel="一時パスワード" />
+            <PasswordChangeForm currentLabel="今のパスワード（一時パスワード）" />
           </CardContent>
         </Card>
       </div>

@@ -38,6 +38,10 @@ import { CompetitorFetchStatusSection } from "@/components/settings/competitor-f
 import { UserManagementSection } from "@/components/settings/user-management-section"
 import { HotelManagementSection } from "@/components/settings/hotel-management-section"
 import { RoomTypeSection } from "@/components/settings/room-type-section"
+import { RoomClosureSection } from "@/components/settings/room-closure-section"
+import { GroupBookingSection } from "@/components/settings/group-booking-section"
+import { SalesChannelSection } from "@/components/settings/sales-channel-section"
+import { DayClassSection } from "@/components/settings/day-class-section"
 import { TenantManagementSection } from "@/components/settings/tenant-management-section"
 import { OperatorAccountsSection } from "@/components/settings/operator-accounts-section"
 import { TrialManagementSection } from "@/components/settings/trials/trial-management-section"
@@ -51,6 +55,9 @@ import {
 import { AccountSecurityCard } from "@/components/settings/account-security-card"
 import { AuditLogSection } from "@/components/settings/audit-log-section"
 import { IpRestrictionSection } from "@/components/settings/ip-restriction-section"
+import { IntegrationKeySection } from "@/components/settings/integration-key-section"
+import { IntegrationRunsSection } from "@/components/settings/integration-runs-section"
+import { canManage } from "@shared/types"
 import { StrategyWeightsCard } from "@/components/pricing/strategy-weights-card"
 import { StrategyGuardrailsCard } from "@/components/pricing/strategy-guardrails-card"
 
@@ -155,10 +162,20 @@ export function SettingsTab() {
       {/* 初期設定の一括投入・既存ホテルからの複製・連携先の記録（#13） */}
       <HotelSetupToolsSection />
 
+      {/* 連携キー（取得 PC が人のログインなしで送るための鍵。管理者・運営のみ — #141） */}
+      {(user?.role === "ADMIN" || user?.role === "PLATFORM_ADMIN") && <IntegrationKeySection />}
+      {/* 受信の記録（最後に届いた日時・PC からの報告。管理者・マネージャー・運営 — #141・#144） */}
+      {canManage(user?.role) && <IntegrationRunsSection />}
+
       {/* ホテルの追加・削除（管理者・運営のみ — #81） */}
       {(user?.role === "ADMIN" || user?.role === "PLATFORM_ADMIN") && <HotelManagementSection />}
 
       <RoomTypeSection />
+      <RoomClosureSection />
+      <GroupBookingSection />
+      <SalesChannelSection />
+      {/* 休前日・休日の指定（ふだんは曜日と祝日から自動。自動で分からない日だけ日付ごとに直す） */}
+      <DayClassSection />
 
       </section>
       <section id="settings-pricing" tabIndex={-1} aria-label="料金・予算" className="settings-group outline-none">

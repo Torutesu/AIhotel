@@ -3,9 +3,13 @@ import { ApiError, NotFoundError } from '../middlewares/errorHandler.js'
 import { addUtcDays, monthRange, todayJst } from '../lib/date.js'
 import {maxOf, median, minOf} from '../lib/stats.js'
 import { loadMonthContext } from './dayContextService.js'
+import { loadSellableRooms } from './capacity.js'
+import { loadOnHandRevenue } from './onHandRevenue.js'
 import { buildDayTypeTimeline } from './forecast/dayType.js'
 import { leadDaysBetween, otbAtLead } from './forecast/pace.js'
 import { loadDayTypeModel } from './dayTypeService.js'
+import { loadDayClassOverrides } from './dayClassService.js'
+import { specialDayName } from './forecast/specialDays.js'
 import { roomTypeMixFrom, toRoomTypeDay } from '@hotel-revenue-system/shared/pricing'
 
 /** タイプ別の AI 想定値に使う、過去の販売構成を見る日数 */
@@ -47,7 +51,7 @@ export async function getPricingCalendarService(hotelId: string, year: number, m
   const { start, end } = monthRange(year, month)
 
   const today = todayJst()
-  const [recommendations, dailyData, priceRanks, competitorPrices, context, dayTypeModel, typeQueries] = await Promise.all([
+  const [recommendations, dailyData, priceRanks, competitorPrices, context, dayTypeModel, typeQueries, sellableOf, onHandRevenue, dayClasses] = await Promise.all([
     prisma.aiPriceRecommendation.findMany({
       where: { hotelId, date: { gte: start, lt: end }, roomTypeId: null },
       orderBy: { date: 'asc' },
@@ -73,6 +77,10 @@ export async function getPricingCalendarService(hotelId: string, year: number, m
     loadDayTypeModel(hotelId, today),
     // タイプ別: その月のタイプ別の実績と、配分に使う過去の販売構成（有効なタイプだけで割合を出す）。ALL のときは取らない
     roomType ? loadRoomTypeQueries(hotelId, roomType.id, start, end, today) : null,
+    loadSellableRooms(hotelId, hotel.totalRooms, start, end),
+    loadOnHandRevenue(hotelId, start > today ? start : today, end, hotel.compCountsAsSold),
+    // ホテルが指定した休前日・休日・平日（月末の祝前日の判定に翌月1日も読む）
+    loadDayClassOverrides(hotelId, start, end),
   ])
 
   const totalRooms = hotel.totalRooms
@@ -104,8 +112,12 @@ export async function getPricingCalendarService(hotelId: string, year: number, m
     // オンハンド: 結果が出た日は販売室数、先の日は今の予約室数（直近3日以内の予約積上）
     const lead = leadDaysBetween(today, day)
     const onHandRooms = actual?.soldRooms ?? (lead >= 0 ? otbAtLead(points, lead) : null)
+    // 先の日の稼働率は販売可能室数（故障・休館を除く — P1-3）で割る
+    const sellable = sellableOf(day)
     const currentOccupancy =
-      actual?.occupancy ?? (onHandRooms != null && totalRooms > 0 ? Math.round((onHandRooms / totalRooms) * 1000) / 1000 : null)
+      actual?.occupancy ?? (onHandRooms != null && sellable > 0 ? Math.round((onHandRooms / sellable) * 1000) / 1000 : null)
+    // 先の日の予約の単価・売上は、取り込んだ予約明細から（明細の無い日は null）
+    const reserved = actual ? undefined : onHandRevenue.get(day.getTime())
 
     // 想定売上: AI の予測稼働率 × 客室数 × 予測ADR（無ければ推奨価格）。着地シミュレーションと同じ積み方
     const expectedAdr = rec?.predictedAdr ?? rec?.recommendedPrice ?? null
@@ -156,18 +168,24 @@ export async function getPricingCalendarService(hotelId: string, year: number, m
       budgetSource: context.budgetSources[index],
       onHandRooms,
       currentOccupancy,
-      // 予約（オンハンド）の単価・売上は PMS 連携（Phase 4）で入る。今は結果の出た日の実績だけ
-      onHandAdr: actual?.adr ?? null,
-      currentRevenue: actual?.totalRevenue ?? null,
+      // 予約（オンハンド）の単価・売上: 結果の出た日は実績、先の日は予約明細から（はいむるぶし導入計画 P2-6）
+      onHandAdr: actual?.adr ?? reserved?.adr ?? null,
+      currentRevenue: actual?.totalRevenue ?? (reserved && reserved.roomsWithRevenue > 0 ? reserved.revenue : null),
+      availableRooms: sellable,
       expectedRevenue,
       dayType: dayType.current?.name ?? null,
       dayTypeModel: dayType.current?.model ?? null,
       dayTypeTypicalOccupancy: dayType.current?.typicalOccupancy ?? null,
       dayTypeHistory: dayType.history,
+      // 特日の名前（祝日・祝前日・お盆など。ホテルの指定を反映）と、指定した区分（指定なしは null）。画面の曜日欄の色と表示に使う
+      specialDay: specialDayName(day, dayClasses),
+      dayClass: dayClasses.get(day.getTime()) ?? null,
     }
   })
 
-  if (!roomType || !typeQueries) return { hotelId, year, month, totalRooms, roomType: null, calendar }
+  // そのホテルのいちばん上のランク（画面のランクの色分けの基準。ホテルごとに段階数が違う — F-SET-02）
+  const maxRank = priceRanks.length > 0 ? priceRanks[priceRanks.length - 1].rank : null
+  if (!roomType || !typeQueries) return { hotelId, year, month, totalRooms, maxRank, roomType: null, calendar }
 
   const [typeActuals, mixTotals, activeTypes] = typeQueries
   const activeCount = activeTypes.reduce((a, t) => a + t.count, 0)
@@ -177,6 +195,14 @@ export async function getPricingCalendarService(hotelId: string, year: number, m
     activeCount > 0 ? roomType.count / activeCount : 0
   )
   const typeActualByDate = new Map(typeActuals.map((a) => [a.dailyData.date.toISOString().slice(0, 10), a]))
+  // 結果の出ていない日のタイプ別の予約（予約明細から）。その日にホテル全体の予約明細があれば、このタイプの予約が無い日は 0 室
+  const typeOnHand = await loadOnHandRevenue(hotelId, start > today ? start : today, end, hotel.compCountsAsSold, roomType.id)
+  const typeOnHandOf = (date: string) => {
+    const t = new Date(`${date}T00:00:00Z`).getTime()
+    if (t < today.getTime() || !onHandRevenue.has(t)) return null
+    const r = typeOnHand.get(t)
+    return { rooms: r?.rooms ?? 0, revenue: r?.revenue ?? 0, revenueRooms: r?.roomsWithRevenue ?? 0 }
+  }
 
   return {
     hotelId,
@@ -184,9 +210,16 @@ export async function getPricingCalendarService(hotelId: string, year: number, m
     month,
     // 稼働率・月計はこのタイプの室数に対して出す
     totalRooms: roomType.count,
+    maxRank,
     roomType: { id: roomType.id, name: roomType.name, count: roomType.count },
     calendar: calendar.map((day) =>
-      toRoomTypeDay(day, { count: roomType.count, hotelRooms: totalRooms, mix, actual: typeActualByDate.get(day.date) ?? null })
+      toRoomTypeDay(day, {
+        count: roomType.count,
+        hotelRooms: totalRooms,
+        mix,
+        actual: typeActualByDate.get(day.date) ?? null,
+        onHand: typeActualByDate.has(day.date) ? null : typeOnHandOf(day.date),
+      })
     ),
   }
 }

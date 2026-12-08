@@ -90,15 +90,18 @@ export interface HolidayRun {
 
 const MAX_RUN = 16
 
-/** 宿泊日（泊）から見た連休の並び。「3連休の中日」「飛び石」などを日の特徴にするために使う */
-export function holidayRunOf(date: Date): HolidayRun {
+/**
+ * 宿泊日（泊）から見た連休の並び。「3連休の中日」「飛び石」などを日の特徴にするために使う。
+ * isOff を渡すと休日の判定を差し替える（ホテルが日付ごとに指定した休日・平日 — services/forecast/specialDays.ts）
+ */
+export function holidayRunOf(date: Date, isOff: (date: Date) => boolean = isDayOff): HolidayRun {
   let daysOffAhead = 0
-  while (daysOffAhead < MAX_RUN && isDayOff(new Date(date.getTime() + (daysOffAhead + 1) * DAY_MS))) daysOffAhead++
+  while (daysOffAhead < MAX_RUN && isOff(new Date(date.getTime() + (daysOffAhead + 1) * DAY_MS))) daysOffAhead++
   let positionInRun = 0
   let runLength = 0
-  if (isDayOff(date)) {
+  if (isOff(date)) {
     let before = 0
-    while (before < MAX_RUN && isDayOff(new Date(date.getTime() - (before + 1) * DAY_MS))) before++
+    while (before < MAX_RUN && isOff(new Date(date.getTime() - (before + 1) * DAY_MS))) before++
     positionInRun = before + 1
     runLength = before + 1 + daysOffAhead
   }

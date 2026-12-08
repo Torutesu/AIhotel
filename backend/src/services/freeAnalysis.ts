@@ -1,6 +1,6 @@
 import { prisma } from '../lib/prisma.js'
 import { monthRange } from '../lib/date.js'
-import { NotFoundError } from '../middlewares/errorHandler.js'
+import { loadReservationHotel, soldReservationWhere } from './reservationScope.js'
 import type { FreeAnalysisQuery } from '../lib/validators.js'
 import { GUEST_SEGMENTS, LEAD_WINDOWS, guestSegment, type ReservationRecord } from './reservationAnalysis.js'
 
@@ -145,11 +145,10 @@ export function aggregateFree(rows: FreeRecord[], q: Pick<FreeAnalysisQuery, 'ax
 
 /** GET /analysis/free */
 export async function getFreeAnalysisService(q: FreeAnalysisQuery) {
-  const hotel = await prisma.hotel.findFirst({ where: { id: q.hotelId, isActive: true }, select: { totalRooms: true } })
-  if (!hotel) throw new NotFoundError('ホテル')
+  const hotel = await loadReservationHotel(q.hotelId)
   const { start, end } = monthRange(q.year, q.month)
   const rows = await prisma.reservation.findMany({
-    where: { hotelId: q.hotelId, checkInDate: { gte: new Date(start.getTime() - 60 * DAY_MS), lt: end } },
+    where: { hotelId: q.hotelId, ...soldReservationWhere(hotel.compCountsAsSold), checkInDate: { gte: new Date(start.getTime() - 60 * DAY_MS), lt: end } },
     select: { bookedDate: true, checkInDate: true, nights: true, rooms: true, guests: true, revenue: true, cancelledDate: true, channel: true },
   })
   return { year: q.year, month: q.month, axis1: q.axis1, axis2: q.axis2 ?? null, metric: q.metric, ...aggregateFree(rows, q, start, end, hotel.totalRooms) }
