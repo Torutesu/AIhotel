@@ -23,14 +23,18 @@ export async function loadDayClassOverrides(hotelId: string, from: Date, to: Dat
 }
 
 /**
- * 週末補正に使う「需要の高い泊」の判定。休前日の指定 → 週末扱い、平日・休日の指定 → 週末扱いしない、
- * 指定なし → 週末の曜日（Hotel.weekendDays）
+ * 週末補正に使う「需要の高い泊」の判定。泊の需要は翌日が休みかどうかで決まるので、翌日の指定も見る。
+ * - その泊が平日の指定 → 週末扱いしない
+ * - その泊が休前日の指定、または翌日が休日の指定 → 週末扱い（料金カレンダーの「祝前日」と揃える）
+ * - それ以外（その泊が休日の指定を含む）→ 週末の曜日（Hotel.weekendDays）。土曜を休日にしても土曜泊の補正は残る
+ * overrides は判定する期間の翌日まで読んでおくこと
  */
 export function weekendPredicate(weekendDays: readonly number[], overrides: DayClassOverrides): (date: Date) => boolean {
   return (date) => {
     const own = overrides.get(date.getTime())
+    if (own === 'WEEKDAY') return false
     if (own === 'HOLIDAY_EVE') return true
-    if (own === 'WEEKDAY' || own === 'HOLIDAY') return false
+    if (overrides.get(addUtcDays(date, 1).getTime()) === 'HOLIDAY') return true
     return weekendDays.includes(date.getUTCDay())
   }
 }
@@ -62,7 +66,8 @@ export async function setDayClassService(input: SetDayClassInput) {
   const existing = await prisma.dayClassOverride.findUnique({ where })
   const before = existing ? toView(existing) : null
   if (input.dayClass == null) {
-    if (existing) await prisma.dayClassOverride.delete({ where })
+    // 同時に外されていても 500 にしない（deleteMany は無くてもよい）
+    if (existing) await prisma.dayClassOverride.deleteMany({ where: { hotelId: input.hotelId, date } })
     return { tenantId: hotel.tenantId, before, after: null }
   }
   const saved = await prisma.dayClassOverride.upsert({

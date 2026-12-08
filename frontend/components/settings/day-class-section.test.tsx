@@ -70,7 +70,7 @@ describe("DayClassSection", () => {
     )
     render(<DayClassSection />)
 
-    await waitFor(() => expect(mocks.dayClasses).toHaveBeenCalledWith("hotel-1", "2026-06-01", "2026-06-30"))
+    await waitFor(() => expect(mocks.dayClasses).toHaveBeenCalledWith("hotel-1", "2026-06-01", "2026-07-01"))
     const june12 = (await screen.findByLabelText("6月12日の区分")) as HTMLSelectElement
     expect(june12.value).toBe("WEEKDAY")
 
@@ -90,7 +90,27 @@ describe("DayClassSection", () => {
     render(<DayClassSection />)
     await waitFor(() => expect(mocks.dayClasses).toHaveBeenCalledTimes(1))
     fireEvent.click(screen.getByRole("button", { name: "次の月" }))
-    await waitFor(() => expect(mocks.dayClasses).toHaveBeenLastCalledWith("hotel-1", "2026-07-01", "2026-07-31"))
+    await waitFor(() => expect(mocks.dayClasses).toHaveBeenLastCalledWith("hotel-1", "2026-07-01", "2026-08-01"))
+  })
+
+  it("月末の日は翌月1日の指定を反映する（翌月1日は一覧に出さない）", async () => {
+    mocks.dayClasses.mockResolvedValue([{ id: "o2", hotelId: "hotel-1", date: "2026-07-01", dayClass: "HOLIDAY", note: null, updatedAt: "" }])
+    render(<DayClassSection />)
+    await screen.findByText("祝前日")
+    expect(screen.queryByLabelText("この月の指定")).toBeNull()
+  })
+
+  it("保存中に月を切り替えたら、保存した日を切り替え先の月の一覧に足さない", async () => {
+    mocks.dayClasses.mockResolvedValue([])
+    let resolve: (v: unknown) => void = () => {}
+    mocks.setDayClass.mockImplementation(() => new Promise((r) => (resolve = r)))
+    render(<DayClassSection />)
+    fireEvent.change(await screen.findByLabelText("6月10日の区分"), { target: { value: "HOLIDAY_EVE" } })
+    fireEvent.click(screen.getByRole("button", { name: "次の月" }))
+    await screen.findByLabelText("7月10日の区分")
+    resolve({ id: "o3", hotelId: "hotel-1", date: "2026-06-10", dayClass: "HOLIDAY_EVE", note: null, updatedAt: "" })
+    await waitFor(() => expect(mocks.toast.success).toHaveBeenCalled())
+    expect(screen.queryByText("6/10: 休前日")).toBeNull()
   })
 
   it("オペレーターは見るだけ（選択欄を出さない）", async () => {

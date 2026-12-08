@@ -6,7 +6,7 @@
 // 指定は日のタイプの区分・連休の並び・予測の週末補正・料金カレンダーの曜日欄に効く（予測は次の日次バッチから）。
 // 閲覧は全ロール、指定は MANAGER 以上。
 
-import { useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { ChevronLeft, ChevronRight } from "lucide-react"
 import { toast } from "sonner"
 
@@ -20,7 +20,7 @@ import { useAuth } from "@/components/auth-provider"
 import { useApiQuery } from "@/hooks/use-api-query"
 import { useWeekend } from "@/hooks/use-weekend"
 import { api, ApiClientError, type DayClassOverride, type DayClassValue } from "@/lib/api"
-import { DAY_NAMES, daysInMonth, monthLabel, monthRange, parseDateStr, todayJstStr } from "@/lib/date"
+import { DAY_NAMES, daysInMonth, monthLabel, monthRange, parseDateStr, toDateStr, todayJstStr } from "@/lib/date"
 import { DAY_CLASS_LABELS, holidayNameOf, specialDayNameOf } from "@/components/pricing/pricing-constants"
 import { ROLE_LABELS, canManage } from "@shared/types"
 
@@ -66,12 +66,23 @@ export function DayClassSection() {
   const [savingDate, setSavingDate] = useState<string | null>(null)
 
   const { startDate, endDate } = monthRange(cursor.year, cursor.month)
+  // 月末の自動の判定（祝前日）に翌月1日の指定が要るので、1日先まで読む
+  const nextMonthFirst = toDateStr(new Date(cursor.year, cursor.month, 1))
   const { data, loading, error, reload, setData } = useApiQuery<DayClassOverride[]>(
-    hotelId ? () => api.dayClasses(hotelId, startDate, endDate) : null,
-    [hotelId, startDate, endDate],
+    hotelId ? () => api.dayClasses(hotelId, startDate, nextMonthFirst) : null,
+    [hotelId, startDate, nextMonthFirst],
     "休前日・休日の指定の取得に失敗しました",
   )
   const byDate = useMemo(() => new Map((data ?? []).map((o) => [o.date, o])), [data])
+  // 保存の完了時に、そのときに表示している範囲を見るための参照
+  const startDateRef = useRef(startDate)
+  const nextMonthFirstRef = useRef(nextMonthFirst)
+  useEffect(() => {
+    startDateRef.current = startDate
+    nextMonthFirstRef.current = nextMonthFirst
+  }, [startDate, nextMonthFirst])
+  // 一覧に出すのはこの月の分だけ
+  const monthOverrides = useMemo(() => (data ?? []).filter((o) => o.date >= startDate && o.date <= endDate), [data, startDate, endDate])
 
   const days = daysInMonth(cursor.year, cursor.month)
   const firstDow = parseDateStr(startDate).getDay()
@@ -88,7 +99,9 @@ export function DayClassSection() {
     setSavingDate(date)
     try {
       const saved = await api.setDayClass(hotelId, date, dayClass, dayClass ? note.trim() || null : null)
+      // 保存中に月を切り替えていたら、表示中の範囲（この月と翌月1日）の外なので足さない
       setData((prev) => {
+        if (date < startDateRef.current || date > nextMonthFirstRef.current) return prev
         const rest = (prev ?? []).filter((o) => o.date !== date)
         return "id" in saved ? [...rest, saved].sort((a, b) => a.date.localeCompare(b.date)) : rest
       })
@@ -148,8 +161,8 @@ export function DayClassSection() {
             ))}
             {Array.from({ length: days }, (_, i) => {
               const date = `${cursor.year}-${pad2(cursor.month)}-${pad2(i + 1)}`
-              const nextDate = i + 1 < days ? `${cursor.year}-${pad2(cursor.month)}-${pad2(i + 2)}` : null
-              const auto = autoDayClassOf(parseDateStr(date), isWeekendDow, nextDate ? byDate.get(nextDate)?.dayClass ?? null : null)
+              const nextDate = i + 1 < days ? `${cursor.year}-${pad2(cursor.month)}-${pad2(i + 2)}` : nextMonthFirst
+              const auto = autoDayClassOf(parseDateStr(date), isWeekendDow, byDate.get(nextDate)?.dayClass ?? null)
               const override = byDate.get(date)
               return (
                 <div
@@ -183,9 +196,9 @@ export function DayClassSection() {
             })}
           </div>
         )}
-        {(data?.length ?? 0) > 0 && (
+        {monthOverrides.length > 0 && (
           <ul className="space-y-0.5 text-xs text-muted-foreground" aria-label="この月の指定">
-            {data!.map((o) => (
+            {monthOverrides.map((o) => (
               <li key={o.id}>
                 {Number(o.date.slice(5, 7))}/{Number(o.date.slice(8, 10))}: {DAY_CLASS_LABELS[o.dayClass]}
                 {o.note ? `（${o.note}）` : ""}

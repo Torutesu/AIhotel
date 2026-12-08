@@ -61,11 +61,16 @@ describe('dayCategoryOf（指定あり）', () => {
 })
 
 describe('週末補正（指定あり）', () => {
-  it('休前日の指定は週末扱い、平日・休日の指定は週末扱いしない', () => {
-    const isWeekend = weekendPredicate(FRI_SAT, overrides([['2026-06-10', 'HOLIDAY_EVE'], ['2026-06-12', 'WEEKDAY'], ['2026-06-13', 'HOLIDAY']]))
-    expect(computeWeekendAdjustment(d('2026-06-10'), isWeekend)).toBeGreaterThan(0) // 水曜
-    expect(computeWeekendAdjustment(d('2026-06-12'), isWeekend)).toBe(0) // 金曜
-    expect(computeWeekendAdjustment(d('2026-06-13'), isWeekend)).toBe(0) // 土曜
+  it('休前日の指定・翌日が休日の指定の泊は週末扱い、平日の指定は週末扱いしない', () => {
+    const isWeekend = weekendPredicate(
+      FRI_SAT,
+      overrides([['2026-06-10', 'HOLIDAY_EVE'], ['2026-06-12', 'WEEKDAY'], ['2026-06-13', 'HOLIDAY'], ['2026-06-15', 'HOLIDAY']])
+    )
+    expect(computeWeekendAdjustment(d('2026-06-10'), isWeekend)).toBeGreaterThan(0) // 水曜（休前日の指定）
+    expect(computeWeekendAdjustment(d('2026-06-12'), isWeekend)).toBe(0) // 金曜（平日の指定。翌日が休日の指定でも平日）
+    expect(computeWeekendAdjustment(d('2026-06-13'), isWeekend)).toBeGreaterThan(0) // 土曜（休日の指定でも土曜泊の補正は残る）
+    expect(computeWeekendAdjustment(d('2026-06-14'), isWeekend)).toBeGreaterThan(0) // 日曜（翌日の月曜が休日の指定）
+    expect(computeWeekendAdjustment(d('2026-06-15'), isWeekend)).toBe(0) // 月曜（休日の指定。翌日は平日）
     expect(computeWeekendAdjustment(d('2026-06-19'), isWeekend)).toBeGreaterThan(0) // 指定の無い金曜
     expect(computeWeekendAdjustment(d('2026-06-19'), FRI_SAT)).toBeGreaterThan(0) // 曜日の一覧も従来どおり
   })

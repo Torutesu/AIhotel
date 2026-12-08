@@ -129,7 +129,7 @@ export function computeYearOverYearOccupancy(
 
 /**
  * 週末（需要の高い泊）の判定。曜日の一覧（Hotel.weekendDays）か、日付ごとの指定を反映した判定
- * （dayClassService の weekendPredicate。休前日の指定は週末扱い、平日・休日の指定は週末扱いしない）
+ * （dayClassService の weekendPredicate。休前日の指定・翌日が休日の指定の泊は週末扱い、平日の指定は週末扱いしない）
  */
 export type WeekendSpec = readonly number[] | ((date: Date) => boolean)
 
@@ -292,7 +292,8 @@ async function loadForecastContext(input: Pick<ForecastInput, 'hotelId' | 'start
   // 週末補正は曜日（Hotel.weekendDays）と、ホテルが日付ごとに指定した休前日・平日・休日で判定する
   const weekendDays: WeekendSpec = weekendPredicate(
     Array.isArray(hotel.weekendDays) ? (hotel.weekendDays as number[]) : [...DEFAULT_WEEKEND_DAYS],
-    await loadDayClassOverrides(hotelId, startDate, endDate)
+    // 翌日が休日の指定なら前の泊を週末扱いにするので、終わりの翌日まで読む
+    await loadDayClassOverrides(hotelId, startDate, addUtcDays(endDate, 1))
   )
 
   // 移動平均(28日) + 前年同曜日比較(365日) の両方を賄えるだけ過去に遡って実績を取得
