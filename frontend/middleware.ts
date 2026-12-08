@@ -23,8 +23,8 @@ export function middleware(request: NextRequest) {
 export const config = {
   matcher: [
     {
-      // API 中継（JSON / バイナリ）と静的ファイルには CSP を付けない
-      source: "/((?!api|_next/static|_next/image|favicon.ico|icon.svg).*)",
+      // API 中継（JSON / バイナリ）・ヘルスチェック（#139）・静的ファイルには CSP を付けない
+      source: "/((?!api|livez|_next/static|_next/image|favicon.ico|icon.svg).*)",
       missing: [
         { type: "header", key: "next-router-prefetch" },
         { type: "header", key: "purpose", value: "prefetch" },
