@@ -30,8 +30,8 @@ export const LEAD_WINDOWS: Array<{ label: string; min: number; max: number }> = 
   { label: '361日以上前', min: 361, max: Infinity },
 ]
 export const GUEST_SEGMENTS = ['1名', '2名', '3名', '4名以上', '人数不明'] as const
-/** 月の予約の積み上がりの残日数（画面の月のブッキングカーブと同じ） */
-export const SEGMENT_CURVE_LEADS = [180, 150, 120, 90, 75, 60, 45, 30, 21, 14, 7, 3, 1, 0]
+/** 月の予約の積み上がりの残日数。表示ルール A-06 の区分（3/7/14/21/30/45/60/90/120/180/240/360日前）に前日と結果 */
+export const SEGMENT_CURVE_LEADS = [360, 240, 180, 120, 90, 60, 45, 30, 21, 14, 7, 3, 1, 0]
 
 export interface ReservationRecord {
   bookedDate: Date

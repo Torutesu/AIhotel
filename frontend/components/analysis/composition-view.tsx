@@ -207,10 +207,10 @@ function sampleProgress(lead: number, earliness: number): number {
   return Math.pow(1 - lead / 180, 1.2 + earliness * 1.4)
 }
 
-const CURVE_LEADS = [180, 150, 120, 90, 75, 60, 45, 30, 21, 14, 7, 3, 1, 0]
+const CURVE_LEADS = [360, 240, 180, 120, 90, 60, 45, 30, 21, 14, 7, 3, 1, 0]
 
 /**
- * 区分ごとの月のブッキングカーブ。区分を選んで、月の予約室数が 180日前 → 結果 でどう積み上がったかを前年と並べる。
+ * 区分ごとの月のブッキングカーブ。区分を選んで、月の予約室数が 360日前 → 結果 でどう積み上がったかを前年と並べる。
  * 行に curve（予約明細から作った積み上がり — D-13）があればそれを使い、無ければ最終の室数に典型的な形を当てたサンプル。
  */
 export function SegmentMonthCurveChart({ rows, title }: { rows: CompositionRow[]; title: string }) {
@@ -274,9 +274,9 @@ export function SegmentMonthCurveChart({ rows, title }: { rows: CompositionRow[]
           <XAxis
             dataKey="lead"
             type="number"
-            domain={[0, 180]}
+            domain={[0, 360]}
             reversed
-            ticks={[180, 120, 90, 60, 30, 14, 0]}
+            ticks={[360, 240, 180, 120, 90, 60, 30, 14, 0]}
             tickFormatter={(v) => (v === 0 ? "結果" : `${v}日前`)}
             tick={{ fontSize: 9 }}
             stroke="currentColor"

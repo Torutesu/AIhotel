@@ -94,7 +94,7 @@ export function YearlyTrendSection(props: AnalysisSectionProps) {
                 ? entry.dataKey === "revenue" || entry.dataKey === "budget" || entry.dataKey === "lastYear"
                   ? `${(value / 1000000).toFixed(1)}百万円`
                   : `¥${Math.round(value).toLocaleString()}`
-                : `${value}%`
+                : `${value.toFixed(1)}%`
               return (
                 <p key={index} className="text-xs flex items-center gap-2">
                   <span className="w-3 h-0.5" style={{ backgroundColor: entry.color }}></span>
