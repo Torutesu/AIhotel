@@ -130,7 +130,7 @@ export function ChatInterface({ isOpen, onClose, triggerRef }: ChatInterfaceProp
     <DialogPrimitive.Portal>
     <DialogPrimitive.Content aria-describedby="chat-scope" onCloseAutoFocus={event => { event.preventDefault(); triggerRef?.current?.focus() }} onInteractOutside={event => { if (!mobile) event.preventDefault() }} className="fixed inset-0 md:inset-auto md:bottom-24 md:right-6 w-full md:w-[420px] h-dvh md:h-[min(600px,calc(100dvh-7rem))] bg-card border-0 md:border border-border rounded-none md:rounded-2xl shadow-xl outline-none flex flex-col overflow-hidden z-50">
       {/* Header */}
-      <div className="flex items-center justify-between p-4 border-b border-border bg-muted/50">
+      <div className="flex items-center justify-between border-b border-border bg-muted/50 p-4 [@media(max-height:480px)]:p-2">
         <div className="flex items-center gap-3">
           <div className="w-10 h-10 rounded-lg bg-primary/5 flex items-center justify-center">
             <Sparkles className="w-5 h-5 text-foreground" />
@@ -150,7 +150,7 @@ export function ChatInterface({ isOpen, onClose, triggerRef }: ChatInterfaceProp
       </p>
 
       {/* Messages */}
-      <ScrollArea className="min-h-0 flex-1 p-4" ref={attachScrollArea}>
+      <ScrollArea className="min-h-0 flex-1 p-4 [@media(max-height:480px)]:p-2" ref={attachScrollArea}>
         <div className="space-y-4" role="log" aria-label="AIアシスタントとの会話" aria-live="polite">
           {messages.map((message) => (
             <div key={message.id} className={cn("flex", message.role === "user" ? "justify-end" : "justify-start")}>
@@ -198,7 +198,7 @@ export function ChatInterface({ isOpen, onClose, triggerRef }: ChatInterfaceProp
 
       {/* Suggested Questions */}
       {messages.length === 1 && (
-        <div className="px-4 pb-3">
+        <div className="px-4 pb-3 [@media(max-height:480px)]:hidden">
           <p className="text-xs text-muted-foreground mb-2">よくある質問:</p>
           <div className="flex flex-wrap gap-2">
             {suggestedQuestions.map((question, index) => (
@@ -215,7 +215,7 @@ export function ChatInterface({ isOpen, onClose, triggerRef }: ChatInterfaceProp
       )}
 
       {/* Input */}
-      <div className="p-4 border-t border-border bg-background">
+      <div className="border-t border-border bg-background p-4 [@media(max-height:480px)]:p-2">
         <div className="flex gap-2">
           <Input
             ref={inputRef}
