@@ -76,7 +76,11 @@ export async function getBookingCurveService(hotelId: string, stayDate: Date) {
         : null,
     actual: actual ? { soldRooms: actual.soldRooms, occupancy: actual.occupancy, adr: actual.adr } : null,
     ...(reservationSeries
-      ? { adrHistory: reservationSeries.adrHistory, breakdowns: { roomType: [], guests: reservationSeries.guests } }
+      ? {
+          adrHistory: reservationSeries.adrHistory,
+          ...(reservationSeries.groupRooms ? { groupRooms: reservationSeries.groupRooms } : {}),
+          breakdowns: { roomType: reservationSeries.roomType, guests: reservationSeries.guests },
+        }
       : {}),
   }
 }

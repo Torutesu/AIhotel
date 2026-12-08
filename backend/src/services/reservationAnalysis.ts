@@ -398,18 +398,52 @@ export function aggregateStayMonthCurve(rows: CurveRecord[], lastYearRows: Curve
 
 const CURVE_SELECT = { bookedDate: true, checkInDate: true, nights: true, rooms: true, guests: true, revenue: true, cancelledDate: true } as const
 
+type SegmentedCurveRecord = CurveRecord & { segment: 'INDIVIDUAL' | 'GROUP'; roomTypeId: string | null }
+
+/** 1つの宿泊日の、残日数ごとの団体の室数と部屋タイプ別の室数・ADR（純関数）。団体が無ければ groupRooms は null */
+export function aggregateStayDateBreakdowns(
+  rows: SegmentedCurveRecord[],
+  date: Date,
+  fromDaysBefore: number,
+  roomTypes: Array<{ id: string; name: string }>
+) {
+  const stay = rows.filter((r) => covers(r, date))
+  const leads: number[] = []
+  for (let d = STAY_CURVE_MAX_DAYS; d >= Math.max(0, fromDaysBefore); d--) leads.push(d)
+  const liveAt = (daysBefore: number) => stay.filter((r) => onBooks(r, date.getTime() - daysBefore * DAY_MS))
+  const groups = stay.filter((r) => r.segment === 'GROUP')
+  const groupRooms =
+    groups.length > 0 ? leads.map((daysBefore) => ({ daysBefore, rooms: sum(liveAt(daysBefore).filter((r) => r.segment === 'GROUP').map((r) => r.rooms)) })) : null
+  const roomType = roomTypes
+    .filter((t) => stay.some((r) => r.roomTypeId === t.id))
+    .map((t) => ({
+      label: t.name,
+      points: leads.map((daysBefore) => {
+        const list = liveAt(daysBefore).filter((r) => r.roomTypeId === t.id)
+        return { daysBefore, roomsBooked: sum(list.map((r) => r.rooms)), adr: adrOf(list) }
+      }),
+    }))
+  return { groupRooms, roomType }
+}
+
 /** 宿泊日の予約明細から、ブッキングカーブの ADR の推移と利用人数別の内訳を作る（GET /daily/booking-curve が使う）。明細が無ければ null */
 export async function loadStayDateSeries(hotelId: string, date: Date, today: Date) {
   const around = { gte: new Date(date.getTime() - 60 * DAY_MS), lte: date }
   const hotel = await loadReservationHotel(hotelId)
-  const rows = await prisma.reservation.findMany({
-    where: { hotelId, ...soldReservationWhere(hotel.compCountsAsSold), checkInDate: around },
-    select: CURVE_SELECT,
-  })
+  const [rows, roomTypes] = await Promise.all([
+    prisma.reservation.findMany({
+      where: { hotelId, ...soldReservationWhere(hotel.compCountsAsSold), checkInDate: around },
+      select: { ...CURVE_SELECT, segment: true, roomTypeId: true },
+    }),
+    prisma.roomType.findMany({ where: { hotelId }, orderBy: [{ sortOrder: 'asc' }, { code: 'asc' }], select: { id: true, name: true } }),
+  ])
   const fromDaysBefore = Math.max(0, Math.round((date.getTime() - today.getTime()) / DAY_MS))
   const curve = aggregateStayDateCurve(rows, [], date, fromDaysBefore)
   if (curve.reservations === 0) return null
+  const breakdowns = aggregateStayDateBreakdowns(rows, date, fromDaysBefore, roomTypes)
   return {
+    groupRooms: breakdowns.groupRooms,
+    roomType: breakdowns.roomType,
     adrHistory: curve.points.map((p) => ({ daysBefore: p.daysBefore, adr: p.adr })),
     guests: GUEST_SEGMENTS.filter((seg) => curve.points.some((p) => p.segments[seg].rooms > 0)).map((seg) => ({
       label: seg === '人数不明' ? seg : `${seg}利用`,

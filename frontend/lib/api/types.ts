@@ -176,7 +176,7 @@ export interface PricingCalendarDay {
   currentOccupancy: number | null
   /** 予約（オンハンド）のADR。予約の単価は PMS 連携（Phase 4）で入る。今は結果の出た日の実績ADR */
   onHandAdr: number | null
-  /** 現在売上（結果の出た日は実績。予約の売上は PMS 連携後） */
+  /** 現在売上（結果の出た日は実績。先の日は予約明細の売上） */
   currentRevenue: number | null
   /** 想定売上 = AI の予測稼働率 × 客室数 × 予測ADR */
   expectedRevenue: number | null
@@ -383,13 +383,13 @@ export interface BookingCurve {
   /** 結果（宿泊日を過ぎていれば） */
   actual?: { soldRooms: number | null; occupancy: number | null; adr: number | null } | null
   /**
-   * PMS・サイトコントローラー連携（Phase 4）で入る系列。実 API はまだ返さず、デモデータだけが持つ。
-   * adrHistory = 予約のADRの推移、rateHistory = 販売価格（料金）の履歴、groupRooms = 団体の予約室数
+   * adrHistory = 予約のADRの推移、groupRooms = 団体の予約室数（どちらも予約明細から。明細が無い日・団体の無い日は返さない）。
+   * rateHistory = 販売価格（料金）の履歴（サイトコントローラー連携で入る。実 API はまだ返さず、デモデータだけが持つ）
    */
   adrHistory?: Array<{ daysBefore: number; adr: number | null }>
   rateHistory?: Array<{ daysBefore: number; price: number | null }>
   groupRooms?: Array<{ daysBefore: number; rooms: number }>
-  /** 部屋タイプ別・利用人数別の予約の積み上がりと ADR の推移（予約明細 — PMS 連携後。実 API はまだ返さず、デモデータだけが持つ） */
+  /** 部屋タイプ別・利用人数別の予約の積み上がりと ADR の推移（予約明細から。明細が無い日は返さない） */
   breakdowns?: { roomType: BookingCurveSeries[]; guests: BookingCurveSeries[] }
 }
 
@@ -499,7 +499,7 @@ export interface DailyPerformanceDay {
   date: string
   /** 実績（まだ結果の出ていない日は null） */
   actual: DayMetrics | null
-  /** 予約実数（結果の出ていない日の今の予約室数・稼働率。予約の単価・売上は PMS 連携後のため null） */
+  /** 予約実数（結果の出ていない日の今の予約室数・稼働率。単価・売上は予約明細に売上があるときだけ） */
   onHand: DayMetrics | null
   /** 日割り予算 */
   budget: DayMetrics
@@ -837,7 +837,7 @@ export interface RoomTypeBreakdown {
 
 /**
  * 曜日別・日のタイプ別パフォーマンスの1行（2026-10: 前月以前は実績、当月以降は実績＋予約）。
- * 販売室数・稼働率は実績＋予約、ADR・REV-Per・室料売上は結果の出た日だけ（予約の単価は PMS 連携後）
+ * 販売室数・稼働率は実績＋予約、ADR・REV-Per・室料売上は実績＋予約明細の予約の売上（明細の無い日は結果の出た日だけ）
  */
 export interface PerformanceRow {
   /** 数えた日数（実績か予約の記録がある日） */

@@ -156,3 +156,25 @@ describe('aggregateSegmentCurves（チャネル・部屋タイプごとの月の
     expect(segments.find((s) => s.key === '公式')).toMatchObject({ roomNights: 1 })
   })
 })
+
+describe('aggregateStayDateBreakdowns（宿泊日の団体・部屋タイプ別）', () => {
+  it('残日数ごとの団体の室数と、部屋タイプ別の室数・ADR を出す', async () => {
+    const { aggregateStayDateBreakdowns } = await import('./reservationAnalysis.js')
+    const d = (s: string) => new Date(`${s}T00:00:00Z`)
+    const base = { nights: 1, guests: 2, cancelledDate: null, checkInDate: d('2026-12-20') }
+    const rows = [
+      { ...base, bookedDate: d('2026-12-01'), rooms: 5, revenue: 100000, segment: 'GROUP' as const, roomTypeId: 'TWN' },
+      { ...base, bookedDate: d('2026-12-18'), rooms: 1, revenue: 30000, segment: 'INDIVIDUAL' as const, roomTypeId: 'TWN' },
+      { ...base, bookedDate: d('2026-12-10'), rooms: 2, revenue: 50000, segment: 'INDIVIDUAL' as const, roomTypeId: null },
+    ]
+    const { groupRooms, roomType } = aggregateStayDateBreakdowns(rows, d('2026-12-20'), 0, [
+      { id: 'TWN', name: 'ツイン' },
+      { id: 'STE', name: 'スイート' },
+    ])
+    expect(groupRooms?.find((p) => p.daysBefore === 0)?.rooms).toBe(5)
+    expect(groupRooms?.find((p) => p.daysBefore === 30)?.rooms).toBe(0)
+    expect(roomType.map((s) => s.label)).toEqual(['ツイン'])
+    expect(roomType[0].points.find((p) => p.daysBefore === 0)).toEqual({ daysBefore: 0, roomsBooked: 6, adr: Math.round(130000 / 6) })
+    expect(roomType[0].points.find((p) => p.daysBefore === 5)).toMatchObject({ roomsBooked: 5, adr: 20000 })
+  })
+})

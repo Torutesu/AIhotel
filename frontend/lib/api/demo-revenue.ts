@@ -172,7 +172,7 @@ export function enrichMockPricingCalendar(calendar: ReturnType<typeof mockPricin
         const type = demoClassifyDay(stay, { lead: l, otbRooms: otb, finalRooms: l === 0 ? otb : null })
         return { daysBefore: l, dayType: type?.name ?? null, otbRooms: otb }
       })
-      // 予約の単価（PMS 連携後に入る値のデモ）。先の日は予測ADRの 9割前後から
+      // 予約の単価（予約明細から出す値のデモ）。先の日は予測ADRの 9割前後から
       const onHandAdr = day.actualAdr ?? (day.predictedAdr != null ? Math.round(day.predictedAdr * (0.88 + rng() * 0.1)) : null)
       const expectedRooms = day.predictedOccupancy != null ? Math.round(totalRooms * day.predictedOccupancy) : null
       const expectedAdr = day.predictedAdr ?? day.recommendedPrice
@@ -315,7 +315,7 @@ export function mockBookingCurveDetail(hotelId: string, date: string): BookingCu
   }
 }
 
-/** 部屋タイプ別・利用人数別の予約の積み上がり（デモ。実データは予約明細 — PMS 連携後） */
+/** 部屋タイプ別・利用人数別の予約の積み上がり（デモ。実データは予約明細から） */
 function demoCurveBreakdowns(points: BookingCurvePoint[], adrHistory: Array<{ daysBefore: number; adr: number | null }>) {
   const adrAt = new Map(adrHistory.map((a) => [a.daysBefore, a.adr]))
   const split = (shares: Array<{ label: string; share: number; adrFactor: number }>) =>
@@ -501,7 +501,7 @@ export function mockDailyPerformance(hotelId: string, year: number, month: numbe
     revPar: Math.round((rooms * adr) / totalRooms),
     revenue: rooms * adr,
   })
-  // 予約実数（今の予約室数。予約の単価・売上は PMS 連携後のため出さない）
+  // 予約実数（今の予約室数。デモでは予約の単価・売上は出さない）
   const onHandOf = (rooms: number): DayMetrics => ({
     soldRooms: rooms,
     occupancy: Math.round((rooms / totalRooms) * 1000) / 1000,
