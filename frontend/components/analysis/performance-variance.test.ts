@@ -108,6 +108,16 @@ describe("buildFigureRows / summarizeFigures（実数と想定値で見る）", 
     expect(s.cells.soldRooms.budgetDiff).toBe(15)
     expect(s.cells.soldRooms.ai).toBe(150)
     expect(s.yoy.revenue).toBeCloseTo(0.6)
+    expect(s.includesOnHandRevenue).toBe(false)
+  })
+
+  it("先の日の予約に売上（予約明細から）があれば、ADR・REV-Per・売上は 実績＋予約", () => {
+    const withRevenue = [days[0], { ...days[1], onHand: { soldRooms: 30, occupancy: 0.3, adr: 10000, revPar: 3000, revenue: 300000 } }]
+    const s = summarizeFigures(withRevenue, 100)
+    expect(s.includesOnHandRevenue).toBe(true)
+    expect(s.cells.revenue.value).toBe(1260000)
+    expect(s.cells.adr.value).toBeCloseTo(1260000 / 110)
+    expect(s.cells.revPar.value).toBeCloseTo(1260000 / 200)
   })
 })
 

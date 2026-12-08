@@ -5,6 +5,7 @@ import type {
   User,
   CompetitorOtaUrls,
   HotelType,
+  RevenueBasis,
 } from "@shared/types"
 
 // ---- Response types (backend契約) ----
@@ -41,6 +42,8 @@ export interface ActualSummary {
   dor: number
   guestUnitPrice: number
   actualDays: number
+  /** 期間のうち実績の無い日数（年度累計のみ。稼働率・REV-Per の分母から除いている — P2-2） */
+  missingDays?: number
 }
 
 export interface DashboardKpi {
@@ -173,9 +176,9 @@ export interface PricingCalendarDay {
   onHandRooms: number | null
   /** 現在稼働率（結果の出た日は実績、先の日はオンハンド ÷ 客室数） */
   currentOccupancy: number | null
-  /** 予約（オンハンド）のADR。予約の単価は PMS 連携（Phase 4）で入る。今は結果の出た日の実績ADR */
+  /** 予約（オンハンド）のADR。結果の出た日は実績、先の日は予約明細の売上 ÷ 室数（予約明細が無ければ null） */
   onHandAdr: number | null
-  /** 現在売上（結果の出た日は実績。予約の売上は PMS 連携後） */
+  /** 現在売上（結果の出た日は実績。先の日は予約明細の売上） */
   currentRevenue: number | null
   /** 想定売上 = AI の予測稼働率 × 客室数 × 予測ADR */
   expectedRevenue: number | null
@@ -190,6 +193,10 @@ export interface PricingCalendarDay {
   dayTypeTypicalOccupancy: number | null
   /** 今より前の残日数ごとの日のタイプ（残日数の大きい順） */
   dayTypeHistory: DayTypeHistoryPoint[]
+  /** 特日の名前（祝日・祝前日・お盆など。ホテルの日の区分の指定を反映）。API が返さないとき（デモ）は undefined */
+  specialDay?: string | null
+  /** ホテルが指定した日の区分（設定タブ「休前日・休日の指定」）。指定なしは null */
+  dayClass?: DayClassValue | null
 }
 
 /** 稼働と単価のどちらを優先して価格を決めるか（日のタイプで決まる — 2026-10） */
@@ -201,12 +208,27 @@ export interface DayTypeHistoryPoint {
   otbRooms: number | null
 }
 
+/** 日の区分の指定（休前日・休日・平日） */
+export type DayClassValue = "HOLIDAY_EVE" | "HOLIDAY" | "WEEKDAY"
+
+export interface DayClassOverride {
+  id: string
+  hotelId: string
+  /** yyyy-MM-dd */
+  date: string
+  dayClass: DayClassValue
+  note: string | null
+  updatedAt: string
+}
+
 export interface PricingCalendar {
   hotelId: string
   year: number
   month: number
   /** 客室数（2026-10 から）。タイプ別のときはそのタイプの室数 */
   totalRooms?: number
+  /** そのホテルの料金ランクのいちばん上（ランクの色分けの基準）。ランク未登録なら null */
+  maxRank?: number | null
   /** タイプ別のときのタイプ（roomTypeId を渡したとき — 2026-10-24）。ALL（全タイプの合計）は null */
   roomType?: { id: string; name: string; count: number } | null
   calendar: PricingCalendarDay[]
@@ -382,13 +404,13 @@ export interface BookingCurve {
   /** 結果（宿泊日を過ぎていれば） */
   actual?: { soldRooms: number | null; occupancy: number | null; adr: number | null } | null
   /**
-   * PMS・サイトコントローラー連携（Phase 4）で入る系列。実 API はまだ返さず、デモデータだけが持つ。
-   * adrHistory = 予約のADRの推移、rateHistory = 販売価格（料金）の履歴、groupRooms = 団体の予約室数
+   * adrHistory = 予約のADRの推移、groupRooms = 団体の予約室数（どちらも予約明細から。明細が無い日・団体の無い日は返さない）。
+   * rateHistory = 販売価格（料金）の履歴（サイトコントローラー連携で入る。実 API はまだ返さず、デモデータだけが持つ）
    */
   adrHistory?: Array<{ daysBefore: number; adr: number | null }>
   rateHistory?: Array<{ daysBefore: number; price: number | null }>
   groupRooms?: Array<{ daysBefore: number; rooms: number }>
-  /** 部屋タイプ別・利用人数別の予約の積み上がりと ADR の推移（予約明細 — PMS 連携後。実 API はまだ返さず、デモデータだけが持つ） */
+  /** 部屋タイプ別・利用人数別の予約の積み上がりと ADR の推移（予約明細から。明細が無い日は返さない） */
   breakdowns?: { roomType: BookingCurveSeries[]; guests: BookingCurveSeries[] }
 }
 
@@ -498,7 +520,7 @@ export interface DailyPerformanceDay {
   date: string
   /** 実績（まだ結果の出ていない日は null） */
   actual: DayMetrics | null
-  /** 予約実数（結果の出ていない日の今の予約室数・稼働率。予約の単価・売上は PMS 連携後のため null） */
+  /** 予約実数（結果の出ていない日の今の予約室数・稼働率。単価・売上は予約明細に売上があるときだけ） */
   onHand: DayMetrics | null
   /** 日割り予算 */
   budget: DayMetrics
@@ -683,7 +705,6 @@ export interface CreatePriceRankInput {
 }
 
 export interface UpdateHotelSettingsInput {
-  fiscalYearStartMonth?: number
   name?: string
   address?: string
   phone?: string
@@ -701,6 +722,10 @@ export interface UpdateHotelSettingsInput {
   weatherAreaCode?: string | null
   /** 開業日（YYYY-MM-DD — D-13）。開業1年未満のホテルの初期設定の基準と需要予測に使う */
   openedOn?: string | null
+  /** 年度の起算月（P1-12）・客室売上の定義（P1-2）・COMP を販売室数に含めるか（A-01） */
+  fiscalYearStartMonth?: number
+  revenueBasis?: RevenueBasis
+  compCountsAsSold?: boolean
 }
 
 /** 初期設定の進み具合（#13）。GET /hotels/:id/setup-status */
@@ -750,6 +775,8 @@ export interface ChannelBreakdown {
   totalRooms: number
   /** 実績のある日数 */
   days: number
+  /** daily = チャネル別の日次実績、reservations = 予約明細から（日次実績が無い月） */
+  source?: "daily" | "reservations"
   /** 売上順 */
   channels: Array<{
     channel: string
@@ -766,15 +793,53 @@ export interface ChannelBreakdown {
     lastYearRevenue: number | null
     /** 室料売上の前年同月比（%）。前年の実績が無ければ null（2026-10: 前月比はやめた） */
     revenueYoy: number | null
+    /** 販売チャネルのマスタ（設定 → 販売チャネル）の表示名・区分・手数料率。マスタに無ければ null */
+    name?: string | null
+    category?: string | null
+    commissionRate?: number | null
+    /** 手数料を引いた売上・ネット ADR（A-06）。手数料率が未設定なら null */
+    netRevenue?: number | null
+    netAdr?: number | null
   }>
+  /** 区分（OTA・リアルAGT・直販 など）ごとの集計。区分の無いチャネルは「未分類」 */
+  categories?: ChannelCategoryRow[]
+  /** 販売チャネルのマスタが登録されているか */
+  hasChannelMaster?: boolean
+}
+
+export interface ChannelCategoryRow {
+  category: string
+  roomsSold: number
+  revenue: number
+  adr: number | null
+  /** 手数料率の分からないチャネルは売上のまま足す */
+  netRevenue: number
+  netAdr: number | null
+  revenueShare: number
 }
 
 /** GET /api/v1/analysis/room-types（#88） */
+/** GET /api/v1/analysis/segment-curves — チャネル・部屋タイプごとの月の予約の積み上がり（予約明細から） */
+export interface SegmentCurves {
+  by: "channel" | "roomType"
+  /** 対象月にかかる予約明細の件数（0 なら取り込み前） */
+  reservations: number
+  segments: Array<{
+    /** チャネルの値、または部屋タイプの ID（不明は「（不明）」） */
+    key: string
+    roomNights: number
+    revenue: number | null
+    curve: Array<{ lead: number; rooms: number; lastYear: number | null }>
+  }>
+}
+
 export interface RoomTypeBreakdown {
   hotelId: string
   year: number
   month: number
   actualDays: number
+  /** daily = 部屋タイプ別の日次実績、reservations = 予約明細から（先の日は予約済みの室数） */
+  source?: "daily" | "reservations"
   roomTypes: Array<{
     roomTypeId: string
     name: string
@@ -795,7 +860,7 @@ export interface RoomTypeBreakdown {
 
 /**
  * 曜日別・日のタイプ別パフォーマンスの1行（2026-10: 前月以前は実績、当月以降は実績＋予約）。
- * 販売室数・稼働率は実績＋予約、ADR・REV-Per・室料売上は結果の出た日だけ（予約の単価は PMS 連携後）
+ * 販売室数・稼働率は実績＋予約、ADR・REV-Per・室料売上は実績＋予約明細の予約の売上（明細の無い日は結果の出た日だけ）
  */
 export interface PerformanceRow {
   /** 数えた日数（実績か予約の記録がある日） */
@@ -851,6 +916,53 @@ export interface HotelIntegration {
 }
 
 export type HotelIntegrationInput = Pick<HotelIntegration, "kind" | "product" | "connectionMethod" | "status" | "note">
+
+/** 連携キー（#141）。ホテルの PC の取得プログラムが受け口を呼ぶための鍵。鍵そのものは発行時の1回しか返らない */
+export interface IntegrationKeySummary {
+  id: string
+  hotelId: string
+  name: string
+  /** 見分けるための先頭部分（例: rsk_AbCd1234） */
+  keyPrefix: string
+  createdByUserId: string | null
+  expiresAt: string | null
+  revokedAt: string | null
+  lastUsedAt: string | null
+  lastUsedIp: string | null
+  createdAt: string
+}
+
+export type IntegrationRunStatus = "SUCCEEDED" | "FAILED" | "ABORTED"
+export type IntegrationIngestKind = "reservations" | "otb" | "daily-data"
+
+/** 受信の記録（#141・#144）。最後に届いた日時と、新しい順の記録 */
+export interface IntegrationRunsView {
+  lastReceivedAt: string | null
+  lastReceivedByKind: Record<IntegrationIngestKind, string | null>
+  lastReport: { status: IntegrationRunStatus; at: string; message: string | null } | null
+  staleHours: number
+  stale: boolean
+  hasActiveKey: boolean
+  runs: Array<{
+    id: string
+    kind: IntegrationIngestKind | "room-closures" | "groups" | "agent-report"
+    status: IntegrationRunStatus
+    dryRun: boolean
+    rowCount: number | null
+    httpStatus: number | null
+    message: string | null
+    startedAt: string | null
+    finishedAt: string | null
+    clientIp: string | null
+    createdAt: string
+    integrationKeyName: string | null
+  }>
+}
+
+export interface IssuedIntegrationKey extends IntegrationKeySummary {
+  /** 鍵そのもの。この応答でしか取り出せない */
+  key: string
+}
 
 export type CopyableSettingsItem = "roomTypes" | "priceRanks" | "strategy"
 
@@ -970,4 +1082,263 @@ export interface FreeAnalysis {
   /** 値は metric ごと: 室数・稼働率（%）・円・予約数。室料の無いセルの ADR などは null */
   rows: Array<{ axis1: string; axis2: string | null; value: number | null }>
   reservations: number
+}
+
+/** 販売停止の種類（P1-3） */
+export type RoomClosureKind = "OUT_OF_ORDER" | "RENOVATION" | "CLOSED"
+
+/** 販売停止（故障・改装・休館）。GET /settings/room-closures */
+export interface RoomClosure {
+  id: string
+  roomTypeId: string | null
+  roomTypeName: string | null
+  kind: RoomClosureKind
+  startDate: string
+  endDate: string
+  rooms: number
+  reason: string | null
+  /** 取得 PC から PMS の故障部屋として入ったもの（画面では直せない） */
+  fromPms: boolean
+}
+
+export interface RoomClosureInput {
+  roomTypeId: string | null
+  kind: RoomClosureKind
+  startDate: string
+  endDate: string
+  rooms: number
+  reason: string | null
+}
+
+// ---- 在庫表（F-DASH-08 — GET /dashboard/inventory） ----
+
+export interface InventoryGroupFigures {
+  booked: number
+  wash: number
+  expected: number
+}
+
+export interface InventoryDayRow {
+  /** yyyy-MM-dd */
+  date: string
+  dow: number
+  types: Array<{ id: string; remaining: number; diff: number; outOfOrder: number }>
+  /** 部屋タイプの無い予約の室数（合計には入る） */
+  unassignedBooked: number
+  totalRemaining: number
+  totalDiff: number
+  totalOutOfOrder: number
+  individualBooked: number
+  group: InventoryGroupFigures
+  segments: Record<string, InventoryGroupFigures>
+  /** 残室想定 = 残室 ＋ wash 想定 */
+  sellable: number
+}
+
+export interface InventoryResponse {
+  start: string
+  days: number
+  compareDays: number
+  compareDate: string
+  roomTypes: Array<{ id: string; name: string; code: string; count: number }>
+  totalRooms: number
+  hasReservations: boolean
+  groupTypes: string[]
+  washRates: Record<string, number>
+  rows: InventoryDayRow[]
+}
+
+// ---- 団体（P1-4 — GET /settings/groups） ----
+
+export type GroupStatus = "tentative" | "confirmed" | "cancelled"
+
+export interface GroupBooking {
+  id: string
+  code: string | null
+  name: string
+  groupType: string | null
+  agent: string | null
+  stayStartDate: string
+  stayEndDate: string
+  nights: number
+  /** ブロック室数（1泊あたり） */
+  rooms: number
+  guests: number | null
+  /** 確度・催行率（0〜100） */
+  certainty: number | null
+  washRate: number | null
+  effectiveWashRate: number
+  washRateSource: "registered" | "historical" | "none"
+  notes: string | null
+  status: GroupStatus
+  pickup: { pickedUpRooms: number; pickedUpRoomNights: number; cancelledRoomNights: number; revenue: number }
+  remainingBlock: number
+  expectedRooms: number
+}
+
+export interface GroupBookingsView {
+  groups: GroupBooking[]
+  historicalWashRates: Record<string, number>
+  groupTypes: string[]
+}
+
+export interface GroupBookingInput {
+  code: string | null
+  name: string
+  groupType: string | null
+  agent: string | null
+  stayStartDate: string
+  stayEndDate: string
+  rooms: number
+  certainty: number | null
+  washRate: number | null
+  notes: string | null
+  status: GroupStatus
+}
+
+// ---- 販売チャネルのマスタ（P1-5・A-06 — GET /settings/sales-channels） ----
+
+export interface SalesChannel {
+  id: string
+  code: string
+  name: string
+  category: string | null
+  commissionRate: number | null
+  sortOrder: number
+}
+
+export interface SalesChannelInput {
+  code: string
+  name: string
+  category: string | null
+  commissionRate: number | null
+}
+
+// ---- OTA 販促（c分析06 — GET/POST/PUT/DELETE /settings/ota-promotions・/settings/ota-accounts） ----
+
+export type OtaParticipation = "JOINED" | "DECLINED" | "UNDECIDED"
+export type OtaLastYear = "JOINED" | "DECLINED" | "NONE"
+
+export interface OtaPromotion {
+  id: string
+  name: string
+  channel: string
+  /** 内容 */
+  description: string | null
+  /** 処理期限（参加の申込・設定の締切） */
+  deadline: string | null
+  /** 実施期間 */
+  startDate: string
+  endDate: string
+  /** 予約対象期間（宿泊日） */
+  stayStartDate: string | null
+  stayEndDate: string | null
+  participation: OtaParticipation
+  /** 前年の同じ販促への参加。imported = OTA の画面の値、matched = 前年の同じ名前の販促から */
+  lastYearParticipation: OtaLastYear
+  lastYearSource: "imported" | "matched" | "none"
+  soldRooms: number | null
+  sales: number | null
+  /** 消費数（クーポンなど） */
+  redeemed: number | null
+  /** 実費用 */
+  cost: number | null
+  /** OTA から取り込んだもの（画面では直さない） */
+  fromOta: boolean
+  fetchedAt: string | null
+}
+
+export interface OtaPromotionInput {
+  name: string
+  channel: string
+  description: string | null
+  deadline: string | null
+  startDate: string
+  endDate: string
+  stayStartDate: string | null
+  stayEndDate: string | null
+  participation: OtaParticipation
+  soldRooms: number | null
+  sales: number | null
+  redeemed: number | null
+  cost: number | null
+}
+
+/** OTA の管理画面のアカウント（取得元）。パスワードそのものは取得 PC だけが持つ */
+export interface OtaAccount {
+  id: string
+  channel: string
+  facilityId: string | null
+  passwordExpiresOn: string | null
+  /** 今日から期限までの日数（期限切れは負） */
+  passwordDaysLeft: number | null
+  status: "OK" | "FAILED" | null
+  message: string | null
+  lastFetchedAt: string | null
+  /** 画面の「更新」で取り直しを頼んだ時刻（取り込みが済むと null） */
+  refreshRequestedAt: string | null
+  sortOrder: number
+}
+
+export interface OtaAccountInput {
+  channel: string
+  facilityId: string | null
+  passwordExpiresOn: string | null
+}
+
+// ---- セグメント別クロス分析（GET /analysis/segment-cross・GET/PUT /preferences/analysis） ----
+
+export type CrossKey = "channel" | "region" | "segment" | "roomType" | "typeGroup" | "market" | "source"
+export type CrossScope = "individual" | "group" | "total"
+
+export interface SegmentCrossRow {
+  key: string
+  /** 部屋タイプを掛け合わせたときの部屋タイプ名 */
+  roomType: string | null
+  roomNights: number
+  guestNights: number | null
+  revenue: number | null
+  adr: number | null
+  reservations: number
+  /** 室泊の構成比（%） */
+  share: number
+}
+
+export interface SegmentCross {
+  key: CrossKey
+  from: string
+  to: string
+  scope: CrossScope
+  cancelled: boolean
+  includeRoomType: boolean
+  /** 期間にかかりうる予約明細の件数（0 なら取り込み前） */
+  reservations: number
+  rows: SegmentCrossRow[]
+  daily: Array<{ date: string; values: Record<string, number> }>
+  totalRoomNights: number
+}
+
+export interface CrossAnalysisItem {
+  selection: "全体" | "主要チャネルまで" | "カスタム選択"
+  showRooms: boolean
+  showGuests: boolean
+  showADR: boolean
+  showReservations: boolean
+  individualGroupTotal: CrossScope
+  includeRoomType?: boolean
+  otherKey?: CrossKey
+}
+
+export interface AnalysisPreference {
+  dateFrom: string
+  dateTo: string
+  displayMode: "table" | "graph"
+  graphType: "total" | "daily"
+  channelAnalysis: CrossAnalysisItem
+  regionAnalysis: CrossAnalysisItem
+  groupAnalysis: CrossAnalysisItem
+  cancelAnalysis: CrossAnalysisItem
+  otherAnalysis: CrossAnalysisItem
+  reservationTypeView: "reservation" | "group"
+  includeBatch: boolean
 }

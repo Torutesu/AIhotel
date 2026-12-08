@@ -115,7 +115,7 @@ export type FigureMetric = "soldRooms" | VarianceMetric
 export const FIGURE_METRICS: FigureMetric[] = ["soldRooms", "occupancy", "adr", "revPar", "revenue"]
 
 export interface FigureCell {
-  /** 実数（過去は実績、先の日は今の予約実数。予約の単価・売上は PMS 連携後のため null） */
+  /** 実数（過去は実績、先の日は今の予約実数。予約の単価・売上は予約明細に売上があるときだけ） */
   value: number | null
   /** AI の想定 */
   ai: number | null
@@ -170,12 +170,18 @@ export function summarizeFigures(days: DailyPerformanceDay[], totalRooms: number
   const actualTotal = totalOf(done.map((d) => d.actual), totalRooms)
   const rooms = (actualTotal?.soldRooms ?? 0) + pending.reduce((a, d) => a + (d.onHand?.soldRooms ?? 0), 0)
   const countedDays = done.length + pending.length
+  // 先の日の予約の売上（予約明細から — P2-6）が全部の日にあれば、実績＋予約で ADR・REV-Per・売上を出す。無ければ結果の出た日だけ
+  const withRevenue = pending.length > 0 && pending.every((d) => d.onHand?.revenue != null)
+  const onHandRevenue = withRevenue ? pending.reduce((a, d) => a + (d.onHand?.revenue ?? 0), 0) : 0
+  const revenue = withRevenue && (done.length === 0 || actualTotal?.revenue != null) ? (actualTotal?.revenue ?? 0) + onHandRevenue : (actualTotal?.revenue ?? null)
+  const revenueRooms = withRevenue ? rooms : (actualTotal?.soldRooms ?? 0)
+  const revenueDays = withRevenue ? countedDays : done.length
   const value: DayMetrics = {
     soldRooms: countedDays > 0 ? rooms : null,
     occupancy: countedDays > 0 && totalRooms > 0 ? rooms / (totalRooms * countedDays) : null,
-    adr: actualTotal?.adr ?? null,
-    revPar: actualTotal?.revPar ?? null,
-    revenue: actualTotal?.revenue ?? null,
+    adr: revenue != null && revenueRooms > 0 ? revenue / revenueRooms : null,
+    revPar: revenue != null && revenueDays > 0 && totalRooms > 0 ? revenue / (totalRooms * revenueDays) : null,
+    revenue,
   }
   const landing = totalOf(days.map((d) => d.actual ?? d.ai), totalRooms)
   const budget = totalOf(days.map((d) => d.budget), totalRooms)
@@ -184,6 +190,8 @@ export function summarizeFigures(days: DailyPerformanceDay[], totalRooms: number
   return {
     actualDays: done.length,
     onHandDays: pending.length,
+    /** ADR・REV-Per・売上に先の日の予約の売上を含めたか */
+    includesOnHandRevenue: withRevenue,
     cells: figureCells(value, ai, budget, landing),
     yoy: yearOverYearOf(totalOf(lastYear.map((d) => d.actual), totalRooms), totalOf(lastYear.map((d) => d.lastYear), totalRooms)),
   }

@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { findCompetitorPriceRowErrors } from './competitorPriceImportService.js'
 import { buildRepresentative } from './competitorRates/representative.js'
-import { findOtbRowErrors } from './otbImportService.js'
+import { findOtbRowErrors, otbCapturedAt } from './otbImportService.js'
 
 const ids = new Map([
   ['競合A', 'ca'],
@@ -78,5 +78,13 @@ describe('findOtbRowErrors (#24 E2)', () => {
       100
     )
     expect(errors.map((e) => e.field)).toEqual(['rows.0.stayDate', 'rows.1.roomsBooked', 'rows.3.stayDate'])
+  })
+})
+
+describe('otbCapturedAt (P2-5)', () => {
+  it('今日の取得は今の時刻、過去の取得日で送り直した分はその日', () => {
+    const now = new Date('2026-12-08T03:00:00Z')
+    expect(otbCapturedAt('2026-12-08', '2026-12-08', now)).toBe(now)
+    expect(otbCapturedAt('2026-12-05', '2026-12-08', now).toISOString()).toBe('2026-12-05T00:00:00.000Z')
   })
 })

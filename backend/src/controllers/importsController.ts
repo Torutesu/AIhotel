@@ -19,13 +19,11 @@ export const importDailyData = asyncHandler(async (req: Request, res: Response) 
     // 行の中身は監査ログに残さない（件数と期間だけ。最大1,000行を毎回複製しないため）
     await writeAuditLog({
       tenantId,
-      userId: req.user!.userId,
+      ...auditActor(req),
       action: 'UPDATE',
       entity: 'DailyData',
       entityId: input.hotelId,
-      newValue: { import: 'daily-data', ...result },
-      ipAddress: req.ip,
-      userAgent: req.headers['user-agent'],
+      newValue: { import: 'daily-data', ...viaIntegration(req), ...result },
     })
   }
 
@@ -46,13 +44,11 @@ export const importCompetitorPrices = asyncHandler(async (req: Request, res: Res
   if (!result.dryRun) {
     await writeAuditLog({
       tenantId,
-      userId: req.user!.userId,
+      ...auditActor(req),
       action: 'UPDATE',
       entity: 'CompetitorPriceData',
       entityId: input.hotelId,
-      newValue: { import: 'competitor-prices', ...result },
-      ipAddress: req.ip,
-      userAgent: req.headers['user-agent'],
+      newValue: { import: 'competitor-prices', ...viaIntegration(req), ...result },
     })
   }
 
@@ -78,18 +74,33 @@ export const importOtb = asyncHandler(async (req: Request, res: Response) => {
   sendSuccess(res, result, 200, `${result.capturedDate}時点の予約数 ${result.total}行を${verb}（新規 ${result.created} / 更新 ${result.updated}）`)
 })
 
+/**
+ * 取り込みをしたのはだれか。人の取り込み（/api/v1/imports）はユーザー、
+ * 連携キーの受け口（/api/v1/integrations — #141）はユーザーなし（どの鍵かは newValue に残す）
+ */
+function auditActor(req: Request) {
+  return {
+    userId: req.user?.userId ?? null,
+    ipAddress: req.ip,
+    userAgent: req.headers['user-agent'],
+  }
+}
+
+/** 連携キーで取り込んだときに、監査ログに鍵を残す（#141） */
+function viaIntegration(req: Request) {
+  return req.integration ? { via: 'integration-key', integrationKeyId: req.integration.keyId } : {}
+}
+
 /** 取り込みの監査ログ（D-13 — 取り込みの共通部品）。試行（dryRun）は残さない */
 async function auditImport(req: Request, tenantId: string, entity: string, kind: string, result: { dryRun: boolean }) {
   if (result.dryRun) return
   await writeAuditLog({
     tenantId,
-    userId: req.user!.userId,
+    ...auditActor(req),
     action: 'UPDATE',
     entity,
     entityId: (req.body as { hotelId: string }).hotelId,
-    newValue: { import: kind, ...result },
-    ipAddress: req.ip,
-    userAgent: req.headers['user-agent'],
+    newValue: { import: kind, ...viaIntegration(req), ...result },
   })
 }
 

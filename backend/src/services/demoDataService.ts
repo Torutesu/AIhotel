@@ -19,7 +19,7 @@ function createRng(seed: number) {
   }
 }
 
-export const DEMO_PRICE_RANK_COUNT = 40 // F-SET-02: 最大40段階
+export const DEMO_PRICE_RANK_COUNT = 40 // デモのホテルは40段階（上限は shared の MAX_PRICE_RANKS — F-SET-02）
 
 export async function populateDemoHotelData(
   db: Db,
@@ -503,7 +503,7 @@ export async function populateDemoHotelData(
             { segment: 'チャネル', text: '公式サイトと楽天トラベルで室料売上の約半分を占めます。' },
           ],
           composition: ['上位2チャネルの前年同月比はともにプラスで、伸びの中心は公式サイトです。'],
-          leadTime: ['8-14日前と15-30日前の予約で販売室数の約4割を占めます。この期間の料金ランクが月の売上に大きく効きます。'],
+          leadTime: ['8-14日前と15-21日前の予約で販売室数の約4割を占めます。この期間の料金ランクが月の売上に大きく効きます。'],
         }),
         modelVersion: 'seed-v1',
       },

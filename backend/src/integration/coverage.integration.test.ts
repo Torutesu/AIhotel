@@ -253,6 +253,24 @@ describeIntegration('統合テストの穴埋め（#87）', () => {
         (await get('/api/v1/reports/monthly', tokens.otherManager, { hotelId: HOTEL_A, year, month, format: 'pdf' })).status
       ).toBe(403)
     })
+
+    it('四半期・年次・カスタムの期間レポートを出せる。24か月を超える期間と他テナントは断る', async () => {
+      const query = { hotelId: HOTEL_A, fromYear: year, fromMonth: month, months: 3, format: 'pdf', kind: 'quarterly' }
+      const pdf = await get('/api/v1/reports/period', tokens.operator, query)
+        .buffer(true)
+        .parse((res, done) => {
+          const chunks: Buffer[] = []
+          res.on('data', (c: Buffer) => chunks.push(c))
+          res.on('end', () => done(null, Buffer.concat(chunks)))
+        })
+      expect(pdf.status).toBe(200)
+      expect((pdf.body as Buffer).subarray(0, 4).toString()).toBe('%PDF')
+      const excel = await get('/api/v1/reports/period', tokens.operator, { ...query, months: 12, format: 'excel', kind: 'annual' })
+      expect(excel.status).toBe(200)
+      expect(excel.headers['content-type']).toContain('spreadsheetml')
+      expect((await get('/api/v1/reports/period', tokens.operator, { ...query, months: 25 })).status).toBe(400)
+      expect((await get('/api/v1/reports/period', tokens.otherManager, query)).status).toBe(403)
+    })
   })
 
   describe('ヘルスチェック（#49-2）', () => {

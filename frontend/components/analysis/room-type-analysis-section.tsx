@@ -14,7 +14,7 @@ import { useApiQuery } from "@/hooks/use-api-query"
 import { api, type RoomTypeBreakdown } from "@/lib/api"
 import { monthLabel, parseMonthStr } from "@/lib/date"
 import { useTargetPeriod, type AnalysisSectionProps } from "@/components/analysis/section-props"
-import { CompositionShareCharts, CompositionTable, SegmentMonthCurveChart, type CompositionRow } from "@/components/analysis/composition-view"
+import { attachCurves, CompositionShareCharts, CompositionTable, SegmentMonthCurveChart, type CompositionRow } from "@/components/analysis/composition-view"
 
 export function RoomTypeAnalysisSection(props: AnalysisSectionProps) {
   const { hotelId } = useAuth()
@@ -26,11 +26,17 @@ export function RoomTypeAnalysisSection(props: AnalysisSectionProps) {
     [hotelId, year, month],
     "部屋タイプ別の実績の取得に失敗しました",
   )
+  const curves = useApiQuery(
+    hotelId ? () => api.segmentCurves(hotelId, year, month, "roomType") : null,
+    [hotelId, year, month],
+    "部屋タイプ別の予約の積み上がりの取得に失敗しました",
+  )
   const roomTypes = useMemo(() => data?.roomTypes ?? [], [data])
   const hasActuals = roomTypes.some((t) => t.soldRooms > 0)
   const rows = useMemo<CompositionRow[]>(
     () =>
-      roomTypes.map((t) => ({
+      attachCurves(
+        roomTypes.map((t) => ({
         key: t.roomTypeId,
         name: t.name,
         label: (
@@ -50,8 +56,10 @@ export function RoomTypeAnalysisSection(props: AnalysisSectionProps) {
         dor: null,
         avgNights: null,
         yoy: t.revenueYoy,
-      })),
-    [roomTypes],
+        })),
+        curves.data,
+      ),
+    [roomTypes, curves.data],
   )
 
   return (
@@ -59,7 +67,8 @@ export function RoomTypeAnalysisSection(props: AnalysisSectionProps) {
       <CardHeader className="pb-3">
         <CardTitle className="text-base font-medium">部屋タイプ別（{monthLabel(year, month)}）</CardTitle>
         <p className="text-xs text-muted-foreground">
-          すべての部屋タイプを出します。稼働率はその部屋タイプの室数に対する割合です{data ? `（実績 ${data.actualDays}日分）` : ""}。
+          すべての部屋タイプを出します。稼働率はその部屋タイプの室数に対する割合です
+          {data?.source === "reservations" ? "（予約明細から。先の日は予約済みの室数）" : data ? `（実績 ${data.actualDays}日分）` : ""}。
           前年同月比は室料売上の比較です。
         </p>
       </CardHeader>
@@ -74,7 +83,7 @@ export function RoomTypeAnalysisSection(props: AnalysisSectionProps) {
           </p>
         ) : !hasActuals ? (
           <p className="py-6 text-center text-sm text-muted-foreground">
-            この月の部屋タイプ別の実績はまだありません（PMS 連携後に表示されます）。
+            この月の部屋タイプ別の実績はまだありません。部屋タイプの入った予約明細、または部屋タイプ別の日次実績を取り込むと表示されます。
           </p>
         ) : (
           <>

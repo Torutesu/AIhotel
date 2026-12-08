@@ -234,7 +234,8 @@ export async function resetTrialPasswordService(id: string): Promise<{ trial: Tr
   await prisma.$transaction([
     prisma.user.update({
       where: { id: user.id },
-      data: { password: passwordHash, failedLoginCount: 0, lockedUntil: null, isActive: true },
+      // 再発行した日を 90 日の期限の起点にする（作成日のままだと、渡した直後に期限切れになることがある）
+      data: { password: passwordHash, passwordChangedAt: new Date(), failedLoginCount: 0, lockedUntil: null, isActive: true },
     }),
     prisma.refreshToken.deleteMany({ where: { userId: user.id } }),
   ])

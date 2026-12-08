@@ -162,6 +162,8 @@ export function KpiProgressSection({
     [kpi, comparisonAxis]
   )
 
+  const axisMissingDays = kpi?.comparison?.actualSummary?.[comparisonAxis]?.missingDays ?? 0
+
   // KPI進捗テーブル用の行（実データのみ。バックエンドが提供しない比較値は「-」表示）
   const kpiRows = useMemo(() => {
     if (!kpi) return []
@@ -374,7 +376,11 @@ export function KpiProgressSection({
       </div>
       <p className="text-xs text-muted-foreground">
         {comparisonAxis === "fiscalYear" ? kpi?.comparison?.fiscalYearLabel : "実績・オンハンド（予約＋実績）・月末の着地予測を比較します。当月以降のオンハンドは予約分を含みます。"}
-        {axisActualDays === 0 ? " この期間の実績は未登録です。" : ""}
+        {axisActualDays === 0
+          ? " この期間の実績は未登録です。"
+          : axisMissingDays > 0
+            ? ` 実績の無い${axisMissingDays}日は稼働率・REV-Per の分母から除いています（売上の予算比は低めに出ます）。`
+            : ""}
       </p>
       {calendarError && <ErrorState message={calendarError} onRetry={reloadCalendar} />}
 

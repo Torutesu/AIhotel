@@ -3,7 +3,7 @@
 // 日別パフォーマンスのグラフ（2026-10 の画面修正 追加1019）。どちらも横軸は「180日前 → 結果」。
 //   月のグラフ: 月全体の予約室数の合計の 予算差異・AI差異・前年比 の推移（GET /analysis/month-pace）
 //   日のグラフ: 選んだ日（日付の選択か表の行）の 予算差異・AI差異・前年比 の推移（GET /daily/booking-curve）
-// どちらもその時点の予約室数で比べる（予約の単価・売上の推移は PMS 連携後）。
+// どちらもその時点の予約室数で比べる（予約の ADR の推移は予約動向のブッキングカーブ — 予約明細から）。
 
 import { useMemo } from "react"
 import { LineChart as LineChartIcon } from "lucide-react"
@@ -204,7 +204,7 @@ export function VarianceDayCharts({ date, year, month, onDateChange, onOpenBooki
           <PaceChartRow rows={rows} resultLabel="結果（当日）" />
           <p className="text-[11px] text-muted-foreground">
             その時点の予約室数で比べます（予算差異・AI差異 = 予約の稼働率 − 予算・AI の予測稼働率、前年比 = 前年同曜日の同じ時点の予約室数との比）。
-            結果の出た日は「結果」が販売室数です。予約の単価・売上の推移は PMS 連携後に表示します。
+            結果の出た日は「結果」が販売室数です。予約の ADR の推移は予約動向のブッキングカーブ（予約明細から）で確認できます。
           </p>
         </>
       )}

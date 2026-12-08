@@ -3,7 +3,7 @@
 // オンハンド状況（2026-10 のデモ画面の修正 DP04。以前の「価格推移グラフ」を置き換え）。
 // 見出しの「個人団体別」は 2026-10-23 の画面修正 b04 で外した（個人・団体の扱いはヒアリングのうえ検討）。
 // 日ごとに オンハンド室数（棒）・予算室数（面）・オンハンドADR（線）・予算ADR（線）を並べる。左軸 = 室数、右軸 = 円。
-// 室数は個人・団体の合計。先の日の予約の単価は PMS 連携（Phase 4）で入る。今は結果の出た日の実績ADR。
+// 室数は個人・団体の合計。ADR は結果の出た日は実績、先の日は予約明細の売上 ÷ 室数（予約明細が無ければ空）。
 
 import { useMemo } from "react"
 import { Area, Bar, CartesianGrid, ComposedChart, Legend, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts"
@@ -99,7 +99,7 @@ export function OnHandChart({ days, totalRooms }: OnHandChartProps) {
       </div>
       <p className="text-xs text-muted-foreground">
         オンハンド（OH）は今の予約室数、結果の出た日は販売室数です（個人・団体の合計）。予算は月次予算を前年同曜日の販売室数の比で日に配った値です。
-        {!hasFutureAdr && " 全体ADR（OH）は結果の出た日の実績ADRで、先の日の予約の単価は PMS 連携後に表示します。"}
+        {!hasFutureAdr && " 全体ADR（OH）は結果の出た日の実績ADRです。先の日の予約の単価は、室料の入った予約明細を取り込むと表示します。"}
       </p>
       <ResponsiveContainer width="100%" height={300}>
         <ComposedChart data={rows} margin={{ top: 10, right: 16, left: 4, bottom: 18 }}>

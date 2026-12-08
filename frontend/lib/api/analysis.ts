@@ -17,6 +17,11 @@ import type {
   MonthCurve,
   MonthPace,
   RoomTypeBreakdown,
+  SegmentCurves,
+  SegmentCross,
+  CrossKey,
+  CrossScope,
+  AnalysisPreference,
 } from "./types"
 
 const monthQuery = (hotelId: string, year: number, month: number) =>
@@ -69,6 +74,43 @@ export const analysisEndpoints = {
       () => rawRequest(`/api/v1/analysis/channels?${monthQuery(hotelId, year, month)}`),
       () => mockChannelBreakdown(hotelId, year, month)
     )
+  },
+
+  /** チャネル・部屋タイプごとの月の予約の積み上がり（予約明細から）。デモでは区分なし（サンプルの形を出す） */
+  segmentCurves(hotelId: string, year: number, month: number, by: "channel" | "roomType"): Promise<SegmentCurves> {
+    return withDemoFallback(
+      () => rawRequest(`/api/v1/analysis/segment-curves?${monthQuery(hotelId, year, month)}&by=${by}`),
+      () => ({ by, reservations: 0, segments: [] })
+    )
+  },
+
+  /** セグメント別クロス分析（予約明細から）。デモでは空（取り込みの案内を出す） */
+  segmentCross(
+    hotelId: string,
+    q: { from: string; to: string; key: CrossKey; scope: CrossScope; cancelled?: boolean; includeRoomType?: boolean },
+  ): Promise<SegmentCross> {
+    const params = new URLSearchParams({
+      hotelId,
+      from: q.from,
+      to: q.to,
+      key: q.key,
+      scope: q.scope,
+      cancelled: String(q.cancelled ?? false),
+      includeRoomType: String(q.includeRoomType ?? false),
+    })
+    return withDemoFallback(
+      () => rawRequest(`/api/v1/analysis/segment-cross?${params.toString()}`),
+      () => ({ ...q, cancelled: q.cancelled ?? false, includeRoomType: q.includeRoomType ?? false, reservations: 0, rows: [], daily: [], totalRoomNights: 0 })
+    )
+  },
+
+  /** セグメント別クロス分析の設定（本人の分）。未保存なら analysis は null */
+  analysisPreference(hotelId: string): Promise<{ hotelId: string; analysis: AnalysisPreference | null }> {
+    return withDemoFallback(() => rawRequest(`/api/v1/preferences/analysis?hotelId=${hotelId}`), () => ({ hotelId, analysis: null }))
+  },
+
+  saveAnalysisPreference(hotelId: string, analysis: AnalysisPreference): Promise<{ hotelId: string; analysis: AnalysisPreference | null }> {
+    return rawRequest("/api/v1/preferences/analysis", { method: "PUT", body: JSON.stringify({ hotelId, analysis }) })
   },
 
   /** 部屋タイプ別の実績（対象月） */

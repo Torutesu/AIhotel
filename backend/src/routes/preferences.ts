@@ -1,8 +1,8 @@
 import { Router, type Router as ExpressRouter } from 'express'
 import { authenticate, requireHotelAccess } from '../middlewares/auth.js'
 import { validate } from '../middlewares/validate.js'
-import { hotelIdQuerySchema, updatePreferencesSchema } from '../lib/validators.js'
-import { getPreferences, updatePreferences } from '../controllers/preferencesController.js'
+import { hotelIdQuerySchema, updateAnalysisPreferenceSchema, updatePreferencesSchema } from '../lib/validators.js'
+import { getAnalysisPreference, getPreferences, updateAnalysisPreference, updatePreferences } from '../controllers/preferencesController.js'
 
 export const preferencesRouter: ExpressRouter = Router()
 
@@ -28,3 +28,7 @@ preferencesRouter.put(
   requireHotelAccess((req) => req.body?.hotelId),
   updatePreferences
 )
+
+// GET /api/v1/preferences/analysis?hotelId= / PUT /api/v1/preferences/analysis — セグメント別クロス分析の設定（本人の分）
+preferencesRouter.get('/analysis', validate(hotelIdQuerySchema, 'query'), requireHotelAccess((req) => req.query.hotelId), getAnalysisPreference)
+preferencesRouter.put('/analysis', validate(updateAnalysisPreferenceSchema), requireHotelAccess((req) => req.body?.hotelId), updateAnalysisPreference)

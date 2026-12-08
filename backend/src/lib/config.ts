@@ -192,6 +192,25 @@ const envSchema = z.object({
   // 未設定なら削除しない（保持期間はクライアント確認中のため、既定では消さない）
   AUDIT_LOG_RETENTION_DAYS: z.coerce.number().int().min(30, '監査ログの保持は30日以上にしてください').optional(),
 
+  // 受信の記録と通知（#141・#144）。連携キーで送ってくるホテルに、この時間データが届かなければ通知する（job integration-watch）。
+  // 毎日1回送る前提で、1日＋余裕。台風などで止まっている間は、最初の1回だけ通知して、届いたら自動で解決する
+  INTEGRATION_STALE_HOURS: z.coerce.number().int().min(1).max(24 * 14).default(30),
+  // 通知の宛先（カンマ区切りのメールアドレス。運用担当・サポート）。MAIL_DRIVER=smtp のときだけ送る
+  INTEGRATION_ALERT_EMAILS: z
+    .string()
+    .default('')
+    .transform((v) =>
+      v
+        .split(',')
+        .map((s) => s.trim())
+        .filter((s) => s.length > 0)
+    )
+    .pipe(z.array(z.string().email('INTEGRATION_ALERT_EMAILS はメールアドレスをカンマ区切りで指定してください'))),
+  // 通知の Webhook（チャットの受信用 URL）。{ "text": "..." } を POST する。未設定なら送らない
+  INTEGRATION_ALERT_WEBHOOK_URL: z.string().url('INTEGRATION_ALERT_WEBHOOK_URL は URL で指定してください').optional(),
+  // 受信の記録の保持日数。日次バッチがこれより古い行を削除する（要件書 III 3.5「最低1年」）
+  INTEGRATION_RUN_RETENTION_DAYS: z.coerce.number().int().min(366, '受信の記録は1年より長く残してください').default(400),
+
   // `job create-platform-admin` で作る運営アカウントのメールアドレス（検証・本番環境の立ち上げ用）
   BOOTSTRAP_ADMIN_EMAIL: z.string().trim().toLowerCase().email('BOOTSTRAP_ADMIN_EMAIL はメールアドレスで指定してください').optional(),
 

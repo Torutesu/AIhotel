@@ -252,7 +252,7 @@ describeIntegration('新しいテナントの立ち上げと、開業直後の�
     const windows = await request(app).get(`/api/v1/analysis/booking-windows?hotelId=${hotelId}&year=${y}&month=${m}`).set('Authorization', `Bearer ${tokens.newAdmin}`)
     expect(windows.status, JSON.stringify(windows.body)).toBe(200)
     expect(windows.body.data.reservations).toBe(1)
-    const sixty = windows.body.data.bookings.find((b: { window: string }) => b.window === '31-60日前')
+    const sixty = windows.body.data.bookings.find((b: { window: string }) => b.window === '46-60日前')
     expect(sixty.soldRooms).toBeGreaterThan(0)
     const guests = await request(app).get(`/api/v1/analysis/guest-counts?hotelId=${hotelId}&year=${y}&month=${m}`).set('Authorization', `Bearer ${tokens.newAdmin}`)
     expect(guests.body.data.segments.find((s: { name: string }) => s.name === '2名').soldRooms).toBeGreaterThan(0)
@@ -282,6 +282,38 @@ describeIntegration('新しいテナントの立ち上げと、開業直後の�
     expect(sameAxis.status).toBe(400)
     const otherCurve = await request(app).get(`/api/v1/analysis/month-curve?hotelId=${hotelId}&year=${y}&month=${m}`).set('Authorization', `Bearer ${tokens.tenantadmin}`)
     expect(otherCurve.status).toBe(403)
+  })
+  it('予約明細: まだ来ていない時点は作らず、範囲の外の明細は保存しない（送り直しで重複しない）', async () => {
+    const post = (payload: object) =>
+      request(app).post('/api/v1/imports/reservations').set('Authorization', `Bearer ${tokens.newAdmin}`).send({ hotelId, ...payload })
+    const point = (d: Date, lead: number) =>
+      prisma.bookingCurveData.findUnique({ where: { hotelId_stayDate_daysBefore: { hotelId, stayDate: d, daysBefore: lead } } })
+
+    // 先の宿泊日（10日後）。0日前・1日前・3日前・5日前・7日前はまだ来ていない
+    const stay = addUtcDays(today, 10)
+    // 前のバージョンで作られた、未来の時点の点（今の予約数が最終結果として残っている）
+    await prisma.bookingCurveData.create({
+      data: { tenantId: (await prisma.hotel.findUniqueOrThrow({ where: { id: hotelId } })).tenantId, hotelId, stayDate: stay, daysBefore: 0, roomsBooked: 9, capturedAt: stay },
+    })
+    const inRange = { bookedDate: iso(addUtcDays(today, -20)), checkInDate: iso(stay), nights: 1, rooms: 2 }
+    // 全期間の明細を月ごとに送る使い方: 範囲（stay の1日）の外の明細も混ざる
+    const outside = { bookedDate: iso(addUtcDays(today, -20)), checkInDate: iso(addUtcDays(stay, 5)), nights: 1, rooms: 1 }
+
+    const first = await post({ stayFrom: iso(stay), stayTo: iso(stay), rows: [inRange, outside] })
+    expect(first.status, JSON.stringify(first.body)).toBe(200)
+    expect(first.body.data).toMatchObject({ reservations: 1, outOfRange: 1 })
+    expect(await point(stay, 0)).toBeNull()
+    expect(await point(stay, 7)).toBeNull()
+    expect((await point(stay, 14))?.roomsBooked).toBe(2)
+
+    const savedAfter = async () => prisma.reservation.count({ where: { hotelId, checkInDate: { gte: stay } } })
+    expect(await savedAfter()).toBe(1)
+    expect((await post({ stayFrom: iso(stay), stayTo: iso(stay), rows: [inRange, outside] })).status).toBe(200)
+    expect(await savedAfter()).toBe(1)
+
+    // 予約日・取消日が今日より後なら 400
+    const future = await post({ stayFrom: iso(stay), stayTo: iso(stay), rows: [{ ...inRange, bookedDate: iso(addUtcDays(today, 1)) }] })
+    expect(future.status).toBe(400)
   })
 
   async function hotelTenant() {

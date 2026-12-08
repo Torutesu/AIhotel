@@ -68,7 +68,7 @@ describe("DailyVarianceTable", () => {
     expect(cells[11]).toBe("-")
     // 月計は 実績＋予約（80 + 40 室）
     expect(within(table).getByText("月計（実績1日＋予約1日）")).toBeTruthy()
-    expect(screen.getByText(/予約の単価・売上は PMS 連携後に表示します/)).toBeTruthy()
+    expect(screen.getByText(/先の日の予約の単価・売上は、取り込んだ予約明細の室料から出します/)).toBeTruthy()
   })
 
   it("差異で見るに切り替えると、予算差異・AI想定差異・前年比を出す（稼働率は % 表記）", () => {

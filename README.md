@@ -241,7 +241,7 @@ docker compose -f docker/docker-compose.dev.yml up -d
 # マイグレーション適用
 pnpm --filter backend db:migrate
 
-# シードデータ投入（テナント・ホテル・料金ランク40段階・ユーザー等）
+# シードデータ投入（テナント・ホテル・料金ランク40段階・ユーザー等。ランクの上限は100段階）
 pnpm --filter backend db:seed
 ```
 
@@ -609,10 +609,18 @@ TRUST_PROXY=1
 - `GET /api/v1/auth/me` - ログイン中ユーザー情報取得
 - `PUT /api/v1/auth/password` - 本人のパスワード変更（現在のパスワード必須。ほかの端末は失効し、この端末には新しいトークンを返す — #89）
 
-パスワードは、登録・変更・初期パスワードとも **10文字以上で、英大文字・英小文字・数字をそれぞれ1文字以上**含める（記号は任意。長さの定数は `shared/validation` の `PASSWORD_MIN_LENGTH` — #142）。
-ログインは長さを確かめないので、8〜9文字で登録済みのパスワード（seed のアカウントなど）も、次に変えるまでそのまま使える。
+パスワードは、登録・変更・初期パスワードとも **10文字以上で、英大文字・英小文字・数字・記号をそれぞれ1文字以上**含める
+（クラウドチェック 22-5 の回答「英数記号」に合わせる。方針は `shared/validation` の `PASSWORD_MIN_LENGTH`・`PASSWORD_CHAR_RULES` — #142）。
+ログインは長さや文字の種類を確かめないので、条件を満たさない登録済みのパスワード（seed のアカウントなど）も、次に変えるまでそのまま使える。seed を流し直すと、デモのアカウントは Admin1234・期限切れでない・履歴なしの状態に戻る。
 
-一時パスワードの変更待ち（`mustChangePassword`）のユーザーは、パスワード変更・`me`・ログアウト以外が 403 になる。
+パスワードの有効期限は最後の変更から **90日**（`PASSWORD_MAX_AGE_DAYS`。22-5「3か月ごとに更新」）。過ぎるとログインはできるが変更待ちになり、
+監査ログに `PASSWORD_EXPIRED` を残す。ログインしたまま期限を過ぎた人も、次のリクエストから変更を求める。
+seed を流し直すと、seed のアカウントの期限は数え直す。
+
+パスワードの履歴は **直近3世代**（今のパスワードを含む。`PASSWORD_HISTORY_GENERATIONS`）。今と直前2回のパスワードには変えられない
+（`PasswordHistory` にハッシュだけ残す）。管理者が発行した一時パスワードは世代に数えず、発行の前のパスワードは履歴に入る。
+
+一時パスワードの変更待ち・期限切れ（`mustChangePassword`）のユーザーは、パスワード変更・`me`・ログアウト以外が 403 になる。
 無効化・降格・テナントの契約停止は、発行済みのアクセストークンにも次のリクエストから反映される（#78）。
 連続5回のログイン失敗でアカウントを15分ロックする。
 
@@ -633,6 +641,8 @@ TRUST_PROXY=1
 - `GET /api/v1/dashboard/ai-summary` - AIサマリー取得（`hotelId`, `section`）
 - `PATCH /api/v1/dashboard/alerts/:id` - アラートの状態遷移（ACKNOWLEDGEDはOPERATORも可、RESOLVEDは**MANAGER以上**）
 - `POST /api/v1/dashboard/kpi/snapshot` - 当日時点のKPIスナップショット生成（**MANAGER以上**。月初比較の元データ）
+- `GET /api/v1/dashboard/inventory` - 在庫表（`hotelId`, `start`, `days`=1〜31（既定14）, `compareDays`=1〜90（既定7）。予約明細から
+  タイプ別の残室・比較時点からの増減・故障部屋・個人/団体の予約・団体種別ごとの wash 想定 — P1-1・P1-3・P1-4）
 
 ### Pricing (`backend/src/routes/pricing.ts`)
 
@@ -664,6 +674,8 @@ TRUST_PROXY=1
 ### Reports (`backend/src/routes/reports.ts`)
 
 - `GET /api/v1/reports/monthly` - 月次レポート出力（`hotelId`, `year`, `month`, `format=pdf|excel`）。PDFは日本語フォント同梱
+- `GET /api/v1/reports/period` - 期間レポート（四半期・年次・カスタム。`hotelId`, `fromYear`, `fromMonth`, `months`=1〜24, `format`, `kind`）。
+  月別サマリーと合計（ADR・稼働率・RevPAR は合計から出し直す）、Excel は日別明細も
 
 ### Daily（日別分析） (`backend/src/routes/daily.ts`)
 
@@ -678,6 +690,9 @@ TRUST_PROXY=1
 - `GET /api/v1/analysis/channels` / `GET /api/v1/analysis/room-types` - チャネル別・部屋タイプ別（`hotelId`, `year`, `month`。構成比・稼働率・前年同月比 — 2026-10 c分析02）
 - `GET /api/v1/analysis/day-of-week` / `GET /api/v1/analysis/day-type` - 曜日別・日のタイプ別パフォーマンス（`hotelId`, `year`, `month`。前月以前は実績、当月以降は実績＋予約。前年同曜日と対象日つき — 2026-10 c分析01）
 - `GET /api/v1/analysis/daily-performance` - 日別パフォーマンス（`hotelId`, `year`, `month`。実績・予約実数（結果の出ていない日の今の予約室数）と日割り予算・AI の予測・前年同曜日 — 2026-10）
+- `GET /api/v1/analysis/segment-curves` - チャネル別・部屋タイプ別の区分ごとの月の予約の積み上がり（`hotelId`, `year`, `month`, `by=channel|roomType`。予約明細から）
+- `GET /api/v1/analysis/segment-cross` - セグメント別クロス分析（`hotelId`, 期間（366日まで）, 軸（チャネル・地域・個人/団体・部屋タイプ・タイプ区分・Market・Source）, `scope`, `cancelled`, `includeRoomType`。予約明細から）
+- `GET /api/v1/preferences/analysis` / `PUT /api/v1/preferences/analysis` - クロス分析の設定（本人の分。全ロール）
 - `GET /api/v1/analysis/month-pace` - 月の予約の積み上がり（`hotelId`, `year`, `month`。月の各宿泊日の N日前の予約室数の合計を 180日前→結果 で返し、予算・AI の予測・前年同曜日と比べる — 2026-10）
 
 ### Users (`backend/src/routes/users.ts`)
@@ -701,6 +716,19 @@ TRUST_PROXY=1
 - `POST /api/v1/imports/otb` - その時点の予約積上室数（OTB）の取り込み（**MANAGER以上**、1,000行まで — #24 E2）。
   提供側が毎日自動で呼ぶ（運営のアカウントでも実行できる）
 
+### Integrations（取得 PC の受け口 — 連携キーで認証） (`backend/src/routes/integrations.ts`)
+
+人のログインではなく、設定タブで発行した連携キー（1ホテル・取り込みだけ — #141）で呼ぶ。本文は 10MB まで。1回ごとに受信の記録に残る。
+
+- `GET /api/v1/integrations/status` - 鍵と回線の確認。画面で取り直しを頼まれた OTA（`otaRefreshRequests`）も返す
+- `POST /api/v1/integrations/imports/reservations` - 予約明細（予約番号で更新。部屋タイプ・個人/団体・団体コード・COMP/ハウスユース・ノーショー・地域）
+- `POST /api/v1/integrations/imports/otb` - その時点の予約室数（`roomsBooked: null` は「データ無し」として書かない — P2-3）
+- `POST /api/v1/integrations/imports/daily-data` - 日次実績
+- `POST /api/v1/integrations/imports/room-closures` - PMS の故障部屋（`replaceFrom`〜`replaceTo` で送らなかった PMS 由来の登録は消す）
+- `POST /api/v1/integrations/imports/groups` - PMS の団体（団体コードで更新）
+- `POST /api/v1/integrations/imports/ota-promotions` - OTA 販促（チャネル＋販促番号で更新）と OTA ごとの取得の結果（成功・失敗・パスワードの期限）
+- `POST /api/v1/integrations/runs` - 取得 PC の実行の報告（成功・失敗・中断）
+
 ### Platform（運営専用） (`backend/src/routes/platform.ts`)
 
 - `GET /api/v1/platform/tenants` - テナント一覧（有効なホテル数・ユーザー数つき）
@@ -719,7 +747,7 @@ TRUST_PROXY=1
 
 ### Settings (`backend/src/routes/settings.ts`)
 
-- `GET /api/v1/settings/price-ranks` - 料金ランク一覧取得（`hotelId`。最大40段階）
+- `GET /api/v1/settings/price-ranks` - 料金ランク一覧取得（`hotelId`。最大100段階 — `shared/validation` の `MAX_PRICE_RANKS`）
 - `POST /api/v1/settings/price-ranks` - 料金ランク作成（**MANAGER以上**）
 - `PUT /api/v1/settings/price-ranks/:id` - 料金ランク更新（**MANAGER以上**）
 - `DELETE /api/v1/settings/price-ranks/:id` - 料金ランク削除（**MANAGER以上**、論理削除）
@@ -738,11 +766,22 @@ TRUST_PROXY=1
 - `POST /api/v1/settings/room-types` - 部屋タイプ登録（**MANAGER以上**。コードは大文字に揃え、削除済みの同じコードは復活）
 - `PUT /api/v1/settings/room-types/:id` - 部屋タイプ更新（**MANAGER以上**）
 - `DELETE /api/v1/settings/room-types/:id` - 部屋タイプ削除（**MANAGER以上**、論理削除）
+- `GET|POST /api/v1/settings/room-closures`・`PUT|DELETE /api/v1/settings/room-closures/:id` - 販売停止（故障・改装・休館 — P1-3。変更は **MANAGER以上**。PMS から取り込んだものは画面で直さない）
+- `GET /api/v1/settings/day-classes?hotelId=&from=&to=`・`PUT /api/v1/settings/day-classes` - 休前日・休日の指定（P1-12・A-22）。
+  日の区分は曜日（`Hotel.weekendDays`）と祝日・特日から自動で決め、自動で分からない日だけ日付ごとに `HOLIDAY_EVE`（休前日）・`HOLIDAY`（休日）・
+  `WEEKDAY`（平日）を指定する（`dayClass: null` で自動に戻す。指定は **MANAGER以上**）。日のタイプの区分・連休の並び・予測の週末補正・
+  料金カレンダーの曜日欄（`specialDay`・`dayClass`）に効く。予測は次の日次バッチ（または予測の再計算）から変わる
+- `GET|POST /api/v1/settings/groups`・`PUT|DELETE /api/v1/settings/groups/:id` - 団体（ブロック室数・種別・代理店・確度・wash 率と、団体コードで照合した実予約 — P1-4。変更は **MANAGER以上**）
+- `GET|POST /api/v1/settings/sales-channels`・`PUT|DELETE /api/v1/settings/sales-channels/:id` - 販売チャネルのマスタ（区分・手数料率。チャネル別分析のネット ADR — P1-5）
+- `GET|POST /api/v1/settings/ota-promotions`・`PUT|DELETE /api/v1/settings/ota-promotions/:id` - OTA 販促（c分析06。前年の参加つき。OTA から取り込んだものは画面で直さない）
+- `GET|PUT /api/v1/settings/ota-accounts`・`DELETE /api/v1/settings/ota-accounts/:id` - OTA のアカウント（施設ID・パスワードの期限。パスワードそのものは持たない）
+- `POST /api/v1/settings/ota-accounts/:id/refresh` - 取得 PC への取り直しの依頼（**MANAGER以上**。`GET /integrations/status` の `otaRefreshRequests` で渡る）
 
 ### バッチ（スケジューラから実行）
 
 - `pnpm --filter backend job:daily`（本番コンテナは `docker run <image> job daily`）— 有効な全ホテルに対して
   次を順に実行する（冪等。同じ日に何度実行してもよい — #83）
+  0. データの古さの確認（予約の取り込みが2日以上前・日次実績が3日以上前の分までなら、ダッシュボードにアラート。届けば自動で消える — P2-1）
   1. 需要予測の再計算（今日から90日）
   2. 着地シミュレーションの更新（当月＋先 `DAILY_JOB_MONTHS_AHEAD` か月、既定3）
   3. 当月の KPI スナップショット（月初比較・日付比較の比較元）
@@ -756,6 +795,10 @@ TRUST_PROXY=1
   登録済みの取得元は**楽天トラベル（公式の空室検索 API。`RAKUTEN_APPLICATION_ID` を設定したときだけ）**。ほかのサイトは CSV で取り込む。
   監視のため1日4回（JST 3:00・9:00・15:00・21:00 目安）実行する。取得元が1つでも失敗すると終了コード 1、同じ取得元の2回連続の失敗は「連続失敗」とログに出す。
   取得状況は設定タブの「競合価格の取得状況」で見られる
+- `pnpm --filter backend job:integration-watch`（本番コンテナは `job integration-watch`）— 連携キーの受け口（`/api/v1/integrations/*` — #141）の監視。
+  連携キーのあるホテルに `INTEGRATION_STALE_HOURS`（既定30）時間データが届いていなければ、ダッシュボードのアラート（Level 5）と
+  運用担当への通知（`INTEGRATION_ALERT_EMAILS`・`INTEGRATION_ALERT_WEBHOOK_URL`）を出す。止まっている間の通知は最初の1回だけ。1時間ごとに実行する。
+  受信の記録は設定タブの「受信の記録」で見られ、日次バッチが `INTEGRATION_RUN_RETENTION_DAYS`（既定400）日より古いものを消す
 
 1日1回（JST の早朝を推奨）実行する。本番（AWS）は EventBridge Scheduler から起動する。どのスケジューラでも同じイメージで動く。設定例:
 

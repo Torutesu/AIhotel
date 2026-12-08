@@ -51,6 +51,19 @@ describeIntegration('環境の立ち上げ（運営アカウント・デモデ�
     expect(await bcrypt.compare(second.password, updated.password)).toBe(true)
   })
 
+  it('再発行すると今のパスワードを履歴に残し、一時パスワードから元のパスワードに戻させない', async () => {
+    await service.createOrResetPlatformAdminService(EMAIL)
+    // 本人が変更を済ませた状態（一時パスワードではない）
+    const ownHash = await bcrypt.hash('Own-pass-1!', 4)
+    const user = await prisma.user.update({
+      where: { email: EMAIL },
+      data: { password: ownHash, mustChangePassword: false, passwordChangedAt: new Date() },
+    })
+    await service.createOrResetPlatformAdminService(EMAIL)
+    const history = await prisma.passwordHistory.findMany({ where: { userId: user.id } })
+    expect(history.map((h) => h.passwordHash)).toContain(ownHash)
+  })
+
   it('運営以外のアカウントには触れない', async () => {
     await prisma.tenant.create({ data: { id: TENANT, code: TENANT, name: TENANT } })
     await prisma.user.create({ data: { email: TENANT_USER, password: 'x', name: 'x', role: 'ADMIN', tenantId: TENANT } })

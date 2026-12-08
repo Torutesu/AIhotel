@@ -26,7 +26,7 @@ import type {
   CompetitorPrices, MonthlyTrend, CompetitorAnalysis, CreateEventInput, UpdateEventInput,
   CreatePriceRankInput, UpdateHotelSettingsInput, SetupStatus, CreateCompetitorInput, UpdateCompetitorInput,
   DashboardPreference, UserPreferences, CompetitorFetchSourceStatus, EventImportRow, ImportResult, NewHotelInput,
-  NewHotelOpening
+  NewHotelOpening, InventoryResponse
 } from "./types"
 import {
   mockDashboardKpi, mockAlerts, mockAiSummary, mockPricingCalendar,
@@ -45,6 +45,7 @@ import { mockChatReply } from "./demo-chat"
 import { demoShared, demoSharedStatus } from "./demo-shared"
 import { currentTrialId } from "@/lib/demo-trials/link"
 import { analysisEndpoints } from "./analysis"
+import { mockInventory } from "./demo-inventory"
 import { externalSignalsEndpoints } from "./externalSignals"
 
 // フロントエンドが扱うホテルは APIレスポンス型（weekendDays が number[] 確定）に統一する（U-6）
@@ -312,6 +313,14 @@ export const api = {
     )
   },
 
+  /** 在庫表（F-DASH-08）。start から days 日、比較時点は今日 − compareDays */
+  inventory(hotelId: string, start: string, days: number, compareDays: number): Promise<InventoryResponse> {
+    return withDemoFallback(
+      () => rawRequest(`/api/v1/dashboard/inventory?hotelId=${hotelId}&start=${start}&days=${days}&compareDays=${compareDays}`),
+      () => mockInventory(MOCK_HOTEL.totalRooms, start, days, compareDays)
+    )
+  },
+
   /** minLevel を指定するとその重要度以上のみ取得（ダッシュボードは4＝Level 5・4のみ） */
   alerts(hotelId: string, minLevel?: number): Promise<AlertItem[]> {
     const levelParam = minLevel != null ? `&minLevel=${minLevel}` : ""
@@ -474,6 +483,17 @@ export const api = {
   ): Promise<BinaryDownload> {
     return rawBinaryRequest(
       `/api/v1/reports/monthly?hotelId=${hotelId}&year=${year}&month=${month}&format=${format}`
+    )
+  },
+
+  /** 期間レポート（四半期・年次・カスタム）。開始の年月から months か月（24か月まで） */
+  periodReport(
+    hotelId: string,
+    range: { fromYear: number; fromMonth: number; months: number; kind: "quarterly" | "annual" | "custom" },
+    format: "pdf" | "excel"
+  ): Promise<BinaryDownload> {
+    return rawBinaryRequest(
+      `/api/v1/reports/period?hotelId=${hotelId}&fromYear=${range.fromYear}&fromMonth=${range.fromMonth}&months=${range.months}&kind=${range.kind}&format=${format}`
     )
   },
 

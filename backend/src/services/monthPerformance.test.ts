@@ -27,6 +27,19 @@ describe('aggregatePerformance', () => {
     expect(row.lastYear).toEqual({ days: 2, soldRooms: 140, revenue: 2_800_000, occupancy: 0.7, adr: 20_000 })
   })
 
+  it('販売可能室数で割り、先の日は予約明細の室料を売上・ADR に足す', () => {
+    const row = aggregatePerformance(
+      [
+        { date: d(2026, 10, 2), soldRooms: 90, revenue: 2_250_000, onHandRooms: null, availableRooms: 90 },
+        // 予約 50室のうち室料の分かる 40室で 800,000
+        { date: d(2026, 10, 9), soldRooms: null, revenue: null, onHandRooms: 50, availableRooms: 100, onHandRevenue: { revenue: 800_000, rooms: 40 } },
+      ],
+      new Map(),
+      100
+    )
+    expect(row).toMatchObject({ soldRooms: 140, revenue: 3_050_000, occupancy: Math.round((140 / 190) * 1000) / 1000, adr: Math.round(3_050_000 / 130), revPar: Math.round(3_050_000 / 190) })
+  })
+
   it('記録が1日も無ければ稼働・ADR は null', () => {
     expect(aggregatePerformance([], new Map(), 100)).toMatchObject({ days: 0, occupancy: null, adr: null, revPar: null, lastYear: null })
   })
