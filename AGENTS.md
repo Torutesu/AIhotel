@@ -6,8 +6,9 @@ AIレベニュー管理システム（ホテル収益管理SaaS）。pnpmモノ�
 
 ## 構成とコマンド
 
-- `frontend/` Next.js 15 (App Router) + shadcn/ui — Vercelにデプロイ
-- `backend/` Express + TypeScript + Prisma + PostgreSQL 16 — コンテナデプロイ（AWS/GCP非依存）
+- `frontend/` Next.js 15 (App Router) + shadcn/ui — 本番は AWS（ECS on Fargate）。Vercel はデモとプレビュー専用
+- `backend/` Express + TypeScript + Prisma + PostgreSQL 16 — 本番は AWS（ECS on Fargate ＋ RDS）。アプリはコンテナとして作り、クラウド固有SDKに依存しない
+- 本番のクラウドは **AWS（東京リージョン）で確定**（2026-12-08、#21 D1-1）。AWS 側の構築は #130（#134〜#140）で進行中で、まだ動いていない
 - `shared/` 共通型定義（`@shared/types` / `@hotel-revenue-system/shared`）。backend が実行時に使う共通コード（`pricing/`・`validation/`）は
   `shared/dist/` に build して読み込む（`pnpm --filter backend build` が先に build する。足すときは README の「Shared」）
 
@@ -45,7 +46,7 @@ pnpm --filter backend build && pnpm --filter frontend build
 - リフレッシュトークンはSHA-256ハッシュのみDB保存（`hashToken()`）。アクセストークンには `type: 'access'` クレームを入れ、`verifyAccessToken` で検証する（リフレッシュトークンの流用を防ぐ）
 - エラーログに `authorization` / `password` / `refreshToken` を出さない（pinoの `redact` 設定を経由する）
 
-**アーキテクチャ境界**（クラウド/BaaS未確定のため。ESLintがエラーにする）:
+**アーキテクチャ境界**（クラウドは AWS に確定したが、アプリはコンテナとマネージド PostgreSQL だけを前提にする方針を続ける — #139。ESLintがエラーにする）:
 - backend で `process.env` を直接参照しない → `src/lib/config.ts` の `config` を使う（環境変数・シークレット読み込みの唯一の場所）
 - Prismaクライアントの import は `src/services/` と `src/lib/` のみ。controllers/routes はサービス関数を呼ぶ
 

@@ -150,10 +150,10 @@ root/
 - **express-rate-limit** (レート制限、ログインエンドポイントは別途厳格な上限)
 - **Vitest**（テスト）
 
-**インフラ（クラウド非依存）:**
-- **Frontend**: Vercel
-- **Backend**: コンテナ実行（AWS ECS Fargate または GCP Cloud Run のどちらでも可。`docker/backend.Dockerfile`）
-- **Database**: マネージドPostgreSQL（AWS RDS または GCP Cloud SQL）。`DATABASE_URL` 環境変数で接続先を切り替えるのみで、特定クラウドSDKには依存しない
+**インフラ（本番は AWS で確定 — #21 D1-1。構築中 — #130）:**
+- **Frontend**: 本番は AWS ECS on Fargate（`docker/frontend.Dockerfile`）。Vercel はデモとプレビュー専用
+- **Backend**: AWS ECS on Fargate（`docker/backend.Dockerfile`）
+- **Database**: Amazon RDS for PostgreSQL 16。`DATABASE_URL` 環境変数で接続するだけで、特定クラウドの SDK には依存しない
 - **CI**: GitHub Actions（`.github/workflows/ci.yml`。type-check / test / build を必須ゲートとして実行）
 
 **ツール:**
@@ -497,7 +497,7 @@ docker build -f docker/backend.Dockerfile -t hotel-revenue-backend .
 docker build -f docker/frontend.Dockerfile -t hotel-revenue-frontend .
 ```
 
-本番イメージは `DATABASE_URL` / `JWT_SECRET` 等をデプロイ先の環境変数・シークレットマネージャーから注入する前提で、AWS/GCP固有のSDKには依存しません（AWS ECS Fargate + RDS、GCP Cloud Run + Cloud SQL のいずれの構成でも同じイメージが利用可能）。
+本番イメージは `DATABASE_URL` / `JWT_SECRET` 等をデプロイ先の環境変数・シークレットマネージャーから注入する前提で、クラウド固有のSDKには依存しません（本番は AWS ECS on Fargate + RDS。シークレットは Secrets Manager からタスク定義で渡す）。
 
 ## デプロイ
 
@@ -559,9 +559,9 @@ Root Directory を `frontend` にしているため、コマンドは `cd ..` �
 **重要**: Vercel のダッシュボードで **Root Directory** を `frontend` に設定する必要があります。`vercel.json` だけでは Root Directory を設定できません（Vercel の制限）。
 
 
-### Backend（コンテナ、クラウド非依存）
+### Backend（コンテナ）
 
-Backend は `docker/backend.Dockerfile` のイメージを **AWS ECS Fargate** または **GCP Cloud Run** のどちらにもデプロイできます。DBは **AWS RDS** または **GCP Cloud SQL** 等のマネージドPostgreSQLを `DATABASE_URL` で指定するだけで切り替え可能です。
+Backend は `docker/backend.Dockerfile` のイメージを **AWS ECS on Fargate** にデプロイします（構築中 — #130）。DB は **Amazon RDS for PostgreSQL** を `DATABASE_URL` で指定します。アプリはクラウド固有の SDK に依存しないので、ローカルの Docker でも同じイメージが動きます。
 
 環境変数の設定例：
 
@@ -753,7 +753,7 @@ TRUST_PROXY=1
   監視のため1日4回（JST 3:00・9:00・15:00・21:00 目安）実行する。取得元が1つでも失敗すると終了コード 1、同じ取得元の2回連続の失敗は「連続失敗」とログに出す。
   取得状況は設定タブの「競合価格の取得状況」で見られる
 
-1日1回（JST の早朝を推奨）実行する。スケジューラはクラウドを問わない。設定例:
+1日1回（JST の早朝を推奨）実行する。本番（AWS）は EventBridge Scheduler から起動する。どのスケジューラでも同じイメージで動く。設定例:
 
 ```yaml
 # Kubernetes CronJob（JST 5:00 = UTC 20:00）
@@ -777,9 +777,7 @@ spec:
 ```
 
 ```sh
-# Cloud Run Jobs（GCP）: 同じイメージをジョブとして登録し、Cloud Scheduler から起動する
-gcloud run jobs create hotel-revenue-daily --image <backend-image> --args job,daily --set-secrets ...
-# ECS Scheduled Task（AWS）: タスク定義の command に ["job", "daily"] を指定し、EventBridge Scheduler で起動する
+# 本番（AWS）: ECS のタスク定義の command に ["job", "daily"] を指定し、EventBridge Scheduler で起動する（#136）
 # 単一サーバーの cron:
 0 5 * * * docker run --rm --env-file /etc/hotel-revenue/backend.env <backend-image> job daily
 ```
