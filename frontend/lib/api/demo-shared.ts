@@ -56,6 +56,9 @@ export const demoShared = {
   activateOperator(input: { id: string; token: string; password: string }): Promise<{ email: string }> {
     return call("/api/demo/admin/activate", { method: "POST", body: JSON.stringify(input) })
   },
+  adminSession(): Promise<{ loggedIn: boolean }> {
+    return call("/api/demo/admin/session")
+  },
   adminLogin(email: string, password: string): Promise<{ loggedIn: boolean }> {
     return call("/api/demo/admin/session", { method: "POST", body: JSON.stringify({ email, password }) })
   },

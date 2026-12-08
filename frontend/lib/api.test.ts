@@ -404,3 +404,22 @@ describe("共有保存のログイン", () => {
     expect(fetcher.mock.calls.some(([url]) => url === "/api/demo/admin/session")).toBe(false)
   })
 })
+
+describe("運営セッションの復元", () => {
+  it.each([401, 503])("状態 %s では失効と一時障害を区別する", async (status) => {
+    const { resetDemoSharedStatus } = await import("./api/demo-shared")
+    resetDemoSharedStatus()
+    vi.stubEnv("NEXT_PUBLIC_DEMO_MODE", "true")
+    vi.stubEnv("NEXT_PUBLIC_DEMO_ADMIN_CONSOLE", "true")
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      if (url === "/api/demo/status") return ok({ shared: true })
+      if (url === "/api/demo/admin/session") return ok({ loggedIn: true })
+      return proxyUnreachable()
+    }))
+    await api.login("owner@example.test", "test-only-password")
+    vi.stubGlobal("fetch", vi.fn(async () => fail(status)))
+    await expect(api.me()).rejects.toMatchObject({ status })
+    expect(getAccessToken() !== null).toBe(status === 503)
+    expect(localStorage.getItem("hrms.mockUser") !== null).toBe(status === 503)
+  })
+})

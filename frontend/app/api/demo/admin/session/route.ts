@@ -37,3 +37,8 @@ export async function DELETE() {
   clearSessionCookie(response, ADMIN_COOKIE)
   return response
 }
+
+/** 保存済みの表示状態だけで運営画面を復元せず、署名Cookieの有効性を確認する。 */
+export async function GET(request: NextRequest) {
+  return handle(request, { admin: true }, async () => ok({ loggedIn: true }))
+}

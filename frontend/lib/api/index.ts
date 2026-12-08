@@ -111,6 +111,16 @@ async function restoreDemoUser(user: User): Promise<User & { hotel?: Hotel | nul
     clearTokens()
     throw new ApiClientError(401, "このトライアルのパスワードでログインしてください")
   }
+  if (user.role === "PLATFORM_ADMIN") {
+    try {
+      if (!isDemoAdminConsole() || !(await demoShared.adminSession()).loggedIn) {
+        throw new ApiClientError(401, "運営としてログインし直してください")
+      }
+    } catch (err) {
+      if (err instanceof ApiClientError && (err.status === 401 || err.status === 403)) clearTokens()
+      throw err
+    }
+  }
   const shared = user.trial ? (await demoSharedStatus()).shared : false
   if (trialId && !shared) throw new ApiClientError(503, "トライアルの共有保存に接続できません。再試行してください")
   if (user.trial && shared) {
