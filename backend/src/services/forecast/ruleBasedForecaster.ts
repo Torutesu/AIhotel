@@ -37,6 +37,7 @@ import { patternBlendWeight, type PatternPrediction } from './dayPattern.js'
 import { coldStartOccupancy, MIN_OWN_HISTORY_DAYS, type ColdStartResult } from './coldStart.js'
 import { loadBudgetStances, modelForStance, monthsBetween } from '../budgetStance.js'
 import { loadDayTypeModel } from '../dayTypeService.js'
+import { loadDayClassOverrides, weekendPredicate } from '../dayClassService.js'
 import { computeEventImpact, computeMarketImpact, type EventImpactRecord, type MarketSignalRecord } from './eventImpact.js'
 
 export { computeEventImpact, type EventImpactRecord }
@@ -127,10 +128,17 @@ export function computeYearOverYearOccupancy(
 }
 
 /**
+ * 週末（需要の高い泊）の判定。曜日の一覧（Hotel.weekendDays）か、日付ごとの指定を反映した判定
+ * （dayClassService の weekendPredicate。休前日の指定は週末扱い、平日・休日の指定は週末扱いしない）
+ */
+export type WeekendSpec = readonly number[] | ((date: Date) => boolean)
+
+/**
  * 週末補正（Hotel.weekendDays 準拠。デフォルト値のハードコード禁止のため呼び出し側で渡す）
  */
-export function computeWeekendAdjustment(targetDate: Date, weekendDays: number[]): number {
-  return weekendDays.includes(targetDate.getUTCDay()) ? WEEKEND_ADJUSTMENT_PT : 0
+export function computeWeekendAdjustment(targetDate: Date, weekendDays: WeekendSpec): number {
+  const isWeekend = typeof weekendDays === 'function' ? weekendDays(targetDate) : weekendDays.includes(targetDate.getUTCDay())
+  return isWeekend ? WEEKEND_ADJUSTMENT_PT : 0
 }
 
 /**
@@ -198,7 +206,7 @@ export function computeDailyForecastCore(
   targetDate: Date,
   history: OccupancyRecord[],
   events: EventImpactRecord[],
-  weekendDays: number[],
+  weekendDays: WeekendSpec,
   maxRank = DEFAULT_MAX_RANK,
   pace?: PaceInput,
   pattern?: PatternInput,
@@ -281,9 +289,11 @@ async function loadForecastContext(input: Pick<ForecastInput, 'hotelId' | 'start
 
   const hotel = await prisma.hotel.findFirst({ where: { id: hotelId, isActive: true } })
   if (!hotel) throw new NotFoundError('ホテル')
-  const weekendDays = Array.isArray(hotel.weekendDays)
-    ? (hotel.weekendDays as number[])
-    : [...DEFAULT_WEEKEND_DAYS]
+  // 週末補正は曜日（Hotel.weekendDays）と、ホテルが日付ごとに指定した休前日・平日・休日で判定する
+  const weekendDays: WeekendSpec = weekendPredicate(
+    Array.isArray(hotel.weekendDays) ? (hotel.weekendDays as number[]) : [...DEFAULT_WEEKEND_DAYS],
+    await loadDayClassOverrides(hotelId, startDate, endDate)
+  )
 
   // 移動平均(28日) + 前年同曜日比較(365日) の両方を賄えるだけ過去に遡って実績を取得
   const historyWindowStart = addUtcDays(startDate, -400)
@@ -641,7 +651,7 @@ function buildRationale(params: {
   competitorOccupancy: 1 | 2
   offsetPct: number
   events: EventImpactRecord[]
-  weekendDays: number[]
+  weekendDays: WeekendSpec
   pace?: PaceInput
   paceResult?: PaceResult
   prediction?: PatternPrediction | null

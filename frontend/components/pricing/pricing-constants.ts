@@ -1,7 +1,7 @@
 // ダイナミックプライシング画面の共通定数・表示ヘルパー（U-15 で pricing-tab.tsx から分割）
 
 import { EVENT_TYPE_OPTIONS } from "@/components/pricing/event-dialog"
-import type { PricingCalendarDay } from "@/lib/api"
+import type { DayClassValue, PricingCalendarDay } from "@/lib/api"
 import type { Event as HotelEvent } from "@shared/types"
 import { JP_HOLIDAYS } from "@/lib/jp-holidays-data"
 
@@ -123,6 +123,30 @@ export function specialDayNameOf(date: Date): string | null {
   const next = new Date(date.getFullYear(), date.getMonth(), date.getDate() + 1)
   if (holidayNameOf(next) != null) return "祝前日"
   return null
+}
+
+/** 日の区分の指定の表示名（設定タブ「休前日・休日の指定」） */
+export const DAY_CLASS_LABELS: Record<DayClassValue, string> = {
+  HOLIDAY_EVE: "休前日",
+  HOLIDAY: "休日",
+  WEEKDAY: "平日",
+}
+
+/**
+ * 料金カレンダーの曜日欄に出す祝日・特日。API が返した特日（ホテルの指定を反映）を優先し、無ければ画面で判定する。
+ * - holiday: 祝日（赤）。休日の指定なら「休日（指定）」、平日の指定なら null
+ * - special: 祝前日・お盆など（祝日の名前は holiday に出すので除く）
+ * - weekendOff: 平日の指定で、週末の色を付けない
+ */
+export function calendarDayLabels(
+  date: Date,
+  day: { specialDay?: string | null; dayClass?: DayClassValue | null },
+): { holiday: string | null; special: string | null; weekendOff: boolean } {
+  const dayClass = day.dayClass ?? null
+  const holiday =
+    dayClass === "WEEKDAY" ? null : dayClass === "HOLIDAY" ? holidayNameOf(date) ?? "休日（指定）" : holidayNameOf(date)
+  const special = day.specialDay !== undefined ? (day.specialDay === holiday ? null : day.specialDay) : specialDayNameOf(date)
+  return { holiday, special, weekendOff: dayClass === "WEEKDAY" || dayClass === "HOLIDAY" }
 }
 
 // AI価格最適化の提案の優先度の表示（提案そのものは日次バッチが Claude API で作る — D-13）

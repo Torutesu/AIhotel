@@ -39,6 +39,7 @@ import { RoomTypeSection } from "@/components/settings/room-type-section"
 import { RoomClosureSection } from "@/components/settings/room-closure-section"
 import { GroupBookingSection } from "@/components/settings/group-booking-section"
 import { SalesChannelSection } from "@/components/settings/sales-channel-section"
+import { DayClassSection } from "@/components/settings/day-class-section"
 import { TenantManagementSection } from "@/components/settings/tenant-management-section"
 import { OperatorAccountsSection } from "@/components/settings/operator-accounts-section"
 import { TrialManagementSection } from "@/components/settings/trials/trial-management-section"
@@ -171,6 +172,8 @@ export function SettingsTab() {
       <RoomClosureSection />
       <GroupBookingSection />
       <SalesChannelSection />
+      {/* 休前日・休日の指定（ふだんは曜日と祝日から自動。自動で分からない日だけ日付ごとに直す） */}
+      <DayClassSection />
 
       <PriceRankSection />
 

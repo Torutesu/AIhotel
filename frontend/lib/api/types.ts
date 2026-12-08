@@ -193,6 +193,10 @@ export interface PricingCalendarDay {
   dayTypeTypicalOccupancy: number | null
   /** 今より前の残日数ごとの日のタイプ（残日数の大きい順） */
   dayTypeHistory: DayTypeHistoryPoint[]
+  /** 特日の名前（祝日・祝前日・お盆など。ホテルの日の区分の指定を反映）。API が返さないとき（デモ）は undefined */
+  specialDay?: string | null
+  /** ホテルが指定した日の区分（設定タブ「休前日・休日の指定」）。指定なしは null */
+  dayClass?: DayClassValue | null
 }
 
 /** 稼働と単価のどちらを優先して価格を決めるか（日のタイプで決まる — 2026-10） */
@@ -202,6 +206,19 @@ export interface DayTypeHistoryPoint {
   daysBefore: number
   dayType: string | null
   otbRooms: number | null
+}
+
+/** 日の区分の指定（休前日・休日・平日） */
+export type DayClassValue = "HOLIDAY_EVE" | "HOLIDAY" | "WEEKDAY"
+
+export interface DayClassOverride {
+  id: string
+  hotelId: string
+  /** yyyy-MM-dd */
+  date: string
+  dayClass: DayClassValue
+  note: string | null
+  updatedAt: string
 }
 
 export interface PricingCalendar {

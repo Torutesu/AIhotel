@@ -17,7 +17,7 @@ import type {
   CopyableSettingsItem, HotelIntegration, HotelIntegrationInput, IntegrationKind, SetupWorkbookResult,
   IntegrationKeySummary, IssuedIntegrationKey, IntegrationRunsView,
   RoomClosure, RoomClosureInput, GroupBookingsView, GroupBookingInput, GroupBooking, SalesChannel, SalesChannelInput,
-  OtaPromotion, OtaPromotionInput, OtaAccount, OtaAccountInput,
+  OtaPromotion, OtaPromotionInput, OtaAccount, OtaAccountInput, DayClassOverride, DayClassValue,
 } from "./types"
 
 export const adminEndpoints = {
@@ -212,6 +212,22 @@ export const adminEndpoints = {
 
   deleteRoomClosure(id: string, hotelId: string): Promise<void> {
     return rawRequest(`/api/v1/settings/room-closures/${id}?hotelId=${hotelId}`, { method: "DELETE" })
+  },
+
+  /** 日の区分の指定（休前日・休日・平日）。from〜to（yyyy-MM-dd、両端を含む） */
+  dayClasses(hotelId: string, from: string, to: string): Promise<DayClassOverride[]> {
+    return withDemoFallback(
+      () => rawRequest(`/api/v1/settings/day-classes?hotelId=${hotelId}&from=${from}&to=${to}`),
+      () => [],
+    )
+  },
+
+  /** 1日の区分を指定する（MANAGER 以上）。dayClass: null で指定を外して自動に戻す */
+  setDayClass(hotelId: string, date: string, dayClass: DayClassValue | null, note?: string | null): Promise<DayClassOverride | { date: string; dayClass: null }> {
+    return rawRequest("/api/v1/settings/day-classes", {
+      method: "PUT",
+      body: JSON.stringify({ hotelId, date, dayClass, note: note ?? null }),
+    })
   },
 
   /** 団体（P1-4）。既定は30日前から先に泊まる団体。実予約（団体コードで照合）と使う wash 率つき */

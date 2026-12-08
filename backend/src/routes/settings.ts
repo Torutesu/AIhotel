@@ -24,6 +24,8 @@ import {
   createRoomClosureSchema,
   updateRoomClosureSchema,
   roomClosuresQuerySchema,
+  setDayClassSchema,
+  dayClassesQuerySchema,
   otaPromotionSchema,
   otaPromotionsQuerySchema,
   otaAccountSchema,
@@ -44,6 +46,7 @@ import {
   upsertOtaAccount,
 } from '../controllers/otaPromotionsController.js'
 import { getRoomClosures, createRoomClosure, updateRoomClosure, deleteRoomClosure } from '../controllers/roomClosuresController.js'
+import { getDayClasses, setDayClass } from '../controllers/dayClassesController.js'
 import {
   getGroups,
   createGroup,
@@ -260,6 +263,18 @@ settingsRouter.delete(
 // ======================================
 // 販売停止（故障・改装・休館 — はいむるぶし導入計画 P1-3）。閲覧は全ロール、変更は MANAGER 以上
 // ======================================
+
+// 日の区分の手動指定（休前日・休日・平日）。閲覧は全ロール、指定は MANAGER 以上
+// GET /api/v1/settings/day-classes?hotelId=&from=&to=
+settingsRouter.get('/day-classes', validate(dayClassesQuerySchema, 'query'), requireHotelAccess((req) => req.query.hotelId), getDayClasses)
+// PUT /api/v1/settings/day-classes（1日分。dayClass: null で自動に戻す）
+settingsRouter.put(
+  '/day-classes',
+  requireRole('ADMIN', 'MANAGER'),
+  validate(setDayClassSchema),
+  requireHotelAccess((req) => req.body?.hotelId),
+  setDayClass
+)
 
 // GET /api/v1/settings/room-closures?hotelId=&from=&to=
 settingsRouter.get(

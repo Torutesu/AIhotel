@@ -407,6 +407,21 @@ export const importDailyDataSchema = z.object({
     .max(MAX_IMPORT_ROWS, `1回に取り込めるのは${MAX_IMPORT_ROWS}行までです`),
 })
 
+// 日の区分の手動指定（休前日・休日・平日）。dayClass を null にすると指定を外して自動に戻す
+export const setDayClassSchema = z.object({
+  hotelId: entityIdSchema,
+  date: importDateSchema,
+  dayClass: z.enum(['HOLIDAY_EVE', 'HOLIDAY', 'WEEKDAY']).nullable(),
+  note: z.string().trim().max(100, '理由は100文字以内で入力してください').nullable().optional(),
+})
+export const dayClassesQuerySchema = z
+  .object({
+    hotelId: entityIdSchema,
+    from: importDateSchema.optional(),
+    to: importDateSchema.optional(),
+  })
+  .refine((q) => !q.from || !q.to || q.from <= q.to, { ...ifFieldsValid, path: ['to'], message: '終了日は開始日以降にしてください' })
+
 // 販売停止（故障・改装・休館 — はいむるぶし導入計画 P1-3）
 const roomClosureFields = {
   roomTypeId: entityIdSchema.nullable().optional(),
@@ -1320,6 +1335,8 @@ export type UpdateCompetitorInput = z.infer<typeof updateCompetitorSchema>
 export type ChangePasswordInput = z.infer<typeof changePasswordSchema>
 export type AuditLogQuery = z.infer<typeof auditLogQuerySchema>
 export type ImportDailyDataInput = z.infer<typeof importDailyDataSchema>
+export type SetDayClassInput = z.infer<typeof setDayClassSchema>
+export type DayClassesQuery = z.infer<typeof dayClassesQuerySchema>
 export type CreateRoomClosureInput = z.infer<typeof createRoomClosureSchema>
 export type UpdateRoomClosureInput = z.infer<typeof updateRoomClosureSchema>
 export type RoomClosuresQuery = z.infer<typeof roomClosuresQuerySchema>

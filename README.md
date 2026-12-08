@@ -764,6 +764,10 @@ seed を流し直すと、seed のアカウントの期限は数え直す。
 - `PUT /api/v1/settings/room-types/:id` - 部屋タイプ更新（**MANAGER以上**）
 - `DELETE /api/v1/settings/room-types/:id` - 部屋タイプ削除（**MANAGER以上**、論理削除）
 - `GET|POST /api/v1/settings/room-closures`・`PUT|DELETE /api/v1/settings/room-closures/:id` - 販売停止（故障・改装・休館 — P1-3。変更は **MANAGER以上**。PMS から取り込んだものは画面で直さない）
+- `GET /api/v1/settings/day-classes?hotelId=&from=&to=`・`PUT /api/v1/settings/day-classes` - 休前日・休日の指定（P1-12・A-22）。
+  日の区分は曜日（`Hotel.weekendDays`）と祝日・特日から自動で決め、自動で分からない日だけ日付ごとに `HOLIDAY_EVE`（休前日）・`HOLIDAY`（休日）・
+  `WEEKDAY`（平日）を指定する（`dayClass: null` で自動に戻す。指定は **MANAGER以上**）。日のタイプの区分・連休の並び・予測の週末補正・
+  料金カレンダーの曜日欄（`specialDay`・`dayClass`）に効く。予測は次の日次バッチ（または予測の再計算）から変わる
 - `GET|POST /api/v1/settings/groups`・`PUT|DELETE /api/v1/settings/groups/:id` - 団体（ブロック室数・種別・代理店・確度・wash 率と、団体コードで照合した実予約 — P1-4。変更は **MANAGER以上**）
 - `GET|POST /api/v1/settings/sales-channels`・`PUT|DELETE /api/v1/settings/sales-channels/:id` - 販売チャネルのマスタ（区分・手数料率。チャネル別分析のネット ADR — P1-5）
 - `GET|POST /api/v1/settings/ota-promotions`・`PUT|DELETE /api/v1/settings/ota-promotions/:id` - OTA 販促（c分析06。前年の参加つき。OTA から取り込んだものは画面で直さない）

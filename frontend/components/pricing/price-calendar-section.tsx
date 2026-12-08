@@ -27,9 +27,9 @@ import {
   demandBadgeClass,
   eventsOnDate,
   getRankBadgeColor,
-  holidayNameOf,
+  calendarDayLabels,
+  DAY_CLASS_LABELS,
   saleOpenStatus,
-  specialDayNameOf,
   type MonthCalendar,
 } from "@/components/pricing/pricing-constants"
 import { DAY_NAMES, monthLabel as monthLabelOf, parseDateStr } from "@/lib/date"
@@ -308,8 +308,7 @@ export function PriceCalendarSection({
                     const [, , dayNum] = day.date.split("-")
                     const dateObj = parseDateStr(day.date)
                     const dow = dateObj.getDay()
-                    const holiday = holidayNameOf(dateObj)
-                    const special = specialDayNameOf(dateObj)
+                    const { holiday, special, weekendOff } = calendarDayLabels(dateObj, day)
                     const isActualDay = day.actualAdr != null
                     const dayEvents = eventsOnDate(events, day.date)
                     // 特日 > 祝日 > 週末（Hotel.weekendDays）の順で色付け（色のみで表現、特日は別色）
@@ -317,7 +316,7 @@ export function PriceCalendarSection({
                       ? "text-warning font-semibold"
                       : holiday
                         ? "text-negative font-semibold"
-                        : isWeekendDow(dow)
+                        : isWeekendDow(dow) && !weekendOff
                           ? "text-primary font-medium"
                           : ""
                     return (
@@ -363,6 +362,11 @@ export function PriceCalendarSection({
                           {DAY_NAMES[dow]}
                           {(special || holiday) && (
                             <span className="block text-[9px] leading-tight">{special ?? holiday}</span>
+                          )}
+                          {day.dayClass && (
+                            <span className="block text-[9px] leading-tight text-muted-foreground" title="設定タブ「休前日・休日の指定」で指定した日">
+                              {DAY_CLASS_LABELS[day.dayClass]}に指定
+                            </span>
                           )}
                         </td>
                         <td className="text-center py-2 px-2">

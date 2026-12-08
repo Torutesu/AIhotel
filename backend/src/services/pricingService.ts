@@ -8,6 +8,8 @@ import { loadOnHandRevenue } from './onHandRevenue.js'
 import { buildDayTypeTimeline } from './forecast/dayType.js'
 import { leadDaysBetween, otbAtLead } from './forecast/pace.js'
 import { loadDayTypeModel } from './dayTypeService.js'
+import { loadDayClassOverrides } from './dayClassService.js'
+import { specialDayName } from './forecast/specialDays.js'
 import { roomTypeMixFrom, toRoomTypeDay } from '@hotel-revenue-system/shared/pricing'
 
 /** タイプ別の AI 想定値に使う、過去の販売構成を見る日数 */
@@ -49,7 +51,7 @@ export async function getPricingCalendarService(hotelId: string, year: number, m
   const { start, end } = monthRange(year, month)
 
   const today = todayJst()
-  const [recommendations, dailyData, priceRanks, competitorPrices, context, dayTypeModel, typeQueries, sellableOf, onHandRevenue] = await Promise.all([
+  const [recommendations, dailyData, priceRanks, competitorPrices, context, dayTypeModel, typeQueries, sellableOf, onHandRevenue, dayClasses] = await Promise.all([
     prisma.aiPriceRecommendation.findMany({
       where: { hotelId, date: { gte: start, lt: end }, roomTypeId: null },
       orderBy: { date: 'asc' },
@@ -77,6 +79,8 @@ export async function getPricingCalendarService(hotelId: string, year: number, m
     roomType ? loadRoomTypeQueries(hotelId, roomType.id, start, end, today) : null,
     loadSellableRooms(hotelId, hotel.totalRooms, start, end),
     loadOnHandRevenue(hotelId, start > today ? start : today, end, hotel.compCountsAsSold),
+    // ホテルが指定した休前日・休日・平日（月末の祝前日の判定に翌月1日も読む）
+    loadDayClassOverrides(hotelId, start, end),
   ])
 
   const totalRooms = hotel.totalRooms
@@ -173,6 +177,9 @@ export async function getPricingCalendarService(hotelId: string, year: number, m
       dayTypeModel: dayType.current?.model ?? null,
       dayTypeTypicalOccupancy: dayType.current?.typicalOccupancy ?? null,
       dayTypeHistory: dayType.history,
+      // 特日の名前（祝日・祝前日・お盆など。ホテルの指定を反映）と、指定した区分（指定なしは null）。画面の曜日欄の色と表示に使う
+      specialDay: specialDayName(day, dayClasses),
+      dayClass: dayClasses.get(day.getTime()) ?? null,
     }
   })
 

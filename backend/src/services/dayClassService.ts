@@ -1,0 +1,74 @@
+import { prisma } from '../lib/prisma.js'
+import { addUtcDays, todayJst } from '../lib/date.js'
+import { NotFoundError } from '../middlewares/errorHandler.js'
+import type { DayClassesQuery, SetDayClassInput } from '../lib/validators.js'
+import type { DayClassOverrides, DayClassValue } from './forecast/specialDays.js'
+import { toDate } from './imports/importKit.js'
+
+// 日の区分の手動指定（休前日・休日・平日）。
+// 既定は曜日（Hotel.weekendDays）と祝日・特日から自動で決める（services/forecast/specialDays.ts）。
+// 地域の行事・飛び石連休・学校の休みなど自動では分からない日だけ、設定タブのカレンダーで日付ごとに上書きする。
+// 日のタイプの区分・連休の並び（dayTypeService）・予測の週末補正（ruleBasedForecaster）・料金カレンダーの表示に効く。
+// 予測は次の日次バッチ（または予測の再計算）から変わる。
+
+const iso = (d: Date) => d.toISOString().slice(0, 10)
+
+/** 予測・カレンダー用: 期間（両端を含む）の指定を読む */
+export async function loadDayClassOverrides(hotelId: string, from: Date, to: Date): Promise<DayClassOverrides> {
+  const rows = await prisma.dayClassOverride.findMany({
+    where: { hotelId, date: { gte: from, lte: to } },
+    select: { date: true, dayClass: true },
+  })
+  return new Map(rows.map((r) => [r.date.getTime(), r.dayClass as DayClassValue]))
+}
+
+/**
+ * 週末補正に使う「需要の高い泊」の判定。休前日の指定 → 週末扱い、平日・休日の指定 → 週末扱いしない、
+ * 指定なし → 週末の曜日（Hotel.weekendDays）
+ */
+export function weekendPredicate(weekendDays: readonly number[], overrides: DayClassOverrides): (date: Date) => boolean {
+  return (date) => {
+    const own = overrides.get(date.getTime())
+    if (own === 'HOLIDAY_EVE') return true
+    if (own === 'WEEKDAY' || own === 'HOLIDAY') return false
+    return weekendDays.includes(date.getUTCDay())
+  }
+}
+
+function toView(r: { id: string; hotelId: string; date: Date; dayClass: string; note: string | null; updatedAt: Date }) {
+  return { id: r.id, hotelId: r.hotelId, date: iso(r.date), dayClass: r.dayClass as DayClassValue, note: r.note, updatedAt: r.updatedAt }
+}
+
+/** 一覧（既定は今日の30日前から1年先まで） */
+export async function listDayClassesService(q: DayClassesQuery) {
+  const from = q.from ? toDate(q.from) : addUtcDays(todayJst(), -30)
+  const to = q.to ? toDate(q.to) : addUtcDays(todayJst(), 400)
+  const rows = await prisma.dayClassOverride.findMany({
+    where: { hotelId: q.hotelId, date: { gte: from, lte: to } },
+    orderBy: { date: 'asc' },
+  })
+  return rows.map(toView)
+}
+
+/**
+ * 1日の区分を指定する。dayClass が null なら指定を外して自動の判定に戻す。
+ * 戻り値の before / after は監査ログ用（無ければ null）
+ */
+export async function setDayClassService(input: SetDayClassInput) {
+  const hotel = await prisma.hotel.findFirst({ where: { id: input.hotelId, isActive: true }, select: { tenantId: true } })
+  if (!hotel) throw new NotFoundError('ホテル')
+  const date = toDate(input.date)
+  const where = { hotelId_date: { hotelId: input.hotelId, date } }
+  const existing = await prisma.dayClassOverride.findUnique({ where })
+  const before = existing ? toView(existing) : null
+  if (input.dayClass == null) {
+    if (existing) await prisma.dayClassOverride.delete({ where })
+    return { tenantId: hotel.tenantId, before, after: null }
+  }
+  const saved = await prisma.dayClassOverride.upsert({
+    where,
+    create: { tenantId: hotel.tenantId, hotelId: input.hotelId, date, dayClass: input.dayClass, note: input.note ?? null },
+    update: { dayClass: input.dayClass, note: input.note ?? null },
+  })
+  return { tenantId: hotel.tenantId, before, after: toView(saved) }
+}

@@ -66,6 +66,7 @@ model Tenant {
   dailyBudgets             DailyBudget[]
   roomClosures             RoomClosure[]
   salesChannels            SalesChannel[]
+  dayClassOverrides        DayClassOverride[]
   reservations             Reservation[]
   externalAgentRuns        ExternalAgentRun[]
   aiPriceRecommendations   AiPriceRecommendation[]
@@ -249,6 +250,7 @@ model Hotel {
   externalAgentRuns        ExternalAgentRun[]
   salesChannels            SalesChannel[]
   roomClosures             RoomClosure[]
+  dayClassOverrides        DayClassOverride[]
 
   @@index([tenantId])
 }
@@ -1122,6 +1124,32 @@ model GroupBooking {
 }
 
 /// 販売チャネルのマスタ（集計コード・手数料率 — はいむるぶし導入計画 P1-5、A-06）。予約明細の channel と code で照合する
+// 日の区分の手動指定（休前日・休日・平日）。既定は曜日（Hotel.weekendDays）と祝日・特日から自動で決め、
+// 地域の行事・飛び石連休など自動では分からない日だけ、ホテルが日付ごとに上書きする。
+// 日のタイプの区分・連休の並び・予測の週末補正・料金カレンダーの表示に使う
+enum DayClass {
+  HOLIDAY_EVE // 休前日として扱う（翌日が休みの泊。需要の高い日）
+  HOLIDAY // 休日として扱う（前の泊が休前日になる）
+  WEEKDAY // 平日として扱う（祝前日・週末などの自動の判定を外す）
+}
+
+model DayClassOverride {
+  id        String   @id @default(cuid())
+  tenantId  String
+  tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  hotelId   String
+  hotel     Hotel    @relation(fields: [hotelId], references: [id], onDelete: Cascade)
+  date      DateTime @db.Date
+  dayClass  DayClass
+  // 理由（例「地元の祭り」「飛び石連休の谷」）
+  note      String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([hotelId, date])
+  @@index([tenantId])
+}
+
 model SalesChannel {
   id             String   @id @default(cuid())
   tenantId       String
