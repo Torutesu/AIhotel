@@ -118,6 +118,31 @@ describeIntegration('予約明細の項目と予約番号での更新', () => {
     expect(await curveAt(HOTEL, '2026-11-10', 30)).toBe(8)
   })
 
+  it('予約番号で更新するとき、範囲の外へ泊が動いた予約は、範囲内に残った古い明細を置き換える', async () => {
+    const res = await importReservations({
+      mode: 'upsert',
+      stayFrom: '2026-11-01',
+      stayTo: '2026-11-30',
+      // R5 は 11/10 から 12/5 へ変更（送った行は範囲の外）
+      rows: [{ reservationCode: 'R5', bookedDate: '2026-11-01', checkInDate: '2026-12-05', nights: 1, rooms: 3 }],
+    })
+    expect(res.status, JSON.stringify(res.body)).toBe(200)
+    expect(res.body.data.outOfRange).toBe(1)
+    const r5 = await prisma.reservation.findMany({ where: { hotelId: HOTEL, reservationCode: 'R5' } })
+    expect(r5.map((r) => r.checkInDate.toISOString().slice(0, 10))).toEqual(['2026-12-05'])
+    // 11/10 は R2 5 + COMP 1（R5 は抜ける）
+    expect(await curveAt(HOTEL, '2026-11-10', 0)).toBe(6)
+
+    // 範囲の外の新しい予約は作らない
+    await importReservations({
+      mode: 'upsert',
+      stayFrom: '2026-11-01',
+      stayTo: '2026-11-30',
+      rows: [{ reservationCode: 'R8', bookedDate: '2026-11-01', checkInDate: '2026-12-06', nights: 1, rooms: 1 }],
+    })
+    expect(await prisma.reservation.count({ where: { hotelId: HOTEL, reservationCode: 'R8' } })).toBe(0)
+  })
+
   it('予約番号で更新するときは、全行に重ならない予約番号が要る', async () => {
     const res = await importReservations({
       mode: 'upsert',

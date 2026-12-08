@@ -132,6 +132,22 @@ describeIntegration('受信の記録と通知（#141・#144）', () => {
       expect(alerts[0]).toMatchObject({ severity: 'YELLOW', level: 5, linkTab: 'settings' })
     })
 
+    it('JSON が壊れた本文も、失敗として記録に残る（本文を読む前に落ちる失敗）', async () => {
+      const { key } = keys[HOTEL_REPORT]
+      const res = await request(app)
+        .post('/api/v1/integrations/imports/reservations')
+        .set('Authorization', `Bearer ${key}`)
+        .set('Content-Type', 'application/json')
+        .send('{"rows": [')
+      expect(res.status).toBe(400)
+      const runs = await prisma.integrationRun.findMany({ where: { hotelId: HOTEL_REPORT, kind: 'reservations' } })
+      expect(runs).toHaveLength(1)
+      expect(runs[0]).toMatchObject({ status: 'FAILED', httpStatus: 400, rowCount: null })
+      // ほかのテストの件数に響かないよう片付ける
+      await prisma.integrationRun.deleteMany({ where: { id: runs[0].id } })
+      await prisma.alert.deleteMany({ where: { hotelId: HOTEL_REPORT, ruleKey: { startsWith: 'INTEGRATION_FAILED:reservations' } } })
+    })
+
     it('失敗のアラートは同じ種類が成功したら解決し、そのあとの失敗はまたアラートになる', async () => {
       const { key } = keys[HOTEL_INGEST]
       // 別の種類（PC の報告）の成功では解決しない

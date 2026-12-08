@@ -376,21 +376,27 @@ export async function getMonthlyReportService(
       where: { hotelId, date: { gte: start, lt: end } },
       _max: { updatedAt: true },
     })
-    // レポートは DailyData に加えて MonthlyBudget（予算比）と
-    // Hotel（施設名・総客室数・週末定義）を参照するため、3つとも版に含める
-    const [budget, hotelRow] = await Promise.all([
+    // レポートは DailyData に加えて MonthlyBudget（予算比）・Hotel（施設名・総客室数・週末定義）・
+    // RoomClosure（販売可能室数の分母 — P1-3）を参照するため、すべて版に含める。
+    // 販売停止は削除すると updatedAt の最大値が変わらないことがあるので、件数も版に入れる
+    const [budget, hotelRow, closures] = await Promise.all([
       prisma.monthlyBudget.findUnique({
         where: { hotelId_year_month: { hotelId, year, month } },
         select: { updatedAt: true },
       }),
       prisma.hotel.findUnique({ where: { id: hotelId }, select: { updatedAt: true } }),
+      prisma.roomClosure.aggregate({
+        where: { hotelId, startDate: { lt: end }, endDate: { gte: start } },
+        _max: { updatedAt: true },
+        _count: { _all: true },
+      }),
     ])
     key = reportStorageKey(
       hotelId,
       year,
       month,
       format,
-      dataVersionKey(latest._max.updatedAt, budget?.updatedAt, hotelRow?.updatedAt)
+      `${dataVersionKey(latest._max.updatedAt, budget?.updatedAt, hotelRow?.updatedAt, closures._max.updatedAt)}-c${closures._count._all}`
     )
 
     if (await storage.exists(key)) {

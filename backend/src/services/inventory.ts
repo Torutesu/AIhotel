@@ -105,6 +105,10 @@ export interface BuildInventoryInput {
   washRateOf: (r: InventoryReservation) => number
 }
 
+/**
+ * 日ごとの在庫（残室・故障・団体の wash）。部屋を押さえている予約はすべて数える:
+ * ハウスユース・COMP（部屋は使う）、ノーショー（部屋は押さえて売った — 予約の推移の countsAsSold と同じ）
+ */
 export function buildInventory(input: BuildInventoryInput): InventoryDay[] {
   const { start, days, today, compareDays, totalRooms, roomTypes, closures, reservations, washRateOf } = input
   const now = today.getTime()

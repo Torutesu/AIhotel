@@ -173,6 +173,8 @@ export function OtaPromotionSection() {
   const [editingPromotion, setEditingPromotion] = useState<OtaPromotion | null>(null)
   const [promotionForm, setPromotionForm] = useState<PromotionFormState>(EMPTY_PROMOTION)
   const [pendingDelete, setPendingDelete] = useState<OtaPromotion | null>(null)
+  // OTA アカウントを取得元から外す前の確認（取り直しの依頼・期限の記録も消える）
+  const [confirmAccountDelete, setConfirmAccountDelete] = useState(false)
   // OTA アカウントの登録・編集
   const [accountOpen, setAccountOpen] = useState(false)
   const [editingAccount, setEditingAccount] = useState<OtaAccount | null>(null)
@@ -284,6 +286,7 @@ export function OtaPromotionSection() {
   }
 
   const deleteAccount = async () => {
+    setConfirmAccountDelete(false)
     if (!hotelId || !editingAccount) return
     setSaving(true)
     try {
@@ -650,7 +653,7 @@ export function OtaPromotionSection() {
           {formError && <p className="text-sm text-negative">{formError}</p>}
           <div className="flex justify-between gap-2">
             {editingAccount ? (
-              <Button variant="ghost" className="text-negative" onClick={deleteAccount} disabled={saving}>
+              <Button variant="ghost" className="text-negative" onClick={() => setConfirmAccountDelete(true)} disabled={saving}>
                 取得元から外す
               </Button>
             ) : (
@@ -676,6 +679,14 @@ export function OtaPromotionSection() {
         description={pendingDelete ? `「${pendingDelete.name}」を削除します。` : ""}
         confirmLabel="削除"
         onConfirm={deletePromotion}
+      />
+      <ConfirmDialog
+        open={confirmAccountDelete}
+        onOpenChange={setConfirmAccountDelete}
+        title="取得元から外しますか？"
+        description={editingAccount ? `${editingAccount.channel}を取得元の一覧（パスワードの期限・取得の状況）から外します。取り込み済みの販促は残ります。` : ""}
+        confirmLabel="外す"
+        onConfirm={() => void deleteAccount()}
       />
     </div>
   )

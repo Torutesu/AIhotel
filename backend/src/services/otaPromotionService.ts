@@ -138,7 +138,7 @@ function toView(p: PromotionRow, all: PromotionLike[] = []) {
   }
 }
 
-/** 一覧。既定は実施期間が今日の1年前以降に終わる販促。処理期限の近い順（期限なしは実施の初めの順） */
+/** 一覧。既定は実施期間が今日の1年前以降に終わる販促。処理期限（期限なしは実施の初め）の新しい順 */
 export async function listOtaPromotionsService(q: OtaPromotionsQuery) {
   const from = q.from ? toDate(q.from) : new Date(todayJst().getTime() - 365 * DAY_MS)
   // 前年の販促と結ぶため、表示より前の分も読む

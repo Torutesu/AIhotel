@@ -29,8 +29,10 @@ export const integrationsRouter: ExpressRouter = Router()
 
 integrationsRouter.use(authenticateIntegrationKey)
 // 本文は鍵を確かめてから読む（app.ts はここの本文を読まない）。予約明細は62日分・1万行まで送れて、
-// 1MB では足りないので 10MB まで（はいむるぶし導入計画 P0-5）
-integrationsRouter.use(express.json({ limit: '10mb' }))
+// 1MB では足りないので 10MB まで（はいむるぶし導入計画 P0-5）。
+// 取り込みでは受信の記録（recordIntegrationRun）の後に読む。本文が大きすぎる（413）・JSON が壊れている（400）ときも、
+// エラーの応答が記録に残る（PC 側の送り方の誤りに画面で気づける）
+const jsonBody = express.json({ limit: '10mb' })
 
 // GET /api/v1/integrations/status — 鍵と回線の確認
 integrationsRouter.get('/status', getIntegrationStatus)
@@ -39,6 +41,7 @@ integrationsRouter.get('/status', getIntegrationStatus)
 integrationsRouter.post(
   '/imports/reservations',
   recordIntegrationRun('reservations'),
+  jsonBody,
   bindHotelFromIntegrationKey,
   validate(importReservationsSchema),
   importReservations
@@ -48,6 +51,7 @@ integrationsRouter.post(
 integrationsRouter.post(
   '/imports/otb',
   recordIntegrationRun('otb'),
+  jsonBody,
   bindHotelFromIntegrationKey,
   validate(importOtbSchema),
   importOtb
@@ -57,6 +61,7 @@ integrationsRouter.post(
 integrationsRouter.post(
   '/imports/daily-data',
   recordIntegrationRun('daily-data'),
+  jsonBody,
   bindHotelFromIntegrationKey,
   validate(importDailyDataSchema),
   importDailyData
@@ -66,6 +71,7 @@ integrationsRouter.post(
 integrationsRouter.post(
   '/imports/room-closures',
   recordIntegrationRun('room-closures'),
+  jsonBody,
   bindHotelFromIntegrationKey,
   validate(importRoomClosuresSchema),
   importRoomClosures
@@ -75,6 +81,7 @@ integrationsRouter.post(
 integrationsRouter.post(
   '/imports/groups',
   recordIntegrationRun('groups'),
+  jsonBody,
   bindHotelFromIntegrationKey,
   validate(importGroupBookingsSchema),
   importGroups
@@ -84,6 +91,7 @@ integrationsRouter.post(
 integrationsRouter.post(
   '/imports/ota-promotions',
   recordIntegrationRun('ota-promotions'),
+  jsonBody,
   bindHotelFromIntegrationKey,
   validate(importOtaPromotionsSchema),
   importOtaPromotions
@@ -91,4 +99,4 @@ integrationsRouter.post(
 
 // POST /api/v1/integrations/runs — 取得 PC からの実行の報告（成功・失敗・中断）。
 // PMS の夜間バッチが終わっていなくて取得を始めなかったときも、ここに ABORTED で送る
-integrationsRouter.post('/runs', bindHotelFromIntegrationKey, validate(integrationRunReportSchema), reportIntegrationRun)
+integrationsRouter.post('/runs', jsonBody, bindHotelFromIntegrationKey, validate(integrationRunReportSchema), reportIntegrationRun)

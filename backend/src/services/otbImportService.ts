@@ -213,8 +213,9 @@ export async function importReservationsService(input: ImportReservationsInput):
   const inRange = input.rows.filter((r) => overlapsStayRange(r, input.stayFrom, input.stayTo))
 
   // 予約番号で更新するときは、同じ番号の既存の明細（宿泊日が動いていても）を更新し、送らなかった明細は残す。
-  // 予約の推移は、残る明細と送った明細を合わせて作り直す
-  const codes = upsert ? inRange.map((r) => r.reservationCode as string) : []
+  // 予約の推移は、残る明細と送った明細を合わせて作り直す。
+  // 範囲の外へ泊が動いた予約（送った行は範囲外）も番号で照合し、範囲内に残った古い明細を新しい内容で置き換える
+  const codes = upsert ? input.rows.map((r) => r.reservationCode as string) : []
   const sameCode = codes.length > 0
     ? await prisma.reservation.findMany({ where: { hotelId: hotel.id, reservationCode: { in: codes } }, select: RESERVATION_SELECT })
     : []
@@ -267,11 +268,13 @@ export async function importReservationsService(input: ImportReservationsInput):
       }
       const idsByCode = new Map<string, string[]>()
       for (const r of sameCode) idsByCode.set(r.reservationCode as string, [...(idsByCode.get(r.reservationCode as string) ?? []), r.id])
-      for (const row of inRange) {
+      const inRangeRows = new Set(inRange)
+      for (const row of input.rows) {
         const [first, ...dupes] = idsByCode.get(row.reservationCode as string) ?? []
         if (dupes.length > 0) await tx.reservation.deleteMany({ where: { id: { in: dupes } } })
         if (first) await tx.reservation.update({ where: { id: first }, data: data(row) })
-        else await tx.reservation.create({ data: data(row) })
+        // 範囲の外の新しい予約は作らない（その範囲を送ったときに入る）
+        else if (inRangeRows.has(row)) await tx.reservation.create({ data: data(row) })
       }
     },
   })

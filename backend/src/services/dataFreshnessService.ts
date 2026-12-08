@@ -1,5 +1,6 @@
 import { prisma } from '../lib/prisma.js'
 import { openIntegrationAlert, resolveIntegrationAlerts } from './integrationRunService.js'
+import { DEMO_TENANT_CODE } from './bootstrapService.js'
 
 // データの古さ（はいむるぶし導入計画 P2-1・P2-4）。
 // 予約（OTB・予約明細）と日次実績が止まっていても、予測・着地は最後に届いた値で計算が続く。
@@ -51,7 +52,10 @@ export function assessFreshness(input: FreshnessInput, today: Date): Freshness {
 /** ホテルのデータの古さを確かめ、アラートを開く・消す（日次バッチ） */
 export async function checkDataFreshnessService(hotelId: string, today: Date): Promise<Freshness> {
   const [hotel, otb, reservation, actual] = await Promise.all([
-    prisma.hotel.findUnique({ where: { id: hotelId }, select: { id: true, tenantId: true } }),
+    prisma.hotel.findUnique({
+      where: { id: hotelId },
+      select: { id: true, tenantId: true, tenant: { select: { code: true, trialExpiresAt: true } } },
+    }),
     prisma.bookingCurveData.findFirst({ where: { hotelId }, orderBy: { capturedAt: 'desc' }, select: { capturedAt: true } }),
     prisma.reservation.findFirst({ where: { hotelId }, orderBy: { updatedAt: 'desc' }, select: { updatedAt: true } }),
     prisma.dailyData.findFirst({
@@ -64,8 +68,11 @@ export async function checkDataFreshnessService(hotelId: string, today: Date): P
     (max, d) => (d && (!max || d > max) ? d : max),
     null
   )
-  const freshness = assessFreshness({ latestBookingAt, latestActualDate: actual?.date ?? null }, today)
-  if (!hotel) return freshness
+  const assessed = assessFreshness({ latestBookingAt, latestActualDate: actual?.date ?? null }, today)
+  if (!hotel) return assessed
+  // デモ（デモテナント・トライアル）のホテルは、作ったときのデモデータのまま取り込みが無いので確かめない（アラートを出さない）
+  const isDemo = hotel.tenant.code === DEMO_TENANT_CODE || hotel.tenant.trialExpiresAt != null
+  const freshness = isDemo ? { ...assessed, staleBooking: false, staleActuals: false, reasons: [] } : assessed
   if (freshness.reasons.length === 0) {
     await resolveIntegrationAlerts(hotelId, RULE_DATA_STALE)
   } else {
