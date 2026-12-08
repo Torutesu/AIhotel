@@ -50,6 +50,8 @@ import { AccountSecurityCard } from "@/components/settings/account-security-card
 import { AuditLogSection } from "@/components/settings/audit-log-section"
 import { IpRestrictionSection } from "@/components/settings/ip-restriction-section"
 import { IntegrationKeySection } from "@/components/settings/integration-key-section"
+import { IntegrationRunsSection } from "@/components/settings/integration-runs-section"
+import { canManage } from "@shared/types"
 import { StrategyWeightsCard } from "@/components/pricing/strategy-weights-card"
 import { StrategyGuardrailsCard } from "@/components/pricing/strategy-guardrails-card"
 
@@ -156,6 +158,8 @@ export function SettingsTab() {
 
       {/* 連携キー（取得 PC が人のログインなしで送るための鍵。管理者・運営のみ — #141） */}
       {(user?.role === "ADMIN" || user?.role === "PLATFORM_ADMIN") && <IntegrationKeySection />}
+      {/* 受信の記録（最後に届いた日時・PC からの報告。管理者・マネージャー・運営 — #141・#144） */}
+      {canManage(user?.role) && <IntegrationRunsSection />}
 
       {/* ホテルの追加・削除（管理者・運営のみ — #81） */}
       {(user?.role === "ADMIN" || user?.role === "PLATFORM_ADMIN") && <HotelManagementSection />}

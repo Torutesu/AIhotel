@@ -14,7 +14,7 @@ import { mockAuditLogs, mockRoomTypes } from "./demo-data"
 import type { CompetitorPriceCsvRow, OtbCsvRow } from "@/lib/import-csv"
 import type {
   CopyableSettingsItem, HotelIntegration, HotelIntegrationInput, IntegrationKind, SetupWorkbookResult,
-  IntegrationKeySummary, IssuedIntegrationKey
+  IntegrationKeySummary, IssuedIntegrationKey, IntegrationRunsView
 } from "./types"
 
 export const adminEndpoints = {
@@ -106,6 +106,22 @@ export const adminEndpoints = {
   /** 連携キーを失効させる（すぐに使えなくなる） */
   revokeIntegrationKey(hotelId: string, id: string): Promise<IntegrationKeySummary> {
     return rawRequest(`/api/v1/settings/integration-keys/${id}?hotelId=${hotelId}`, { method: "DELETE" })
+  },
+
+  /** 受信の記録（#141・#144。ADMIN・MANAGER と運営）。最後に届いた日時と新しい順の記録 */
+  integrationRuns(hotelId: string, limit = 50): Promise<IntegrationRunsView> {
+    return withDemoFallback(
+      () => rawRequest(`/api/v1/settings/integration-runs?hotelId=${hotelId}&limit=${limit}`),
+      () => ({
+        lastReceivedAt: null,
+        lastReceivedByKind: { reservations: null, otb: null, "daily-data": null },
+        lastReport: null,
+        staleHours: 30,
+        stale: false,
+        hasActiveKey: false,
+        runs: [],
+      })
+    )
   },
 
   /** 同じテナントの既存ホテルから設定を複製する（複製先に既にある項目は 400） */

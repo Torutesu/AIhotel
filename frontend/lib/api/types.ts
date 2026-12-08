@@ -866,6 +866,33 @@ export interface IntegrationKeySummary {
   createdAt: string
 }
 
+export type IntegrationRunStatus = "SUCCEEDED" | "FAILED" | "ABORTED"
+export type IntegrationIngestKind = "reservations" | "otb" | "daily-data"
+
+/** 受信の記録（#141・#144）。最後に届いた日時と、新しい順の記録 */
+export interface IntegrationRunsView {
+  lastReceivedAt: string | null
+  lastReceivedByKind: Record<IntegrationIngestKind, string | null>
+  lastReport: { status: IntegrationRunStatus; at: string; message: string | null } | null
+  staleHours: number
+  stale: boolean
+  hasActiveKey: boolean
+  runs: Array<{
+    id: string
+    kind: IntegrationIngestKind | "agent-report"
+    status: IntegrationRunStatus
+    dryRun: boolean
+    rowCount: number | null
+    httpStatus: number | null
+    message: string | null
+    startedAt: string | null
+    finishedAt: string | null
+    clientIp: string | null
+    createdAt: string
+    integrationKeyName: string | null
+  }>
+}
+
 export interface IssuedIntegrationKey extends IntegrationKeySummary {
   /** 鍵そのもの。この応答でしか取り出せない */
   key: string
