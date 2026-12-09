@@ -33,6 +33,8 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   PASSWORD_CHANGED: "パスワード変更",
   PASSWORD_EXPIRED: "パスワードの期限切れ",
   PASSWORD_RESET: "一時パスワードの発行",
+  // 運営（サービス提供側）がこのホテルのデータを開いた（1時間・画面の領域ごとに1回 — 要件書 I-5）
+  VIEW: "運営の閲覧",
 }
 
 /** 注意を向けるべき操作 */

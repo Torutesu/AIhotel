@@ -4,6 +4,7 @@
 // 分析軸（1〜2つ）と集計項目を選ぶと、対象月の泊を集計して、単一軸はグラフ＋表、クロスは表で出す。
 // 軸はチャネル・予約期間・利用人数・曜日・日付（日付は軸1だけ）。部屋タイプと顧客セグメントは予約明細に無いので出さない。
 
+import { KPI_EMPTY } from "@shared/pricing"
 import { useState } from "react"
 import { XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, BarChart, Bar } from "recharts"
 
@@ -36,11 +37,11 @@ export const FREE_METRIC_LABELS: Record<FreeAnalysisMetric, string> = {
   bookings: "予約数",
 }
 
-/** 集計項目に合わせた表示（null は「—」） */
+/** 集計項目に合わせた表示（null は KPI_EMPTY。稼働率は小数第1位、円は整数 — 表示ルール A-01〜A-10） */
 export function formatFreeValue(metric: FreeAnalysisMetric, value: number | null): string {
-  if (value == null) return "—"
+  if (value == null) return KPI_EMPTY
   if (metric === "occupancy") return `${value.toFixed(1)}%`
-  if (metric === "adr" || metric === "revpar" || metric === "revenue") return `¥${value.toLocaleString()}`
+  if (metric === "adr" || metric === "revpar" || metric === "revenue") return `¥${Math.round(value).toLocaleString()}`
   if (metric === "rooms") return `${value.toLocaleString()}室`
   return `${value.toLocaleString()}件`
 }

@@ -10,7 +10,8 @@ export function monthlyOnHand(calendar: PricingCalendar | null) {
   const total = (key: "currentRevenue" | "onHandRooms") => complete && days.every(d => d[key] != null) ? days.reduce((sum, d) => sum + d[key]!, 0) : null
   const revenue = total("currentRevenue")
   const rooms = total("onHandRooms")
-  const capacity = totalRooms && totalRooms > 0 ? totalRooms * count : null
+  // 分母は販売可能室数（故障・休館を除く — A-01）。API が返さない日は客室数
+  const capacity = totalRooms && totalRooms > 0 ? days.reduce((sum, d) => sum + (d.availableRooms ?? totalRooms), 0) + Math.max(0, count - days.length) * totalRooms : null
   return { ...empty, roomRevenue: revenue, soldRooms: rooms,
     adr: revenue != null && rooms != null && rooms > 0 ? revenue / rooms : null,
     occupancyRate: rooms != null && capacity ? rooms / capacity : null,

@@ -26,7 +26,7 @@ const rows = [
 
 describe('aggregateFree', () => {
   it('単一軸: チャネル別の販売室数（多い順。チャネルの無い予約は「チャネル不明」）', () => {
-    const res = aggregateFree(rows, { axis1: 'channel', metric: 'rooms' }, start, end, 10)
+    const res = aggregateFree(rows, { axis1: 'channel', metric: 'rooms' }, start, end, () => 10)
     expect(res.axis1Values).toEqual(['楽天トラベル', 'じゃらん', 'チャネル不明'])
     expect(res.rows).toEqual([
       { axis1: '楽天トラベル', axis2: null, value: 3 },
@@ -37,16 +37,16 @@ describe('aggregateFree', () => {
   })
 
   it('曜日の稼働率は「客室数 × その曜日の日数」で割り、ADR は室料のある泊だけ', () => {
-    const occ = aggregateFree(rows, { axis1: 'dayofweek', metric: 'occupancy' }, start, end, 10)
+    const occ = aggregateFree(rows, { axis1: 'dayofweek', metric: 'occupancy' }, start, end, () => 10)
     // 12月の月曜は 7・14・21・28 の4日 → 2室 ÷ 40
     expect(occ.rows.find((x) => x.axis1 === '月')?.value).toBe(5)
-    const adr = aggregateFree(rows, { axis1: 'channel', metric: 'adr' }, start, end, 10)
+    const adr = aggregateFree(rows, { axis1: 'channel', metric: 'adr' }, start, end, () => 10)
     expect(adr.rows.find((x) => x.axis1 === '楽天トラベル')?.value).toBe(20000)
     expect(adr.rows.find((x) => x.axis1 === 'チャネル不明')?.value).toBeNull()
   })
 
   it('クロス: 予約期間 × 利用人数の予約数。空のセルは0', () => {
-    const res = aggregateFree(rows, { axis1: 'booking', axis2: 'guests', metric: 'bookings' }, start, end, 10)
+    const res = aggregateFree(rows, { axis1: 'booking', axis2: 'guests', metric: 'bookings' }, start, end, () => 10)
     // 区分は A-07（31-45・46-60日前）。12/7・12/14 は36・43日前、12/31 は60日前
     expect(res.axis1Values).toEqual(['1-3日前', '31-45日前', '46-60日前'])
     expect(res.axis2Values).toEqual(['1名', '2名'])

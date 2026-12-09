@@ -24,7 +24,7 @@ import { LabeledMonthPicker } from "@/components/month-picker"
 import { useApiQuery } from "@/hooks/use-api-query"
 import { api, ApiClientError, type DashboardKpi, type KpiSnapshot } from "@/lib/api"
 import { parseMonthStr, toDateStr, startOfToday } from "@/lib/date"
-import { formatPercent, formatYen } from "@/lib/format"
+import { formatPercent, formatSignedPercent, formatYen } from "@/lib/format"
 import { canManage } from "@shared/types"
 
 interface KpiComparisonSectionProps {
@@ -78,19 +78,17 @@ function buildRows(summary: DashboardKpi["summary"], snapshot: KpiSnapshot): Com
       label: "ADR",
       before: formatYen(snapshot.adr),
       current: formatYen(summary.adr),
-      diffLabel: snapshot.adr != null ? diffLabelYen(summary.adr, snapshot.adr) : "-",
+      diffLabel: summary.adr != null && snapshot.adr != null ? diffLabelYen(summary.adr, snapshot.adr) : "-",
       diffRate: rate(summary.adr, snapshot.adr),
     },
     {
       label: "稼働率",
       before: formatPercent(snapshot.occupancy),
       current: formatPercent(summary.occupancyRate),
+      // 稼働率の差は % 表記（format.ts の formatSignedPercent。2026-10 の画面修正で pt から % へ）
       diffLabel:
-        snapshot.occupancy != null
-          ? `${summary.occupancyRate - snapshot.occupancy >= 0 ? "+" : ""}${(
-              (summary.occupancyRate - snapshot.occupancy) *
-              100
-            ).toFixed(1)}pt`
+        summary.occupancyRate != null && snapshot.occupancy != null
+          ? formatSignedPercent(summary.occupancyRate - snapshot.occupancy)
           : "-",
       diffRate: rate(summary.occupancyRate, snapshot.occupancy),
     },
@@ -98,7 +96,7 @@ function buildRows(summary: DashboardKpi["summary"], snapshot: KpiSnapshot): Com
       label: "REV-Per",
       before: formatYen(snapshot.revPar),
       current: formatYen(summary.revPar),
-      diffLabel: snapshot.revPar != null ? diffLabelYen(summary.revPar, snapshot.revPar) : "-",
+      diffLabel: summary.revPar != null && snapshot.revPar != null ? diffLabelYen(summary.revPar, snapshot.revPar) : "-",
       diffRate: rate(summary.revPar, snapshot.revPar),
     },
   ]

@@ -25,6 +25,11 @@ describe("ChatInterface", () => {
   })
   afterEach(() => vi.unstubAllGlobals())
 
+  it("入力欄の下に、個人情報を入れないよう注意書きを出す（AI リスクシート No.2）", () => {
+    render(<ChatInterface isOpen onClose={vi.fn()} />)
+    expect(screen.getByTestId("chat-privacy-note").textContent).toContain("個人情報は入力しないでください")
+  })
+
   it("挨拶を除いた会話を送り、AI の答えを出す", async () => {
     chat.mockResolvedValueOnce({ reply: "今月の着地見込みは予算比 95.0% です。" }).mockResolvedValueOnce({ reply: "12/5（金）です。" })
     render(<ChatInterface isOpen onClose={vi.fn()} />)

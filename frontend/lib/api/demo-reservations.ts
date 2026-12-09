@@ -4,7 +4,7 @@
 import { buildPeriodData } from "./demo-reservations-sample"
 import type { BookingWindows, FreeAnalysis, FreeAnalysisAxis, FreeAnalysisMetric, GuestCounts, MonthCurve } from "./types"
 
-const CURVE_LEADS = [180, 150, 120, 90, 75, 60, 45, 30, 21, 14, 7, 3, 1, 0]
+const CURVE_LEADS = [360, 240, 180, 120, 90, 60, 45, 30, 21, 14, 7, 3, 1, 0]
 const period = (year: number, month: number) => `${year}-${String(month).padStart(2, "0")}`
 
 export function mockBookingWindows(year: number, month: number): BookingWindows {
@@ -12,6 +12,7 @@ export function mockBookingWindows(year: number, month: number): BookingWindows 
   return {
     bookings: bookingWindowData.map(({ dayType: _dayType, ...row }) => row),
     cancels: cancelData,
+    summary: { bookedRoomNights: 2600, cancelledRoomNights: 182, cancelRate: 7, expectedArrivalRooms: 1100, noShowRooms: 11, noShowRate: 1 },
     reservations: 1200,
   }
 }
