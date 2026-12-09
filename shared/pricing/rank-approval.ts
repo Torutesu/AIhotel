@@ -16,9 +16,16 @@ export function rankChangesError(changes: RankChange[], year: number, month: num
   }
   return null
 }
+export function keepRankError(state: RankApprovalState, changes: RankChange[]): string | null {
+  return changes.some(c => c.keep && state.entries.find(e => rankCellKey(e) === rankCellKey(c))?.rank !== c.rank) ? "KEEPは承認済みランクと同じ値を指定してください" : null
+}
 export function applyRankApproval(state: RankApprovalState, changes: RankChange[], labels: Record<number, string>, actor: string, at: string): RankApprovalState {
   const entries = new Map(state.entries.map(e => [rankCellKey(e), e]))
-  for (const change of changes) entries.set(rankCellKey(change), { ...change, label: labels[change.rank], approvedBy: actor, approvedAt: at })
+  for (const change of changes) {
+    const previousRank = entries.get(rankCellKey(change))?.rank
+    const decision = previousRank == null ? 'SET' : change.rank === previousRank ? 'KEEP' : change.rank > previousRank ? 'UP' : 'DOWN'
+    entries.set(rankCellKey(change), { ...change, previousRank, decision, label: labels[change.rank], approvedBy: actor, approvedAt: at })
+  }
   return { ...state, version: state.version + 1, entries: [...entries.values()].sort((a,b) => rankCellKey(a).localeCompare(rankCellKey(b))) }
 }
 

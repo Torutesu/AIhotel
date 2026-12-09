@@ -47,6 +47,11 @@ export function PricingTab({ focusDate, onFocusDateHandled }: PricingTabProps = 
   // 対象年月は全タブ共有（URL の ?year=&month= と同期 — U-8）
   const { year: selectedYear, month: selectedMonth, periodMonth, setPeriodMonth } = usePeriod()
 
+  const currentMonth = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 7)
+  useEffect(() => {
+    if (pricingView === "review" && periodMonth < currentMonth) setPeriodMonth(currentMonth)
+  }, [pricingView, periodMonth, currentMonth, setPeriodMonth])
+
   // 日別分析から遷移してきた日（該当行をハイライトする）
   const [highlightedDate, setHighlightedDate] = useState<string | null>(
     focusDate ? toDateStr(focusDate) : null,
@@ -202,6 +207,7 @@ export function PricingTab({ focusDate, onFocusDateHandled }: PricingTabProps = 
               id="pricing-period"
               label="表示月"
               value={periodMonth}
+              minMonth={pricingView === "review" ? currentMonth : undefined}
               onChange={setPeriodMonth}
             />
 

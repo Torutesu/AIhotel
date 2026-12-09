@@ -3,7 +3,7 @@ import { prisma } from '../lib/prisma.js'
 import { todayJst } from '../lib/date.js'
 import { verifyPassword } from '../lib/auth.js'
 import { ApiError, ConflictError, NotFoundError, BadRequestError } from '../middlewares/errorHandler.js'
-import { applyRankApproval, rankChangesError, withPreviousDayRanks } from '@hotel-revenue-system/shared/pricing'
+import { applyRankApproval, keepRankError, rankChangesError, withPreviousDayRanks } from '@hotel-revenue-system/shared/pricing'
 import type { ApproveRanksRequest, RankApprovalState, ApprovedRank } from '@hotel-revenue-system/shared/types'
 import { writeAuditLog } from './auditService.js'
 
@@ -48,6 +48,8 @@ export async function approveRanks(input: ApproveRanksRequest, userId: string): 
       const row = await tx.rankApprovalMonth.findFirst({ where: { hotelId, tenantId: hotel.tenantId, year, month } })
       if ((row?.version ?? 0) !== expectedVersion) throw new ConflictError('他の操作で承認内容が更新されました。最新の内容を確認してから承認してください')
       const before: RankApprovalState = { hotelId, year, month, version: row?.version ?? 0, entries: (row?.entries ?? []) as unknown as ApprovedRank[] }
+      const keepError = keepRankError(before, changes)
+      if (keepError) throw new BadRequestError(keepError)
       const after = applyRankApproval(before, changes, Object.fromEntries(ranks.map(r=>[r.rank,r.label])), user.name, new Date().toISOString())
       const entries = JSON.parse(JSON.stringify(after.entries)) as Prisma.InputJsonValue
       if (row) {

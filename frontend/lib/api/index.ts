@@ -481,7 +481,7 @@ export const api = {
     hotelId: string,
     year: number,
     month: number,
-    format: "pdf" | "excel"
+    format: "pdf" | "excel" | "csv"
   ): Promise<BinaryDownload> {
     return rawBinaryRequest(
       `/api/v1/reports/monthly?hotelId=${hotelId}&year=${year}&month=${month}&format=${format}`
@@ -492,7 +492,7 @@ export const api = {
   periodReport(
     hotelId: string,
     range: { fromYear: number; fromMonth: number; months: number; kind: "quarterly" | "annual" | "custom" },
-    format: "pdf" | "excel"
+    format: "pdf" | "excel" | "csv"
   ): Promise<BinaryDownload> {
     return rawBinaryRequest(
       `/api/v1/reports/period?hotelId=${hotelId}&fromYear=${range.fromYear}&fromMonth=${range.fromMonth}&months=${range.months}&kind=${range.kind}&format=${format}`

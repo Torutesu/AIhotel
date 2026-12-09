@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog"
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogTrigger } from "@/components/ui/dialog"
 import { PasswordInput } from "@/components/ui/password-input"
 import { ErrorState } from "@/components/error-state"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -84,7 +84,7 @@ export function RankReviewSection({ hotelId, year, month, days }: { hotelId: str
   useEffect(() => {
     if (!data) return
     setDrafts(previous => {
-      const redundant = Object.keys(previous).filter(key => saved.get(key)?.rank === previous[key].rank)
+      const redundant = Object.keys(previous).filter(key => !previous[key].keep && saved.get(key)?.rank === previous[key].rank)
       if (!redundant.length) return previous
       const next = { ...previous }
       for (const key of redundant) delete next[key]
@@ -92,11 +92,12 @@ export function RankReviewSection({ hotelId, year, month, days }: { hotelId: str
     })
   }, [data, saved, setDrafts])
   const setRank = (date: string, roomTypeId: string, value: string) => {
-    const key = rankCellKey({ date, roomTypeId }), rank = Number(value)
+    const key = rankCellKey({ date, roomTypeId }), rank = value === "keep" ? saved.get(rankCellKey({ date, roomTypeId }))?.rank : Number(value)
+    if (rank == null) return
     setDrafts(old => {
       const next = { ...old }
-      if (!value || saved.get(key)?.rank === rank) delete next[key]
-      else next[key] = { date, roomTypeId, rank }
+      if (!value || (value !== "keep" && saved.get(key)?.rank === rank)) delete next[key]
+      else next[key] = { date, roomTypeId, rank, ...(value === "keep" ? { keep: true } : {}) }
       return next
     })
     setSaveError(null)
@@ -122,9 +123,14 @@ export function RankReviewSection({ hotelId, year, month, days }: { hotelId: str
   }
   const rankSelect = (date: string, roomTypeId: string) => {
     const key = rankCellKey({ date, roomTypeId }), approved = saved.get(key), change = drafts[key]
-    return <select aria-label={`${date} ${typeName(roomTypeId)}の変更ランク`} className={`h-11 w-full min-w-0 rounded-md border bg-background px-2 text-sm md:w-auto md:min-w-24 ${change ? "border-foreground ring-1 ring-foreground" : ""}`} disabled={!allowed || saving} value={change?.rank ?? approved?.rank ?? ""} onChange={e => setRank(date, roomTypeId, e.target.value)}>
-      <option value="">{approved ? `戻す（${approved.label}）` : mobile ? "選択" : "変更なし"}</option>{ranks.map(r => <option key={r.id} value={r.rank}>{r.label}</option>)}
+    const selectedRank = ranks.find(r => r.rank === (change?.rank ?? approved?.rank))
+    const decision = change ? (approved ? change.rank === approved.rank ? "KEEP" : change.rank > approved.rank ? "UP" : "DOWN" : "初回設定") : approved?.decision === "SET" ? "初回設定" : approved?.decision
+    return <div className="space-y-1"><select aria-label={`${date} ${typeName(roomTypeId)}の変更ランク`} className={`h-11 w-full min-w-0 rounded-md border bg-background px-2 text-sm md:w-auto md:min-w-24 ${change ? "border-foreground ring-1 ring-foreground" : ""}`} disabled={!allowed || saving} value={change?.keep ? "keep" : change?.rank ?? approved?.rank ?? ""} onChange={e => setRank(date, roomTypeId, e.target.value)}>
+      <option value="">{approved ? `戻す（${approved.label}）` : mobile ? "選択" : "変更なし"}</option>{approved && <option value="keep">KEEP（{approved.label}を維持）</option>}{ranks.map(r => <option key={r.id} value={r.rank}>{r.label}</option>)}
     </select>
+      {decision && <span className="block text-xs text-muted-foreground">{decision} · {change ? "未承認" : "承認済み"}</span>}
+      <Dialog><DialogTrigger asChild><Button variant="link" size="sm" className="h-8 px-0 text-xs" disabled={!selectedRank} aria-label={`${date} ${typeName(roomTypeId)}の人数別料金`}>人数別料金</Button></DialogTrigger><DialogContent><DialogHeader><DialogTitle>人数別料金</DialogTitle><DialogDescription>{date}・{typeName(roomTypeId)}・{selectedRank?.label}（{change ? "変更案" : "承認済み"}）</DialogDescription></DialogHeader><dl className="divide-y">{[selectedRank?.price1P, selectedRank?.price2P, selectedRank?.price3P, selectedRank?.price4P].map((price, index) => <div key={index} className="flex justify-between py-3"><dt>{index + 1}名</dt><dd className="tabular-nums">{price == null ? "未設定" : formatYen(price)}</dd></div>)}</dl><p className="text-xs text-muted-foreground">人数別料金マスタの金額です。サイトコントローラーの販売料金ではありません。</p></DialogContent></Dialog>
+    </div>
   }
   const recommendation = (date: string, id: string) => data?.calendars.find(c => c.roomTypeId === id)?.calendar.find(d => d.date === date)?.rankLabel ?? "—"
   const latestApproval = data?.approvals.entries.reduce((latest, entry) => entry.approvedAt > latest ? entry.approvedAt : latest, "")
@@ -202,7 +208,7 @@ export function RankReviewSection({ hotelId, year, month, days }: { hotelId: str
     <Dialog open={confirmOpen} onOpenChange={open => { if (!saving) { setConfirmOpen(open); setPassword("") } }}>
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl" showCloseButton={!saving} onEscapeKeyDown={e => { if (saving) e.preventDefault() }} onInteractOutside={e => { if (saving) e.preventDefault() }}>
         <DialogHeader><DialogTitle>部屋タイプ別の変更を一括承認</DialogTitle><DialogDescription>{changes.length}件すべてをアプリに保存します。外部の販売料金は変更されません。</DialogDescription></DialogHeader>
-        <div className="max-h-[35dvh] overflow-auto rounded-md border" role="region" aria-label="承認する変更一覧" tabIndex={0}><table className="w-full text-sm"><thead className="sticky top-0 bg-background"><tr><th scope="col" className="p-2 text-left">宿泊日</th><th scope="col" className="p-2 text-left">部屋タイプ</th><th scope="col" className="p-2 text-left">承認済み → 変更</th></tr></thead><tbody>{changes.map(c => <tr key={rankCellKey(c)} className="border-t"><td className="p-2 whitespace-nowrap">{c.date}</td><td className="p-2 break-words">{typeName(c.roomTypeId)}</td><td className="p-2 whitespace-nowrap">{saved.get(rankCellKey(c))?.label ?? "未設定"} → {label(c.rank)}</td></tr>)}</tbody></table></div>
+        <div className="max-h-[35dvh] overflow-auto rounded-md border" role="region" aria-label="承認する変更一覧" tabIndex={0}><table className="w-full text-sm"><thead className="sticky top-0 bg-background"><tr><th scope="col" className="p-2 text-left">宿泊日</th><th scope="col" className="p-2 text-left">部屋タイプ</th><th scope="col" className="p-2 text-left">承認済み → 変更</th></tr></thead><tbody>{changes.map(c => <tr key={rankCellKey(c)} className="border-t"><td className="p-2 whitespace-nowrap">{c.date}</td><td className="p-2 break-words">{typeName(c.roomTypeId)}</td><td className="p-2 whitespace-nowrap">{saved.get(rankCellKey(c))?.label ?? "未設定"} → {label(c.rank)}（{saved.get(rankCellKey(c)) ? c.rank === saved.get(rankCellKey(c))!.rank ? "KEEP" : c.rank > saved.get(rankCellKey(c))!.rank ? "UP" : "DOWN" : "初回設定"}）</td></tr>)}</tbody></table></div>
         <p className="text-sm break-all">承認者：{user?.name}（{user?.email}）</p>
         <form className="space-y-4" onSubmit={e => { e.preventDefault(); void approve() }}>
           <div className="space-y-2"><label htmlFor="rank-approval-password" className="text-sm">ログインパスワード</label><PasswordInput id="rank-approval-password" autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} disabled={saving} aria-invalid={Boolean(saveError)} aria-describedby={saveError ? "rank-approval-error" : undefined} /></div>

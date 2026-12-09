@@ -17,6 +17,7 @@ interface MonthPickerProps {
   id?: string
   /** 選択できる年の範囲（現在年からの相対）。既定は前2年〜翌2年 */
   yearOffsets?: number[]
+  minMonth?: string
   disabled?: boolean
   className?: string
   /** 読み上げ用のラベル（表示はしない） */
@@ -30,16 +31,18 @@ export function MonthPicker({
   onChange,
   id,
   yearOffsets = DEFAULT_YEAR_OFFSETS,
+  minMonth,
   disabled = false,
   className,
   ariaLabel,
 }: MonthPickerProps) {
   const { year, month } = parseMonthStr(value)
   const currentYear = new Date().getFullYear()
-  const years = [...new Set([...yearOffsets.map((o) => currentYear + o), year])].sort((a, b) => a - b)
+  const years = [...new Set([...yearOffsets.map((o) => currentYear + o), year])].filter(y => !minMonth || y >= Number(minMonth.slice(0, 4))).sort((a, b) => a - b)
 
   const emit = (nextYear: number, nextMonth: number) => {
-    onChange(`${nextYear}-${String(nextMonth).padStart(2, "0")}`)
+    const next = `${nextYear}-${String(nextMonth).padStart(2, "0")}`
+    onChange(minMonth && next < minMonth ? minMonth : next)
   }
 
   return (
@@ -69,7 +72,7 @@ export function MonthPicker({
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
-          {Array.from({ length: 12 }, (_, i) => i + 1).map((m) => (
+          {Array.from({ length: 12 }, (_, i) => i + 1).filter(m => !minMonth || `${year}-${String(m).padStart(2, "0")}` >= minMonth).map((m) => (
             <SelectItem key={m} value={String(m)}>
               {m}月
             </SelectItem>

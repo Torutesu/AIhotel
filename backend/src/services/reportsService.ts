@@ -343,10 +343,10 @@ function reportStorageKey(
   hotelId: string,
   year: number,
   month: number,
-  format: 'pdf' | 'excel',
+  format: 'pdf' | 'excel' | 'csv',
   dataVersion: string
 ): string {
-  const ext = format === 'excel' ? 'xlsx' : 'pdf'
+  const ext = format === 'excel' ? 'xlsx' : format === 'csv' ? 'csv' : 'pdf'
   return `reports/${hotelId}/${year}-${month}-${dataVersion}.${ext}`
 }
 
@@ -361,13 +361,13 @@ export async function getMonthlyReportService(
   hotelId: string,
   year: number,
   month: number,
-  format: 'pdf' | 'excel'
+  format: 'pdf' | 'excel' | 'csv'
 ): Promise<{ buffer: Buffer; contentType: string; filename: string }> {
   const contentType =
     format === 'excel'
       ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-      : 'application/pdf'
-  const filename = `monthly-report-${hotelId}-${year}-${String(month).padStart(2, '0')}.${format === 'excel' ? 'xlsx' : 'pdf'}`
+      : format === 'csv' ? 'text/csv; charset=utf-8' : 'application/pdf'
+  const filename = `monthly-report-${hotelId}-${year}-${String(month).padStart(2, '0')}.${format === 'excel' ? 'xlsx' : format === 'csv' ? 'csv' : 'pdf'}`
 
   let key: string | null = null
   if (isReportCacheable(year, month)) {
@@ -406,7 +406,7 @@ export async function getMonthlyReportService(
   }
 
   const data = await buildMonthlyReportData(hotelId, year, month)
-  const buffer = format === 'excel' ? await generateExcelReport(data) : await generatePdfReport(data)
+  const buffer = format === 'csv' ? generateReportCsv(data.hotelName, [{ year, month, ...data.summary }], data.dailyRows) : format === 'excel' ? await generateExcelReport(data) : await generatePdfReport(data)
   if (key) {
     await storage.put(key, buffer, contentType)
   }
@@ -636,15 +636,35 @@ export async function getPeriodReportService(
   fromYear: number,
   fromMonth: number,
   months: number,
-  format: 'pdf' | 'excel',
+  format: 'pdf' | 'excel' | 'csv',
   title = '期間レポート'
 ): Promise<{ buffer: Buffer; contentType: string; filename: string }> {
   const data = await buildPeriodReportData(hotelId, fromYear, fromMonth, months)
-  const buffer = format === 'excel' ? await generatePeriodExcel(data, title) : await generatePeriodPdf(data, title)
+  const buffer = format === 'csv' ? generateReportCsv(data.hotelName, data.rows, data.dailyRows, data.total) : format === 'excel' ? await generatePeriodExcel(data, title) : await generatePeriodPdf(data, title)
   const contentType =
-    format === 'excel' ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' : 'application/pdf'
+    format === 'excel' ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' : format === 'csv' ? 'text/csv; charset=utf-8' : 'application/pdf'
   const last = periodMonths(fromYear, fromMonth, months)[months - 1]
   const ym = (y: number, m: number) => `${y}-${String(m).padStart(2, '0')}`
-  const filename = `period-report-${hotelId}-${ym(fromYear, fromMonth)}_${ym(last.year, last.month)}.${format === 'excel' ? 'xlsx' : 'pdf'}`
+  const filename = `period-report-${hotelId}-${ym(fromYear, fromMonth)}_${ym(last.year, last.month)}.${format === 'excel' ? 'xlsx' : format === 'csv' ? 'csv' : 'pdf'}`
   return { buffer, contentType, filename }
+}
+
+/** UTF-8 BOM / CRLF. CSV uses raw numeric values; percent columns are explicitly labelled. */
+export function generateReportCsv(hotelName: string, summaries: PeriodSummaryRow[], dailyRows: DailyReportRow[], total?: Omit<PeriodSummaryRow, 'year' | 'month'>): Buffer {
+  const summaryHeaders = ['年月', '室料売上', '販売室数', 'ADR', '稼働率(%)', 'RevPAR', '宿泊人数', '予算売上', '予算比(%)', '前年売上', '前年比(%)', '実績日数']
+  const percent = (v: number | null) => v == null ? null : v * 100
+  const rows: Array<Array<string | number | null>> = [
+    ['施設', hotelName], summaryHeaders,
+    ...summaries.map(r => [`${r.year}-${String(r.month).padStart(2, '0')}`, r.roomRevenue, r.soldRooms, r.adr, percent(r.occupancyRate), r.revPar, r.guests, r.budgetRevenue, percent(r.budgetRatio), r.lastYearRevenue, percent(r.lastYearRatio), r.daysWithActuals]),
+    ...(total ? [['期間合計', total.roomRevenue, total.soldRooms, total.adr, percent(total.occupancyRate), total.revPar, total.guests, total.budgetRevenue, percent(total.budgetRatio), total.lastYearRevenue, percent(total.lastYearRatio), total.daysWithActuals]] : []),
+    [], ['日付', '曜日', '稼働率(%)', 'ADR', 'RevPAR', '室料売上', '販売室数', '宿泊人数', '週末区分', '祝日'],
+    ...dailyRows.map(r => [r.date, r.dayOfWeek, percent(r.occupancy), r.adr, r.revPar, r.totalRevenue, r.soldRooms, r.guests, r.isWeekend ? "週末" : "平日", r.isHoliday ? "祝日" : ""]),
+  ]
+  const cell = (value: string | number | null) => {
+    if (value == null) return ''
+    const raw = String(value)
+    const safe = typeof value === 'string' && /^[\s]*[=+@-]/.test(raw) ? `'${raw}` : raw
+    return /[",\r\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe
+  }
+  return Buffer.from('\uFEFF' + rows.map(row => row.map(cell).join(',')).join('\r\n') + '\r\n', 'utf8')
 }

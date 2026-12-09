@@ -40,3 +40,15 @@ describe('部屋タイプごとの需要アラート',()=>{
   expect(highestDemandAlert([null,null])).toBeNull()
  })
 })
+
+describe('承認判断と実際の前回値', () => {
+ it('初回・UP・DOWN・KEEPを保存し、前日比較とは混同しない', () => {
+  expect(first.entries[0]).toMatchObject({decision:'SET'})
+  expect(second.entries[0]).toMatchObject({decision:'UP',previousRank:40})
+  const down=applyRankApproval(second,[cell],labels,'C','2030-02-02T01:00:00Z')
+  expect(down.entries[0]).toMatchObject({decision:'DOWN',previousRank:80,approvedBy:'C'})
+  const keep=applyRankApproval(down,[{...cell,keep:true}],labels,'D','2030-02-02T02:00:00Z')
+  expect(keep.entries[0]).toMatchObject({decision:'KEEP',previousRank:40,rank:40,approvedBy:'D'})
+  expect(keep.version).toBe(down.version+1)
+ })
+})

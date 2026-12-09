@@ -1106,7 +1106,7 @@ export const monthlyReportQuerySchema = z.object({
   hotelId: entityIdSchema,
   year: z.coerce.number().int().min(2020).max(2100),
   month: z.coerce.number().int().min(1).max(12),
-  format: z.enum(['pdf', 'excel']),
+  format: z.enum(['pdf', 'excel', 'csv']),
 })
 
 /** 期間レポート（四半期・年次・カスタム）。開始の年月から months か月（24か月まで） */
@@ -1115,7 +1115,7 @@ export const periodReportQuerySchema = z.object({
   fromYear: z.coerce.number().int().min(2020).max(2100),
   fromMonth: z.coerce.number().int().min(1).max(12),
   months: z.coerce.number().int().min(1).max(24, '期間は24か月までにしてください'),
-  format: z.enum(['pdf', 'excel']),
+  format: z.enum(['pdf', 'excel', 'csv']),
   kind: z.enum(['quarterly', 'annual', 'custom']).optional(),
 })
 
@@ -1392,7 +1392,7 @@ export type ChatInput = z.infer<typeof chatSchema>
 export const approveRanksSchema = monthQuerySchema.extend({
   expectedVersion: z.number().int().min(0),
   password: z.string().min(1).max(256),
-  changes: z.array(z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), roomTypeId: entityIdSchema, rank: z.number().int().min(1).max(MAX_PRICE_RANKS) }).strict()).min(1).max(1000),
+  changes: z.array(z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), roomTypeId: entityIdSchema, rank: z.number().int().min(1).max(MAX_PRICE_RANKS), keep: z.boolean().optional() }).strict()).min(1).max(1000),
 }).strict()
 
 export const bookingComparisonQuerySchema = monthQuerySchema.extend({ baseDate: dateOnlyInputSchema.refine(d => d <= todayJst() && d.getTime() >= todayJst().getTime() - 365 * 86400000, "比較日は過去365日以内を指定してください") })

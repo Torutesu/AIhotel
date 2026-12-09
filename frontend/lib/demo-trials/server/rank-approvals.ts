@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { MAX_PRICE_RANKS } from '@shared/validation'
 import type { RankApprovalState } from '@shared/types'
-import { applyRankApproval, rankChangesError, withPreviousDayRanks } from '@shared/pricing'
+import { applyRankApproval, keepRankError, rankChangesError, withPreviousDayRanks } from '@shared/pricing'
 import { MOCK_HOTEL_ID } from '@/lib/api/demo-identity'
 import { mockRoomTypes, getMockPriceRanks } from '@/lib/api/demo-data'
 import { DemoTrialError } from '../core'
@@ -9,7 +9,7 @@ import type { DemoKv } from './kv'
 import { trialSession, verifyTrialApprovalPassword } from './service'
 
 export const rankPeriodSchema = z.object({ hotelId: z.literal(MOCK_HOTEL_ID), year: z.coerce.number().int().min(2020).max(2100), month: z.coerce.number().int().min(1).max(12) }).strict()
-export const rankApprovalSchema = rankPeriodSchema.extend({ expectedVersion: z.number().int().min(0), password: z.string().min(1).max(256), changes: z.array(z.object({date:z.string().regex(/^\d{4}-\d{2}-\d{2}$/),roomTypeId:z.string().min(1).max(64),rank:z.number().int().min(1).max(MAX_PRICE_RANKS)}).strict()).min(1).max(1000) }).strict()
+export const rankApprovalSchema = rankPeriodSchema.extend({ expectedVersion: z.number().int().min(0), password: z.string().min(1).max(256), changes: z.array(z.object({date:z.string().regex(/^\d{4}-\d{2}-\d{2}$/),roomTypeId:z.string().min(1).max(64),rank:z.number().int().min(1).max(MAX_PRICE_RANKS),keep:z.boolean().optional()}).strict()).min(1).max(1000) }).strict()
 type Stored = { state: RankApprovalState; history: Array<{ version: number; actor: string; at: string; changes: z.infer<typeof rankApprovalSchema>['changes']; before?: RankApprovalState; after?: RankApprovalState }> }
 async function identity(kv: DemoKv, cookie: string | undefined) {
   const session = await trialSession(kv, cookie)
@@ -33,6 +33,8 @@ export async function demoApproveRanks(kv: DemoKv, cookie: string | undefined, i
   const stored:Stored=raw?JSON.parse(raw):{state:{hotelId,year,month,version:0,entries:[]},history:[]}
   if(stored.state.version!==expectedVersion)throw new DemoTrialError(409,'他の操作で承認内容が更新されました。最新の内容を確認してから承認してください')
   const at=new Date().toISOString()
+  const keepError=keepRankError(stored.state,changes)
+  if(keepError) throw new DemoTrialError(400,keepError)
   const state=applyRankApproval(stored.state,changes,Object.fromEntries(ranks.map(r=>[r.rank,r.label])),actor.name,at)
   const next=JSON.stringify({state,history:[...stored.history,{version:state.version,actor:actor.id,at,changes,before:stored.state,after:state}]})
   const saved=raw?await kv.compareAndSet(key,raw,next):await kv.setIfAbsent(key,next)

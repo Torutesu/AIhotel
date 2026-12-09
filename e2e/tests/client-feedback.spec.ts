@@ -35,3 +35,15 @@ test('クライアント指摘: 実APIの予約比較・年度・ランク承認
   await expect(dialog).toBeHidden()
   await expect(page.getByRole('button',{name:'一括承認（0件）',exact:true})).toBeDisabled()
 })
+
+test('共通帳票のCSVを実APIからダウンロードできる',async({page})=>{
+ await login(page,ACCOUNTS.manager)
+ await page.goto('/?tab=reports')
+ await page.locator('#report-format').click()
+ await page.getByRole('option',{name:'CSV',exact:true}).click()
+ const downloaded=page.waitForEvent('download')
+ await page.getByRole('button',{name:'レポートをダウンロード',exact:true}).click()
+ const file=await downloaded
+ expect(file.suggestedFilename()).toMatch(/\.csv$/)
+ expect(await file.failure()).toBeNull()
+})

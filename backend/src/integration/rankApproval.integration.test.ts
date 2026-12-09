@@ -78,4 +78,13 @@ suite('rank approval: real DB persistence, authorization and atomicity',()=>{
   expect(state.entries.find((e:{roomTypeId:string})=>e.roomTypeId===changes[0].roomTypeId).rank).toBe(80)
  })
 
+ it('validates KEEP and preserves rank while recording the new actor and decision',async()=>{
+  const before=(await get()).body.data
+  expect((await post({expectedVersion:before.version,changes:[{...changes[0],keep:true,rank:1}]})).status).toBe(400)
+  expect((await get()).body.data.version).toBe(before.version)
+  const kept=await post({expectedVersion:before.version,changes:[{...changes[0],keep:true,rank:80}]})
+  expect(kept.status).toBe(200)
+  expect(kept.body.data.entries.find((e:{roomTypeId:string})=>e.roomTypeId===changes[0].roomTypeId)).toMatchObject({rank:80,previousRank:80,decision:'KEEP',approvedBy:'ADMIN'})
+ })
+
 })
