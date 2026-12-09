@@ -3,6 +3,7 @@ import { authenticate, requireRole, requireHotelAccess } from '../middlewares/au
 import { validate } from '../middlewares/validate.js'
 import { hotelIdQuerySchema, idParamSchema, updateUserSchema } from '../lib/validators.js'
 import { getUsers, putUser, resetUserPassword } from '../controllers/usersController.js'
+import { resetUserMfa } from '../controllers/mfaController.js'
 
 export const usersRouter: ExpressRouter = Router()
 
@@ -34,3 +35,7 @@ usersRouter.put(
 // POST /api/v1/users/:id/reset-password — 一時パスワードの発行（#89、監査対象）。
 // テナント分離と対象の制約は usersService.resetUserPasswordService が担保する
 usersRouter.post('/:id/reset-password', validate(idParamSchema, 'params'), resetUserPassword)
+
+// POST /api/v1/users/:id/reset-mfa — 利用者の多要素認証を外す（端末をなくしたとき。監査対象）。
+// 権限は一時パスワードの発行と同じ（mfaService.resetUserMfaService が担保する）
+usersRouter.post('/:id/reset-mfa', validate(idParamSchema, 'params'), resetUserMfa)

@@ -1,4 +1,4 @@
-import type { User, UserRole } from '@prisma/client'
+import type { UserRole } from '@prisma/client'
 import { prisma } from '../lib/prisma.js'
 import { ApiError, BadRequestError, NotFoundError } from '../middlewares/errorHandler.js'
 import type { UpdateUserInput } from '../lib/validators.js'
@@ -16,7 +16,8 @@ import { replacePassword } from './passwordHistory.js'
 export const MAX_USERS_PER_LIST = 1000
 
 /** レスポンスに含めるユーザー項目（password は返さない） */
-export type SafeUser = Omit<User, 'password'>
+export type { SafeUser } from '../lib/prisma.js'
+import type { SafeUser } from '../lib/prisma.js'
 
 /** 操作を行うユーザー（JWT ペイロード由来） */
 export interface UserActor {
@@ -39,7 +40,7 @@ function outsideActorHotel(actor: UserActor, target: { hotelId: string | null })
   return actor.role !== 'PLATFORM_ADMIN' && actor.hotelId !== null && target.hotelId !== actor.hotelId
 }
 
-function stripPassword(user: User): SafeUser {
+function stripPassword(user: SafeUser & { password: string }): SafeUser {
   const { password: _, ...rest } = user
   return rest
 }

@@ -15,7 +15,7 @@ export async function getRankApprovals(hotelId: string, year: number, month: num
   return rankHistory(state, hotel.tenantId, prisma)
 }
 
-async function rankHistory(state: RankApprovalState, tenantId: string, db: Prisma.TransactionClient) {
+async function rankHistory(state: RankApprovalState, tenantId: string, db: Prisma.TransactionClient | typeof prisma) {
   const now = new Date()
   const today = new Date(`${new Date(now.getTime() + 9 * 3600000).toISOString().slice(0, 10)}T00:00:00+09:00`)
   const where = { tenantId, entity: 'RankApprovalMonth', entityId: `${state.hotelId}:${state.year}-${state.month}`, action: 'UPDATE' as const }

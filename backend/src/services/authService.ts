@@ -1,4 +1,4 @@
-import { prisma } from '../lib/prisma.js'
+import { prisma, type SafeUser } from '../lib/prisma.js'
 import { IP_NOT_ALLOWED_MESSAGE, isBlockedByIpRestriction } from '../lib/ipAllowlist.js'
 import {
   verifyPassword,
@@ -12,9 +12,10 @@ import {
 import { ApiError, BadRequestError } from '../middlewares/errorHandler.js'
 import { writeAuditLog } from './auditService.js'
 import { checkLoginFailureSpike } from './loginFailureWatch.js'
+import { consumeMfaCode, MFA_CODE_INVALID_MESSAGE, MFA_CODE_REQUIRED_MESSAGE } from './mfaService.js'
 import { generateTemporaryPassword } from './usersService.js'
 import { logger } from '../utils/logger.js'
-import type { User, UserRole } from '@prisma/client'
+import type { UserRole } from '@prisma/client'
 import { PASSWORD_HISTORY_GENERATIONS, PASSWORD_MAX_AGE_DAYS } from '@hotel-revenue-system/shared/validation'
 import { isPasswordExpired, isReusedPassword, replacePassword } from './passwordHistory.js'
 
@@ -25,6 +26,8 @@ import { isPasswordExpired, isReusedPassword, replacePassword } from './password
 interface LoginInput {
   email: string
   password: string
+  /** 多要素認証の確認コードか回復コード（有効な人だけ） */
+  mfaCode?: string
 }
 
 interface RegisterInput {
@@ -45,7 +48,7 @@ interface RequestContext {
 
 interface AuthResult {
   /** trial はトライアルのユーザーだけに付く（画面上部に残り日数を出す）。ログイン以外では付けない */
-  user: Omit<User, 'password'> & { trial?: { expiresAt: Date } | null }
+  user: SafeUser & { trial?: { expiresAt: Date } | null }
   tokens: {
     accessToken: string
     refreshToken: string
@@ -280,6 +283,30 @@ export async function loginService(input: LoginInput, ctx?: RequestContext): Pro
     throw new ApiError(403, IP_NOT_ALLOWED_MESSAGE)
   }
 
+  // 多要素認証（21-3・23-2）。パスワードが正しいときだけ、コードを求める（コードの誤りはパスワードの誤りと同じく数えてロックする）
+  if (user.mfaEnabled) {
+    if (!input.mfaCode) {
+      throw new ApiError(401, MFA_CODE_REQUIRED_MESSAGE, [{ field: 'mfaCode', message: MFA_CODE_REQUIRED_MESSAGE }])
+    }
+    const used = await consumeMfaCode(user.id, input.mfaCode)
+    if (!used) {
+      await registerFailedPassword(user, ctx)
+      await recordLoginFailure({ email, reason: 'BAD_MFA_CODE', tenantId: user.tenantId, userId: user.id }, ctx)
+      throw new ApiError(401, MFA_CODE_INVALID_MESSAGE, [{ field: 'mfaCode', message: MFA_CODE_INVALID_MESSAGE }])
+    }
+    if (used === 'recovery') {
+      await writeAuditLog({
+        tenantId: user.tenantId,
+        userId: user.id,
+        action: 'MFA_RECOVERY_CODE_USED',
+        entity: 'User',
+        entityId: user.id,
+        ipAddress: ctx?.ipAddress,
+        userAgent: ctx?.userAgent,
+      })
+    }
+  }
+
   const tokens = generateTokenPair(user)
 
   // 期限切れのリフレッシュトークンを掃除する（S-9）。
@@ -345,7 +372,7 @@ export async function registerService(
   input: RegisterInput,
   createdBy: { userId: string; tenantId: string | null; role: UserRole; hotelId?: string | null },
   ctx?: RequestContext
-): Promise<{ user: Omit<User, 'password'>; temporaryPassword: string | null }> {
+): Promise<{ user: SafeUser; temporaryPassword: string | null }> {
   const { email, password, name, role, hotelId, tenantId: requestedTenantId } = input
   const isPlatformAdmin = createdBy.role === 'PLATFORM_ADMIN'
 
@@ -657,7 +684,7 @@ export async function logoutAllService(
  */
 export async function getMeService(
   userId: string
-): Promise<Omit<User, 'password'> & { trial: { expiresAt: Date } | null }> {
+): Promise<SafeUser & { trial: { expiresAt: Date } | null }> {
   const user = await prisma.user.findUnique({
     where: { id: userId },
     include: {

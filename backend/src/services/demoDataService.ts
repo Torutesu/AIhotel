@@ -1,4 +1,5 @@
 import type { Prisma, PrismaClient } from '@prisma/client'
+import type { prisma } from '../lib/prisma.js'
 import { AlertSeverity, DemandLevel } from '@prisma/client'
 import { addUtcDays } from '../lib/date.js'
 
@@ -9,7 +10,7 @@ import { addUtcDays } from '../lib/date.js'
 // 決定的な擬似乱数を使うので、同じ日に作れば同じ値になる（seed の冪等性 — M-4）。
 // 既存の行は削除・upsert で置き換えるので、同じホテルに対して何度呼んでもよい。
 
-type Db = PrismaClient | Prisma.TransactionClient
+type Db = PrismaClient | Prisma.TransactionClient | typeof prisma
 
 function createRng(seed: number) {
   let state = seed
