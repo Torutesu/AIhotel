@@ -5,6 +5,7 @@
 // 各カードから PATCH /dashboard/alerts/:id で確認済み・解決済みにできる（X-4）。
 // 当月だけでなく先々（翌月以降）の注意点も並ぶため、対象の月を「当月」「11月（先々）」のように添える（PDF a01）。
 
+import { useState } from "react"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { AlertActions } from "@/components/alert-actions"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -44,6 +45,10 @@ interface AlertsCardProps {
 }
 
 export function AlertsCard({ alerts, loading, onAlertNavigate, onAlertUpdated }: AlertsCardProps) {
+  const [roomTypeFilter, setRoomTypeFilter] = useState("all")
+  const types = Array.from(new Map(alerts.flatMap(a => a.roomType ? [[a.roomType.id, a.roomType] as const] : [])).values())
+  const shown = alerts.filter(a => a.status !== "RESOLVED" && (roomTypeFilter === "all" || (roomTypeFilter === "total" ? !a.roomTypeId : a.roomTypeId === roomTypeFilter)))
+  const highest = shown.length ? Math.max(...shown.map(a => a.level)) : null
   const alertStyleFor = (alert: AlertItem) => {
     const level = alert.level ?? (alert.severity === "RED" ? 5 : 4)
     return level === 5
@@ -55,11 +60,15 @@ export function AlertsCard({ alerts, loading, onAlertNavigate, onAlertUpdated }:
     <Card>
       <CardHeader className="pb-1">
         <div className="space-y-2">
-          <CardTitle className="flex items-center gap-2 text-base font-semibold">アラート{!loading && <span className="rounded-md bg-secondary px-2 py-0.5 text-xs font-medium tabular-nums">{alerts.length}</span>}</CardTitle>
+          <CardTitle className="flex items-center gap-2 text-base font-semibold">アラート{!loading && <span className="rounded-md bg-secondary px-2 py-0.5 text-xs font-medium tabular-nums">{shown.length}</span>}</CardTitle>
           <p className="max-w-3xl text-xs leading-relaxed text-muted-foreground">
             当月と先々の予約・料金で、確認が必要な項目です。
           </p>
         </div>
+        {!loading && types.length > 0 && <div className="flex flex-wrap items-center gap-3 py-2">
+          <label className="text-xs">部屋タイプ<select aria-label="アラートの部屋タイプ" className="ml-2 h-11 rounded-md border bg-background px-2 text-sm" value={roomTypeFilter} onChange={e => setRoomTypeFilter(e.target.value)}><option value="all">ALL（全タイプ・全館）</option><option value="total">TOTAL（全館）</option>{types.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}</select></label>
+          <span className="text-xs text-muted-foreground" role="status">{highest ? `最高 Level ${highest}` : "該当なし"}</span>
+        </div>}
       </CardHeader>
       <CardContent className="pt-0">
         {loading ? (
@@ -67,13 +76,13 @@ export function AlertsCard({ alerts, loading, onAlertNavigate, onAlertUpdated }:
             <Skeleton className="h-16 w-full" />
             <Skeleton className="h-16 w-full" />
           </div>
-        ) : alerts.length === 0 ? (
+        ) : shown.length === 0 ? (
           <p className="text-sm text-muted-foreground">
             現在、対応が必要なアラート（Level 5・4）はありません。
           </p>
         ) : (
           <ul className="max-h-[320px] overflow-y-auto overscroll-contain divide-y divide-border border-t border-border" aria-label="対応が必要なアラート" tabIndex={0}>
-            {alerts.map((alert) => {
+            {shown.map((alert) => {
               const style = alertStyleFor(alert)
               // 対象日・対象月の年月で遷移する（先々のアラートを今月の画面で開かない）
               const link = alertLinkFor(alert)
@@ -85,6 +94,7 @@ export function AlertsCard({ alerts, loading, onAlertNavigate, onAlertUpdated }:
                       <span className={`h-1.5 w-1.5 rounded-full ${style.dot}`} aria-hidden />
                       {style.label}
                     </span>
+                    <span className="text-muted-foreground">{alert.roomType?.name ?? "全館"}</span>
                     {period && <span className="text-muted-foreground">{period.label}</span>}
                     {link && (
                       <button

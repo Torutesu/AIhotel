@@ -68,4 +68,14 @@ suite('rank approval: real DB persistence, authorization and atomicity',()=>{
   expect(state.entries.find((e:{roomTypeId:string})=>e.roomTypeId===changes[1].roomTypeId)).toEqual(before.entries.find((e:{roomTypeId:string})=>e.roomTypeId===changes[1].roomTypeId))
  })
 
+ it('reads the previous JST day from persisted approval audit snapshots',async()=>{
+  const logs=await db.auditLog.findMany({where:{tenantId:prefix+'a',entity:'RankApprovalMonth'},orderBy:{createdAt:'asc'}})
+  const yesterday=new Date(`${todayJst().toISOString().slice(0,10)}T00:00:00+09:00`)
+  yesterday.setMilliseconds(-1)
+  await db.auditLog.update({where:{id:logs[0].id},data:{createdAt:yesterday}})
+  const state=(await get()).body.data
+  expect(state.previousDay.entries.map((e:{rank:number})=>e.rank)).toEqual([1,2])
+  expect(state.entries.find((e:{roomTypeId:string})=>e.roomTypeId===changes[0].roomTypeId).rank).toBe(80)
+ })
+
 })

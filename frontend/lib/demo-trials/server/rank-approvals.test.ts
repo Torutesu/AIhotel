@@ -37,3 +37,17 @@ it('80・100段階の承認入力を許可し上限外を拒否する',()=>{
  expect(rankApprovalSchema.safeParse({...input,changes:[{...changes[0],rank:100}]}).success).toBe(true)
  expect(rankApprovalSchema.safeParse({...input,changes:[{...changes[0],rank:101}]}).success).toBe(false)
 })
+
+it('旧形式の連続履歴を復元し、履歴が欠けている場合は不明にする',async()=>{
+ const {kv,a,ca}=await setup()
+ const state=await demoApproveRanks(kv,ca,{...period,expectedVersion:0,password:a.password,changes},null)
+ const key=`pricing:approved:${a.trial.id}:2030-2`
+ const stored=JSON.parse((await kv.get(key))!)
+ // 既存のchanges形式だけでも当日の初回承認前は未設定。
+ delete stored.history[0].before;delete stored.history[0].after
+ await kv.compareAndSet(key,(await kv.get(key))!,JSON.stringify(stored))
+ expect((await demoRankApprovals(kv,ca,period)).previousDay?.entries).toEqual([])
+ stored.history[0].version=5;stored.state={...state,version:5}
+ await kv.compareAndSet(key,(await kv.get(key))!,JSON.stringify(stored))
+ expect((await demoRankApprovals(kv,ca,period)).previousDay?.entries).toBeNull()
+})

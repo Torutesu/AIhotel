@@ -451,6 +451,7 @@ model RoomType {
   updatedAt DateTime @updatedAt
 
   dailyRoomData          DailyRoomData[]
+  alerts                 Alert[]
   aiPriceRecommendations AiPriceRecommendation[]
   reservations           Reservation[]
   roomClosures           RoomClosure[]
@@ -835,6 +836,8 @@ model Alert {
   tenant     Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   hotelId    String
   hotel      Hotel         @relation(fields: [hotelId], references: [id], onDelete: Cascade)
+  roomTypeId String?
+  roomType RoomType? @relation(fields: [roomTypeId], references: [id], onDelete: SetNull)
   severity   AlertSeverity
   /// 重要度レベル 1-5（5が最重要）。ダッシュボードには5・4のみ表示する（F-DASH-05）
   level      Int           @default(3)

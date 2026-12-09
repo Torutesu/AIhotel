@@ -118,6 +118,8 @@ export interface KpiSnapshot {
 }
 
 export interface AlertItem {
+  roomTypeId?: string | null
+  roomType?: { id: string; name: string } | null
   id: string
   severity: "RED" | "YELLOW"
   /** 重要度 1-5（5が最重要）。ダッシュボードは5・4のみ表示（F-DASH-05） */
