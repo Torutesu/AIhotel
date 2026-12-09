@@ -3,6 +3,7 @@ import type { UserRole } from '@prisma/client'
 import { verifyAccessToken, JWTPayload } from '../lib/auth.js'
 import { ApiError, NotFoundError } from './errorHandler.js'
 import { findActiveHotelService } from '../services/hotelsService.js'
+import { recordPlatformAccess } from '../services/auditService.js'
 import { resolveAuthSubjectService } from '../services/authService.js'
 import { IP_NOT_ALLOWED_MESSAGE } from '../lib/ipAllowlist.js'
 
@@ -139,8 +140,19 @@ export function requireHotelAccess(hotelIdExtractor: (req: Request) => unknown) 
       // ADMIN は以降のテナント判定に落として自テナント内に閉じ込める。
       // hotelId 未指定は後段の zod 検証に任せる
       if (req.user.role === 'PLATFORM_ADMIN') {
-        if (requestedHotelId && !(await findActiveHotelService(requestedHotelId))) {
-          throw new NotFoundError('ホテル')
+        if (requestedHotelId) {
+          const hotel = await findActiveHotelService(requestedHotelId)
+          if (!hotel) throw new NotFoundError('ホテル')
+          // 運営がテナントのデータを開いたことを残す（要件書 I-5・クラウドチェック 9-4。閲覧も含めて1年保持）
+          await recordPlatformAccess({
+            userId: req.user.userId,
+            tenantId: hotel.tenantId,
+            hotelId: hotel.id,
+            method: req.method,
+            path: req.originalUrl,
+            ipAddress: req.ip,
+            userAgent: req.headers['user-agent'],
+          })
         }
         return next()
       }
