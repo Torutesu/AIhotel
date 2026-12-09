@@ -84,3 +84,26 @@ it("タイプとTOTALを分離し、ALLは最高レベルを表示、解決済�
  expect(screen.getByText("全館の課題")).toBeTruthy()
  expect(screen.queryByText("タイプ2の課題")).toBeNull()
 })
+
+
+it("再取得で選択タイプが消えても全館の未解決アラートを隠さない", () => {
+  const total = alert({id:"total",title:"全館で確認が必要",level:4})
+  const typed = alert({id:"type",title:"タイプで確認が必要",level:5,roomTypeId:"r1",roomType:{id:"r1",name:"ツイン"}})
+  const {rerender} = render(<AlertsCard loading={false} alerts={[total,typed]} />)
+  fireEvent.change(screen.getByLabelText("アラートの部屋タイプ"),{target:{value:"r1"}})
+  expect(screen.queryByText(total.title)).toBeNull()
+  rerender(<AlertsCard loading={false} alerts={[total]} />)
+  expect(screen.getByText(total.title)).toBeTruthy()
+  expect(screen.queryByText("現在、対応が必要なアラート（Level 5・4）はありません。")).toBeNull()
+})
+
+it("絞り込んだタイプが0件のとき全館にアラートがないとは表示しない", () => {
+  render(<AlertsCard loading={false} alerts={[
+    alert({id:"total",title:"全館で確認が必要"}),
+    alert({id:"done",roomTypeId:"r1",roomType:{id:"r1",name:"ツイン"},status:"RESOLVED"}),
+  ]} />)
+  fireEvent.change(screen.getByLabelText("アラートの部屋タイプ"),{target:{value:"r1"}})
+  expect(screen.getByText("選択した部屋タイプには、対応が必要なアラートはありません。")).toBeTruthy()
+  fireEvent.change(screen.getByLabelText("アラートの部屋タイプ"),{target:{value:"all"}})
+  expect(screen.getByText("全館で確認が必要")).toBeTruthy()
+})

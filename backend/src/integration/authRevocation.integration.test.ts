@@ -130,7 +130,8 @@ describeIntegration('無効化・降格・テナント停止の即時反映（#7
 
     it('5回連続で失敗するとロックされ、正しいパスワードでも同じ文言で失敗する', async () => {
       for (let i = 0; i < 5; i++) {
-        expect((await attempt('WrongPass1')).status).toBe(401)
+        const failure = await attempt('WrongPass1')
+        expect(failure.status, JSON.stringify(failure.body)).toBe(401)
       }
 
       const res = await attempt(PASSWORD)
@@ -147,11 +148,13 @@ describeIntegration('無効化・降格・テナント停止の即時反映（#7
 
     it('上限未満の失敗は成功ログインで数え直しになる', async () => {
       for (let i = 0; i < 4; i++) {
-        expect((await attempt('WrongPass1')).status).toBe(401)
+        const failure = await attempt('WrongPass1')
+        expect(failure.status, JSON.stringify(failure.body)).toBe(401)
       }
       expect((await attempt(PASSWORD)).status).toBe(200)
       for (let i = 0; i < 4; i++) {
-        expect((await attempt('WrongPass1')).status).toBe(401)
+        const failure = await attempt('WrongPass1')
+        expect(failure.status, JSON.stringify(failure.body)).toBe(401)
       }
       // 通算8回失敗しているが、成功で数え直しているのでロックされていない
       expect((await attempt(PASSWORD)).status).toBe(200)

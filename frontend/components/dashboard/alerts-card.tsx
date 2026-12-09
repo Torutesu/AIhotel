@@ -5,7 +5,7 @@
 // 各カードから PATCH /dashboard/alerts/:id で確認済み・解決済みにできる（X-4）。
 // 当月だけでなく先々（翌月以降）の注意点も並ぶため、対象の月を「当月」「11月（先々）」のように添える（PDF a01）。
 
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { AlertActions } from "@/components/alert-actions"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -47,6 +47,11 @@ interface AlertsCardProps {
 export function AlertsCard({ alerts, loading, onAlertNavigate, onAlertUpdated }: AlertsCardProps) {
   const [roomTypeFilter, setRoomTypeFilter] = useState("all")
   const types = Array.from(new Map(alerts.flatMap(a => a.roomType ? [[a.roomType.id, a.roomType] as const] : [])).values())
+  useEffect(() => {
+    if (!loading && roomTypeFilter !== "all" && roomTypeFilter !== "total" && !alerts.some(a => a.roomType?.id === roomTypeFilter)) {
+      setRoomTypeFilter("all")
+    }
+  }, [alerts, loading, roomTypeFilter])
   const shown = alerts.filter(a => a.status !== "RESOLVED" && (roomTypeFilter === "all" || (roomTypeFilter === "total" ? !a.roomTypeId : a.roomTypeId === roomTypeFilter)))
   const highest = shown.length ? Math.max(...shown.map(a => a.level)) : null
   const alertStyleFor = (alert: AlertItem) => {
@@ -78,7 +83,7 @@ export function AlertsCard({ alerts, loading, onAlertNavigate, onAlertUpdated }:
           </div>
         ) : shown.length === 0 ? (
           <p className="text-sm text-muted-foreground">
-            現在、対応が必要なアラート（Level 5・4）はありません。
+            {roomTypeFilter === "all" ? "現在、対応が必要なアラート（Level 5・4）はありません。" : "選択した部屋タイプには、対応が必要なアラートはありません。"}
           </p>
         ) : (
           <ul className="max-h-[320px] overflow-y-auto overscroll-contain divide-y divide-border border-t border-border" aria-label="対応が必要なアラート" tabIndex={0}>
