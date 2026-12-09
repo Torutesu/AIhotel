@@ -15,6 +15,21 @@ export interface LoginResult {
   tokens: { accessToken: string; refreshToken: string }
 }
 
+/** GET /api/v1/auth/mfa — 本人の多要素認証（21-3・23-2） */
+export interface MfaStatus {
+  /** この環境で使えるか（サーバーに暗号化の鍵が設定されているか） */
+  available: boolean
+  enabled: boolean
+  enabledAt: string | null
+  recoveryCodesRemaining: number
+}
+
+/** POST /api/v1/auth/mfa/setup — 認証アプリに読ませる URI と、手で入れる鍵 */
+export interface MfaSetup {
+  secret: string
+  otpauthUri: string
+}
+
 /** 1軸ぶんの比較結果（F-DASH-02）。比率は実績÷目標、目標未設定なら null */
 export interface ComparisonAxis {
   budgetRevenue: number | null

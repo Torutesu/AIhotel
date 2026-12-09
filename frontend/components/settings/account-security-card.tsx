@@ -1,6 +1,6 @@
 "use client"
 
-// アカウントのセキュリティ（#89）: パスワード変更と、すべての端末からのログアウト。
+// アカウントのセキュリティ（#89）: パスワード変更・多要素認証（21-3・23-2）・すべての端末からのログアウト。
 // どのロールでも自分のアカウントに対して使える。
 
 import { useState } from "react"
@@ -13,6 +13,7 @@ import { Separator } from "@/components/ui/separator"
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { useAuth } from "@/components/auth-provider"
 import { PasswordChangeForm } from "@/components/settings/password-change-form"
+import { MfaSection } from "@/components/settings/mfa-section"
 import { api, ApiClientError } from "@/lib/api"
 
 export function AccountSecurityCard() {
@@ -35,10 +36,12 @@ export function AccountSecurityCard() {
     <Card>
       <CardHeader>
         <CardTitle>アカウントのセキュリティ</CardTitle>
-        <CardDescription>自分のパスワードの変更と、ログイン中の端末の管理を行います。</CardDescription>
+        <CardDescription>自分のパスワードの変更・多要素認証の設定と、ログイン中の端末の管理を行います。</CardDescription>
       </CardHeader>
       <CardContent className="space-y-6">
         <PasswordChangeForm />
+        <Separator />
+        <MfaSection />
         <Separator />
         <div className="space-y-2">
           <p className="text-sm font-medium">すべての端末からログアウト</p>

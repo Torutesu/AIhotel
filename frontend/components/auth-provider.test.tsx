@@ -161,7 +161,7 @@ describe("AuthProvider", () => {
       screen.getByText("ログイン").click()
     })
 
-    expect(mockApi.login).toHaveBeenCalledWith("manager@example.com", "Admin1234")
+    expect(mockApi.login).toHaveBeenCalledWith("manager@example.com", "Admin1234", undefined)
     await waitFor(() => expect(screen.getByTestId("user")).toHaveTextContent(USER.email))
     // hotelId を持たないユーザーは自テナントの全ホテルを切り替えられる（X-5）
     expect(screen.getByTestId("hotels")).toHaveTextContent("2")

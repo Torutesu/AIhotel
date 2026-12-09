@@ -395,6 +395,11 @@ export const adminEndpoints = {
     return rawRequest(`/api/v1/users/${id}/reset-password`, { method: "POST" })
   },
 
+  /** 利用者の多要素認証を外す（端末をなくしたとき — 21-3・23-2）。権限は一時パスワードの発行と同じ */
+  async resetUserMfa(id: string): Promise<void> {
+    await rawRequest(`/api/v1/users/${id}/reset-mfa`, { method: "POST" })
+  },
+
   /** 監査ログ（ADMIN 以上 — #89）。nextCursor を cursor に渡すと続きを取れる */
   auditLogs(params: {
     hotelId: string
