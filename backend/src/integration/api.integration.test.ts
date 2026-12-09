@@ -372,7 +372,7 @@ describeIntegration('API 統合テスト', () => {
         .set('Authorization', `Bearer ${tokens.otherManager}`)
         .send({ hotelId: HOTEL_A, status: 'ACKNOWLEDGED' })
 
-      expect(res.status).toBe(403)
+      expect(res.status, JSON.stringify(res.body)).toBe(403)
       const alert = await prisma.alert.findUnique({ where: { id: ALERT_ID } })
       expect(alert?.status).toBe('OPEN')
     })
@@ -383,7 +383,7 @@ describeIntegration('API 統合テスト', () => {
         .set('Authorization', `Bearer ${tokens.otherManager}`)
         .send({ hotelId: HOTEL_A, year: 2031, month: 2 })
 
-      expect(res.status).toBe(403)
+      expect(res.status, JSON.stringify(res.body)).toBe(403)
       expect(res.body.data).toBeUndefined()
       const count = await prisma.kpiSnapshot.count({
         where: { hotelId: HOTEL_A, targetYear: 2031, targetMonth: 2 },
@@ -396,7 +396,7 @@ describeIntegration('API 統合テスト', () => {
         .get(`/api/v1/dashboard/kpi?hotelId=${HOTEL_B}&year=2030&month=1`)
         .set('Authorization', `Bearer ${tokens.manager}`)
 
-      expect(res.status).toBe(403)
+      expect(res.status, JSON.stringify(res.body)).toBe(403)
       expect(res.body.success).toBe(false)
     })
 
@@ -414,7 +414,7 @@ describeIntegration('API 統合テスト', () => {
         .get(`/api/v1/dashboard/kpi?hotelId=${HOTEL_B}&year=2030&month=1`)
         .set('Authorization', `Bearer ${tokens.tenantManager}`)
 
-      expect(res.status).toBe(403)
+      expect(res.status, JSON.stringify(res.body)).toBe(403)
     })
 
     it('GET /hotels は自テナントのホテルだけを返す', async () => {
@@ -434,7 +434,7 @@ describeIntegration('API 統合テスト', () => {
         .set('Authorization', `Bearer ${tokens.operator}`)
         .send({ hotelId: HOTEL_A, year: 2030, months: [{ month: 1, budgetRevenue: 1 }] })
 
-      expect(res.status).toBe(403)
+      expect(res.status, JSON.stringify(res.body)).toBe(403)
       expect(res.body.success).toBe(false)
     })
   })
@@ -453,7 +453,7 @@ describeIntegration('API 統合テスト', () => {
           .get(`/api/v1/hotels/${HOTEL_B}`)
           .set('Authorization', `Bearer ${tokens.admin}`)
 
-        expect(res.status).toBe(403)
+        expect(res.status, JSON.stringify(res.body)).toBe(403)
         expect(res.body.success).toBe(false)
       })
 
@@ -462,7 +462,7 @@ describeIntegration('API 統合テスト', () => {
           .get(`/api/v1/dashboard/kpi?hotelId=${HOTEL_B}&year=2030&month=1`)
           .set('Authorization', `Bearer ${tokens.admin}`)
 
-        expect(res.status).toBe(403)
+        expect(res.status, JSON.stringify(res.body)).toBe(403)
       })
 
       it('POST /settings/price-ranks（他テナントのホテル）は 403', async () => {
@@ -471,7 +471,7 @@ describeIntegration('API 統合テスト', () => {
           .set('Authorization', `Bearer ${tokens.admin}`)
           .send({ hotelId: HOTEL_B, rank: 30, label: 'X30', price1P: 1000, price2P: 2000 })
 
-        expect(res.status).toBe(403)
+        expect(res.status, JSON.stringify(res.body)).toBe(403)
         // 実際に書き込まれていないこと
         const leaked = await prisma.priceRank.findFirst({
           where: { hotelId: HOTEL_B, rank: 30 },
@@ -485,7 +485,7 @@ describeIntegration('API 統合テスト', () => {
           .set('Authorization', `Bearer ${tokens.admin}`)
           .send({ label: '乗っ取り' })
 
-        expect(res.status).toBe(403)
+        expect(res.status, JSON.stringify(res.body)).toBe(403)
         const row = await prisma.priceRank.findUnique({ where: { id: PRICE_RANK_B } })
         expect(row?.label).toBe('B01')
       })
@@ -495,7 +495,7 @@ describeIntegration('API 統合テスト', () => {
           .delete(`/api/v1/settings/price-ranks/${PRICE_RANK_B}?hotelId=${HOTEL_B}`)
           .set('Authorization', `Bearer ${tokens.admin}`)
 
-        expect(res.status).toBe(403)
+        expect(res.status, JSON.stringify(res.body)).toBe(403)
         const row = await prisma.priceRank.findUnique({ where: { id: PRICE_RANK_B } })
         expect(row).not.toBeNull()
       })
@@ -506,7 +506,7 @@ describeIntegration('API 統合テスト', () => {
           .set('Authorization', `Bearer ${tokens.admin}`)
           .send({ name: '乗っ取りホテル' })
 
-        expect(res.status).toBe(403)
+        expect(res.status, JSON.stringify(res.body)).toBe(403)
         const hotel = await prisma.hotel.findUnique({ where: { id: HOTEL_B } })
         expect(hotel?.name).toBe('統合テストホテルB')
       })
@@ -517,7 +517,7 @@ describeIntegration('API 統合テスト', () => {
           .set('Authorization', `Bearer ${tokens.admin}`)
           .send({ name: '乗っ取りホテル' })
 
-        expect(res.status).toBe(403)
+        expect(res.status, JSON.stringify(res.body)).toBe(403)
       })
 
       it('DELETE /hotels/:id（他テナントのホテル）は 403', async () => {
@@ -525,7 +525,7 @@ describeIntegration('API 統合テスト', () => {
           .delete(`/api/v1/hotels/${HOTEL_B}`)
           .set('Authorization', `Bearer ${tokens.admin}`)
 
-        expect(res.status).toBe(403)
+        expect(res.status, JSON.stringify(res.body)).toBe(403)
         const hotel = await prisma.hotel.findUnique({ where: { id: HOTEL_B } })
         expect(hotel?.isActive).toBe(true)
       })
@@ -568,7 +568,7 @@ describeIntegration('API 統合テスト', () => {
           .get(`/api/v1/users?hotelId=${HOTEL_B}`)
           .set('Authorization', `Bearer ${tokens.admin}`)
 
-        expect(res.status).toBe(403)
+        expect(res.status, JSON.stringify(res.body)).toBe(403)
       })
 
       it('GET /hotels は自テナントのホテルだけを返す', async () => {
@@ -620,7 +620,7 @@ describeIntegration('API 統合テスト', () => {
           .set('Authorization', `Bearer ${tokens.admin}`)
           .send({ tenantId: TENANT_B, name: `${PREFIX}-越境ホテル`, totalRooms: 10 })
 
-        expect(res.status).toBe(403)
+        expect(res.status, JSON.stringify(res.body)).toBe(403)
         const leaked = await prisma.hotel.findFirst({
           where: { tenantId: TENANT_B, name: `${PREFIX}-越境ホテル` },
         })
@@ -633,7 +633,7 @@ describeIntegration('API 統合テスト', () => {
           .set('Authorization', `Bearer ${tokens.admin}`)
           .send({ tenantId: TENANT_A, name: `${PREFIX}-自テナント明示`, totalRooms: 10 })
 
-        expect(res.status).toBe(403)
+        expect(res.status, JSON.stringify(res.body)).toBe(403)
       })
     })
 
@@ -651,7 +651,7 @@ describeIntegration('API 統合テスト', () => {
             hotelId: HOTEL_A,
           })
 
-        expect(res.status).toBe(403)
+        expect(res.status, JSON.stringify(res.body)).toBe(403)
         expect(await prisma.user.findUnique({ where: { email } })).toBeNull()
       })
 
@@ -661,7 +661,7 @@ describeIntegration('API 統合テスト', () => {
           .set('Authorization', `Bearer ${tokens.admin}`)
           .send({ role: 'PLATFORM_ADMIN' })
 
-        expect(res.status).toBe(403)
+        expect(res.status, JSON.stringify(res.body)).toBe(403)
         const after = await prisma.user.findUnique({ where: { id: operatorUserId } })
         expect(after?.role).not.toBe('PLATFORM_ADMIN')
       })
@@ -672,7 +672,7 @@ describeIntegration('API 統合テスト', () => {
           .set('Authorization', `Bearer ${tokens.manager}`)
           .send({ role: 'PLATFORM_ADMIN' })
 
-        expect(res.status).toBe(403)
+        expect(res.status, JSON.stringify(res.body)).toBe(403)
       })
     })
 
@@ -809,7 +809,7 @@ describeIntegration('API 統合テスト', () => {
           .set('Authorization', `Bearer ${tokens.operator}`)
           .send({ hotelId: HOTEL_A, rank: 38, label: 'R38', price1P: 1000, price2P: 2000 })
 
-        expect(res.status).toBe(403)
+        expect(res.status, JSON.stringify(res.body)).toBe(403)
       })
 
       it('OPERATOR はホテルを作成できない（403）', async () => {
@@ -818,7 +818,7 @@ describeIntegration('API 統合テスト', () => {
           .set('Authorization', `Bearer ${tokens.operator}`)
           .send({ name: `${PREFIX}-operator作成`, totalRooms: 10 })
 
-        expect(res.status).toBe(403)
+        expect(res.status, JSON.stringify(res.body)).toBe(403)
       })
 
       it('MANAGER は自テナント内なら料金ランクを作成できる（201）', async () => {
@@ -836,7 +836,7 @@ describeIntegration('API 統合テスト', () => {
           .set('Authorization', `Bearer ${tokens.manager}`)
           .send({ name: `${PREFIX}-manager作成`, totalRooms: 10 })
 
-        expect(res.status).toBe(403)
+        expect(res.status, JSON.stringify(res.body)).toBe(403)
       })
 
       it('自分自身のロールは ADMIN でも変更できない（400）', async () => {
@@ -1039,7 +1039,7 @@ describeIntegration('API 統合テスト', () => {
         .get(`/api/v1/users?hotelId=${HOTEL_A}`)
         .set('Authorization', `Bearer ${tokens.operator}`)
 
-      expect(res.status).toBe(403)
+      expect(res.status, JSON.stringify(res.body)).toBe(403)
     })
 
     it('MANAGER が他ユーザーの名前を更新でき、oldValue つきの監査ログが残る', async () => {
@@ -1084,7 +1084,7 @@ describeIntegration('API 統合テスト', () => {
         .set('Authorization', `Bearer ${tokens.manager}`)
         .send({ role: 'ADMIN' })
 
-      expect(res.status).toBe(403)
+      expect(res.status, JSON.stringify(res.body)).toBe(403)
     })
 
     it('MANAGER は他テナントのユーザーを更新できない（404）', async () => {
@@ -1150,7 +1150,7 @@ describeIntegration('API 統合テスト', () => {
           hotelId: HOTEL_A,
         })
 
-      expect(res.status).toBe(403)
+      expect(res.status, JSON.stringify(res.body)).toBe(403)
     })
   })
 
@@ -1175,7 +1175,7 @@ describeIntegration('API 統合テスト', () => {
         .set('Authorization', `Bearer ${tokens.operator}`)
         .send({ hotelId: HOTEL_A, status: 'RESOLVED' })
 
-      expect(res.status).toBe(403)
+      expect(res.status, JSON.stringify(res.body)).toBe(403)
     })
 
     it('MANAGER は解決済みにでき、resolvedAt と監査ログが記録される', async () => {
@@ -1244,7 +1244,7 @@ describeIntegration('API 統合テスト', () => {
       const comparison = await request(app)
         .get(`/api/v1/dashboard/kpi/comparison?hotelId=${HOTEL_A}&year=2030&month=1`)
         .set('Authorization', `Bearer ${tokens.manager}`)
-      expect(comparison.status).toBe(200)
+      expect(comparison.status, JSON.stringify(comparison.body)).toBe(200)
       expect(comparison.body.data).toHaveLength(1)
     })
 
@@ -1254,7 +1254,7 @@ describeIntegration('API 統合テスト', () => {
         .set('Authorization', `Bearer ${tokens.operator}`)
         .send({ hotelId: HOTEL_A, year: 2030, month: 1 })
 
-      expect(res.status).toBe(403)
+      expect(res.status, JSON.stringify(res.body)).toBe(403)
     })
 
     it('着地シミュレーションを再計算すると AI 予測から着地値が入る', async () => {
@@ -1283,7 +1283,7 @@ describeIntegration('API 統合テスト', () => {
         .set('Authorization', `Bearer ${tokens.operator}`)
         .send({ hotelId: HOTEL_A, year: 2030, month: 1 })
 
-      expect(res.status).toBe(403)
+      expect(res.status, JSON.stringify(res.body)).toBe(403)
     })
   })
 
@@ -1310,7 +1310,7 @@ describeIntegration('API 統合テスト', () => {
         .get(`/api/v1/analysis/reviews?hotelId=${HOTEL_A}`)
         .set('Authorization', `Bearer ${tokens.otherManager}`)
 
-      expect(res.status).toBe(403)
+      expect(res.status, JSON.stringify(res.body)).toBe(403)
     })
   })
 

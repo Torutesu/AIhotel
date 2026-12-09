@@ -175,6 +175,7 @@ describeIntegration('無効化・降格・テナント停止の即時反映（#7
       const statuses: number[] = []
       for (let i = 0; i < 61; i++) {
         const res = await request(app).post('/api/v1/auth/refresh').send({ refreshToken: `invalid-${i}` })
+        expect([401, 429], JSON.stringify(res.body)).toContain(res.status)
         statuses.push(res.status)
       }
       // 同じファイルの前のテストでも更新を呼んでいるので、429 になる位置は厳密には決めない。

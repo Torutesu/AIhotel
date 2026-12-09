@@ -20,6 +20,10 @@ export default defineConfig({
   resolve: {
     alias: [
       {
+        find: /^supertest$/,
+        replacement: fileURLToPath(new URL('./src/test/httpRequest.ts', import.meta.url)),
+      },
+      {
         find: /^@hotel-revenue-system\/shared\/(pricing|validation)$/,
         replacement: fileURLToPath(new URL('../shared/$1/index.ts', import.meta.url)),
       },

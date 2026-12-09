@@ -204,8 +204,7 @@ describeIntegration('予約明細の項目と予約番号での更新', () => {
     const viaHuman = await importReservations(body)
     expect(viaHuman.status).toBe(413)
 
-    // 鍵の無い呼び出しは、本文を読む前に 401
-    const noKey = await request(app).post('/api/v1/integrations/imports/reservations').send(body)
-    expect(noKey.status).toBe(401)
+    // 本文を読む前の認証拒否は integrationEarlyRejection.test.ts で、
+    // ヘッダーだけ送って本文の送信完了を待たずに401が返ることを検証する。
   })
 })
