@@ -250,9 +250,10 @@ describeIntegration('デモ画面の修正で足した API（2026-10）', () => 
         budgetRooms: null,
         recommendedRank: 20,
       })
-      // 日のタイプ・需要のアラートは日の性質なので ALL と同じ
+      // 日のタイプは日の性質なので ALL と同じ
       expect(day15.dayType).toBe(all.body.data.calendar[14].dayType)
-      expect(day15.demandLevel).toBe('C')
+      // 需要のアラートはタイプの予測稼働率から（CLIENT-Q4 — 0.575 は 0.5 超 0.65 以下で D）
+      expect(day15.demandLevel).toBe('D')
     })
 
     it('他ホテル（他テナント）の部屋タイプ・形式の不正な ID は受け付けない', async () => {
