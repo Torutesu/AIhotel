@@ -250,9 +250,8 @@ describeIntegration('デモ画面の修正で足した API（2026-10）', () => 
         budgetRooms: null,
         recommendedRank: 20,
       })
-      // 日のタイプは日の性質なので ALL と同じ
+      // 日のタイプは共通。需要水準はタイプ別の予測稼働率57.5%なのでD（CLIENT-Q4）。
       expect(day15.dayType).toBe(all.body.data.calendar[14].dayType)
-      // 需要のアラートはタイプの予測稼働率から（CLIENT-Q4 — 0.575 は 0.5 超 0.65 以下で D）
       expect(day15.demandLevel).toBe('D')
     })
 

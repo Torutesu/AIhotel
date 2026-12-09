@@ -1066,7 +1066,7 @@ describeIntegration('API 統合テスト', () => {
         .set('Authorization', `Bearer ${tokens.manager}`)
         .send({ name: '統合テストオペレーター（改名）' })
 
-      expect(res.status).toBe(200)
+      expect(res.status, JSON.stringify(res.body)).toBe(200)
       expect(res.body.data.name).toBe('統合テストオペレーター（改名）')
 
       const log = await prisma.auditLog.findFirst({
