@@ -52,6 +52,11 @@ test('workbook UI: KPI groups, rank review, report and WebKit mobile dark mode',
   expect(await grid.locator('thead').evaluate(el=>getComputedStyle(el).position)).toBe('sticky')
   await visitor.screenshot({path:'test-results/workbook-pricing.png',fullPage:true,animations:'disabled'})
   await visitor.getByRole('tab',{name:'ランク変更案',exact:true}).click()
+  await expect(visitor.getByRole('region',{name:'TOTAL比較',exact:true})).toBeVisible()
+  await visitor.getByRole('combobox',{name:'TOTAL比較の対象'}).selectOption({index:1})
+  await expect(visitor.getByRole('columnheader',{name:'日のタイプ',exact:true})).toBeVisible()
+  await visitor.getByRole('combobox',{name:'TOTAL比較の対象'}).selectOption('month')
+  await visitor.getByRole('region',{name:'TOTAL比較',exact:true}).screenshot({path:'test-results/client-total-comparison.png'})
   const select=visitor.locator('select[aria-label$="の変更ランク"]').first()
   await expect(select).toBeEnabled()
   await select.selectOption({index:1})
@@ -81,7 +86,11 @@ test('workbook UI: KPI groups, rank review, report and WebKit mobile dark mode',
           console.info('Mobile rank selected')
           await expect(phone.getByRole('button',{name:'一括承認（1件）',exact:true})).toBeVisible()
         }
-        if(tab==='reports') await expect(phone.getByText('月次報告フォーム案',{exact:true})).toBeVisible()
+        if(tab==='reports') {
+          await expect(phone.getByText('月次報告フォーム案',{exact:true})).toBeVisible()
+          await expect(phone.getByRole('button',{name:'レポートをダウンロード'})).toBeDisabled()
+          await expect(phone.getByText(/デモでは画面プレビューをご覧/)).toBeVisible()
+        }
         await phone.getByText(tab==='dashboard' ? 'KPI進捗状況' : tab==='pricing' ? '部屋タイプ別ランク変更' : '月次報告フォーム案',{exact:true}).last().scrollIntoViewIfNeeded()
         expect(await phone.evaluate(()=>document.documentElement.scrollWidth)).toBe(375)
         await phone.screenshot({path:`test-results/workbook-mobile-${theme}-${tab}.png`,fullPage:true,animations:'disabled'})

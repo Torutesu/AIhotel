@@ -3,8 +3,6 @@
 // AI総合予測コメント（D-13 で実データに）。日次バッチが Claude API で作る外部需要の総合コメント（AiComment の section = external-outlook）。
 // 【総合見通し】【注意事項】【推奨アクション】の段落を、見出しを太字にして出す。まだ作られていなければそう書く。
 
-import { Sparkles } from "lucide-react"
-
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { ErrorState } from "@/components/error-state"
 import { formatGeneratedAt } from "@/components/pricing/ai-pricing-proposals"
@@ -29,7 +27,6 @@ export function AiOutlookCard({ hotelId }: { hotelId: string | null }) {
     <Card className="border-border bg-card" data-testid="ai-outlook">
       <CardHeader>
         <CardTitle className="flex flex-wrap items-center gap-2">
-          <Sparkles className="h-5 w-5 text-primary" aria-hidden />
           AI総合予測コメント
           {query.data && (
             <span className="text-xs font-normal text-muted-foreground">（{formatGeneratedAt(query.data.generatedAt)} に AI が作成）</span>
@@ -42,7 +39,7 @@ export function AiOutlookCard({ hotelId }: { hotelId: string | null }) {
         ) : query.error ? (
           <ErrorState message={query.error} onRetry={query.reload} />
         ) : !query.data ? (
-          <p className="text-sm text-muted-foreground">まだ AI のコメントがありません。日次バッチが毎朝、外部要因と需要予測をもとに作ります。</p>
+          <p className="text-sm text-muted-foreground">まだ AI のコメントがありません。外部要因と需要予測をもとに、毎朝更新します。</p>
         ) : (
           <div className="space-y-4 text-sm leading-relaxed">
             {splitSections(query.data.content).map((s, i) => (

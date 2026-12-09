@@ -819,7 +819,7 @@ export interface ReviewScore {
 }
 
 /** App-approved ranks; never imply transmission to an external rate controller. */
-export interface RankChange { date: string; roomTypeId: string; rank: number }
-export interface ApprovedRank extends RankChange { label: string; approvedBy: string; approvedAt: string }
-export interface RankApprovalState { hotelId: string; year: number; month: number; version: number; entries: ApprovedRank[] }
+export interface RankChange { date: string; roomTypeId: string; rank: number; keep?: boolean }
+export interface ApprovedRank extends RankChange { decision?: "KEEP" | "UP" | "DOWN" | "SET"; previousRank?: number; label: string; approvedBy: string; approvedAt: string }
+export interface RankApprovalState { hotelId: string; year: number; month: number; version: number; entries: ApprovedRank[]; previousDay?: { date: string; entries: ApprovedRank[] | null } }
 export interface ApproveRanksRequest { hotelId: string; year: number; month: number; expectedVersion: number; password: string; changes: RankChange[] }

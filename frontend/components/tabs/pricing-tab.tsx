@@ -16,6 +16,7 @@ import { ErrorCard } from "@/components/error-state"
 import { LabeledMonthPicker } from "@/components/month-picker"
 import { useAppState, usePeriod } from "@/components/app-state-provider"
 import { useAuth } from "@/components/auth-provider"
+import { useJstDate } from "@/hooks/use-jst-date"
 import { useApiQuery } from "@/hooks/use-api-query"
 
 import { LandingForecastSummary } from "@/components/pricing/landing-forecast-summary"
@@ -47,6 +48,11 @@ export function PricingTab({ focusDate, onFocusDateHandled }: PricingTabProps = 
   const { setTab } = useAppState()
   // 対象年月は全タブ共有（URL の ?year=&month= と同期 — U-8）
   const { year: selectedYear, month: selectedMonth, periodMonth, setPeriodMonth } = usePeriod()
+
+  const currentMonth = useJstDate().slice(0, 7)
+  useEffect(() => {
+    if (pricingView === "review" && periodMonth < currentMonth) setPeriodMonth(currentMonth)
+  }, [pricingView, periodMonth, currentMonth, setPeriodMonth])
 
   // 日別分析から遷移してきた日（該当行をハイライトする）
   const [highlightedDate, setHighlightedDate] = useState<string | null>(
@@ -231,6 +237,7 @@ export function PricingTab({ focusDate, onFocusDateHandled }: PricingTabProps = 
               id="pricing-period"
               label="表示月"
               value={periodMonth}
+              minMonth={pricingView === "review" ? currentMonth : undefined}
               onChange={setPeriodMonth}
             />
 

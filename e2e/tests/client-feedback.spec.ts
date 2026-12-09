@@ -14,6 +14,11 @@ test('クライアント指摘: 実APIの予約比較・年度・ランク承認
   await expect(page.getByRole('columnheader',{name:'年度累計実績',exact:true})).toBeVisible()
   await page.getByRole('button',{name:'ダイナミックプライシング',exact:true}).click()
   await page.getByRole('tab',{name:'ランク変更案',exact:true}).click()
+  await expect(page.getByRole('region',{name:'TOTAL比較',exact:true})).toBeVisible()
+  await page.getByRole('combobox',{name:'TOTAL比較の対象'}).selectOption({index:1})
+  await expect(page.getByRole('columnheader',{name:'日のタイプ',exact:true})).toBeVisible()
+  await page.getByRole('combobox',{name:'TOTAL比較の対象'}).selectOption('month')
+  await page.getByRole('region',{name:'TOTAL比較',exact:true}).screenshot({path:'test-results/client-total-real-api.png'})
   const field = page.locator('select[aria-label$="の変更ランク"]').first()
   await expect(field).toBeEnabled()
   const options = await field.locator('option').evaluateAll(elements => elements.map(el => (el as HTMLOptionElement).value).filter(Boolean))
@@ -29,4 +34,16 @@ test('クライアント指摘: 実APIの予約比較・年度・ランク承認
   expect((await response).status()).toBe(200)
   await expect(dialog).toBeHidden()
   await expect(page.getByRole('button',{name:'一括承認（0件）',exact:true})).toBeDisabled()
+})
+
+test('共通帳票のCSVを実APIからダウンロードできる',async({page})=>{
+ await login(page,ACCOUNTS.manager)
+ await page.goto('/?tab=reports')
+ await page.locator('#report-format').click()
+ await page.getByRole('option',{name:'CSV',exact:true}).click()
+ const downloaded=page.waitForEvent('download')
+ await page.getByRole('button',{name:'レポートをダウンロード',exact:true}).click()
+ const file=await downloaded
+ expect(file.suggestedFilename()).toMatch(/\.csv$/)
+ expect(await file.failure()).toBeNull()
 })

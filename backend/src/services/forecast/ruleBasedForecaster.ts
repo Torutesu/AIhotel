@@ -1,3 +1,4 @@
+import { demandAlertForOccupancy } from '@hotel-revenue-system/shared/pricing'
 import { prisma } from '../../lib/prisma.js'
 import { loadSellableRooms } from '../capacity.js'
 import { NotFoundError } from '../../middlewares/errorHandler.js'
@@ -145,11 +146,7 @@ export function computeWeekendAdjustment(targetDate: Date, weekendDays: WeekendS
  * 需要レベル5段階（A>0.9, B>0.8, C>0.65, D>0.5, それ以外E）
  */
 export function mapOccupancyToDemandLevel(occupancy: number): ForecastDemandLevel {
-  if (occupancy > 0.9) return 'A'
-  if (occupancy > 0.8) return 'B'
-  if (occupancy > 0.65) return 'C'
-  if (occupancy > 0.5) return 'D'
-  return 'E'
+  return demandAlertForOccupancy(occupancy) ?? 'E'
 }
 
 /**

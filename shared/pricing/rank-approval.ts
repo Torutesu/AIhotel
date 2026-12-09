@@ -16,8 +16,29 @@ export function rankChangesError(changes: RankChange[], year: number, month: num
   }
   return null
 }
+export function keepRankError(state: RankApprovalState, changes: RankChange[]): string | null {
+  return changes.some(c => c.keep && state.entries.find(e => rankCellKey(e) === rankCellKey(c))?.rank !== c.rank) ? "KEEPは承認済みランクと同じ値を指定してください" : null
+}
 export function applyRankApproval(state: RankApprovalState, changes: RankChange[], labels: Record<number, string>, actor: string, at: string): RankApprovalState {
   const entries = new Map(state.entries.map(e => [rankCellKey(e), e]))
-  for (const change of changes) entries.set(rankCellKey(change), { ...change, label: labels[change.rank], approvedBy: actor, approvedAt: at })
+  for (const change of changes) {
+    const previousRank = entries.get(rankCellKey(change))?.rank
+    const decision = previousRank == null ? 'SET' : change.rank === previousRank ? 'KEEP' : change.rank > previousRank ? 'UP' : 'DOWN'
+    entries.set(rankCellKey(change), { ...change, previousRank, decision, label: labels[change.rank], approvedBy: actor, approvedAt: at })
+  }
   return { ...state, version: state.version + 1, entries: [...entries.values()].sort((a,b) => rankCellKey(a).localeCompare(rankCellKey(b))) }
+}
+
+/** JST の前日終了時点。ドラフトは含めず、履歴なしを空の承認状態と混同しない。 */
+export function withPreviousDayRanks(state: RankApprovalState, history: Array<{ at: string; before?: RankApprovalState; after: RankApprovalState }>, now = new Date()): RankApprovalState {
+  const today = new Date(now.getTime() + 9 * 3600000).toISOString().slice(0, 10)
+  const boundary = new Date(`${today}T00:00:00+09:00`).getTime()
+  const date = new Date(boundary - 1 + 9 * 3600000).toISOString().slice(0, 10)
+  const valid = history.filter(h => h.after.hotelId === state.hotelId && h.after.year === state.year && h.after.month === state.month)
+    .sort((a, b) => a.after.version - b.after.version)
+  const prior = [...valid].reverse().find(h => Date.parse(h.at) < boundary)
+  const firstToday = valid.find(h => Date.parse(h.at) >= boundary)
+  const entries = prior?.after.entries ?? firstToday?.before?.entries ??
+    (state.entries.every(e => Date.parse(e.approvedAt) < boundary) ? state.entries : null)
+  return { ...state, previousDay: { date, entries } }
 }

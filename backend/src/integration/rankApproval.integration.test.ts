@@ -58,4 +58,33 @@ suite('rank approval: real DB persistence, authorization and atomicity',()=>{
   expect(state.version).toBe(2);expect(state.entries).toHaveLength(2)
   expect(await db.auditLog.count({where:{entity:'RankApprovalMonth',tenantId:prefix+'a'}})).toBe(2)
  })
+ it('persists rank 80 and reads it back without changing the other room type',async()=>{
+  await db.priceRank.create({data:{hotelId,tenantId:prefix+'a',rank:80,label:'R80',price1P:80000,price2P:100000,isActive:true}})
+  const before=(await get()).body.data
+  const res=await post({expectedVersion:before.version,changes:[{...changes[0],rank:80}]})
+  expect(res.status,JSON.stringify(res.body)).toBe(200)
+  const state=(await get()).body.data
+  expect(state.entries.find((e:{roomTypeId:string})=>e.roomTypeId===changes[0].roomTypeId).rank).toBe(80)
+  expect(state.entries.find((e:{roomTypeId:string})=>e.roomTypeId===changes[1].roomTypeId)).toEqual(before.entries.find((e:{roomTypeId:string})=>e.roomTypeId===changes[1].roomTypeId))
+ })
+
+ it('reads the previous JST day from persisted approval audit snapshots',async()=>{
+  const logs=await db.auditLog.findMany({where:{tenantId:prefix+'a',entity:'RankApprovalMonth'},orderBy:{createdAt:'asc'}})
+  const yesterday=new Date(`${todayJst().toISOString().slice(0,10)}T00:00:00+09:00`)
+  yesterday.setMilliseconds(-1)
+  await db.auditLog.update({where:{id:logs[0].id},data:{createdAt:yesterday}})
+  const state=(await get()).body.data
+  expect(state.previousDay.entries.map((e:{rank:number})=>e.rank)).toEqual([1,2])
+  expect(state.entries.find((e:{roomTypeId:string})=>e.roomTypeId===changes[0].roomTypeId).rank).toBe(80)
+ })
+
+ it('validates KEEP and preserves rank while recording the new actor and decision',async()=>{
+  const before=(await get()).body.data
+  expect((await post({expectedVersion:before.version,changes:[{...changes[0],keep:true,rank:1}]})).status).toBe(400)
+  expect((await get()).body.data.version).toBe(before.version)
+  const kept=await post({expectedVersion:before.version,changes:[{...changes[0],keep:true,rank:80}]})
+  expect(kept.status).toBe(200)
+  expect(kept.body.data.entries.find((e:{roomTypeId:string})=>e.roomTypeId===changes[0].roomTypeId)).toMatchObject({rank:80,previousRank:80,decision:'KEEP',approvedBy:'ADMIN'})
+ })
+
 })

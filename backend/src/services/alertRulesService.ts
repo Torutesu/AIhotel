@@ -1,3 +1,4 @@
+import { toRoomTypeDay, roomTypeMixFrom } from '@hotel-revenue-system/shared/pricing'
 import type { AlertSeverity } from '@prisma/client'
 import { prisma } from '../lib/prisma.js'
 import { NotFoundError } from '../middlewares/errorHandler.js'
@@ -36,6 +37,7 @@ const RULE_HIGH_DEMAND = 'HIGH_DEMAND'
 const RULE_RECOMMENDATION_ANOMALY = 'RECOMMENDATION_ANOMALY'
 
 export interface DesiredAlert {
+  roomTypeId?: string
   ruleKey: string
   severity: AlertSeverity
   level: number
@@ -194,7 +196,7 @@ export async function evaluateAlertsService(
 ): Promise<AlertEvaluationResult> {
   const hotel = await prisma.hotel.findFirst({
     where: { id: hotelId, isActive: true },
-    select: { tenantId: true },
+    select: { tenantId: true, totalRooms: true },
   })
   if (!hotel) throw new NotFoundError('ホテル')
 
@@ -214,7 +216,7 @@ export async function evaluateAlertsService(
         roomTypeId: null,
         date: { gte: today, lt: anomalyEnd },
       },
-      select: { date: true, demandLevel: true, predictedAdr: true },
+      select: { date: true, demandLevel: true, predictedAdr: true, predictedOccupancy: true },
     }),
     prisma.alert.findMany({
       where: { hotelId, ruleKey: { not: null }, status: { in: ['OPEN', 'ACKNOWLEDGED'] } },
@@ -277,6 +279,23 @@ export async function evaluateAlertsService(
   )
   if (anomaly) desired.set(anomaly.ruleKey, anomaly)
 
+  // タイプ別の需要注意。カレンダーと同じ販売構成・予測稼働率で評価する。
+  const [types, totals] = await Promise.all([
+    prisma.roomType.findMany({ where: { hotelId, tenantId: hotel.tenantId, isActive: true, count: { gt: 0 } } }),
+    prisma.dailyRoomData.groupBy({ by: ['roomTypeId'],
+      where: { roomType: { hotelId, tenantId: hotel.tenantId, isActive: true }, dailyData: { hotelId, date: { gte: addUtcDays(today, -90), lt: today } } },
+      _sum: { soldRooms: true, revenue: true } }),
+  ])
+  const totalCount = types.reduce((sum, type) => sum + type.count, 0)
+  for (const type of types) {
+    const mix = roomTypeMixFrom(totals.map(t => ({ roomTypeId: t.roomTypeId, soldRooms: t._sum.soldRooms ?? 0, revenue: t._sum.revenue ?? 0 })), type.id, type.count / totalCount)
+    const alert = evaluateHighDemand(recommendations.map(day => toRoomTypeDay({ ...day, recommendedPrice: null }, { count: type.count, hotelRooms: hotel.totalRooms, mix, actual: null })), today)
+    if (alert) {
+      const scoped = { ...alert, roomTypeId: type.id, ruleKey: `${RULE_HIGH_DEMAND}:TYPE:${type.id}` }
+      desired.set(scoped.ruleKey, scoped)
+    }
+  }
+
   // 今回評価した範囲の ruleKey だけを解決の対象にする（対象外の月のアラートは残す）
   const evaluatedLandingKeys = new Set(
     months.map(({ year, month }) => `${RULE_LANDING}:${year}-${String(month).padStart(2, '0')}`)
@@ -287,7 +306,7 @@ export async function evaluateAlertsService(
   const isPastLanding = (ruleKey: string) =>
     ruleKey.startsWith(`${RULE_LANDING}:`) && ruleKey.slice(RULE_LANDING.length + 1) < currentMonthKey
   const isEvaluated = (ruleKey: string) =>
-    ruleKey === RULE_HIGH_DEMAND ||
+    ruleKey === RULE_HIGH_DEMAND || ruleKey.startsWith(`${RULE_HIGH_DEMAND}:TYPE:`) ||
     ruleKey === RULE_RECOMMENDATION_ANOMALY ||
     evaluatedLandingKeys.has(ruleKey) ||
     isPastLanding(ruleKey)

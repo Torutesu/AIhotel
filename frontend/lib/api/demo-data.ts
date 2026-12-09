@@ -259,7 +259,7 @@ export function mockAlerts(minLevel?: number): AlertItem[] {
       severity: "RED",
       level: 5,
       title: "稼働率が予算を大幅に下回っています",
-      message: "来週火曜の予約積上が予算比 -18pt です。価格ランクの引き下げを検討してください。",
+      message: "対象日の予約積上が予算比 -18pt です。価格ランクの引き下げを検討してください。",
       linkTab: "pricing",
       targetDate: plusDays(4),
       status: "OPEN",
@@ -270,7 +270,7 @@ export function mockAlerts(minLevel?: number): AlertItem[] {
       severity: "YELLOW",
       level: 4,
       title: "競合価格との乖離が拡大",
-      message: "今週末の自社価格が競合水準より 12% 高くなっています。経過観察してください。",
+      message: "対象日の自社価格が競合水準より 12% 高くなっています。経過観察してください。",
       linkTab: "daily",
       targetDate: plusDays(2),
       status: "OPEN",
@@ -335,6 +335,13 @@ export function mockAlerts(minLevel?: number): AlertItem[] {
       detectedAt: today.toISOString(),
     },
   ]
+  all.push(...mockRoomTypes(MOCK_HOTEL_ID).filter(t => t.isActive).slice(0, 2).map((t, index): AlertItem => ({
+    id: `mock-alert-type-${t.id}`, roomTypeId: t.id, roomType: {id:t.id,name:t.name},
+    severity: index === 0 ? "RED" : "YELLOW", level: index === 0 ? 5 : 4,
+    title: index === 0 ? "予約の積み上がりが遅れています" : "高需要日の販売状況を確認してください",
+    message: index === 0 ? "この部屋タイプの予約室数が前年同時期を下回っています。料金と販売条件を確認してください。" : "この部屋タイプの予測稼働率が90%を超えています。残室と推奨ランクを確認してください。",
+    linkTab: "pricing", targetDate: plusDays(4), status:"OPEN", detectedAt:today.toISOString(),
+  })))
   // 画面で「確認済み」「解決済み」にした状態を反映する。解決済みはバックエンドと同じく一覧から外す
   const withStatus = all.map((a) => ({ ...a, status: mockAlertStatuses.get(a.id) ?? a.status }))
   const open = withStatus.filter((a) => a.status !== "RESOLVED")

@@ -15,7 +15,7 @@ export const getMonthlyReport = asyncHandler(async (req: Request, res: Response)
     hotelId: string
     year: number
     month: number
-    format: 'pdf' | 'excel'
+    format: 'pdf' | 'excel' | 'csv'
   }
 
   const { buffer, contentType, filename } = await getMonthlyReportService(hotelId, year, month, format)
@@ -37,7 +37,7 @@ export const getPeriodReport = asyncHandler(async (req: Request, res: Response) 
     fromYear: number
     fromMonth: number
     months: number
-    format: 'pdf' | 'excel'
+    format: 'pdf' | 'excel' | 'csv'
     kind?: keyof typeof PERIOD_TITLES
   }
   const { buffer, contentType, filename } = await getPeriodReportService(hotelId, fromYear, fromMonth, months, format, PERIOD_TITLES[kind ?? 'custom'])

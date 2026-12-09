@@ -132,8 +132,6 @@ export function DashboardTab({ onAlertNavigate }: DashboardTabProps) {
   )
   const alerts = notices?.alerts ?? NO_ALERTS
   const aiSummary = notices?.aiSummary ?? null
-  // 客室数は認証コンテキストが持つ選択中のホテルから取る（一覧 API を取り直さない）
-  const totalRooms = hotel?.totalRooms ?? null
 
   /** アラートの状態変更後にアラートだけ取り直す（X-4。画面全体の再取得は不要） */
   const reloadAlerts = useCallback(async () => {
@@ -164,8 +162,8 @@ export function DashboardTab({ onAlertNavigate }: DashboardTabProps) {
       {/* 予測の準備状況（D-13）。準備完了でないときだけ出す */}
       <ForecastReadinessCard hideWhenFull />
       <div className="space-y-6">
-        {/* 上部は現在〜先々のお知らせ（PDF a01）: ホテル名・客室数・アラート・AI解説。対象年月には連動しない */}
-        <PageHeading title={hotel?.name ?? "ダッシュボード"} eyebrow="ダッシュボード" actions={totalRooms != null ? <div className="flex items-baseline gap-2 rounded-lg border bg-card px-4 py-2"><span className="text-xs text-muted-foreground">客室数</span><span className="text-xl font-semibold tabular-nums">{totalRooms.toLocaleString()}<span className="ml-1 text-xs font-normal text-muted-foreground">室</span></span></div> : undefined} />
+        {/* 上部は現在〜先々のお知らせ（PDF a01）: ホテル名・アラート・AI解説。対象年月には連動しない */}
+        <PageHeading title={hotel?.name ?? "ダッシュボード"} eyebrow="ダッシュボード" />
 
         {noticesError ? (
           <ErrorCard message={noticesError} onRetry={reloadNotices} />

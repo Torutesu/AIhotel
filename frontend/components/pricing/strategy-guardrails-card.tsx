@@ -145,7 +145,7 @@ export function StrategyGuardrailsCard() {
               推奨の調整
             </CardTitle>
             <p className="mt-1 text-xs text-muted-foreground">
-              AIの推奨ランクにかける条件です。次の再計算（日次、または「AI予測値へリセット」）から反映されます。
+              AIの推奨ランクにかける条件です。次回の予測再計算から反映されます。保存直後には表示中の推奨値は変わりません。
               {!canEdit && `（変更には${ROLE_LABELS.MANAGER}以上の権限が必要です）`}
             </p>
           </div>

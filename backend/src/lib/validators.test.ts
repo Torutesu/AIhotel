@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
   loginSchema,
+  approveRanksSchema,
   registerSchema,
   createPriceRankSchema,
   updateStrategySchema,
@@ -366,5 +367,14 @@ describe('全体のチェックの並び（zod 4 の ifFieldsValid）', () => {
     if (!result.success) {
       expect(result.error.issues.map((i) => i.path.join('.'))).toEqual(['minRank'])
     }
+  })
+})
+
+
+describe('80段階施設の一括承認', () => {
+  const input = {hotelId:'hotel-1',year:2030,month:2,expectedVersion:0,password:'test-only',changes:[{date:'2030-02-02',roomTypeId:'room-1',rank:80}]}
+  it('80・100を許可し、101は拒否する', () => {
+    for (const rank of [80,100]) expect(approveRanksSchema.safeParse({...input,changes:[{...input.changes[0],rank}]}).success).toBe(true)
+    expect(approveRanksSchema.safeParse({...input,changes:[{...input.changes[0],rank:101}]}).success).toBe(false)
   })
 })

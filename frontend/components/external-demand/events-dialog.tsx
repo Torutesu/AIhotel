@@ -34,6 +34,7 @@ export function upcomingEvents(events: HotelEvent[], today = toDateStr(new Date(
 interface EventsDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
+  onCloseAutoFocus?: (event: Event) => void
   events: HotelEvent[] | null
   loading: boolean
   error: string | null
@@ -41,7 +42,7 @@ interface EventsDialogProps {
   onReload: () => void | Promise<void>
 }
 
-export function EventsDialog({ open, onOpenChange, events, loading, error, onReload }: EventsDialogProps) {
+export function EventsDialog({ open, onOpenChange, onCloseAutoFocus, events, loading, error, onReload }: EventsDialogProps) {
   const { hotelId, user } = useAuth()
   const canEdit = canManage(user?.role)
   const [scope, setScope] = useState<"upcoming" | "all">("upcoming")
@@ -102,7 +103,7 @@ export function EventsDialog({ open, onOpenChange, events, loading, error, onRel
   return (
     <>
       <Dialog open={open} onOpenChange={onOpenChange}>
-        <DialogContent className="max-h-[90vh] w-full overflow-y-auto sm:!max-w-[90vw] lg:!max-w-[70vw]">
+        <DialogContent onCloseAutoFocus={onCloseAutoFocus} className="max-h-[90vh] w-full overflow-y-auto sm:!max-w-[90vw] lg:!max-w-[70vw]">
           <DialogHeader>
             <DialogTitle>イベントの一覧</DialogTitle>
             <DialogDescription>

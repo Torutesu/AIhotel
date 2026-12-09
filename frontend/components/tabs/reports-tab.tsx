@@ -19,14 +19,14 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { useAuth } from "@/components/auth-provider"
 import { usePeriod } from "@/components/app-state-provider"
 import { LabeledMonthPicker } from "@/components/month-picker"
-import { api, ApiClientError } from "@/lib/api"
+import { api, ApiClientError, isDemoModeEnabled } from "@/lib/api"
 import { useApiQuery } from "@/hooks/use-api-query"
 import { ErrorState } from "@/components/error-state"
 import { formatYen, formatPercent } from "@/lib/format"
 import { monthLabel } from "@/lib/date"
 import { customRange, fiscalYearRange, quarterRange, rangeLabel, type ReportRange } from "@/lib/report-range"
 
-type ReportFormat = "pdf" | "excel"
+type ReportFormat = "pdf" | "excel" | "csv"
 
 /** レポート種別。四半期・年次・カスタムは月別サマリー＋合計（Excel は日別明細も） */
 const REPORT_TYPES = [
@@ -40,6 +40,7 @@ type ReportType = (typeof REPORT_TYPES)[number]["value"]
 const REPORT_FORMATS: Array<{ value: ReportFormat; label: string; extension: string }> = [
   { value: "pdf", label: "PDF", extension: "pdf" },
   { value: "excel", label: "Excel", extension: "xlsx" },
+  { value: "csv", label: "CSV", extension: "csv" },
 ]
 
 /** Blob をブラウザのダウンロードとして保存する */
@@ -75,7 +76,8 @@ export function ReportsTab() {
         ? fiscalYearRange(year, month, fiscalStart)
         : (custom?.range ?? null)
   const periodText = reportType === "monthly" ? monthLabel(year, month) : range ? rangeLabel(range) : "-"
-  const canDownload = hotelId != null && (reportType === "monthly" || range != null)
+  const demo = isDemoModeEnabled()
+  const canDownload = !demo && hotelId != null && (reportType === "monthly" || range != null)
   // 月次報告フォーム案のプレビュー（対象年月の月）
   const { data: preview, loading: previewLoading, error: previewError, reload: reloadPreview } = useApiQuery(
     hotelId ? () => api.dashboardKpi(hotelId, year, month) : null,
@@ -95,7 +97,7 @@ export function ReportsTab() {
       const fallbackName = `${selectedType.label}_${hotel?.name ?? "hotel"}_${periodText}.${extension}`
       saveBlob(blob, filename ?? fallbackName)
       toast.success("レポートをダウンロードしました", {
-        description: `${periodText}の${selectedType.label}（${reportFormat === "pdf" ? "PDF" : "Excel"}）`,
+        description: `${periodText}の${selectedType.label}（${reportFormat === "pdf" ? "PDF" : reportFormat === "csv" ? "CSV" : "Excel"}）`,
       })
     } catch (err) {
       toast.error(
@@ -108,7 +110,7 @@ export function ReportsTab() {
 
   return (
     <div className="workspace-page workspace-page-narrow">
-      <PageHeading title="レポート" description="対象期間の実績・予算・前年・日別明細を、PDFまたはExcelで出力します。" />
+      <PageHeading title="レポート" description="対象期間の実績・予算・前年・日別明細を、PDF・Excel・CSVで出力します。" />
 
       <Card>
         <CardContent className="px-5 py-1 sm:px-6">
@@ -164,7 +166,7 @@ export function ReportsTab() {
             </div>
 
             <div className="w-full sm:ml-auto sm:w-auto">
-              <Button className="h-10 w-full sm:w-auto" onClick={handleDownload} disabled={!canDownload || downloading}>
+              <Button className="h-10 w-full sm:w-auto" aria-describedby={demo ? "report-download-note" : undefined} onClick={handleDownload} disabled={!canDownload || downloading}>
                 {downloading ? (
                   <Loader2 className="w-4 h-4 mr-2 animate-spin" aria-hidden />
                 ) : (
@@ -175,6 +177,7 @@ export function ReportsTab() {
             </div>
           </div>
 
+          {demo && <p id="report-download-note" className="mt-4 border-t pt-3 text-sm text-muted-foreground">デモでは画面プレビューをご覧いただけます。PDF・Excel・CSVのダウンロードは、実データを接続した環境で利用できます。</p>}
           {reportType !== "monthly" && (
             <p className="mt-2 border-t pt-2 text-xs text-muted-foreground" data-testid="report-range">
               {custom?.error ? (
@@ -191,7 +194,7 @@ export function ReportsTab() {
       </Card>
 
       <Card>
-        <CardHeader><CardTitle>月次報告フォーム案</CardTitle><p className="text-sm text-muted-foreground">施設ごとの定型書式を決めるための画面プレビューです。PDF・Excelの出力書式とは異なります。</p></CardHeader>
+        <CardHeader><CardTitle>月次報告フォーム案</CardTitle><p className="text-sm text-muted-foreground">施設ごとの定型書式を決めるための画面プレビューです。PDF・Excel・CSVの出力書式とは異なります。</p></CardHeader>
         <CardContent className="space-y-5">
           <p className="text-sm font-medium">{hotel?.name ?? "所属ホテル"} ／ {monthLabel(year, month)}</p>
           {previewLoading ? <p role="status">読み込んでいます…</p> : previewError ? <ErrorState message={previewError} onRetry={reloadPreview} /> : preview && <>
@@ -219,6 +222,7 @@ export function ReportsTab() {
               <FileSpreadsheet className="h-3.5 w-3.5" aria-hidden />
               Excel
             </Badge>
+            <Badge variant="outline" className="text-xs">CSV</Badge>
             <span className="text-xs text-muted-foreground">
               {periodText}・{hotel?.name ?? "所属ホテル"}
             </span>
@@ -233,7 +237,7 @@ export function ReportsTab() {
             <ul className="list-disc space-y-1 pl-5 text-sm text-muted-foreground">
               <li>月別サマリーと期間の合計（ADR・稼働率・REV-Per は期間の合計から出し直します）</li>
               <li>予算・前年実績との比較（期間のどこかの月に予算が無ければ、合計の予算比は出しません）</li>
-              <li>日別明細は Excel のみ（PDF は月別サマリー）</li>
+              <li>日別明細は Excel・CSV（PDF は月別サマリー）</li>
             </ul>
           )}
         </CardContent>

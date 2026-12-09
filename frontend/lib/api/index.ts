@@ -1,4 +1,6 @@
 "use client"
+
+import { mockPricingCalendarAllTypes } from "./demo-revenue"
 import { bookingBalance, type BookingComparison, type BookingLedgerRow } from "@shared/pricing/reservation-comparison"
 
 // バックエンドAPIクライアント（C-6）。画面は必ず @/lib/api から import する。
@@ -29,14 +31,14 @@ import type {
   NewHotelOpening, InventoryResponse
 } from "./types"
 import {
-  mockDashboardKpi, mockAlerts, mockAiSummary, mockPricingCalendar,
+  mockDashboardKpi, mockAlerts, mockAiSummary,
   mockCompetitorPrices, mockMonthlyTrend, mockCompetitorAnalysis, getMockPriceRanks, mockStrategy,
   setMockStrategy, setMockEvents, getMockEvents, mockKpiSnapshots, mockPricingSimulation, mockBudgetYear,
   mockCompetitorSettings, mockUsers, mockReviewScores, updateMockAlertStatus, getMockDashboardPreference,
   setMockDashboardPreference, getMockPriceBounds, addMockPriceBound, removeMockPriceBound
 } from "./demo-data"
 import {
-  enrichMockPricingCalendar, mockPricingCalendarForRoomType, mockBookingCurveDetail, mockDayInsight, mockDaySimulation, getMockNewHotels, addMockNewHotel,
+  mockPricingCalendarForRoomType, mockBookingCurveDetail, mockDayInsight, mockDaySimulation, getMockNewHotels, addMockNewHotel,
   updateMockNewHotel, removeMockNewHotel, importMockNewHotels, importMockEvents
 } from "./demo-revenue"
 import { adminEndpoints } from "./admin"
@@ -354,7 +356,7 @@ export const api = {
       () =>
         roomTypeId
           ? mockPricingCalendarForRoomType(hotelId, year, month, roomTypeId)
-          : enrichMockPricingCalendar(mockPricingCalendar(hotelId, year, month))
+          : mockPricingCalendarAllTypes(hotelId, year, month)
     )
   },
 
@@ -479,7 +481,7 @@ export const api = {
     hotelId: string,
     year: number,
     month: number,
-    format: "pdf" | "excel"
+    format: "pdf" | "excel" | "csv"
   ): Promise<BinaryDownload> {
     return rawBinaryRequest(
       `/api/v1/reports/monthly?hotelId=${hotelId}&year=${year}&month=${month}&format=${format}`
@@ -490,7 +492,7 @@ export const api = {
   periodReport(
     hotelId: string,
     range: { fromYear: number; fromMonth: number; months: number; kind: "quarterly" | "annual" | "custom" },
-    format: "pdf" | "excel"
+    format: "pdf" | "excel" | "csv"
   ): Promise<BinaryDownload> {
     return rawBinaryRequest(
       `/api/v1/reports/period?hotelId=${hotelId}&fromYear=${range.fromYear}&fromMonth=${range.fromMonth}&months=${range.months}&kind=${range.kind}&format=${format}`

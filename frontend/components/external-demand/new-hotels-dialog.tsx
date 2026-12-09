@@ -26,13 +26,14 @@ import { NewHotelFormDialog } from "./new-hotel-form-dialog"
 interface NewHotelsDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
+  onCloseAutoFocus?: (event: Event) => void
   hotels: NewHotelOpening[] | null
   loading: boolean
   error: string | null
   onReload: () => void | Promise<void>
 }
 
-export function NewHotelsDialog({ open, onOpenChange, hotels, loading, error, onReload }: NewHotelsDialogProps) {
+export function NewHotelsDialog({ open, onOpenChange, onCloseAutoFocus, hotels, loading, error, onReload }: NewHotelsDialogProps) {
   const { hotelId, user } = useAuth()
   const canEdit = canManage(user?.role)
   const [formOpen, setFormOpen] = useState(false)
@@ -81,7 +82,7 @@ export function NewHotelsDialog({ open, onOpenChange, hotels, loading, error, on
   return (
     <>
       <Dialog open={open} onOpenChange={onOpenChange}>
-        <DialogContent className="max-h-[90vh] w-full overflow-y-auto sm:!max-w-[90vw] lg:!max-w-[70vw]">
+        <DialogContent onCloseAutoFocus={onCloseAutoFocus} className="max-h-[90vh] w-full overflow-y-auto sm:!max-w-[90vw] lg:!max-w-[70vw]">
           <DialogHeader>
             <DialogTitle>新規ホテルの一覧</DialogTitle>
             <DialogDescription>

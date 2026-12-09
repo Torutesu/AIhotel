@@ -66,3 +66,21 @@ describe("AiSummaryCard", () => {
     expect(paragraphs.map((p) => p.textContent)).toEqual(["【当月】好調です。", "【先々】11月は遅れています。"])
   })
 })
+
+it("タイプとTOTALを分離し、ALLは最高レベルを表示、解決済みを除く", () => {
+ render(<AlertsCard loading={false} alerts={[
+  alert({id:"total",title:"全館の課題",level:4}),
+  alert({id:"type1",title:"タイプ1の課題",level:5,roomTypeId:"r1",roomType:{id:"r1",name:"ツイン"}}),
+  alert({id:"type2",title:"タイプ2の課題",level:4,roomTypeId:"r2",roomType:{id:"r2",name:"ダブル"}}),
+  alert({id:"resolved",title:"解決済みの課題",level:5,status:"RESOLVED"}),
+ ]} />)
+ expect(screen.getByRole("status").textContent).toBe("最高 Level 5")
+ expect(screen.queryByText("解決済みの課題")).toBeNull()
+ fireEvent.change(screen.getByLabelText("アラートの部屋タイプ"),{target:{value:"r2"}})
+ expect(screen.queryByText("タイプ1の課題")).toBeNull()
+ expect(screen.getByText("タイプ2の課題")).toBeTruthy()
+ expect(screen.getByRole("status").textContent).toBe("最高 Level 4")
+ fireEvent.change(screen.getByLabelText("アラートの部屋タイプ"),{target:{value:"total"}})
+ expect(screen.getByText("全館の課題")).toBeTruthy()
+ expect(screen.queryByText("タイプ2の課題")).toBeNull()
+})

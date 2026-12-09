@@ -484,6 +484,7 @@ export async function getAlertsService(hotelId: string, minLevel?: number) {
       status: { not: 'RESOLVED' },
       ...(minLevel != null && { level: { gte: minLevel } }),
     },
+    include: { roomType: { select: { id: true, name: true } } },
     orderBy: [{ level: 'desc' }, { detectedAt: 'desc' }],
     take: MAX_OPEN_ALERTS,
   })
