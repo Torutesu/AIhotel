@@ -87,6 +87,15 @@ describeIntegration('不正ログインの疑いの通知（19-2）', () => {
     expect(mailer.sent).toHaveLength(2)
   })
 
+  it('宛先があるのにどこにも届かなかったら、次の失敗でもう一度送る', async () => {
+    await addFailures(11, BASE)
+    const failing = { enabled: true, send: async () => { throw new Error('SMTP down') } }
+    expect(await watch.checkLoginFailureSpike(BASE, { mailer: failing, emails: ['ops@example.com'], webhookUrl: undefined })).toBe(false)
+    const mailer = new MemoryMailer()
+    expect(await watch.checkLoginFailureSpike(BASE, { mailer, emails: ['ops@example.com'], webhookUrl: undefined })).toBe(true)
+    expect(mailer.sent).toHaveLength(1)
+  })
+
   it('1時間より前の失敗は数えない', async () => {
     const mailer = new MemoryMailer()
     await addFailures(8, new Date(BASE.getTime() - 2 * 60 * 60 * 1000))

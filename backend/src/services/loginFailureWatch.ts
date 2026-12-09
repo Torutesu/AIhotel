@@ -1,5 +1,6 @@
 import { prisma } from '../lib/prisma.js'
 import { APP_NAME } from '../lib/brand.js'
+import { config } from '../lib/config.js'
 import { logger } from '../utils/logger.js'
 import { sendOpsNotice, type NotifierDeps } from './integrationNotifier.js'
 
@@ -75,7 +76,8 @@ export async function checkLoginFailureSpike(now: Date = new Date(), deps: Notif
   try {
     if (lastNotifiedAt !== null && now.getTime() - lastNotifiedAt < LOGIN_FAILURE_WINDOW_MS) return false
     const since = new Date(now.getTime() - LOGIN_FAILURE_WINDOW_MS)
-    const where = { action: 'LOGIN_FAILED', createdAt: { gt: since, lte: now } }
+    // 上限は付けない（createdAt は DB の時計で入るので、アプリの時計より進んでいると直近の失敗が漏れる）
+    const where = { action: 'LOGIN_FAILED', createdAt: { gt: since } }
     const total = await prisma.auditLog.count({ where })
     if (total <= LOGIN_FAILURE_ALERT_THRESHOLD) return false
 
@@ -99,7 +101,13 @@ export async function checkLoginFailureSpike(now: Date = new Date(), deps: Notif
       topIps: topCounts(rows.map((r) => r.ipAddress)).map((r) => ({ ip: r.key, count: r.count })),
     }
     logger.warn({ total }, 'ログインの失敗が多くなっています。運用担当に通知します')
-    await sendOpsNotice(buildLoginFailureNoticeText(summary), deps)
+    const sent = await sendOpsNotice(buildLoginFailureNoticeText(summary), deps)
+    // 宛先があるのにどこにも届かなかったら、次の失敗でもう一度送る（1時間黙らない）
+    const hasDestination = (deps.emails ?? config.INTEGRATION_ALERT_EMAILS).length > 0 || Boolean(deps.webhookUrl ?? config.INTEGRATION_ALERT_WEBHOOK_URL)
+    if (hasDestination && sent.mailed === 0 && !sent.webhook) {
+      lastNotifiedAt = null
+      return false
+    }
     return true
   } catch (error) {
     logger.warn({ err: error }, 'ログインの失敗の監視に失敗しました')
