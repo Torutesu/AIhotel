@@ -1,5 +1,6 @@
 "use client"
 
+import { useJstDate } from "@/hooks/use-jst-date"
 import { useEffect, useMemo, useState } from "react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
@@ -34,14 +35,7 @@ export function RankReviewSection({ hotelId, year, month, days }: { hotelId: str
   const [password, setPassword] = useState("")
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
-  const jstDate = () => new Date(Date.now() + 9 * 60 * 60 * 1000).toISOString().slice(0, 10)
-  const [today, setToday] = useState(jstDate)
-  useEffect(() => {
-    const refreshDate = () => setToday(jstDate())
-    const timer = window.setInterval(refreshDate, 60_000)
-    window.addEventListener("focus", refreshDate)
-    return () => { window.clearInterval(timer); window.removeEventListener("focus", refreshDate) }
-  }, [])
+  const today = useJstDate()
   const query = useApiQuery(async () => {
     const [ranks, roomTypes, approvals, strategy] = await Promise.all([api.priceRanks(hotelId), api.roomTypes(hotelId), approvalAvailable ? api.rankApprovals(hotelId, year, month) : Promise.resolve({ hotelId, year, month, version: 0, entries: [] } as RankApprovalState), api.pricingStrategy(hotelId)])
     const types = roomTypes.filter(t => t.isActive)

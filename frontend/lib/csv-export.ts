@@ -6,7 +6,7 @@
 
 export type CsvValue = string | number | boolean | null | undefined
 
-const FORMULA_START = /^[=+\-@]/
+const FORMULA_START = /^\s*[=+\-@]/
 const PLAIN_NUMBER = /^[+-]?\d[\d,]*(\.\d+)?%?$/
 
 export function csvCell(value: CsvValue): string {
@@ -36,5 +36,5 @@ export function downloadCsv(fileName: string, rows: CsvValue[][]): void {
 
 /** ファイル名に付ける今日の日付（例: 20261019） */
 export function fileDateStamp(date = new Date()): string {
-  return `${date.getFullYear()}${String(date.getMonth() + 1).padStart(2, "0")}${String(date.getDate()).padStart(2, "0")}`
+  return new Date(date.getTime() + 9 * 60 * 60 * 1000).toISOString().slice(0, 10).replaceAll("-", "")
 }

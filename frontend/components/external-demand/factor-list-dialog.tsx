@@ -15,17 +15,18 @@ import { FACTOR_SOURCE_LABELS, FACTOR_STATUS_LABELS, FACTOR_TREND_LABELS, factor
 interface FactorListDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
+  onCloseAutoFocus?: (event: Event) => void
   category: string
   factors: ExternalFactorRow[]
   /** 天気の行があるときの出典（「出典：気象庁ホームページ」） */
   attribution?: string | null
 }
 
-export function FactorListDialog({ open, onOpenChange, category, factors, attribution }: FactorListDialogProps) {
+export function FactorListDialog({ open, onOpenChange, onCloseAutoFocus, category, factors, attribution }: FactorListDialogProps) {
   const kpiCount = factors.reduce((sum, f) => sum + (f.kpis?.length ?? 0), 0)
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[90vh] w-full overflow-y-auto sm:!max-w-[90vw] lg:!max-w-[70vw]">
+      <DialogContent onCloseAutoFocus={onCloseAutoFocus} className="max-h-[90vh] w-full overflow-y-auto sm:!max-w-[90vw] lg:!max-w-[70vw]">
         <DialogHeader>
           <DialogTitle>{category}の一覧</DialogTitle>
           <DialogDescription>
@@ -33,7 +34,7 @@ export function FactorListDialog({ open, onOpenChange, category, factors, attrib
           </DialogDescription>
         </DialogHeader>
         {factors.length === 0 && (
-          <p className="text-sm text-muted-foreground">まだ集めた動きがありません。外部要因エージェントがホテルごとに週1回集めます。</p>
+          <p className="text-sm text-muted-foreground">この区分の情報はまだありません。取得状況は「外部要因の取得状況」で確認できます。</p>
         )}
         <div className="flex justify-end">
           <Button

@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest"
 
-import { toCsv, csvCell } from "@/lib/csv-export"
+import { toCsv, csvCell, fileDateStamp } from "@/lib/csv-export"
 import { readCsvTable } from "@/lib/csv"
 import {
   EVENT_CSV_TEMPLATE,
@@ -179,5 +179,23 @@ describe("parseNewHotelCsv", () => {
       { name: "=新館", openingDate: "2027-03-15", rooms: 120, category: null, location: "駅前, 東口", distanceKm: null, expectedImpact: null, notes: "1行目\n2行目は \"引用\"" },
       { name: "リゾート南", openingDate: "2027-04-01", rooms: 310, category: "リゾート", location: null, distanceKm: 3.2, expectedImpact: "low", notes: null },
     ])
+  })
+})
+
+
+describe("CSVの境界条件", () => {
+  it("空白やタブの後の数式も無効化し、読み戻しで余計な引用符を残さない", () => {
+    for (const value of [" =1+1", "\t@SUM(A1)", "\r=1+1"]) {
+      const csv = toCsv([["名前"], [value]])
+      const { lines, errors } = readCsvTable(csv, {name:["名前"]}, ["name"])
+      expect(errors).toEqual([])
+      expect(csv).toContain("'")
+      expect(lines[0].cells[0].trim()).toBe(value.trim())
+    }
+    expect(csvCell("-3")).toBe("-3")
+  })
+  it("ファイル名は端末のタイムゾーンに関係なく日本時間の日付", () => {
+    expect(fileDateStamp(new Date("2026-12-31T14:59:59Z"))).toBe("20261231")
+    expect(fileDateStamp(new Date("2026-12-31T15:00:00Z"))).toBe("20270101")
   })
 })
