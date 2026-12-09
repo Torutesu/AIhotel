@@ -59,6 +59,30 @@ describe("IntegrationRunsSection", () => {
     expect(screen.getAllByText("まだ届いていません")).toHaveLength(2)
   })
 
+  it("競合価格・過去の予約積上・OTA 販促の記録も種類名で出す", async () => {
+    const run = (id: string, kind: "competitor-prices" | "booking-curve" | "ota-promotions") => ({
+      id,
+      kind,
+      status: "SUCCEEDED" as const,
+      dryRun: false,
+      rowCount: 1,
+      httpStatus: 200,
+      message: null,
+      startedAt: null,
+      finishedAt: null,
+      clientIp: null,
+      createdAt: "2026-12-09T18:00:00.000Z",
+      integrationKeyName: "取得PC",
+    })
+    mocks.integrationRuns.mockResolvedValue(
+      view({ runs: [run("a", "competitor-prices"), run("b", "booking-curve"), run("c", "ota-promotions")] }),
+    )
+    render(<IntegrationRunsSection />)
+    expect(await screen.findByText("競合価格")).toBeTruthy()
+    expect(screen.getByText("過去の予約積上")).toBeTruthy()
+    expect(screen.getByText("OTA 販促")).toBeTruthy()
+  })
+
   it("連携キーも記録も無ければ、その旨だけを出す", async () => {
     mocks.integrationRuns.mockResolvedValue(view({ hasActiveKey: false, lastReceivedAt: null }))
     render(<IntegrationRunsSection />)
