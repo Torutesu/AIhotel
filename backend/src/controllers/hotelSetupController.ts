@@ -81,7 +81,21 @@ export const downloadSetupWorkbook = asyncHandler(async (req: Request, res: Resp
 /** POST /api/v1/hotels/:id/setup-workbook — 初期設定シートの取り込み（dryRun 対応） */
 export const importSetupWorkbook = asyncHandler(async (req: Request, res: Response) => {
   const { dryRun, fileBase64 } = req.body as ImportSetupWorkbookInput
-  const { tenantId, ...result } = await importSetupWorkbookService({ hotelId: req.params.id, fileBase64, dryRun, userId: req.user!.userId })
+  const { tenantId, strategyChange, ...result } = await importSetupWorkbookService({ hotelId: req.params.id, fileBase64, dryRun, userId: req.user!.userId })
+  if (!result.dryRun && strategyChange) {
+    // 価格戦略は画面の保存（PUT /pricing/strategy）と同じく、変えた項目の前後を別に残す
+    await writeAuditLog({
+      tenantId,
+      userId: req.user!.userId,
+      action: 'UPDATE',
+      entity: 'PricingStrategyConfig',
+      entityId: req.params.id,
+      oldValue: strategyChange.before,
+      newValue: strategyChange.after,
+      ipAddress: req.ip,
+      userAgent: req.headers['user-agent'],
+    })
+  }
   if (!result.dryRun) {
     await writeAuditLog({
       tenantId,

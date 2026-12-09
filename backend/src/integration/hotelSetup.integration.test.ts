@@ -260,7 +260,23 @@ describeIntegration('初期設定（#13）', () => {
       again.getWorksheet('販売チャネル')!.getRow(2).getCell(1).value = '楽天トラベル'
       const second = await upload(HOTEL, again, true)
       expect(second.status, JSON.stringify(second.body)).toBe(200)
-      expect(second.body.data).toMatchObject({ salesChannels: { created: 0, updated: 1 } })
+      expect(second.body.data).toMatchObject({ salesChannels: { created: 0, updated: 1 }, strategyUpdated: false })
+
+      // 価格戦略の変更は、画面の保存と同じく変えた項目の前後が監査ログに残る
+      const audit = await prisma.auditLog.findFirstOrThrow({
+        where: { entity: 'PricingStrategyConfig', entityId: HOTEL },
+        orderBy: { createdAt: 'desc' },
+      })
+      // 今と同じ値の項目は書かないので、前後に出るのは変わった項目だけ
+      expect(audit.oldValue).toMatchObject({ maxRank: null })
+      expect(audit.newValue).toMatchObject({ weightAdr: 30, weightCompetitor: 20, maxRank: 4 })
+
+      // 書き出した後に画面で変えた項目は、古いシートを取り込み直しても戻らない
+      await prisma.pricingStrategyConfig.update({ where: { hotelId: HOTEL }, data: { priceElasticity: 1.5 } })
+      const third = await upload(HOTEL, again)
+      expect(third.status, JSON.stringify(third.body)).toBe(200)
+      expect(third.body.data.strategyUpdated).toBe(false)
+      expect((await prisma.pricingStrategyConfig.findUniqueOrThrow({ where: { hotelId: HOTEL } })).priceElasticity).toBe(1.5)
 
       // 重みの合計が100%でなければ 400（画面の保存と同じ検証）
       setStrategy('競合追従度（%）', 10)

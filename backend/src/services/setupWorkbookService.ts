@@ -214,6 +214,9 @@ export async function buildSetupWorkbookService(hotelId: string): Promise<{ buff
   st.columns = [
     { header: '項目', width: 24 },
     { header: '値', width: 16 },
+    // 書き出したときの値（隠し列）。取り込みでは「値」をこれから変えた項目だけを反映し、
+    // 書き出した後に画面で変えた項目を、古いシートの値で戻さない
+    { header: '書き出したときの値', width: 16, hidden: true },
   ]
   const none = (v: number | null) => (v == null ? 'なし' : v)
   const strategyValues: Record<(typeof STRATEGY_ROWS)[number], string | number> = {
@@ -229,7 +232,7 @@ export async function buildSetupWorkbookService(hotelId: string): Promise<{ buff
     日のタイプで重みを寄せる: strategy.dayModelAdjust ? 'する' : 'しない',
     価格弾力性: strategy.priceElasticity,
   }
-  STRATEGY_ROWS.forEach((key) => st.addRow([key, strategyValues[key]]))
+  STRATEGY_ROWS.forEach((key) => st.addRow([key, strategyValues[key], strategyValues[key]]))
 
   for (const sheet of [basic, rt, pr, cp, bg, sc, st]) sheet.getRow(1).font = { bold: true }
 
@@ -544,6 +547,8 @@ export function parseSetupWorkbook(wb: ExcelJS.Workbook): { content: SetupWorkbo
     価格弾力性: 'priceElasticity',
   }
   const nullable = new Set(['competitorOccupancy', 'minRank', 'maxRank', 'maxDailyRankChange'])
+  /** 当社が書き出したシートで、書き出したときから値を変えていない項目 */
+  const unchangedSinceExport = new Set<string>()
   for (const { rowNumber, cells } of dataRows(wb.getWorksheet(SHEETS.strategy))) {
     const label = cellText(cells[0])
     const raw = cells[1]
@@ -553,6 +558,8 @@ export function parseSetupWorkbook(wb: ExcelJS.Workbook): { content: SetupWorkbo
       err(SHEETS.strategy, rowNumber, `項目「${label}」は取り込めません（${STRATEGY_ROWS.join('・')}）`)
       continue
     }
+    const exported = cells[2]
+    if (exported != null && cellText(exported) === text) unchangedSinceExport.add(key)
     if (key === 'dayModelAdjust') {
       if (text === '') continue
       if (!(text in YES_NO)) err(SHEETS.strategy, rowNumber, `${label}は「する」か「しない」です`)
@@ -572,6 +579,14 @@ export function parseSetupWorkbook(wb: ExcelJS.Workbook): { content: SetupWorkbo
     if (n === null || Number.isNaN(n)) err(SHEETS.strategy, rowNumber, `${label}は数値で入力してください`)
     else content.strategy[key] = n
   }
+  // 書き出したときから変えていない項目は取り込まない（書き出した後に画面で変えた値を、古いシートの値で戻さない）。
+  // ただし重みは3つ揃えて合計100%で検証するので、1つでも変えていれば3つとも取り込む
+  const weightKeys = ['weightOccupancy', 'weightAdr', 'weightCompetitor']
+  const weightsEdited = weightKeys.some((k) => k in content.strategy && !unchangedSinceExport.has(k))
+  for (const key of unchangedSinceExport) {
+    if (weightsEdited && weightKeys.includes(key)) continue
+    delete content.strategy[key]
+  }
 
   return { content, errors }
 }
@@ -587,8 +602,10 @@ export interface SetupImportResult {
   competitors: Counts
   budgets: Counts
   salesChannels: Counts
-  /** 価格戦略のシートに値があり、更新するか */
+  /** 価格戦略のシートに今と違う値があり、更新するか */
   strategyUpdated: boolean
+  /** 価格戦略の変えた項目の前後（監査ログ用。API の応答には出さない） */
+  strategyChange?: { before: Record<string, unknown>; after: StrategyUpdate } | null
 }
 
 export async function importSetupWorkbookService(input: {
@@ -615,7 +632,7 @@ export async function importSetupWorkbookService(input: {
     prisma.competitor.findMany({ where: { hotelId: hotel.id }, select: { id: true, name: true, isActive: true } }),
     prisma.monthlyBudget.findMany({ where: { hotelId: hotel.id }, select: { year: true, month: true } }),
     prisma.salesChannel.findMany({ where: { hotelId: hotel.id }, select: { id: true, code: true } }),
-    prisma.pricingStrategyConfig.findUnique({ where: { hotelId: hotel.id }, select: { minRank: true, maxRank: true } }),
+    getStrategyService(hotel.id),
   ])
 
   // 価格戦略は画面の保存と同じ検証（重みは3つ揃えて合計100%、範囲、下限 ≦ 上限）に通す
@@ -642,9 +659,13 @@ export async function importSetupWorkbookService(input: {
       }
     } else {
       const { hotelId: _hotelId, ...rest } = parsed.data
-      strategy = rest as StrategyUpdate
-      const minRank = strategy.minRank !== undefined ? strategy.minRank : (currentStrategy?.minRank ?? null)
-      const maxRank = strategy.maxRank !== undefined ? strategy.maxRank : (currentStrategy?.maxRank ?? null)
+      // 今の値と違う項目だけを書く（同じ値を書いて「最終更新」を動かさない）
+      const current = currentStrategy as unknown as Record<string, unknown>
+      strategy = Object.fromEntries(
+        Object.entries(rest).filter(([key, value]) => value !== undefined && current[key] !== value)
+      ) as StrategyUpdate
+      const minRank = strategy.minRank !== undefined ? strategy.minRank : currentStrategy.minRank
+      const maxRank = strategy.maxRank !== undefined ? strategy.maxRank : currentStrategy.maxRank
       if (minRank != null && maxRank != null && minRank > maxRank) {
         errors.push({ field: `${SHEETS.strategy}!推奨ランクの下限`, message: '推奨ランクの下限は上限以下にしてください' })
       }
@@ -686,7 +707,14 @@ export async function importSetupWorkbookService(input: {
     salesChannels: count(content.salesChannels, (c) => channelByCode.has(c.code.toLowerCase())),
     strategyUpdated: Object.keys(strategy).length > 0,
   }
-  if (input.dryRun) return result
+  // 監査ログに残す価格戦略の変更（画面の保存 PUT /pricing/strategy と同じく、変えた項目の前後の値）
+  const strategyChange = result.strategyUpdated
+    ? {
+        before: Object.fromEntries(Object.keys(strategy).map((k) => [k, (currentStrategy as unknown as Record<string, unknown>)[k]])),
+        after: strategy,
+      }
+    : null
+  if (input.dryRun) return { ...result, strategyChange }
 
   const tenantId = hotel.tenantId
   const hotelId = hotel.id
@@ -742,5 +770,5 @@ export async function importSetupWorkbookService(input: {
     },
     { timeout: 60_000 }
   )
-  return result
+  return { ...result, strategyChange }
 }
