@@ -1,7 +1,5 @@
 "use client"
 
-import { Sparkles } from "lucide-react"
-
 // ダッシュボードのAI解説（U-15 で dashboard-tab.tsx から分割）
 // GET /dashboard/ai-summary の実データ（現在は seed の AiComment）。
 // 当月だけでなく先々（翌月以降）の見通しも知らせる（PDF a01）。本文の行頭の【当月】【先々】は見出しとして表示する。
@@ -32,7 +30,6 @@ export function AiSummaryCard({ summary, loading }: AiSummaryCardProps) {
     <Card className="border-border bg-card">
       <CardHeader className="pb-1">
         <CardTitle className="flex items-center gap-2 text-base font-medium">
-          <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-secondary"><Sparkles className="size-4" aria-hidden /></span>
           AI解説
         </CardTitle>
       </CardHeader>

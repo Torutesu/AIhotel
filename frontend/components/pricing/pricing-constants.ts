@@ -151,9 +151,9 @@ export function calendarDayLabels(
 
 // AI価格最適化の提案の優先度の表示（提案そのものは日次バッチが Claude API で作る — D-13）
 export const PROPOSAL_LEVEL_STYLE: Record<string, { label: string; className: string }> = {
-  high: { label: "レベル高", className: "bg-negative text-white dark:text-black" },
-  medium: { label: "レベル中", className: "bg-warning text-white dark:text-black" },
-  low: { label: "レベル低", className: "bg-primary text-primary-foreground" },
+  high: { label: "優先度：高", className: "bg-negative/10 text-negative" },
+  medium: { label: "優先度：中", className: "bg-warning/10 text-warning" },
+  low: { label: "優先度：低", className: "bg-muted text-muted-foreground" },
 }
 
 /** 表示中の1か月分のカレンダー */
