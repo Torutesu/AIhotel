@@ -28,7 +28,7 @@ import type {
   CompetitorPrices, MonthlyTrend, CompetitorAnalysis, CreateEventInput, UpdateEventInput,
   CreatePriceRankInput, UpdateHotelSettingsInput, SetupStatus, CreateCompetitorInput, UpdateCompetitorInput,
   DashboardPreference, UserPreferences, CompetitorFetchSourceStatus, EventImportRow, ImportResult, NewHotelInput,
-  NewHotelOpening, InventoryResponse, MfaStatus, MfaSetup
+  NewHotelOpening, InventoryResponse, MfaStatus, MfaSetup, ChannelGrowthResponse
 } from "./types"
 import {
   mockDashboardKpi, mockAlerts, mockAiSummary,
@@ -47,7 +47,7 @@ import { mockChatReply } from "./demo-chat"
 import { demoShared, demoSharedStatus } from "./demo-shared"
 import { currentTrialId } from "@/lib/demo-trials/link"
 import { analysisEndpoints } from "./analysis"
-import { mockInventory } from "./demo-inventory"
+import { mockInventory, mockChannelGrowth } from "./demo-inventory"
 import { externalSignalsEndpoints } from "./externalSignals"
 
 /** AI チャットを待つ上限（ミリ秒） */
@@ -356,6 +356,14 @@ export const api = {
     return withDemoFallback(
       () => rawRequest(`/api/v1/dashboard/inventory?hotelId=${hotelId}&start=${start}&days=${days}&compareDays=${compareDays}`),
       () => mockInventory(MOCK_HOTEL.totalRooms, start, days, compareDays)
+    )
+  },
+
+  /** 伸び率の高いサイト（予約明細から。直近 days 日とその前の days 日） */
+  channelGrowth(hotelId: string, days = 7): Promise<ChannelGrowthResponse> {
+    return withDemoFallback(
+      () => rawRequest(`/api/v1/dashboard/channel-growth?hotelId=${hotelId}&days=${days}`),
+      async () => mockChannelGrowth(days)
     )
   },
 

@@ -299,7 +299,7 @@ export function SettingsTab() {
             <div className="space-y-0.5">
               <Label htmlFor="showTopSitesSection">「伸び率の高いサイト上位3件」を表示</Label>
               <p className="text-sm text-muted-foreground">
-                OTA連携が未実装のため、現在は「今後提供予定」の枠のみが表示されます
+                ダッシュボードに、直近7日（または14日）に予約が伸びたサイトを予約明細から3件出します
               </p>
             </div>
             <Switch

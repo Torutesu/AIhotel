@@ -1,7 +1,7 @@
 // 在庫表のデモデータ（デモモードでバックエンドに繋がらないときだけ使う。日付から決まる）
 
 import { createSeededRandom } from "@/lib/format"
-import type { InventoryGroupFigures, InventoryResponse } from "./types"
+import type { ChannelGrowthResponse, InventoryGroupFigures, InventoryResponse } from "./types"
 
 const DAY_MS = 86_400_000
 const ROOM_TYPES = [
@@ -55,4 +55,26 @@ export function mockInventory(totalRooms: number, start: string, days: number, c
   })
   const compare = new Date(Date.now() - compareDays * DAY_MS).toISOString().slice(0, 10)
   return { start, days, compareDays, compareDate: compare, roomTypes, totalRooms: total, hasReservations: true, groupTypes: GROUP_TYPES, washRates: { AGT企画団体: 0.25 }, rows }
+}
+
+/** 伸び率の高いサイトのデモデータ（デモモードでバックエンドに繋がらないときだけ。数字はすべてサンプル） */
+export function mockChannelGrowth(days: number): ChannelGrowthResponse {
+  const today = new Date()
+  const iso = (offset: number) => new Date(today.getTime() + offset * DAY_MS).toISOString().slice(0, 10)
+  const channels = [
+    { channel: "RAKUTEN", name: "楽天トラベル", roomNights: 42, previousRoomNights: 30, revenue: 1_260_000 },
+    { channel: "JALAN", name: "じゃらんnet", roomNights: 35, previousRoomNights: 31, revenue: 980_000 },
+    { channel: "WEB", name: "公式サイト", roomNights: 28, previousRoomNights: 30, revenue: 910_000 },
+    { channel: "BOOKING", name: "Booking.com", roomNights: 12, previousRoomNights: 6, revenue: 400_000 },
+  ].map((c) => ({ ...c, growthRate: Math.round(((c.roomNights - c.previousRoomNights) / c.previousRoomNights) * 1000) / 1000 }))
+  const top = [...channels].sort((a, b) => (b.growthRate ?? 0) - (a.growthRate ?? 0)).slice(0, 3)
+  return {
+    current: { from: iso(-(days - 1)), to: iso(0) },
+    previous: { from: iso(-(2 * days - 1)), to: iso(-days) },
+    days,
+    top,
+    channels,
+    totals: { roomNights: channels.reduce((s, c) => s + c.roomNights, 0), previousRoomNights: channels.reduce((s, c) => s + c.previousRoomNights, 0) },
+    hasReservations: true,
+  }
 }

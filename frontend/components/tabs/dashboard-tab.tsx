@@ -6,13 +6,13 @@ import { PageHeading } from "@/components/page-heading"
 // ダッシュボードタブ（U-15 で各セクションを components/dashboard/* へ分割したコンテナ）
 //
 // 実データ: GET /dashboard/kpi・/dashboard/alerts・/dashboard/ai-summary・
-//           /dashboard/kpi/comparison・/hotels・/daily/booking-curve（月間ブッキングカーブ — 2026-10）
-// サンプル表示: 在庫表（PMS連携・残室推移の記録が未実装）
+//           /dashboard/kpi/comparison・/hotels・/daily/booking-curve（月間ブッキングカーブ — 2026-10）・
+//           /dashboard/inventory（在庫表 — 予約明細から）・/dashboard/channel-growth（伸び率の高いサイト — 予約明細から）
+// サンプル表示: なし（デモモードでバックエンドに繋がらないときだけ、画面上部の帯で知らせてサンプルを出す）
 
 import { useCallback, useEffect, useState } from "react"
 import { toast } from "sonner"
 
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { ErrorCard } from "@/components/error-state"
 import { LabeledMonthPicker } from "@/components/month-picker"
 import { usePeriod } from "@/components/app-state-provider"
@@ -23,6 +23,7 @@ import { AiSummaryCard } from "@/components/dashboard/ai-summary-card"
 import { KpiComparisonSection } from "@/components/dashboard/kpi-comparison-section"
 import { KpiProgressSection, ALL_KPI_KEYS } from "@/components/dashboard/kpi-progress-section"
 import { InventoryTableCard } from "@/components/dashboard/inventory-table-card"
+import { ChannelGrowthCard } from "@/components/dashboard/channel-growth-card"
 import { BookingCurveMonthCard } from "@/components/dashboard/booking-curve-month-card"
 import { SetupChecklistCard } from "@/components/onboarding/setup-checklist-card"
 import { ForecastReadinessCard } from "@/components/onboarding/forecast-readiness-card"
@@ -205,17 +206,8 @@ export function DashboardTab({ onAlertNavigate }: DashboardTabProps) {
           {!kpiError && <BookingComparisonSection year={year} month={month} />}
           {!kpiError && <KpiComparisonSection year={year} month={month} summary={kpi?.summary ?? null} />}
 
-          {/* 伸び率の高いサイト上位3件（設定で有効化された場合のみ・対応APIなし） */}
-          {showTopSitesSection && (
-            <Card>
-              <CardHeader className="pb-1">
-                <CardTitle className="text-base font-medium">伸び率の高いサイト上位3件</CardTitle>
-              </CardHeader>
-              <CardContent className="pt-0">
-                <p className="text-sm text-muted-foreground">この機能は今後提供予定です。</p>
-              </CardContent>
-            </Card>
-          )}
+          {/* 伸び率の高いサイト上位3件（設定で有効化された場合のみ — GET /dashboard/channel-growth。予約明細の予約日で比べる） */}
+          {showTopSitesSection && <ChannelGrowthCard hotelId={hotelId} />}
 
           {!kpiError && (
             <KpiProgressSection

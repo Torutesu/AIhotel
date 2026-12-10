@@ -1070,6 +1070,13 @@ export const inventoryQuerySchema = z.object({
 })
 export type InventoryQuery = z.infer<typeof inventoryQuerySchema>
 
+/** 伸び率の高いサイト（ダッシュボード）。直近 days 日とその前の days 日を比べる */
+export const channelGrowthQuerySchema = z.object({
+  hotelId: z.string().min(1),
+  days: z.coerce.number().int().min(1).max(31).default(7),
+})
+export type ChannelGrowthQuery = z.infer<typeof channelGrowthQuerySchema>
+
 export const kpiComparisonQuerySchema = monthQuerySchema.extend({
   baseDate: dateOnlyInputSchema.optional(),
 })
