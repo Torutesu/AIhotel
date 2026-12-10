@@ -26,6 +26,10 @@ describe('parseVacantHotelResponse', () => {
     expect(parseVacantHotelResponse(v1, 1)).toEqual([{ hotelNo: '2', price: 8000, roomOnly: true }])
   })
 
+  it('hotels の無い応答は満室と読まずに例外にする', () => {
+    expect(() => parseVacantHotelResponse({ pagingInfo: {} }, 1)).toThrow('形が想定と違います')
+  })
+
   it('total が無ければ1人あたりの料金×人数で1室の料金にする', () => {
     const body = {
       hotels: [[
