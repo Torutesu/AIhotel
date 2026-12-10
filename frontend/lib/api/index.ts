@@ -50,6 +50,9 @@ import { analysisEndpoints } from "./analysis"
 import { mockInventory } from "./demo-inventory"
 import { externalSignalsEndpoints } from "./externalSignals"
 
+/** AI チャットを待つ上限（ミリ秒） */
+export const CHAT_TIMEOUT_MS = 60_000
+
 // フロントエンドが扱うホテルは APIレスポンス型（weekendDays が number[] 確定）に統一する（U-6）
 export type { Hotel, PriceRank, RoomType, RoomTypeInput, TenantSummary, AuditLogItem }
 export type {
@@ -365,10 +368,32 @@ export const api = {
     )
   },
 
-  /** AI チャット（D-13）。会話はブラウザが持ち、毎回まとめて送る */
-  chat(hotelId: string, messages: Array<{ role: "user" | "assistant"; content: string }>): Promise<{ reply: string }> {
+  /**
+   * AI チャット（D-13）。会話はブラウザが持ち、毎回まとめて送る。context は開いている画面と月（質問に月が無いときの材料）。
+   * 60秒で諦める（サーバーは45秒で Claude API を打ち切る）
+   */
+  chat(
+    hotelId: string,
+    messages: Array<{ role: "user" | "assistant"; content: string }>,
+    context?: { tab?: string; year?: number; month?: number }
+  ): Promise<{ reply: string }> {
     return withDemoFallback(
-      () => rawRequest("/api/v1/chat", { method: "POST", body: JSON.stringify({ hotelId, messages }) }),
+      async () => {
+        const controller = new AbortController()
+        const timer = setTimeout(() => controller.abort(), CHAT_TIMEOUT_MS)
+        try {
+          return await rawRequest<{ reply: string }>("/api/v1/chat", {
+            method: "POST",
+            body: JSON.stringify({ hotelId, messages, ...(context ? { context } : {}) }),
+            signal: controller.signal,
+          })
+        } catch (err) {
+          if (controller.signal.aborted) throw new ApiClientError(504, "AI の答えに時間がかかっています。少し待ってから、質問を短くしてもう一度お試しください")
+          throw err
+        } finally {
+          clearTimeout(timer)
+        }
+      },
       async () => ({ reply: mockChatReply(messages[messages.length - 1]?.content ?? "") })
     )
   },

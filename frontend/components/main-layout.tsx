@@ -65,7 +65,7 @@ const TAB_TITLES: Record<Tab, string> = {
 
 export function MainLayout() {
   // タブ・対象年月・分析ビューは URL（?tab=&year=&month=&view=）が唯一の出所（U-8）
-  const { tab: activeTab, setTab, navigate, setPeriodMonth } = useAppState()
+  const { tab: activeTab, setTab, navigate, setPeriodMonth, year, month } = useAppState()
   const [chatOpen, setChatOpen] = useState(false)
   const [collapsed, setCollapsed] = useState(false)
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
@@ -359,7 +359,7 @@ export function MainLayout() {
       </Button>
 
       {/* Chat Interface */}
-      <ChatInterface triggerRef={chatButtonRef} isOpen={chatOpen} onClose={() => setChatOpen(false)} />
+      <ChatInterface triggerRef={chatButtonRef} isOpen={chatOpen} onClose={() => setChatOpen(false)} context={{ tab: TAB_TITLES[activeTab], year, month }} />
 
       {/* ログアウトの確認（F-5） */}
       <ConfirmDialog

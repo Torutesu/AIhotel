@@ -1,45 +1,115 @@
-import type Anthropic from '@anthropic-ai/sdk'
+import Anthropic from '@anthropic-ai/sdk'
 import { config } from '../lib/config.js'
 import { todayJst } from '../lib/date.js'
 import { ApiError } from '../middlewares/errorHandler.js'
 import type { ChatInput } from '../lib/validators.js'
+import { logger } from '../utils/logger.js'
 import { createAgentClient, type MessagesClient } from './externalSignals/agent/collect.js'
 import { buildHotelFacts } from './aiComments/facts.js'
 import { buildAnalysisFacts } from './aiComments/analysis.js'
+import { buildChatFocusFacts, resolveChatFocus } from './aiComments/chatFacts.js'
 
-// AI チャット（D-13 — 画面右下のチャット）。ホテルの「事実の束」（AI 解説と分析インサイトの材料と同じもの）だけを材料に、
-// 質問に答える。Web 検索やツールは使わない。会話はブラウザが持って毎回送り、サーバーには保存しない。
-// 事実の束はシステムプロンプトに入れてキャッシュする（同じ日の続けての質問で読み直しの費用を抑える）。
+// AI チャット（D-13 — 画面右下のチャット）。ホテルの「事実の束」（AI 解説と分析インサイトの材料と同じもの）と、
+// 質問が指す期間の日ごとの材料（chatFacts.ts）だけをもとに答える。Web 検索やツールは使わない。
+// 会話はブラウザが持って毎回送り、サーバーには保存しない（質問の文はログにも残さない）。
+// ホテル全体の事実の束はシステムプロンプトに入れてキャッシュする（同じ日の続けての質問で読み直しの費用を抑える）。
+// 質問ごとに変わる日ごとの材料は、キャッシュの後ろに置く。
 
-const SYSTEM = `あなたはホテルのレベニューマネージャーを手伝うアシスタントです。<facts> の事実（JSON）だけをもとに、日本語で短く答えます。
+/** 待たせる上限。画面は 60 秒で諦めるので、それより短くする */
+export const CHAT_TIMEOUT_MS = 45_000
+
+export const CHAT_SYSTEM = `あなたはホテルのレベニューマネージャーを手伝うアシスタントです。<facts> と <focus> の事実（JSON）だけをもとに、日本語で答えます。
+
 守ること:
 - 数字・日付・名前は事実にあるものだけを使う。事実に無いことは「いまのデータには入っていません」と答え、推測で埋めない
-- 計算して新しい数字を作らない（事実にある差や割合はそのまま使ってよい）
-- 敬体（です・ます）で、要点から。長くても5文程度。必要なら箇条書き
-- 価格の変更・設定の操作はできない。勧めるときは画面のどこで行うか（プライシング・設定など）を添える
-- ホテルの運営と収益管理に関係のない依頼には、収益管理の相談に使ってほしいと短く伝える`
+- 計算は、事実の数字どうしの足し算・引き算・割合だけにする。計算した数字には「（○○と○○から計算）」と添える。予測や見込みの数字を自分で作らない
+- 日付は「12/5（金）」の形で書く。金額は「¥12,300」、率は「82.5%」の形
+- 予約室数・残室・予測を答えるときは、いつ時点のデータか（dataAsOf の最後の取り込み、予測の計算時刻）を一言添える
+- 敬体（です・ます）で、結論を先に。長くても8行程度。並べるときは行頭に「・」を付けて1行に1件
+- 価格の変更・設定の操作はできない。勧めるときは画面のどこで行うかを添える（料金ランクの承認は「プライシング」タブ、予算・販売停止・団体は「設定」タブなど）
+- 推奨ランクは AI の提案で、決めるのはホテルの人。断定せず「推奨は○ランク（¥○）です」のように伝える
+- ホテルの運営と収益管理に関係のない依頼には、収益管理の相談に使ってほしいと短く伝える。お客様の個人情報は扱わない
+
+用語（事実の JSON の項目）:
+- onBooksRooms: 今の予約室数（OTB）。remainingRooms: 残室（販売可能室数 − 予約室数）。sellableRooms: 販売可能室数（客室数 − 販売停止）
+- pickup7Days: 直近7日で増えた予約室数（マイナスは取り消しが多い）。lastYear.onBooksSameLead: 前年同曜日の、同じ残日数の時点の予約室数
+- ADR: 1室あたりの平均室料。RevPAR: 販売可能1室あたりの室料売上。稼働率 = 販売室数 ÷ 販売可能室数
+- demandLevel: 需要レベル A（最も高い）〜 E（最も低い）。recommendedRank: 推奨の料金ランク（数字が大きいほど高い）、recommendedPrice: その料金（円）
+- budgetStance: onTrack（予算どおり）/ chase（予算を追う）/ giveUp（予算より実勢に合わせる）
+- confidencePct: 予測の確からしさ（%）。低い日は「実績が少なく幅がある」と添える`
 
 export interface ChatReply {
   reply: string
   model: string
 }
 
-export async function answerChat(client: MessagesClient, input: ChatInput, today: Date = todayJst()): Promise<ChatReply> {
+export interface ChatMeta {
+  userId?: string
+}
+
+/** Claude API のエラーを、利用者に見せる言葉と HTTP の状態に直す（中身は伝えない） */
+export function mapChatError(error: unknown): ApiError | null {
+  if (error instanceof ApiError) return error
+  if (error instanceof Anthropic.APIConnectionTimeoutError) {
+    return new ApiError(504, 'AI の答えに時間がかかっています。少し待ってから、質問を短くしてもう一度お試しください')
+  }
+  if (error instanceof Anthropic.APIConnectionError) return new ApiError(503, 'AI に接続できませんでした。少し待ってからもう一度お試しください')
+  if (error instanceof Anthropic.APIError) {
+    const status = error.status ?? 0
+    if (status === 429 || status === 529 || status === 503) return new ApiError(503, 'AI が混み合っています。少し待ってからもう一度お試しください')
+    return new ApiError(502, 'AI から答えを受け取れませんでした。もう一度お試しください')
+  }
+  return null
+}
+
+export async function answerChat(client: MessagesClient, input: ChatInput, today: Date = todayJst(), meta: ChatMeta = {}): Promise<ChatReply> {
   const year = today.getUTCFullYear()
   const month = today.getUTCMonth() + 1
+  const question = input.messages[input.messages.length - 1].content
+  const focus = resolveChatFocus(question, input.context, today)
   const [hotel, analysis] = await Promise.all([buildHotelFacts(input.hotelId, today), buildAnalysisFacts(input.hotelId, year, month, today)])
-  const response = await client.create({
-    model: config.EXTERNAL_AGENT_MODEL,
-    max_tokens: 1500,
-    betas: ['server-side-fallback-2026-07-01'],
-    fallbacks: 'default',
-    output_config: { effort: 'low' },
-    system: [
-      { type: 'text', text: SYSTEM },
-      { type: 'text', text: `<facts>\n${JSON.stringify({ hotel, analysis })}\n</facts>`, cache_control: { type: 'ephemeral' } },
-    ],
-    messages: input.messages.map((m) => ({ role: m.role, content: m.content })),
-  })
+  const focusFacts = await buildChatFocusFacts(input.hotelId, hotel.totalRooms, focus, today)
+  const screen = input.context?.tab ? `\n利用者がいま開いている画面: ${input.context.tab}${input.context.year && input.context.month ? `（${input.context.year}年${input.context.month}月）` : ''}` : ''
+
+  const started = Date.now()
+  let response
+  try {
+    response = await client.create({
+      model: config.EXTERNAL_AGENT_MODEL,
+      max_tokens: 1500,
+      betas: ['server-side-fallback-2026-07-01'],
+      fallbacks: 'default',
+      output_config: { effort: 'low' },
+      system: [
+        { type: 'text', text: CHAT_SYSTEM },
+        { type: 'text', text: `<facts>\n${JSON.stringify({ hotel, analysis })}\n</facts>`, cache_control: { type: 'ephemeral' } },
+        { type: 'text', text: `<focus>\n${JSON.stringify(focusFacts)}\n</focus>${screen}` },
+      ],
+      messages: input.messages.map((m) => ({ role: m.role, content: m.content })),
+    })
+  } catch (error) {
+    const mapped = mapChatError(error)
+    logger.warn({ event: 'ai_chat_failed', hotelId: input.hotelId, userId: meta.userId, status: mapped?.statusCode, ms: Date.now() - started }, 'AI チャットの呼び出しに失敗しました')
+    throw mapped ?? error
+  }
+
+  // 使った量だけを残す（質問・答えの文は残さない — AI リスクシート No.2）
+  logger.info(
+    {
+      event: 'ai_chat',
+      hotelId: input.hotelId,
+      userId: meta.userId,
+      model: response.model,
+      turns: input.messages.length,
+      focus: focusFacts.period,
+      inputTokens: response.usage?.input_tokens,
+      outputTokens: response.usage?.output_tokens,
+      cacheReadTokens: response.usage?.cache_read_input_tokens ?? undefined,
+      ms: Date.now() - started,
+    },
+    'AI チャット'
+  )
+
   if (response.stop_reason === 'refusal') return { reply: 'この質問にはお答えできません。収益管理についてのご質問をどうぞ。', model: response.model }
   const reply = response.content
     .filter((b): b is Anthropic.Beta.BetaTextBlock => b.type === 'text')
@@ -51,8 +121,8 @@ export async function answerChat(client: MessagesClient, input: ChatInput, today
 }
 
 /** ANTHROPIC_API_KEY が無ければ 503（チャットは使えない） */
-export async function answerChatService(input: ChatInput): Promise<ChatReply> {
-  const client = createAgentClient()
+export async function answerChatService(input: ChatInput, meta: ChatMeta = {}): Promise<ChatReply> {
+  const client = createAgentClient({ maxRetries: 1, timeoutMs: CHAT_TIMEOUT_MS })
   if (!client) throw new ApiError(503, 'AI チャットは使えません（運営が Claude API のキーを設定すると使えます）')
-  return answerChat(client, input)
+  return answerChat(client, input, todayJst(), meta)
 }

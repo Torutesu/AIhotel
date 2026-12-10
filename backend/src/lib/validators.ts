@@ -1399,6 +1399,15 @@ export const chatSchema = z.object({
     .min(1)
     .max(20, '会話が長すぎます。新しい会話を始めてください')
     .refine((list) => list[list.length - 1]?.role === 'user', '最後のメッセージは質問にしてください'),
+  // 利用者が開いている画面（タブの表示名）と月。質問に日付・月が無いとき、この月の日ごとの材料を足す
+  context: z
+    .object({
+      tab: z.string().trim().max(40).optional(),
+      year: z.number().int().min(2000).max(2100).optional(),
+      month: z.number().int().min(1).max(12).optional(),
+    })
+    .strict()
+    .optional(),
 })
 export type ChatInput = z.infer<typeof chatSchema>
 

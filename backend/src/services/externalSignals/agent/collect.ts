@@ -79,9 +79,14 @@ export function buildUserPrompt(hotel: AgentHotel, today: Date): string {
 /** テストで差し替えられるよう、使う API だけを型にする */
 export type MessagesClient = Pick<Anthropic['beta']['messages'], 'create'>
 
-export function createAgentClient(): MessagesClient | null {
+/** options はチャットのように待たせられない呼び出しで、再試行とタイムアウトを短くするためのもの */
+export function createAgentClient(options: { maxRetries?: number; timeoutMs?: number } = {}): MessagesClient | null {
   if (!config.ANTHROPIC_API_KEY) return null
-  return new Anthropic({ apiKey: config.ANTHROPIC_API_KEY, maxRetries: 3 }).beta.messages
+  return new Anthropic({
+    apiKey: config.ANTHROPIC_API_KEY,
+    maxRetries: options.maxRetries ?? 3,
+    ...(options.timeoutMs ? { timeout: options.timeoutMs } : {}),
+  }).beta.messages
 }
 
 export async function collectExternalFactors(
