@@ -1,0 +1,5 @@
+# 初回だけ backend_override.tf にコピーして使う（バケットがまだ無いのでローカルに state を置く）。
+# apply の後に消して、terraform init -migrate-state でバケットに移す。
+terraform {
+  backend "local" {}
+}

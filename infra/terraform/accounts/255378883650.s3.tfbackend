@@ -1,0 +1,5 @@
+# アカウント 255378883650 の state 置き場（bootstrap で作る）。key は各ルートの init で -backend-config="key=..." で渡す
+bucket       = "hotel-revenue-tfstate-255378883650"
+region       = "ap-northeast-1"
+encrypt      = true
+use_lockfile = true
