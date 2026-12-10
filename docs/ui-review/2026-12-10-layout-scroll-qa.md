@@ -28,3 +28,27 @@
 ## 結果
 
 Chromium/WebKit × light/darkの4シナリオが成功。各シナリオで4画面サイズ・3画面の下端と切替を検査（48組合せ）。バックエンド833件・フロント445件、型検査・Lintも成功。スクリーンショットは `e2e/test-results/external-*` を確認（ローカル一時成果物）。ビルドと公開確認は後述。
+
+## 公開版確認（2026-12-10 13:42 JST）
+
+実装修正 `9fc4c62`・`f1bcd55` をmainへ反映。最終コードでフロント445件、全workspace型検査・Lint、フロントproduction build、実API接続ブラウザ4シナリオ（48組合せ）を再実行し成功。バックエンド833件・buildも成功（最終カード修正によるバックエンド変更なし）。
+
+両方を `vercel deploy --prod --force` でキャッシュなしビルドし、inspectでproduction/Readyと既存aliasを確認。
+
+| 対象 | Deployment ID | 固有URL |
+| --- | --- | --- |
+| 配布用 | dpl_Fxt5b4QqKAfmEC7VtW1t4mWkdcD1 | https://a-ihotel-frontend-nbnkwk9l7-torutesus-projects.vercel.app |
+| 運営用 | dpl_A25wXPty2HzRZTTnis4tzNrmgh1S | https://a-ihotel-frontend-z1j5-82rwf33cw-torutesus-projects.vercel.app |
+
+公開Chromeで運営用を再読込し、既存ログイン維持・外部需要動向の描画を確認。両方のaliasで本文を下端へスクロールして、viewport高さ986、document高さ986、window.scrollY=0、aside.top=0、aside.bottom=986を観測。運営用1024×600でも文書は1024×600、window.scrollY=0、aside.top=0。実画面でホテル名全体、日付の折り返し、設定・ログアウト、注意事項の下端を確認し、検査用viewportを復元した。
+
+読み取り専用公開API検査:
+
+```text
+PASS 配布用: status=200 shared=true adminConsole=false adminConfigured=true anonymousTrials=403
+PASS 運営用: status=200 shared=true adminConsole=true adminConfigured=true anonymousTrials=401
+```
+
+今回の公開QAはChrome。Safari相当WebKit・モバイル・明暗テーマは隔離ローカルのproduction buildで確認。実機Safari/Diaでの再現検査や、今回対象外の全画面の目視完了を意味しない。AWS環境へのデプロイは行っていない。認証情報・共有保存データの変更なし。
+
+問題発生時はVercelで直前の安定版afe206eへ戻せる。配布用 `dpl_Bg1fqoitLsx9Tgp1jyeztvQH5rHy`、運営用 `dpl_HzTKGioNDuXvXL6XM4eWGmf1Hg9K`。ただし元のスクロール不具合も戻るため、今回の新規障害が確認された場合のみ選択する。
