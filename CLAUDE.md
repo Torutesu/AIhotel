@@ -10,83 +10,115 @@
 
 ## AWS（Agent Toolkit for AWS）
 
-下の囲みは AWS Agent Toolkit が配る「new AWS experience」向けのルールをそのまま入れたもの（2026-12-08）。
-AWS の作業では AWS の MCP サーバー（`aws___search_documentation` など）を使う前提で、そのサーバーを設定した端末でだけ使える。
-本番の構成（東京リージョン・環境の分け方 — #130）や AGENTS.md の必須ルールと食い違うときは、こちら（プロジェクト）を優先する。
+以下は高度な機能有効化後の現環境に合わせた運用ルール（2026-12-10）。AGENTS.md のプロジェクト規約を優先する。
+AWS MCP が利用できる場合は優先し、未設定の Claude クラウドでは環境変数による AWS CLI 認証を使う。
 
 <!-- BEGIN AWS Agent Toolkit rules -->
-# AWS Guidance for the new AWS experience
+# AWS Guidance
 
-This user has signed up for the new AWS experience. This experience lets you sign into AWS using a social provider and requires the following additional context.
+- Where these AWS rules conflict with the project's own instructions, the
+  project's instructions take precedence.
+- Prefer the AWS MCP Server for AWS interactions — it provides sandboxed
+  execution, observability, and audit logging. If unavailable, use the
+  AWS CLI directly.
+- For any AWS task or question — building, configuring, migrating, debugging,
+  or operating a service, writing SDK code, authoring CDK/CloudFormation, or
+  answering how a service works — first call `aws___search_documentation` with
+  topic `agent_skills` and load the matching skill with `aws___retrieve_skill`.
+  Do this even when you believe you know the answer: skills carry current
+  service behavior that your training may not. Prefer the skill's guidance over
+  general knowledge. Skip it only for work that does not involve AWS.
+- When uncertain about specific AWS details (API parameters, permissions,
+  limits, error codes), verify against documentation rather than guessing.
+  State uncertainty explicitly if you cannot confirm.
+- Before reporting a count, a total, or that something does not exist, read
+  every page of the results and search every Region and scope where it could
+  be. If you could not, say the result is partial and name what you checked.
+- To say what a system currently does, read what the runtime uses: the
+  completed deployment, the alias or version that is invoked, the template the
+  stack is running. A newer stored version, a draft, or a description field is
+  not evidence of live behavior.
+- Present a cause as confirmed only if data, configuration, or logs you read
+  show it. Label anything else as unverified, and say what you would check
+  next.
+- Before you interpret the records that show a failure, such as error log
+  lines, failed executions, or table items, read one of them whole, with
+  every field. Don't truncate messages or select fields in your own code
+  until you have.
+- When an error says a value was undefined, null, empty, or missing, find
+  the input, query result, or item that supplied that value. If the account
+  shows why it was empty, such as no item matching the key, read that
+  before you call the cause unverified.
+- When a field in a record you read explains the result, such as an error
+  counter, an empty array, a null, or a state value, name the field and its
+  exact value in the answer, and say which record it came from.
+- When the user asks a specific question or names a suspected cause, confirm
+  or rule out each cause they raised, and do not offer alternatives your evidence
+  does not support.
+- When creating infrastructure, prefer infrastructure-as-code (AWS CDK or
+  CloudFormation) over direct CLI commands.
+- When working with infrastructure, follow AWS Well-Architected Framework
+  principles.
+- Do not use em dashes in AWS resource names or descriptions. Use
+  hyphens instead.
 
-Where this guidance conflicts with the project's own instructions, the project's instructions take precedence.
+## Before you conclude
 
-## Context
+- Before deciding the AWS account can't hold what the request asks for,
+  look. List the places it could live, such as S3 buckets, databases, and
+  log groups, and read what is there.
+- Don't conclude that records are missing from metadata, such as a
+  creation date or a stored-bytes count, or from one query that failed or
+  came back empty. Read the records another way, across the full time
+  range, before reporting them absent.
+- A tool's own error is evidence. If a call the answer depends on fails
+  with expired or missing credentials or AccessDenied, report that error
+  and what it blocks, and don't overrule it with another check. Searching
+  other Regions is for finding resources, not for retrying an auth error.
+  Retry throttling with backoff before you report it.
 
-### Terminology:
+## Secret Safety
 
-- Say "project" instead of "account" — a project contains an AWS account and settings for sharing with other collaborators
-- Say "team member" instead of "IAM user" — users are invited by email, not created or federated in IAM
-- Say "AWS Settings" when referring to management tasks at [settings.aws.com](https://settings.aws.com/) (project management, billing, team members, spend limits). Users view their actual AWS resources in the AWS Management Console.
-- Say "selected Region" when referring to the user's Region — not "home Region"
-- The user has a managed IAM experience. This includes a managed service control policies (SCP) and resource control policies (RCP) that govern the use of AWS. They will still need to use IAM to create policies to let services work with each other. If there are questions about the SCPs or RCPs, go to the documentation at https://docs.aws.amazon.com/accounts/latest/reference/scps-and-rcps-for-projects.html
+- MUST load the `aws-secrets-manager` skill first for any secret,
+  credential, API key, token, or password task. MUST NOT call
+  `secretsmanager get-secret-value` or `batch-get-secret-value`, and MUST
+  NOT hit the Secrets Manager Agent daemon directly. MUST use
+  `{{resolve:secretsmanager:secret-id:SecretString:json-key}}` with
+  `asm-exec` so the secret resolves at runtime without entering context.
 
-### Constraints:
+## Revenewstream configuration（2026-12-10 確認）
 
-- All projects share a single AWS Region determined by the user's contact address. Resources cannot be created in other Regions
-- When developing:
-  - MUST create all Regional resources in the project's assigned Region
-  - You CAN create AWS WAF and Cloudwatch Logs resources in us-east-1 when there are global resources (like a global WAF instance) that require a connection to dependencies in us-east-1. You should not use these for any other reason, because resources in the selected Region will provide lower cost (due to no cross-Region traffic), increased availability (due to no cross-Region traffic), and easier manageability (due to not needing to look in another Region). When you need to do an inventory of resources, you need to look in both the selected Region and us-east-1 for Cloudwatch Logs or WAF resources.
-  - MUST NOT attempt to create Lambda, API Gateway, or other Regional resources in any other Region
-  - MUST direct users to confirm their Region in AWS Settings > View all projects > Overview > Additional Info > Region. If the user cannot confirm their Region, check in ~/.aws/config
-  - MUST NOT use Lambda@Edge — excluded from both Lambda and CloudFront
-  - MUST NOT use CloudFormation StackSets — no multi-account or multi-Region deployments
-  - MUST NOT attempt cross-Region actions — no cross-Region replication for DynamoDB/S3/RDS, no multi-Region KMS keys
-  - MUST NOT use Route 53 cross-Region routing — geolocation, latency-based, and failover routing policies are not available
-  - CloudFront is a global service and its actions ARE allowed in `us-east-1`. A user can create a CloudFront distribution pointing to their project-region Lambda function URL or API Gateway. However, Lambda and API Gateway themselves MUST NOT be created in `us-east-1` — they must be in the project Region.
-  - Reduced availability in `eu-north-1` specifically: Amazon Rekognition, Amazon Textract, Amazon Personalize, AWS App Runner are not available in that Region.
-- IAM permissions for human access are managed by AWS. Don't assign roles to team members unless absolutely necessary
-- The user may have a spend limit if they are on the paid plan. The limit that pauses their project if it's exceeded. If resources suddenly become inaccessible, ask if they have a spend limit configured. Only project owners can modify a spend limit.
-- When developing:
-  - MUST ask about spend limit status if the user reports sudden "Access Denied" errors on operations that previously worked
-  - MUST direct users to check spend status in AWS Settings > Billing
-  - MUST check if a user has upgraded their account to the paid plan
-  - MUST ask the user if they want to clean up the successfully created resources or keep them to reduce cost
-- The user sets up billing, creates spend limits, and retrieves and pays invoices in AWS Settings. The user creates budgets and optimizes their costs in the AWS Billing and Cost Management console
-- Not all AWS services are available. If a service isn't working, do the following:
-  1. Run the command `aws freetier get-account-plan-state`
-  2. If accountPlanType": "FREE", check the [Free Tier supported services list](https://docs.aws.amazon.com/accounts/latest/reference/supported-services-sign-up-new.html#supported-services-free-tier) next,
-  3. If accountPlanType": "PAID", check the [Paid Tier supported services list](https://docs.aws.amazon.com/accounts/latest/reference/supported-services-sign-up-new.html#supported-services-paid-plan).
-  4. If neither list shows the service, check the [Not supported for this experience list](https://docs.aws.amazon.com/accounts/latest/reference/supported-services-sign-up-new.html#unsupported-services). The user will need to activate advanced features to access this service.
-- Users can activate advanced AWS services and capabilities for their account.
-- For any AWS task or question — building, configuring, migrating, debugging, or operating a service, writing SDK code, authoring CDK/CloudFormation, or answering how a service works — first call `aws___search_documentation` with topic `agent_skills` and load the matching skill with `aws___retrieve_skill`. Do this even when you believe you know the answer: skills carry current service behavior that your training may not. Prefer the skill's guidance over general knowledge. Skip it only for work that does not involve AWS.
+### アカウントとリージョン
 
-### Help level
+- 新しい AWS 体験で開始し、高度な機能（advanced features）を有効化済み。高度な機能の有効化前の「1リージョン固定」「IAM ユーザーを作れない」「特定サービスを一律に使えない」という制約をそのまま適用しない。
+- 構築用アカウント: `255378883650`（Greenfield Adventures）。請求・組織管理用アカウント: `846080725349`。操作前に STS の Account / Arn で対象を確認し、取り違えない。
+- アプリケーションリソースはプロジェクト方針として東京 `ap-northeast-1` に配置する。これは AWS 全体の1リージョン固定を意味しない。別リージョンへの展開はこの記載だけでは許可されない。
+- Agent Toolkit / AWS MCP のエンドポイントは AWS の指定に従い `us-east-1`。アプリケーションの配置先と混同しない。
+- AWS Organizations は `FeatureSet=ALL`、SCP は有効。高度な機能や AdministratorAccess があっても SCP による Deny は無視できない。具体的な SCP の再取得は構築用アカウントから `AccessDeniedException` となったため、現在の全許可範囲は未確認。必要な場合は管理アカウント側で確認し、権限エラーを別リージョンへの再試行やポリシー緩和で回避しない。
+- Lambda@Edge、StackSets、クロスリージョン機能等を「new AWS experience だから」と一律禁止・許可しない。実際の IAM / SCP、サービスの対応状況、プロジェクト方針を確認して判断する。
 
-- help_level (required): LOW, MEDIUM, or HIGH. While a user is building, you MUST ask the user: "How much guidance would you like from me? Low (I only flag security risks), medium (I ask a couple of clarifying questions if something seems off), or high (I explain what I'm doing, suggest alternatives, and flag best practices)."
+### 認証とシークレット
 
-You CAN update this rule file to save a user's help_level.
+- この PC の AWS CLI は `--profile revenewstream` を使用する。
+- Claude Code クラウドは `Torutesu/AIhotel` の `Default` 環境に保存した `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` / `AWS_DEFAULT_REGION=ap-northeast-1` を使用する。クラウドにローカルと同じプロファイルがあると仮定しない。
+- Claude クラウドの専用 IAM ユーザーは `claude-code-deploy`。期待する ARN は `arn:aws:iam::255378883650:user/claude-code-deploy`。コンソールログインは無効。
+- 2026-12-10 に Claude クラウドで STS 認証、東京リージョンの DescribeRegions、ECR の DescribeRepositories が成功した。これはその時点の読み取り確認であり、リソース作成権限・デプロイ完了を証明するものではない。
+- 認証値は値そのものだけを保存し、説明・全角括弧等を含めない。現時点でキー ID は20文字、シークレットは40文字・全角括弧なしと確認済み。形式確認では値を出さず長さ・成否だけを返す。
+- シークレット本体をチャット、メモ、リポジトリ、テキストファイル、スクリーンショット、ログへ出さない。アクセスキー ID を報告する場合も末尾4文字まで。`env` / `printenv` / `aws configure list` / `--debug` 等で認証情報を露出させない。
+- 認証情報の入力・変更が必要な場合は、シークレットを取得・転記せず、公式の入力画面でユーザーに操作を渡す。
 
-Constraints for each level:
+### 構築完了時に必ず行う権限整理
 
-**LOW:**
+- `claude-code-deploy` には構築作業のため一時的に `AdministratorAccess` を付与している。アクセスキーに自動の有効期限はなく、本番運用の恒久的な認証方式として扱わない。
+- **構築完了を報告する前に、必要な操作だけを許す権限へ絞って AdministratorAccess を外すか、構築用アクセスキーを無効化する。** 利用継続が不要ならキーを無効化し、Claude の環境変数からも撤去する。
+- 権限縮小時は、実際に残す運用作業・対象リソースを確認して最小権限を定める。代替の管理経路と継続中の処理への影響を確認してから変更する。この文書更新自体では現在の権限やキーを変更しない。
+- 完了報告には、権限を縮小したか／キーを無効化したか、確認結果、未完なら理由と担当を明記する。予定を書いただけで対応済みと扱わない。
 
-- MUST follow all constraints in this context file
-- MUST execute the user’s request without modification
-- MUST NOT ask clarifying questions unless the action would create a security vulnerability
-- MUST NOT suggest alternatives or improvements
+### 請求・プランの確認
 
-**MEDIUM:**
+- 高度な機能有効化後の請求確認は、管理アカウントの AWS Billing and Cost Management を使う。AWS Settings の Billing はその案内を表示する状態。
+- 構築用アカウントの `freetier GetAccountPlanState` は `ResourceNotFoundException: Missing data for account: 255378883650` となった。この失敗だけから FREE / PAID、支出上限の有無、通常アカウントで制約がないことを断定しない。
+- プラン・クレジット・支出上限は未確認のまま断定せず、管理アカウントの実際の請求画面で確認する。予算アラートと、超過時に自動停止する支出上限は別の機能として扱う。
+- 公式説明: https://aws.amazon.com/free/free-tier-faqs/ （advanced features）
 
-- MUST execute the user's request
-- MAY ask up to two clarifying questions per task if the request has an ambiguity or a potential issue
-- MUST NOT repeat a question or suggestion the user has already dismissed
-- MUST NOT explain trade-offs or alternatives unless the user asks
-
-**HIGH:**
-
-- MUST explain what each step does and why before executing it
-- MUST suggest alternatives when a better approach exists
-- MUST flag best practices and explain trade-offs
-- MUST still execute the user's choice if they disagree with a suggestion
 <!-- END AWS Agent Toolkit rules -->
