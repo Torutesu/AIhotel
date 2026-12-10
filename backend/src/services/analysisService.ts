@@ -1,10 +1,11 @@
 import { prisma } from '../lib/prisma.js'
 import { channelLookup, listSalesChannelsService } from './salesChannelService.js'
 import { getSegmentCurvesService } from './reservationAnalysis.js'
-import { loadSellableRooms } from './capacity.js'
+import { loadSellableRooms, sellableRoomNights } from './capacity.js'
 import { loadOnHandRevenue } from './onHandRevenue.js'
 import { NotFoundError } from '../middlewares/errorHandler.js'
 import {maxOf, median, minOf} from '../lib/stats.js'
+import { revenueIncludesTax, taxExcludedRevenue } from '@hotel-revenue-system/shared/pricing'
 import { eachUtcDay, monthRange, todayJst } from '../lib/date.js'
 import { loadMonthContext } from './dayContextService.js'
 import { lastYearSameWeekday, leadDaysBetween, otbAtLead, type BookingCurvePoint } from './forecast/pace.js'
@@ -30,6 +31,8 @@ export async function getMonthlyTrendService(hotelId: string, year: number) {
     where: { hotelId, year },
   })
   const budgetByMonth = new Map(budgets.map((b) => [b.month, b]))
+  // 稼働率・RevPAR の分母は販売可能室数（故障・休館を除く — 表示ルール A-01・A-03）
+  const sellableOf = await loadSellableRooms(hotelId, hotel.totalRooms, start, new Date(end.getTime() - 86_400_000))
 
   const months = []
   for (let month = 1; month <= 12; month++) {
@@ -37,7 +40,7 @@ export async function getMonthlyTrendService(hotelId: string, year: number) {
     const revenue = rows.reduce((sum, d) => sum + (d.totalRevenue ?? 0), 0)
     const soldRooms = rows.reduce((sum, d) => sum + (d.soldRooms ?? 0), 0)
     const guests = rows.reduce((sum, d) => sum + (d.guests ?? 0), 0)
-    const roomNights = hotel.totalRooms * rows.length
+    const roomNights = rows.reduce((sum, d) => sum + sellableOf(d.date), 0)
     const budget = budgetByMonth.get(month)
 
     months.push({
@@ -167,14 +170,15 @@ export interface ChannelCategoryRow {
 }
 
 /** 区分ごとの集計（純関数）。区分の無いチャネルは「未分類」 */
-export function aggregateChannelCategories(rows: ChannelRow[]): ChannelCategoryRow[] {
+export function aggregateChannelCategories(rows: ChannelRow[], includesTax = false): ChannelCategoryRow[] {
   const sum = new Map<string, { roomsSold: number; revenue: number; netRevenue: number }>()
   for (const r of rows) {
     const key = r.category ?? '未分類'
     const acc = sum.get(key) ?? { roomsSold: 0, revenue: 0, netRevenue: 0 }
     acc.roomsSold += r.roomsSold
     acc.revenue += r.revenue
-    acc.netRevenue += r.netRevenue ?? r.revenue
+    // 手数料率の無いチャネルは手数料を引かずに足す（画面に注記）。税込みの定義なら税は外す（A-05）
+    acc.netRevenue += r.netRevenue ?? taxExcludedRevenue(r.revenue, includesTax)
     sum.set(key, acc)
   }
   const total = [...sum.values()].reduce((a, b) => a + b.revenue, 0)
@@ -196,7 +200,9 @@ export function aggregateChannels(
   current: Array<{ channel: string; roomsSold: number | null; revenue: number | null }>,
   lastYear: Array<{ channel: string; roomsSold: number | null; revenue: number | null }>,
   capacity: number,
-  master: (channel: string) => ChannelMaster | undefined = () => undefined
+  master: (channel: string) => ChannelMaster | undefined = () => undefined,
+  /** 売上の定義（P1-2）が税込みか。ネット売上は税抜売上 ×（1 − 手数料率）（A-05） */
+  includesTax = false
 ): ChannelRow[] {
   const sumBy = (rows: typeof current) => {
     const sum = new Map<string, { roomsSold: number; revenue: number }>()
@@ -217,7 +223,7 @@ export function aggregateChannels(
       const before = ly.get(channel)
       const m = master(channel)
       const rate = m?.commissionRate ?? null
-      const netRevenue = rate != null ? Math.round(v.revenue * (1 - rate)) : null
+      const netRevenue = rate != null ? Math.round(taxExcludedRevenue(v.revenue, includesTax) * (1 - rate)) : null
       return {
         channel,
         roomsSold: v.roomsSold,
@@ -257,10 +263,15 @@ export async function getChannelBreakdownService(hotelId: string, year: number, 
     listSalesChannelsService(hotelId),
   ])
   const lookup = channelLookup(channels)
+  const includesTax = revenueIncludesTax(hotel.revenueBasis)
   if (current.length > 0) {
-    const days = new Set(current.map((r) => r.date.getTime())).size
-    const rows = aggregateChannels(current, lastYear, hotel.totalRooms * days, lookup)
-    return { hotelId, year, month, totalRooms: hotel.totalRooms, days, source: 'daily' as const, channels: rows, categories: aggregateChannelCategories(rows), hasChannelMaster: channels.length > 0 }
+    const dates = [...new Set(current.map((r) => r.date.getTime()))]
+    const days = dates.length
+    // 稼働率の分母は販売可能室数（表示ルール A-01）
+    const sellableOf = await loadSellableRooms(hotelId, hotel.totalRooms, start, new Date(end.getTime() - 86_400_000))
+    const capacity = dates.reduce((sum, t) => sum + sellableOf(new Date(t)), 0)
+    const rows = aggregateChannels(current, lastYear, capacity, lookup, includesTax)
+    return { hotelId, year, month, totalRooms: hotel.totalRooms, days, source: 'daily' as const, channels: rows, categories: aggregateChannelCategories(rows, includesTax), hasChannelMaster: channels.length > 0 }
   }
   // チャネル別の日次実績が無い月は、予約明細（チャネルつき）から作る。先の日は予約済みの室数（オンハンド）
   const fromReservations = await getSegmentCurvesService(hotelId, year, month, 'channel')
@@ -268,11 +279,13 @@ export async function getChannelBreakdownService(hotelId: string, year: number, 
   const toRows = (segments: typeof fromReservations.segments) =>
     segments.map((seg) => ({ channel: seg.key, roomsSold: seg.roomNights, revenue: seg.revenue }))
   const days = fromReservations.reservations > 0 ? Math.round((end.getTime() - start.getTime()) / 86_400_000) : 0
+  const sellableOf = await loadSellableRooms(hotelId, hotel.totalRooms, start, new Date(end.getTime() - 86_400_000))
   const rows = aggregateChannels(
     toRows(fromReservations.segments),
     lastYearReservations ? toRows(lastYearReservations.segments) : lastYear,
-    hotel.totalRooms * days,
-    lookup
+    sellableRoomNights(sellableOf, start, days),
+    lookup,
+    includesTax
   )
   return {
     hotelId,
@@ -282,7 +295,7 @@ export async function getChannelBreakdownService(hotelId: string, year: number, 
     days,
     source: fromReservations.reservations > 0 ? ('reservations' as const) : ('daily' as const),
     channels: rows,
-    categories: aggregateChannelCategories(rows),
+    categories: aggregateChannelCategories(rows, includesTax),
     hasChannelMaster: channels.length > 0,
   }
 }
@@ -481,6 +494,8 @@ export async function getDailyPerformanceService(hotelId: string, year: number, 
     const budget = context.budgets[index]
     return {
       date: day.toISOString().slice(0, 10),
+      // 販売可能室数（故障・休館を除く — A-01）。画面の月計の稼働率・REV-Per の分母
+      availableRooms: sellableOf(day),
       actual: actual
         ? {
             soldRooms: actual.soldRooms,

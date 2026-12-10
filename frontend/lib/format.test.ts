@@ -3,6 +3,7 @@ import { describe, it, expect } from "vitest"
 import {
   average,
   createSeededRandom,
+  formatDor,
   formatGuests,
   formatPercent,
   formatPt,
@@ -13,6 +14,7 @@ import {
   formatYen,
   isRatioNegative,
 } from "./format"
+import { KPI_EMPTY, formatRatePercent, kpiRatio, roundDor, roundRate, roundYen } from "@shared/pricing"
 
 describe("formatYen", () => {
   it("3桁区切りの円表記にする", () => {
@@ -154,5 +156,24 @@ describe("createSeededRandom", () => {
       expect(value).toBeGreaterThanOrEqual(0)
       expect(value).toBeLessThan(1)
     }
+  })
+})
+
+describe("表示ルール A-01〜A-10（shared/pricing/kpi.ts）", () => {
+  it("稼働率は小数第1位、DOR は小数第2位、値の無いところは KPI_EMPTY", () => {
+    expect(formatRatePercent(0.85)).toBe("85.0%")
+    expect(formatRatePercent(0.8567)).toBe("85.7%")
+    expect(formatRatePercent(null)).toBe(KPI_EMPTY)
+    expect(formatDor(1.856)).toBe("1.86")
+    expect(formatDor(null)).toBe(KPI_EMPTY)
+    expect(formatYen(null)).toBe(KPI_EMPTY)
+  })
+
+  it("分母が 0 の割り算は null（0 と区別する — A-10）", () => {
+    expect(kpiRatio(10, 0)).toBeNull()
+    expect(kpiRatio(0, 10)).toBe(0)
+    expect(roundYen(kpiRatio(100_001, 3))).toBe(33_334)
+    expect(roundRate(kpiRatio(1, 3))).toBe(0.333)
+    expect(roundDor(kpiRatio(5, 3))).toBe(1.67)
   })
 })

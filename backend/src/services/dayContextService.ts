@@ -19,6 +19,8 @@ export interface LastYearDay {
   adr: number | null
   revPar: number | null
   totalRevenue: number | null
+  /** 前年のその日の販売可能室数（取り込んだ値。無ければ null で、客室数を使う） */
+  availableRooms?: number | null
 }
 
 /** AI の予測で日の予算を配る範囲（月の初日が今日からこの日数以内の月） */
@@ -84,7 +86,7 @@ export async function loadMonthContext(
     }),
     prisma.dailyData.findMany({
       where: { hotelId, date: { gte: lastYearStart, lte: lastYearEnd } },
-      select: { date: true, soldRooms: true, occupancy: true, adr: true, revPar: true, totalRevenue: true },
+      select: { date: true, soldRooms: true, occupancy: true, adr: true, revPar: true, totalRevenue: true, availableRooms: true },
     }),
     prisma.event.findMany({
       where: { hotelId, excludeFromHistory: true, startDate: { lte: lastYearEnd }, endDate: { gte: lastYearStart } },

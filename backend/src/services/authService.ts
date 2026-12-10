@@ -11,6 +11,7 @@ import {
 } from '../lib/auth.js'
 import { ApiError, BadRequestError } from '../middlewares/errorHandler.js'
 import { writeAuditLog } from './auditService.js'
+import { checkLoginFailureSpike } from './loginFailureWatch.js'
 import { generateTemporaryPassword } from './usersService.js'
 import { logger } from '../utils/logger.js'
 import type { User, UserRole } from '@prisma/client'
@@ -146,6 +147,8 @@ async function recordLoginFailure(
     ipAddress: ctx?.ipAddress,
     userAgent: ctx?.userAgent,
   })
+  // 1時間に10件を超えたら運用担当に通知する（クラウドチェック 19-2）。失敗しても投げない
+  await checkLoginFailureSpike()
 }
 
 /** トライアルの期限切れ（トライアル — 期限を過ぎたテナントは契約停止と同じく使えない） */

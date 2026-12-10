@@ -212,6 +212,10 @@ export function ChatInterface({ isOpen, onClose, triggerRef }: ChatInterfaceProp
             <Send className="w-4 h-4" />
           </Button>
         </div>
+        {/* 質問は外部の AI（Claude API）に送る。AI リスクシート No.2 の約束（個人情報を AI に入力しない）を利用者にも伝える */}
+        <p className="mt-2 text-[11px] text-muted-foreground" data-testid="chat-privacy-note">
+          質問は外部の AI サービスに送られます（学習には使われません）。お客様の氏名・連絡先などの個人情報は入力しないでください。
+        </p>
       </div>
     </DialogPrimitive.Content>
     </DialogPrimitive.Portal>

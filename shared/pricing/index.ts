@@ -119,6 +119,7 @@ export { rankCellKey, rankChangesError, applyRankApproval, keepRankError, withPr
 export { bookingBalance } from './reservation-comparison.js'
 export type { BookingLedgerRow, BookingBalance, BookingComparison } from './reservation-comparison.js'
 
+export * from './kpi.js'
 export type DemandAlert = 'A' | 'B' | 'C' | 'D' | 'E'
 /** 既存の需要予測と同じ閾値。需要の高さであり、ダッシュボードの是正優先度とは別。 */
 export function demandAlertForOccupancy(value: number | null): DemandAlert | null {

@@ -1,4 +1,5 @@
 import { prisma } from '../lib/prisma.js'
+import { loadReservationHotel, soldReservationWhere } from './reservationScope.js'
 import { todayJst } from '../lib/date.js'
 import { BadRequestError, NotFoundError } from '../middlewares/errorHandler.js'
 import type { GroupBookingInput, GroupBookingsQuery, ImportGroupBookingsInput } from '../lib/validators.js'
@@ -137,10 +138,12 @@ export async function listGroupBookingsService(q: GroupBookingsQuery) {
     select: GROUP_SELECT,
   })
   const codes = groups.map((g) => g.code).filter((c): c is string => c != null)
+  // 実予約は販売室数に数える予約だけ（ハウスユースは数えない。COMP はホテルの設定 — A-01）
+  const { compCountsAsSold } = await loadReservationHotel(q.hotelId)
   const [reservations, rates] = await Promise.all([
     codes.length > 0
       ? prisma.reservation.findMany({
-          where: { hotelId: q.hotelId, groupCode: { in: codes } },
+          where: { hotelId: q.hotelId, groupCode: { in: codes }, ...soldReservationWhere(compCountsAsSold) },
           select: { groupCode: true, checkInDate: true, nights: true, rooms: true, revenue: true, cancelledDate: true },
         })
       : Promise.resolve([]),

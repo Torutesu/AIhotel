@@ -36,6 +36,10 @@ describe("リードタイム分析（予約明細の実データ — D-13）", (
     render(<BookingPeriodAnalysisSection targetPeriod="2026-10" />)
     const booking = await screen.findByTestId("lead-time-booking-table")
     expect(bookingWindows).toHaveBeenCalledWith("h1", 2026, 10)
+    // 月のキャンセル率とノーショー率（A-08）
+    const summary = screen.getByTestId("cancel-no-show-summary")
+    expect(summary.textContent).toContain("月のキャンセル率7.0%")
+    expect(summary.textContent).toContain("ノーショー率1.0%（11 / 到着予定 1,100室）")
     const rows = within(booking).getAllByRole("row").slice(1)
     expect(rows.map((r) => within(r).getAllByRole("cell")[0].textContent)).toEqual([...LEAD_TIME_WINDOWS])
     const headers = within(booking).getAllByRole("columnheader").map((h) => h.textContent)

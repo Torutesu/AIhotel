@@ -14,7 +14,7 @@ import { Bar, BarChart, CartesianGrid, Line, LineChart, ResponsiveContainer, Too
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { SampleDataNotice } from "@/components/sample-data-notice"
-import { formatPercent, formatPt, formatRooms, formatYen } from "@/lib/format"
+import { formatDor, formatPercent, formatPt, formatRooms, formatYen } from "@/lib/format"
 import { toNumber, type ChartTooltipProps } from "@/lib/chart-tooltip"
 import { cn } from "@/lib/utils"
 
@@ -141,7 +141,7 @@ export function CompositionTable({ labelHeader, rows, testId, note }: Compositio
                 <td className="px-2 py-2 text-right tabular-nums">{formatYen(row.guestUnitPrice)}</td>
                 <td className="px-2 py-2 text-right font-medium tabular-nums">{formatYen(row.revenue)}</td>
                 <td className="px-2 py-2 text-right tabular-nums">{row.revenueShare == null ? "-" : `${row.revenueShare.toFixed(1)}%`}</td>
-                <td className="px-2 py-2 text-right tabular-nums">{row.dor == null ? "-" : row.dor.toFixed(2)}</td>
+                <td className="px-2 py-2 text-right tabular-nums">{formatDor(row.dor)}</td>
                 <td className="px-2 py-2 text-right tabular-nums">{row.avgNights == null ? "-" : `${row.avgNights.toFixed(1)}泊`}</td>
                 <td className={cn("px-2 py-2 text-right tabular-nums", signClass(row.yoy))}>{row.yoy == null ? "-" : formatPt(row.yoy)}</td>
               </tr>
@@ -201,16 +201,18 @@ export function CompositionShareCharts({ rows }: { rows: CompositionRow[] }) {
 }
 
 /** 残日数 lead の時点で最終の何割が予約済みか（サンプルの形。早く埋まる区分ほど早く立ち上がる） */
+const CURVE_LEADS = [360, 240, 180, 120, 90, 60, 45, 30, 21, 14, 7, 3, 1, 0]
+/** サンプルの形が立ち上がり始める残日数（軸の左端 — A-06 の 360日前） */
+const SAMPLE_CURVE_SPAN = CURVE_LEADS[0]
+
 function sampleProgress(lead: number, earliness: number): number {
   if (lead <= 0) return 1
-  if (lead >= 180) return 0
-  return Math.pow(1 - lead / 180, 1.2 + earliness * 1.4)
+  if (lead >= SAMPLE_CURVE_SPAN) return 0
+  return Math.pow(1 - lead / SAMPLE_CURVE_SPAN, 1.2 + earliness * 1.4)
 }
 
-const CURVE_LEADS = [180, 150, 120, 90, 75, 60, 45, 30, 21, 14, 7, 3, 1, 0]
-
 /**
- * 区分ごとの月のブッキングカーブ。区分を選んで、月の予約室数が 180日前 → 結果 でどう積み上がったかを前年と並べる。
+ * 区分ごとの月のブッキングカーブ。区分を選んで、月の予約室数が 360日前 → 結果 でどう積み上がったかを前年と並べる。
  * 行に curve（予約明細から作った積み上がり — D-13）があればそれを使い、無ければ最終の室数に典型的な形を当てたサンプル。
  */
 export function SegmentMonthCurveChart({ rows, title }: { rows: CompositionRow[]; title: string }) {
@@ -274,9 +276,9 @@ export function SegmentMonthCurveChart({ rows, title }: { rows: CompositionRow[]
           <XAxis
             dataKey="lead"
             type="number"
-            domain={[0, 180]}
+            domain={[0, 360]}
             reversed
-            ticks={[180, 120, 90, 60, 30, 14, 0]}
+            ticks={[360, 240, 180, 120, 90, 60, 30, 14, 0]}
             tickFormatter={(v) => (v === 0 ? "結果" : `${v}日前`)}
             tick={{ fontSize: 9 }}
             stroke="currentColor"

@@ -131,4 +131,23 @@ describe('ネット ADR・区分（販売チャネルのマスタ — A-06）', 
     expect(cats.find((c) => c.category === 'リアルAGT')).toMatchObject({ netRevenue: 85000, netAdr: 17000 })
     expect(cats.find((c) => c.category === '未分類')).toMatchObject({ netRevenue: 120000 })
   })
+
+  it('売上の定義が税込みなら、税を外してから手数料を引く（A-05）', async () => {
+    const { aggregateChannelCategories } = await import('./analysisService.js')
+    const { channelLookup } = await import('./salesChannelService.js')
+    const lookup = channelLookup([{ code: 'RAKUTEN', name: '楽天トラベル', category: 'OTA', commissionRate: 0.1 }])
+    const rows = aggregateChannels(
+      [
+        { channel: '楽天トラベル', roomsSold: 10, revenue: 220000 },
+        { channel: '公式', roomsSold: 5, revenue: 110000 },
+      ],
+      [],
+      100,
+      lookup,
+      true
+    )
+    // 220,000 ÷ 1.1 × 0.9 = 180,000
+    expect(rows.find((r) => r.channel === '楽天トラベル')).toMatchObject({ netRevenue: 180000, netAdr: 18000 })
+    expect(aggregateChannelCategories(rows, true).find((c) => c.category === '未分類')).toMatchObject({ netRevenue: 100000 })
+  })
 })

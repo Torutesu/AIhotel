@@ -17,7 +17,7 @@ import { useApiQuery } from "@/hooks/use-api-query"
 import { LabeledMonthPicker } from "@/components/month-picker"
 import { parseMonthStr } from "@/lib/date"
 import { monthlyOnHand } from "@/lib/kpi-on-hand"
-import { formatPercent, formatRatio, formatYen, isRatioNegative as ratioNegative } from "@/lib/format"
+import { formatDor, formatPercent, formatRatio, formatYen, isRatioNegative as ratioNegative } from "@/lib/format"
 
 /** KPI進捗表に表示できる指標（設定タブで施設ごとに選択する。F-DASH-01） */
 export const ALL_KPI_KEYS = [
@@ -270,7 +270,7 @@ export function KpiProgressSection({
       {
         key: "dor",
         label: "DOR",
-        actual: actualOr((a) => `${a.dor.toFixed(2)}人`),
+        actual: actualOr((a) => formatDor(a.dor)),
         budgetRatio: "-",
         budgetNegative: false,
         lastYearRatio: "-",
@@ -326,7 +326,7 @@ export function KpiProgressSection({
       occupancyRate: withActuals((k) => formatPercent(k.summary.occupancyRate)),
       revPar: withActuals((k) => formatYen(k.summary.revPar)),
       guests: withActuals((k) => `${k.summary.guests.toLocaleString()}人`),
-      dor: withActuals((k) => `${k.summary.dor.toFixed(2)}人`),
+      dor: withActuals((k) => formatDor(k.summary.dor)),
       guestUnitPrice: withActuals((k) => formatYen(k.summary.guestUnitPrice)),
     }
 

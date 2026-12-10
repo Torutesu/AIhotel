@@ -127,7 +127,8 @@ describeIntegration('団体・販売チャネル', () => {
     const res = await request(app).get('/api/v1/analysis/channels').query({ hotelId: HOTEL, year: 2030, month: 3 }).set('Authorization', `Bearer ${tokens.operator}`)
     expect(res.status, JSON.stringify(res.body)).toBe(200)
     expect(res.body.data.hasChannelMaster).toBe(true)
-    expect(res.body.data.channels.find((c: { channel: string }) => c.channel === '楽天トラベル')).toMatchObject({ category: 'OTA', netRevenue: 180000, netAdr: 18000 })
+    // 売上の定義は既定で税込み（ROOM_GROSS）なので、消費税を外してから手数料を引く（A-05）: 200,000 ÷ 1.1 × 0.9
+    expect(res.body.data.channels.find((c: { channel: string }) => c.channel === '楽天トラベル')).toMatchObject({ category: 'OTA', netRevenue: 163636, netAdr: 16364 })
     expect(res.body.data.categories.map((c: { category: string }) => c.category).sort()).toEqual(['OTA', '未分類'])
 
     const list = await request(app).get('/api/v1/settings/sales-channels').query({ hotelId: HOTEL }).set('Authorization', `Bearer ${tokens.operator}`)

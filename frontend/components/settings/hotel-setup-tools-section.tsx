@@ -155,7 +155,7 @@ function SetupWorkbookPanel() {
         初期設定シート（Excel）
       </h4>
       <p className="text-xs text-muted-foreground">
-        基本情報・部屋タイプ・料金ランク・競合・予算を1つのシートでまとめて入れられます。出力したシートには現在の設定が入っています。
+        基本情報（年度の起算月・売上の定義・COMP の扱いを含む）・部屋タイプ・料金ランク・競合・予算・販売チャネルと手数料率・価格戦略を1つのシートでまとめて入れられます。出力したシートには現在の設定が入っています。
         行を消しても設定は消えません（削除は各設定から行います）。
       </p>
       <div className="flex flex-wrap gap-2">
@@ -205,6 +205,10 @@ function SetupWorkbookPanel() {
             <li>料金ランク：{summary(pending.result.priceRanks)}</li>
             <li>競合：{summary(pending.result.competitors)}</li>
             <li>予算：{summary(pending.result.budgets)}</li>
+            {pending.result.salesChannels && <li>販売チャネル：{summary(pending.result.salesChannels)}</li>}
+            {pending.result.strategyUpdated !== undefined && (
+              <li>価格戦略：{pending.result.strategyUpdated ? "シートの値に揃える" : "変更なし"}</li>
+            )}
           </ul>
           <div className="flex gap-2">
             <Button size="sm" disabled={busy} onClick={() => void handleImport()}>
