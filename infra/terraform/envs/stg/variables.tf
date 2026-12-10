@@ -14,3 +14,14 @@ variable "github_repository" {
   type        = string
   default     = "Torutesu/AIhotel"
 }
+
+variable "monthly_budget_usd" {
+  description = "月の予算（USD）。超えそう・超えたらメールで通知する"
+  type        = string
+  default     = "150"
+}
+
+variable "budget_notification_emails" {
+  description = "予算の通知先"
+  type        = list(string)
+}
