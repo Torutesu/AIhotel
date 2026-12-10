@@ -77,8 +77,8 @@ function RegisteredSummary({
       ) : (
         <ul className="space-y-1">
           {items.map((item) => (
-            <li key={item.key} className="flex items-baseline justify-between gap-2 text-xs">
-              <span className="truncate font-medium">{item.label}</span>
+            <li key={item.key} className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 text-xs">
+              <span className="min-w-0 flex-1 basis-40 break-words font-medium">{item.label}</span>
               <span className="flex-shrink-0 tabular-nums text-muted-foreground">{item.detail}</span>
             </li>
           ))}
@@ -152,7 +152,7 @@ export function AISummaryTab() {
       <WeeklyOutlookSection data={factorsQuery.data} loading={factorsQuery.loading} error={factorsQuery.error} onRetry={factorsQuery.reload} />
 
       {/* 外部要因カテゴリ別詳細（時間軸b: 要因による期間）。カードをクリックすると一覧・CSV出力（2026-10） */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,20rem),1fr))] gap-4">
         {CATEGORIES.map((category) => (
           <FactorCategoryCard
             key={category.key}

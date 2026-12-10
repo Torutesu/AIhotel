@@ -52,7 +52,7 @@ export function FactorCategoryCard({ name, icon: Icon, factors, linkLabel, onOpe
       className="cursor-pointer transition-colors hover:border-primary/50 hover:bg-muted/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
     >
       <CardHeader className="pb-3">
-        <CardTitle className="flex items-center justify-between gap-2 text-base font-medium">
+        <CardTitle className="flex flex-wrap items-center justify-between gap-2 text-base font-medium">
           <span className="flex items-center gap-2">
             <Icon className="h-4 w-4" aria-hidden />
             {name}

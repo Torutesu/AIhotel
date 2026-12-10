@@ -16,7 +16,11 @@ for (const theme of ['light', 'dark']) {
         await page.getByRole('button', {name,exact:true}).click()
         const main = page.getByRole('main', {name,exact:true})
         await expect(main).toBeVisible()
-        if (name === '外部需要動向') await expect(main.getByText('ステーションホテル新館', {exact:true})).toBeVisible()
+        if (name === '外部需要動向') {
+          const hotelName = main.getByText('ステーションホテル新館', {exact:true})
+          await expect(hotelName).toBeVisible()
+          await expect.poll(() => hotelName.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+        }
         await expect(main.getByText('読み込み中…', {exact:true})).toHaveCount(0)
         await page.waitForLoadState('networkidle')
         await expect.poll(() => main.evaluate(el => el.scrollTop)).toBe(0)
