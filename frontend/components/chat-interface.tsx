@@ -11,6 +11,7 @@ import { RotateCcw, Send, X } from "lucide-react"
 import { useAuth } from "@/components/auth-provider"
 import { api, ApiClientError } from "@/lib/api"
 import { cn } from "@/lib/utils"
+import { ChatMarkdown } from "@/components/chat-markdown"
 import { APP_NAME } from "@/lib/brand"
 import type { Message } from "@shared/types"
 
@@ -172,11 +173,11 @@ export function ChatInterface({ isOpen, onClose, triggerRef, context }: ChatInte
             <div key={message.id} className={cn("flex", message.role === "user" ? "justify-end" : "justify-start")}>
               <div
                 className={cn(
-                  "max-w-[85%] whitespace-pre-wrap break-words rounded-lg px-4 py-3 text-sm leading-relaxed",
-                  message.role === "user" ? "bg-primary text-primary-foreground" : "bg-muted text-foreground",
+                  "max-w-[85%] break-words rounded-lg px-4 py-3 text-sm leading-relaxed",
+                  message.role === "user" ? "whitespace-pre-wrap bg-primary text-primary-foreground" : "bg-muted text-foreground",
                 )}
               >
-                {message.content}
+                {message.role === "assistant" ? <ChatMarkdown text={message.content} /> : message.content}
               </div>
             </div>
           ))}

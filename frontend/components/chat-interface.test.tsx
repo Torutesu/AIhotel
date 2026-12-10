@@ -71,12 +71,15 @@ describe("ChatInterface", () => {
     expect(chat.mock.calls[1][1]).toEqual([{ role: "user", content: "予算は？" }])
   })
 
-  it("開いている画面と月を一緒に送り、答えの改行をそのまま出す", async () => {
-    chat.mockResolvedValueOnce({ reply: "・12/20（日）残り18室\n・12/26（土）残り3室" })
+  it("開いている画面と月を一緒に送り、答えの箇条書き・太字を描く（HTML は文字のまま）", async () => {
+    chat.mockResolvedValueOnce({ reply: "残室は次のとおりです。\n・12/20（日）残り**18室**\n・12/26（土）残り3室\n<img src=x onerror=alert(1)>" })
     render(<ChatInterface isOpen onClose={vi.fn()} context={{ tab: "ダイナミックプライシング", year: 2027, month: 1 }} />)
     ask("残室は？")
-    const reply = await screen.findByText(/12\/20/)
-    expect(reply.className).toContain("whitespace-pre-wrap")
+    const item = await screen.findByText(/12\/20/)
+    expect(item.tagName).toBe("LI")
+    expect(screen.getByText("18室").tagName).toBe("STRONG")
+    expect(screen.getByText("<img src=x onerror=alert(1)>")).toBeTruthy()
+    expect(document.querySelector("img")).toBeNull()
     expect(chat.mock.calls[0][2]).toEqual({ tab: "ダイナミックプライシング", year: 2027, month: 1 })
   })
 
