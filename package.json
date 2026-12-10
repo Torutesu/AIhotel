@@ -35,7 +35,14 @@
       "effect@3": "^3.22.1",
       "exceljs>uuid": "^11.1.1",
       "exceljs>unzipper": "^0.12.4",
-      "archiver-utils>glob": "14.0.6"
+      "archiver-utils>glob": "14.0.6",
+      "shell-quote": "^1.9.0",
+      "brace-expansion@5": "^5.0.12",
+      "minimatch@10": "^11.0.8",
+      "tinypool": "^2.1.2",
+      "cross-spawn": "^7.1.1",
+      "ws@8": "^8.23.0",
+      "vite": "^7.3.7"
     }
   },
   "engines": {

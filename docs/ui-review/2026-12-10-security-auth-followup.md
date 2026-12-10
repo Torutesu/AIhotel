@@ -2,6 +2,7 @@
 
 ## 修正内容
 
+- 開発・テスト用を含む全依存も監査し、初回のcritical4/high9/moderate9/low1を解消。Vitest 4.1.12、Vite 7.3.8と、shell-quote・brace-expansion 5系・minimatch・tinypool・cross-spawn・wsを修正版へ更新。Viteはテストランナーのpeer依存として両パッケージに明示。全依存の `pnpm audit --json` も全重大度0件。
 - ExcelJS → archiver → archiver-utils 経由の glob を、対象依存だけ14.0.6へ固定。`pnpm audit --prod --json` は info/low/moderate/high/critical すべて0。全種類の脆弱性が存在しない保証ではなく、今回の依存監査結果。
 - [GHSA-c6wh-w8c3-cv3g](https://github.com/isaacs/node-glob/security/advisories/GHSA-c6wh-w8c3-cv3g)の修正版を使用。archiver-utilsが実際に使うglob.syncの互換性を、特殊文字を含むルート・ignore・否定パターンで検証。通常の帳票テストも通す。
 - 運営認証の診断ログをlogin_rejected（POSTログイン拒否）、session_missing（Cookieなし）、session_rejected（Cookieあり・検証失敗）に分離。Cookie、パスワード、URLクエリは記録しない。期限切れと署名不一致は、この境界では判別できないため断定しない。
@@ -24,6 +25,7 @@ MFAは専用ローカルPostgreSQLと実APIで検査する。既存の公開ア�
 
 ## 検証結果・公開反映
 
+- Vitest 4への更新に伴い、競合取得状況テストのbeforeEachがmock関数を返す記述を修正。新仕様でその戻り値が後片付けとして呼ばれ、意図しないnetwork例外になっていた。初期化は同じまま戻り値をなくし、全フロント試験445件を再確認。
 - backend 95ファイル833件成功（隔離DB、DB統合テストを省略せず）。frontend 88ファイル445件成功。
 - backend/frontend/shared型検査、backend/frontend Lint、E2E型検査成功。
 - MFA実APIブラウザ試験: Chromium 7.0秒、WebKit iPhone 13 10.3秒、2件成功。設定・QR表示・有効化・パスワード後の確認コード要求・回復コードログイン・再読込維持・使用済み回復コード拒否・TOTPログイン・残数更新・無効化・通常ログイン復帰を検証。

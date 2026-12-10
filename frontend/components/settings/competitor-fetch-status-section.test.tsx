@@ -14,7 +14,7 @@ vi.mock("@/components/auth-provider", () => ({ useAuth: () => ({ hotelId: "hotel
 const recent = new Date(Date.now() - 3_600_000).toISOString()
 
 describe("CompetitorFetchStatusSection（#9 段階C）", () => {
-  beforeEach(() => mocks.competitorFetchStatus.mockReset())
+  beforeEach(() => { mocks.competitorFetchStatus.mockReset() })
 
   it("取得元ごとの状態を出し、連続失敗は理由も見せる", async () => {
     mocks.competitorFetchStatus.mockResolvedValue([
