@@ -61,7 +61,22 @@ const toHalfWidth = (s: string) => s.replace(/[０-９／]/g, (c) => String.from
  * 質問の文と画面の月から、日ごとの材料を出す期間を決める（純粋関数）。
  * 日付 → その前後3日、月 → その月、連休の呼び名 → その期間、どれも無ければ画面の月（今月以外）、それも無ければ今日から14日
  */
-export function resolveChatFocus(question: string, ui: ChatUiContext | undefined, today: Date): ChatFocus {
+export function resolveChatFocus(questions: string | string[], ui: ChatUiContext | undefined, today: Date): ChatFocus {
+  const list = Array.isArray(questions) ? questions : [questions]
+  // 新しい質問から順に見る。「その翌日は？」のような続きの質問は、前の質問の期間を引き継ぐ
+  for (let i = list.length - 1; i >= 0; i--) {
+    const found = focusFromText(list[i], today)
+    if (found) return i === list.length - 1 ? found : { ...found, reason: `${found.reason}（前の質問から）` }
+  }
+  const year = today.getUTCFullYear()
+  const month = today.getUTCMonth() + 1
+  // 画面の月が今月なら「この先」を見る（月初からの過去の日は、聞かれない限り要らない）
+  if (ui?.year && ui.month && !(ui.year === year && ui.month === month)) return monthFocus(ui.year, ui.month, `画面で開いている ${ui.year}年${ui.month}月`)
+  return { from: today, to: addUtcDays(today, CHAT_DEFAULT_DAYS - 1), reason: `今日から${CHAT_DEFAULT_DAYS}日` }
+}
+
+/** 文の中の日付・月・期間の言葉。無ければ null */
+function focusFromText(question: string, today: Date): ChatFocus | null {
   const q = toHalfWidth(question)
   const year = today.getUTCFullYear()
   const month = today.getUTCMonth() + 1
@@ -118,9 +133,7 @@ export function resolveChatFocus(question: string, ui: ChatUiContext | undefined
   }
   if (/明後日|あさって/.test(q)) return { from: addUtcDays(today, 2), to: addUtcDays(today, 2), reason: '明後日' }
   if (/明日/.test(q)) return { from: addUtcDays(today, 1), to: addUtcDays(today, 1), reason: '明日' }
-  // 画面の月が今月なら「この先」を見る（月初からの過去の日は、聞かれない限り要らない）
-  if (ui?.year && ui.month && !(ui.year === year && ui.month === month)) return monthFocus(ui.year, ui.month, `画面で開いている ${ui.year}年${ui.month}月`)
-  return { from: today, to: addUtcDays(today, CHAT_DEFAULT_DAYS - 1), reason: `今日から${CHAT_DEFAULT_DAYS}日` }
+  return null
 }
 
 export interface ChatDayFact {
@@ -163,6 +176,13 @@ export interface ChatFocusFacts {
     /** AI の予測・推奨を計算した時刻 */
     forecastComputedAt: string | null
   }
+}
+
+/** 残日数 lead 以上で最も近い記録（monthPace の roomsAsOf と同じ選び方。記録そのものを返す） */
+function latestPoint<T extends { daysBefore: number }>(points: T[], lead: number): T | null {
+  let best: T | null = null
+  for (const p of points) if (p.daysBefore >= lead && (!best || p.daysBefore < best.daysBefore)) best = p
+  return best
 }
 
 const toJst = (d: Date) => new Date(d.getTime() + 9 * 3_600_000).toISOString().slice(0, 16).replace('T', ' ')
@@ -228,8 +248,9 @@ export async function buildChatFocusFacts(hotelId: string, totalRooms: number, f
     const a = actualMap.get(t)
     const points = curveMap.get(t) ?? []
     const future = lead >= 0
-    const onBooks = future ? roomsAsOf(points, lead, null) : null
-    const weekAgo = future ? roomsAsOf(points, lead + CHAT_PICKUP_DAYS, null) : null
+    const nowPoint = future ? latestPoint(points, lead) : null
+    const weekAgoPoint = future ? latestPoint(points, lead + CHAT_PICKUP_DAYS) : null
+    const onBooks = nowPoint?.roomsBooked ?? null
     const lyDate = addUtcDays(d, -LAST_YEAR_OFFSET_DAYS)
     const ly = lyMap.get(lyDate.getTime())
     const lyOnBooks = future ? roomsAsOf(lyCurveMap.get(lyDate.getTime()) ?? [], lead, null) : null
@@ -242,7 +263,8 @@ export async function buildChatFocusFacts(hotelId: string, totalRooms: number, f
       actual: !future && a ? { soldRooms: a.soldRooms, occupancyPct: pct(a.occupancy), adr: yen(a.adr), revenue: yen(a.totalRevenue) } : null,
       onBooksRooms: onBooks,
       remainingRooms: onBooks == null ? null : Math.max(0, sellable - onBooks),
-      pickup7Days: onBooks != null && weekAgo != null ? onBooks - weekAgo : null,
+      // 今と7日前が同じ記録なら（その間に取り込みが無い）、伸びは分からない
+      pickup7Days: nowPoint && weekAgoPoint && nowPoint !== weekAgoPoint ? nowPoint.roomsBooked - weekAgoPoint.roomsBooked : null,
       lastYear: ly || lyOnBooks != null
         ? { date: iso(lyDate), soldRooms: ly?.soldRooms ?? null, occupancyPct: pct(ly?.occupancy), adr: yen(ly?.adr), onBooksSameLead: lyOnBooks }
         : null,

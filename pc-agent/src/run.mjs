@@ -240,7 +240,8 @@ export async function runAgent(config, deps) {
       for (const file of files) await rm(file, { force: true })
     }
   }
-  if (config.businessDate.type === 'file' && config.afterSend === 'delete' && !deps.keepSource && !deps.serverDryRun) {
+  // 業務日付のファイルは、全部送れた（かためた）ときだけ消す。失敗したときに人がもう一度動かしても中断しないように
+  if (config.businessDate.type === 'file' && failures.length === 0 && config.afterSend === 'delete' && !deps.keepSource && !deps.serverDryRun) {
     const path = config.businessDate.path
     await rm(path.match(/^[a-zA-Z]:|^\//) ? path : join(config.workDir, path), { force: true })
   }

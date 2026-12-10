@@ -65,8 +65,8 @@ export function mapChatError(error: unknown): ApiError | null {
 export async function answerChat(client: MessagesClient, input: ChatInput, today: Date = todayJst(), meta: ChatMeta = {}): Promise<ChatReply> {
   const year = today.getUTCFullYear()
   const month = today.getUTCMonth() + 1
-  const question = input.messages[input.messages.length - 1].content
-  const focus = resolveChatFocus(question, input.context, today)
+  const questions = input.messages.filter((m) => m.role === 'user').map((m) => m.content)
+  const focus = resolveChatFocus(questions, input.context, today)
   const [hotel, analysis] = await Promise.all([buildHotelFacts(input.hotelId, today), buildAnalysisFacts(input.hotelId, year, month, today)])
   const focusFacts = await buildChatFocusFacts(input.hotelId, hotel.totalRooms, focus, today)
   const screen = input.context?.tab ? `\n利用者がいま開いている画面: ${input.context.tab}${input.context.year && input.context.month ? `（${input.context.year}年${input.context.month}月）` : ''}` : ''

@@ -36,6 +36,12 @@ describe('resolveChatFocus（質問から見る期間を決める）', () => {
     expect(range('明日の予約は？')).toBe('2026-12-11..2026-12-11')
     expect(range('来週の需要')).toBe('2026-12-14..2026-12-20')
   })
+  it('続きの質問は、前の質問の期間を引き継ぐ', () => {
+    const f = resolveChatFocus(['12/20の残室は？', 'その翌日は？'], undefined, TODAY)
+    expect(f.from.toISOString().slice(0, 10)).toBe('2026-12-17')
+    expect(f.reason).toContain('前の質問から')
+    expect(range('1月の団体は？')).toBe('2027-01-01..2027-01-31')
+  })
   it('期間の言葉が無ければ画面の月、それも無ければ今日から14日', () => {
     expect(range('価格を上げるべき日は？', { year: 2027, month: 3 })).toBe('2027-03-01..2027-03-31')
     expect(range('価格を上げるべき日は？')).toBe('2026-12-10..2026-12-23')
