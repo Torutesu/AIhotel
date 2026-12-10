@@ -174,3 +174,14 @@ test('二重起動を防ぐ', async () => {
   assert.ok(await acquireLock(join(root, 'agent.lock')))
   await rm(root, { recursive: true, force: true })
 })
+
+test('同じ時刻にためたものも、ためた順に並ぶ', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'revst-outbox-'))
+  const outbox = createOutbox(root, 'rsk_test')
+  const createdAt = '2026-12-10T05:30:00.000Z'
+  for (let i = 0; i < 20; i++) await outbox.put({ kind: `k${i}`, path: '/x', body: {}, rowCount: 0, note: '', createdAt })
+  const kinds = []
+  for (const file of await outbox.list()) kinds.push((await outbox.read(file)).kind)
+  assert.deepEqual(kinds, Array.from({ length: 20 }, (_, i) => `k${i}`))
+  await rm(root, { recursive: true, force: true })
+})

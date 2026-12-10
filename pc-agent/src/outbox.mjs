@@ -21,6 +21,8 @@ function outboxKey(integrationKey) {
  */
 export function createOutbox(dir, integrationKey) {
   const key = outboxKey(integrationKey)
+  // 同じミリ秒にためたものも、ためた順に送り直すための通し番号（ファイル名の並びで順番を決める）
+  let seq = 0
 
   /** @param {OutboxEntry} entry */
   async function put(entry) {
@@ -28,7 +30,7 @@ export function createOutbox(dir, integrationKey) {
     const iv = randomBytes(12)
     const cipher = createCipheriv('aes-256-gcm', key, iv)
     const data = Buffer.concat([cipher.update(JSON.stringify(entry), 'utf8'), cipher.final()])
-    const file = `${entry.createdAt.replace(/[:.]/g, '-')}_${randomBytes(4).toString('hex')}.bin`
+    const file = `${entry.createdAt.replace(/[:.]/g, '-')}_${String(seq++).padStart(6, '0')}_${randomBytes(4).toString('hex')}.bin`
     const tmp = join(dir, `${file}.tmp`)
     await writeFile(tmp, Buffer.concat([Buffer.from('RVO1'), iv, cipher.getAuthTag(), data]))
     await rename(tmp, join(dir, file))
