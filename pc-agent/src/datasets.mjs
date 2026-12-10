@@ -1,0 +1,260 @@
+// @ts-check
+// 送るデータの種類ごとの項目と、受け口への分け方。項目は backend/src/lib/validators.ts の取り込みのスキーマの写し
+// （docs/はいむるぶし_TAPのCSV項目.md）。サーバーでも同じ検証をするので、ここは「送る前に気づく」ためのもの
+import { addDays, diffDays, todayJst } from './dates.mjs'
+
+/** @typedef {import('./convert.mjs').FieldDef} FieldDef */
+
+/** @type {Record<string, FieldDef>} */
+const RESERVATION_FIELDS = {
+  bookedDate: { type: 'date', required: true },
+  checkInDate: { type: 'date', required: true },
+  nights: { type: 'int', required: true, min: 1, max: 60 },
+  rooms: { type: 'int', required: true, min: 1 },
+  cancelledDate: { type: 'date', nullable: true },
+  reservationCode: { type: 'string', maxLength: 100, nullable: true },
+  guests: { type: 'int', min: 0, nullable: true },
+  revenue: { type: 'number', min: 0, nullable: true },
+  channel: { type: 'string', maxLength: 100, nullable: true },
+  roomTypeCode: { type: 'string', maxLength: 50, nullable: true },
+  segment: { type: 'string', enum: ['INDIVIDUAL', 'GROUP'] },
+  groupType: { type: 'string', maxLength: 50, nullable: true },
+  groupCode: { type: 'string', maxLength: 100, nullable: true },
+  usage: { type: 'string', enum: ['SALE', 'COMP', 'HOUSE_USE'] },
+  noShow: { type: 'bool' },
+  market: { type: 'string', maxLength: 50, nullable: true },
+  source: { type: 'string', maxLength: 50, nullable: true },
+  region: { type: 'string', maxLength: 50, nullable: true },
+}
+
+/**
+ * @typedef {{
+ *   label: string,
+ *   path: string,
+ *   fields: Record<string, FieldDef>,
+ *   maxRows: number,
+ *   order: number,
+ *   stale?: boolean,
+ * }} DatasetKind
+ */
+
+/** @type {Record<string, DatasetKind>} */
+export const DATASETS = {
+  'room-closures': {
+    label: '故障部屋・販売停止',
+    path: '/api/v1/integrations/imports/room-closures',
+    order: 1,
+    maxRows: 2000,
+    fields: {
+      externalCode: { type: 'string', required: true, maxLength: 100 },
+      startDate: { type: 'date', required: true },
+      endDate: { type: 'date', required: true },
+      rooms: { type: 'int', required: true, min: 1 },
+      kind: { type: 'string', enum: ['OUT_OF_ORDER', 'RENOVATION', 'CLOSED'] },
+      roomTypeCode: { type: 'string', maxLength: 50, nullable: true },
+      reason: { type: 'string', maxLength: 200, nullable: true },
+    },
+  },
+  'daily-data': {
+    label: '日次実績',
+    path: '/api/v1/integrations/imports/daily-data',
+    order: 2,
+    maxRows: 1000,
+    fields: {
+      date: { type: 'date', required: true },
+      soldRooms: { type: 'int', required: true, min: 0 },
+      totalRevenue: { type: 'number', required: true, min: 0 },
+      guests: { type: 'int', min: 0, nullable: true },
+      availableRooms: { type: 'int', min: 0, nullable: true },
+    },
+  },
+  reservations: {
+    label: '予約明細',
+    path: '/api/v1/integrations/imports/reservations',
+    order: 3,
+    maxRows: 10000,
+    fields: RESERVATION_FIELDS,
+  },
+  otb: {
+    label: 'その時点の予約数（OTB）',
+    path: '/api/v1/integrations/imports/otb',
+    order: 4,
+    maxRows: 1000,
+    fields: {
+      stayDate: { type: 'date', required: true },
+      // 空は「データ無し」（0室と分ける — P2-3）
+      roomsBooked: { type: 'int', min: 0, nullable: true },
+    },
+  },
+  groups: {
+    label: '団体',
+    path: '/api/v1/integrations/imports/groups',
+    order: 5,
+    maxRows: 2000,
+    fields: {
+      code: { type: 'string', required: true, maxLength: 100 },
+      name: { type: 'string', required: true, maxLength: 200 },
+      stayStartDate: { type: 'date', required: true },
+      stayEndDate: { type: 'date', required: true },
+      rooms: { type: 'int', required: true, min: 0, max: 10000 },
+      guests: { type: 'int', min: 0, nullable: true },
+      groupType: { type: 'string', maxLength: 50, nullable: true },
+      agent: { type: 'string', maxLength: 100, nullable: true },
+      certainty: { type: 'int', min: 0, max: 100, nullable: true },
+      washRate: { type: 'number', min: 0, max: 1, nullable: true },
+      status: { type: 'string', enum: ['tentative', 'confirmed', 'cancelled'] },
+    },
+  },
+  'booking-curve': {
+    label: '過去の予約積上',
+    path: '/api/v1/integrations/imports/booking-curve',
+    order: 6,
+    maxRows: 5000,
+    fields: {
+      stayDate: { type: 'date', required: true },
+      daysBefore: { type: 'int', min: 0, nullable: true },
+      capturedDate: { type: 'date', nullable: true },
+      roomsBooked: { type: 'int', required: true, min: 0 },
+    },
+  },
+  'competitor-prices': {
+    label: '競合価格',
+    path: '/api/v1/integrations/imports/competitor-prices',
+    order: 7,
+    maxRows: 5000,
+    fields: {
+      competitorName: { type: 'string', required: true, maxLength: 200 },
+      date: { type: 'date', required: true },
+      price1P: { type: 'int', min: 1, max: 10_000_000, nullable: true },
+      price2P: { type: 'int', min: 1, max: 10_000_000, nullable: true },
+      price3P: { type: 'int', min: 1, max: 10_000_000, nullable: true },
+      soldOut: { type: 'bool' },
+      source: { type: 'string', enum: ['rakuten', 'jalan', 'ikkyu', 'expedia', 'agoda', 'booking', 'tripcom', 'official', 'manual'] },
+      observedAt: { type: 'dateTime' },
+    },
+  },
+}
+
+/** 予約明細の1回の範囲（stayTo − stayFrom の日数。サーバーは62日まで） */
+export const RESERVATION_RANGE_DAYS = 61
+
+/**
+ * @typedef {{ kind: string, body: Record<string, unknown>, rowCount: number, note: string }} Payload
+ */
+
+/** @param {unknown[]} list @param {number} size */
+function chunk(list, size) {
+  const out = []
+  for (let i = 0; i < list.length; i += size) out.push(list.slice(i, i + size))
+  return out
+}
+
+/**
+ * 予約が範囲 [from, to] の泊にかかるか
+ * @param {Record<string, unknown>} row @param {string} from @param {string} to
+ */
+function overlaps(row, from, to) {
+  const checkIn = /** @type {string} */ (row.checkInDate)
+  const lastNight = addDays(checkIn, Number(row.nights) - 1)
+  return checkIn <= to && lastNight >= from
+}
+
+/**
+ * 予約明細を、62日以内・10,000行以内の範囲ごとに分ける。
+ * replace のときは範囲にかかる予約をすべて含める必要があるので、範囲の境をまたぐ予約は両方に入れる
+ * @param {Record<string, unknown>[]} rows
+ * @param {{ from: string, to: string, mode: 'replace' | 'upsert' }} opts
+ * @returns {{ payloads: Payload[], outside: number }}
+ */
+export function splitReservations(rows, opts) {
+  const inWindow = rows.filter((r) => overlaps(r, opts.from, opts.to))
+  /** @type {Payload[]} */
+  const payloads = []
+  /** @param {string} from @param {string} to */
+  const add = (from, to) => {
+    const part = inWindow.filter((r) => overlaps(r, from, to))
+    if (part.length > DATASETS.reservations.maxRows) {
+      const span = diffDays(from, to)
+      if (span === 0) throw new Error(`${from} の泊にかかる予約が ${DATASETS.reservations.maxRows} 件を超えています`)
+      const mid = addDays(from, Math.floor(span / 2))
+      add(from, mid)
+      add(addDays(mid, 1), to)
+      return
+    }
+    // 受け口は0行を受け付けない。取消済みの予約も取消日つきで送るので、0件の範囲は本当に予約が無い
+    if (part.length === 0) return
+    payloads.push({
+      kind: 'reservations',
+      body: { mode: opts.mode, stayFrom: from, stayTo: to, rows: part },
+      rowCount: part.length,
+      note: `${from}〜${to}`,
+    })
+  }
+  for (let from = opts.from; from <= opts.to; from = addDays(from, RESERVATION_RANGE_DAYS + 1)) {
+    const end = addDays(from, RESERVATION_RANGE_DAYS)
+    add(from, end < opts.to ? end : opts.to)
+  }
+  return { payloads, outside: rows.length - inWindow.length }
+}
+
+/**
+ * @typedef {{
+ *   kind: string,
+ *   mode?: 'replace' | 'upsert',
+ *   window?: { pastDays?: number, futureDays?: number },
+ *   capturedDate?: string,
+ * }} PayloadOptions
+ */
+
+/**
+ * 変換した行を受け口へ送る単位に分ける
+ * @param {Record<string, unknown>[]} rows
+ * @param {PayloadOptions} opts
+ * @param {Date} [now]
+ * @returns {{ payloads: Payload[], warnings: string[] }}
+ */
+export function buildPayloads(rows, opts, now = new Date()) {
+  const def = DATASETS[opts.kind]
+  if (!def) throw new Error(`知らない種類です: ${opts.kind}`)
+  const today = todayJst(now)
+  /** @type {string[]} */
+  const warnings = []
+
+  if (opts.kind === 'reservations') {
+    const from = addDays(today, -(opts.window?.pastDays ?? 7))
+    const to = addDays(today, opts.window?.futureDays ?? 365)
+    const future = rows.filter((r) => /** @type {string} */ (r.bookedDate) > today || (r.cancelledDate && /** @type {string} */ (r.cancelledDate) > today))
+    if (future.length > 0) throw new Error(`受付日・取消日が今日（${today}）より後の予約が ${future.length} 件あります。PC の日付か CSV の列を確かめてください`)
+    const { payloads, outside } = splitReservations(rows, { from, to, mode: opts.mode ?? 'upsert' })
+    if (outside > 0) warnings.push(`範囲（${from}〜${to}）の外の予約 ${outside} 件は送りません`)
+    return { payloads, warnings }
+  }
+
+  if (opts.kind === 'room-closures') {
+    if (rows.length > def.maxRows) throw new Error(`故障部屋は1回に ${def.maxRows} 件までです`)
+    const replaceFrom = addDays(today, -(opts.window?.pastDays ?? 7))
+    const replaceTo = addDays(today, opts.window?.futureDays ?? 365)
+    // 0件でも送る（PMS で全部解除されたとき、範囲の登録を消す）
+    return { payloads: [{ kind: opts.kind, body: { replaceFrom, replaceTo, rows }, rowCount: rows.length, note: `${replaceFrom}〜${replaceTo}` }], warnings }
+  }
+
+  if (rows.length === 0) return { payloads: [], warnings: [`${def.label}の送る行がありません`] }
+
+  if (opts.kind === 'daily-data') {
+    const future = rows.filter((r) => /** @type {string} */ (r.date) >= today)
+    if (future.length > 0) warnings.push(`今日以降の日付の実績 ${future.length} 件があります（前日までの実績を送る想定です）`)
+  }
+
+  /** @type {Record<string, unknown>} */
+  const extra = {}
+  if (opts.kind === 'otb') extra.capturedDate = opts.capturedDate ?? today
+  return {
+    payloads: chunk(rows, def.maxRows).map((part, i, all) => ({
+      kind: opts.kind,
+      body: { ...extra, rows: part },
+      rowCount: part.length,
+      note: all.length > 1 ? `${i + 1}/${all.length}` : '',
+    })),
+    warnings,
+  }
+}

@@ -46,6 +46,9 @@ jobs:
       - name: Unit tests (backend)
         run: pnpm --filter backend test
 
+      - name: PC agent tests
+        run: pnpm --filter @hotel-revenue-system/pc-agent test
+
       - name: Build backend
         run: pnpm --filter backend build
 
