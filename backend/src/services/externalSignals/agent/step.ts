@@ -66,7 +66,15 @@ export function externalAgentStep(hotels: HotelForSignals[], client: MessagesCli
     key: 'agent',
     async run() {
       const counts = { succeeded: 0, skipped: 0, failed: 0 }
-      for (const hotel of hotels) counts[await runAgentForHotel(client, hotel)]++
+      for (const hotel of hotels) {
+        // 実行記録の読み書きで DB の例外が出ても、残りのホテルは続ける
+        try {
+          counts[await runAgentForHotel(client, hotel)]++
+        } catch (error) {
+          counts.failed++
+          logger.error({ hotelId: hotel.id, error: error instanceof Error ? error.message : String(error) }, '外部要因エージェントの実行記録を残せませんでした')
+        }
+      }
       return { ok: counts.failed === 0, summary: counts }
     },
   }

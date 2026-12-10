@@ -11,20 +11,32 @@ export interface EventImpactRecord {
   startDate: Date
   endDate: Date
   expectedImpact?: string | null
+  /** 特殊日（台風・災害・休館など）。実績の基準から外す日で、需要を押し上げるイベントではないので加算しない */
+  excludeFromHistory?: boolean | null
 }
 
+/** 同じ日のイベントの補正の上限（重なっても稼働率に +20pt まで） */
+export const EVENT_IMPACT_CAP = 0.2
+
 /**
- * 期間内イベントの影響度合計（expectedImpact: high=+15pt / medium=+8pt / low=+3pt）
+ * 期間内イベントの影響度（expectedImpact: high=+15pt / medium=+8pt / low=+3pt）。
+ * 同じ日に重なったときは、一番大きいものを全部、残りは半分ずつ足し、EVENT_IMPACT_CAP までにする
+ * （外部要因エージェントが同じイベントを別の名前で二重に登録しても、予測が張り付かないように）。
+ * 特殊日（excludeFromHistory）は足さない
  */
 export function computeEventImpact(events: EventImpactRecord[], targetDate: Date): number {
-  let impact = 0
+  const pts: number[] = []
   for (const e of events) {
+    if (e.excludeFromHistory) continue
     if (targetDate >= e.startDate && targetDate <= e.endDate) {
-      const key = (e.expectedImpact ?? '').toLowerCase()
-      impact += EVENT_IMPACT_PT[key] ?? 0
+      const pt = EVENT_IMPACT_PT[(e.expectedImpact ?? '').toLowerCase()] ?? 0
+      if (pt > 0) pts.push(pt)
     }
   }
-  return impact
+  if (pts.length === 0) return 0
+  pts.sort((a, b) => b - a)
+  const total = pts[0] + pts.slice(1).reduce((sum, pt) => sum + pt / 2, 0)
+  return Math.round(Math.min(EVENT_IMPACT_CAP, total) * 1000) / 1000
 }
 
 // 市場の動き（D-13。外部要因エージェントが集めたインバウンド・アクセス・季節の見通しなど、期間で効くもの）。

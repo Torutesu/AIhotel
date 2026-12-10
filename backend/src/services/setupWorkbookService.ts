@@ -388,7 +388,7 @@ export function parseSetupWorkbook(wb: ExcelJS.Workbook): { content: SetupWorkbo
         break
       }
       case '気象庁の予報区コード':
-        if (text !== '' && !/^\d{6}$/.test(text)) err(SHEETS.basic, rowNumber, '気象庁の予報区コードは6桁の数字で入力してください（空欄なら都道府県から決めます）')
+        if (text !== '' && !/^\d{6}$/.test(text)) err(SHEETS.basic, rowNumber, '気象庁の予報区コードは6桁の数字で入力してください（空欄なら市区町村・都道府県から決めます。離島は市区町村で分けます）')
         else content.basic.weatherAreaCode = text || null
         break
       case '年度の起算月': {

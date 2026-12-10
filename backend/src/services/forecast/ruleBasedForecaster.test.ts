@@ -58,13 +58,13 @@ describe('computeYearOverYearOccupancy', () => {
 })
 
 describe('computeEventImpact', () => {
-  it('期間内のイベント影響度を合算する（high=+15pt, low=+3pt）', () => {
+  it('期間内のイベント影響度を合算する（一番大きい high=+15pt ＋ 重なった low の半分 1.5pt）', () => {
     const target = d(2026, 7, 10)
     const events: EventImpactRecord[] = [
       { startDate: d(2026, 7, 9), endDate: d(2026, 7, 11), expectedImpact: 'high' },
       { startDate: d(2026, 7, 10), endDate: d(2026, 7, 10), expectedImpact: 'low' },
     ]
-    expect(computeEventImpact(events, target)).toBeCloseTo(0.15 + 0.03, 5)
+    expect(computeEventImpact(events, target)).toBeCloseTo(0.15 + 0.015, 5)
   })
 
   it('期間外のイベントは影響しない', () => {
