@@ -60,3 +60,17 @@
 - 今回の独自変更は試験と文書のみ。E2Eは再実行していない。公開画面の12/9の確認と、12/10の最新main統合後の自動試験を区別する。
 - 非致命の警告：Next.jsの複数lockfileによるroot推定、TypeScript project references、フロント試験のReact act警告。ビルド・試験は終了コード0。
 - ローカル実行ログ：`/tmp/aihotel-q8-main/`（一時ファイル。永続的な結果要約は本節）。
+
+
+## CLIENT-Q9：回答待ちなしで進めた作業（2026-12-10）
+
+- [公開版QA記録](2026-12-10-public-release-qa.md)をリポジトリへ収録。12/10の本人再ログイン後の確認で、Q8公開版のログイン維持・運営管理の保留を解消。
+- `node scripts/check-demo-release.mjs` を追加。共有保存、運営機能の環境分離、匿名の管理API拒否を両URLで検査し、不一致・通信失敗は終了コード1。管理APIの本文・Cookie・認証値は出力しない。実行は両URL成功。これは画面QAの代替ではない。
+- 後続main（2f2a4ef）の多要素認証と連携受け口を含む全体検証を隔離DBで実施。公開済み8ce0927と検証対象を分ける。MFAを未実装に戻さず、実運用設定と公開反映・ブラウザE2Eは別の確認として扱う。
+- 依存の検査：`pnpm audit --prod --json` は critical=0/high=0/moderate=1/low=0。中リスクは GHSA-c6wh-w8c3-cv3g（glob 7.2.3、exceljs→archiver→archiver-utils経由）。監査ツールの終了コード1はこの1件による。
+- 到達性確認：アプリのExcel出力は reportsService/setupWorkbookService の通常Workbookとxlsx.writeBuffer。ExcelJS 4.4.0のxlsx.writeはZipStream.ZipWriter（JSZip）を使用。backend/srcにglob/directory呼び出しは無く、今回確認した帳票経路では指摘のglob ignore処理を呼ばない。依存の指摘そのものを解消したとは扱わない。
+- glob修正版14系への強制置換は7系のAPI互換性を壊し得るため実施せず。依存更新/上流修正の追跡は開発側の残件（施設回答不要）。該当APIの新規導入時には再評価する。
+
+引き続き開発側で進める項目は、依存指摘の互換性を保った解消、後続MFAのブラウザE2Eと公開計画、過去の公開認証ログでの原因追跡。施設仕様・SC仕様・実データの受入は上表の資料待ち。基盤作業はこのローカルQAで稼働確認したことにはしない。
+
+CLIENT-Q9検証結果：最新main 2f2a4efに対し、バックエンド94ファイル832件（隔離DB、スキップなし）、フロント88ファイル444件成功。MFA統合14件・TOTP7件・連携キー15件を含む。backend/frontend/shared型検査、backend/frontend Lint・ビルド、追加スクリプト構文検査、diff検査は成功。DB migrationは専用ローカルDBのみに適用。画面実装の変更は今回行っておらず、後続MFAのブラウザE2Eは未実行。ログは `/tmp/aihotel-q9/`。公開版QA対象8ce0927との区別を維持する。
