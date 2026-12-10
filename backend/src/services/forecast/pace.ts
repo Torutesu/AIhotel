@@ -134,6 +134,25 @@ export function otbAtLead(points: BookingCurvePoint[], leadDays: number): number
   return best.roomsBooked
 }
 
+/**
+ * 過去の宿泊日（前年・似た日）の、残日数 leadDays 時点の予約室数。記録の無い残日数は前後の記録の間を直線で補う。
+ * 予約明細から作る推移は節目の残日数（7・14・21・30…）にしか点が無いため、そのままだと残40日などで比べる相手が無くなる。
+ * 「その時点より後の記録」も使うので、今の宿泊日の今の予約数には使わない（未来の情報が混ざる）。過去の日どうしの比較専用
+ */
+export function otbAtLeadForPastDay(points: BookingCurvePoint[], leadDays: number): number | null {
+  const direct = otbAtLead(points, leadDays)
+  if (direct != null) return direct
+  let upper: BookingCurvePoint | null = null
+  let lower: BookingCurvePoint | null = null
+  for (const p of points) {
+    if (p.daysBefore >= leadDays && (!upper || p.daysBefore < upper.daysBefore)) upper = p
+    if (p.daysBefore < leadDays && (!lower || p.daysBefore > lower.daysBefore)) lower = p
+  }
+  if (!upper || !lower) return null
+  const t = (upper.daysBefore - leadDays) / (upper.daysBefore - lower.daysBefore)
+  return Math.round(upper.roomsBooked + (lower.roomsBooked - upper.roomsBooked) * t)
+}
+
 /** 前年同曜日の基準日 */
 export function lastYearSameWeekday(date: Date): Date {
   return new Date(date.getTime() - LAST_YEAR_OFFSET_DAYS * DAY_MS)

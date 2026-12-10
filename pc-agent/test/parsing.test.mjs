@@ -1,0 +1,65 @@
+// @ts-check
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { decodeBytes, parseCsv, toTable } from '../src/csv.mjs'
+import { addDays, parseDate, todayJst } from '../src/dates.mjs'
+import { stripJsonComments, validateConfig } from '../src/config.mjs'
+import { isPiiHeader } from '../src/pii.mjs'
+
+test('CSV: 引用符・改行入りの値・CRLF・空行', () => {
+  const rows = parseCsv('a,b,c\r\n"1,5","x""y","複数\n行"\r\n\r\n2,,3\n')
+  assert.deepEqual(rows.map((r) => r.cells), [['a', 'b', 'c'], ['1,5', 'x"y', '複数\n行'], ['2', '', '3']])
+  assert.deepEqual(rows.map((r) => r.line), [1, 2, 5])
+})
+
+test('CSV: 閉じていない引用符はエラー', () => {
+  assert.throws(() => parseCsv('a,"b\n'), /閉じていません/)
+})
+
+test('文字コード: Shift_JIS を自動で判定し、UTF-8 の BOM を外す', () => {
+  const sjis = Uint8Array.from([0x97, 0x5c, 0x96, 0xf1, 0x2c, 0x31, 0x0d, 0x0a]) // 「予約,1」
+  assert.deepEqual(decodeBytes(sjis), { text: '予約,1\r\n', encoding: 'shift_jis' })
+  const utf8 = new Uint8Array([0xef, 0xbb, 0xbf, ...new TextEncoder().encode('予約,1')])
+  assert.deepEqual(decodeBytes(utf8), { text: '予約,1', encoding: 'utf-8' })
+})
+
+test('見出しの行を指定でき、見出し無しは #1 #2 で指す', () => {
+  const rows = parseCsv('帳票名\n受付日,室数\n2026/12/1,2\n')
+  assert.deepEqual(toTable(rows, 2).headers, ['受付日', '室数'])
+  assert.deepEqual(toTable(rows, 0).headers, ['#1', '#2'])
+})
+
+test('日付: 帳票の書き方を読み、存在しない日は null', () => {
+  assert.equal(parseDate('2026/12/9'), '2026-12-09')
+  assert.equal(parseDate('2026-12-09'), '2026-12-09')
+  assert.equal(parseDate('20261209'), '2026-12-09')
+  assert.equal(parseDate('2026年12月9日'), '2026-12-09')
+  assert.equal(parseDate('2026/12/09 23:10'), '2026-12-09')
+  assert.equal(parseDate('2026/02/30'), null)
+  assert.equal(parseDate('R8/12/9'), null)
+  assert.equal(parseDate(''), null)
+})
+
+test('日付: 日本時間で今日を出す', () => {
+  assert.equal(todayJst(new Date('2026-12-09T15:30:00Z')), '2026-12-10')
+  assert.equal(addDays('2026-12-31', 1), '2027-01-01')
+})
+
+test('設定: コメントを書け、足りない項目はまとめて知らせる', () => {
+  assert.deepEqual(JSON.parse(stripJsonComments('{\n // コメント\n "a": "http://x//y", /* b */ "c": 1 }')), { a: 'http://x//y', c: 1 })
+  assert.throws(
+    () => validateConfig({ apiBaseUrl: 'http://example.com', datasets: [{ kind: 'nope' }] }, '/tmp/config.json'),
+    (error) => error instanceof Error && /https/.test(error.message) && /kind/.test(error.message)
+  )
+  const ok = validateConfig(
+    { apiBaseUrl: 'https://stg.example.com', datasets: [{ kind: 'reservations', file: 'r*.csv', columns: {} }, { kind: 'daily-data', file: 'd.csv', columns: {} }] },
+    '/srv/agent/config.json'
+  )
+  assert.equal(ok.workDir, '/srv/agent/work')
+  assert.deepEqual(ok.datasets.map((d) => d.kind), ['daily-data', 'reservations'])
+})
+
+test('個人情報らしい見出しを見分ける', () => {
+  for (const h of ['宿泊者氏名', 'カナ氏名', '住所1', '電話番号', 'TEL', 'メールアドレス', 'OTA予約番号', '備考']) assert.ok(isPiiHeader(h), h)
+  for (const h of ['予約番号', '受付日', '室数', '部屋タイプ', '経路']) assert.ok(!isPiiHeader(h), h)
+})

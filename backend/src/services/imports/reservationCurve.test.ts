@@ -38,6 +38,7 @@ describe('reservationsToCurve', () => {
     expect(future.map((p) => [p.daysBefore, p.roomsBooked])).toEqual([
       [3, 4],
       [30, 4],
+      [2, 4], // 取り込んだ日（今日 = 2日前）の時点の点も作る（節目以外の残日数でも今の予約数が分かるように）
     ])
     // 今日の時点（12/8 = 2日前）までは作る
     expect(reservationsToCurve(rows10, '2026-12-10', '2026-12-10', '2026-12-08', [2]).map((p) => p.daysBefore)).toEqual([2])

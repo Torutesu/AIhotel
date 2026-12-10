@@ -28,6 +28,7 @@ import {
   lastYearSameWeekday,
   leadDaysBetween,
   otbAtLead,
+  otbAtLeadForPastDay,
   type BookingCurvePoint,
   type DateRange,
   type PaceInput,
@@ -89,22 +90,28 @@ export interface OccupancyRecord {
 }
 
 /**
- * 直近28日の同曜日平均稼働率（移動平均）。データがなければ null
+ * 直近28日の同曜日の稼働率（中央値）。データがなければ null。
+ * asOf（今日）を渡すと、窓の終わりは宿泊日と今日の早いほうになる。先の日でも直近28日の実績を使う
+ * （宿泊日の前28日で窓を取ると、実績は今日より前までしか無いので、残21日以上ではサンプルが1日以下になり、台風の1日に引っ張られる）
  */
 export function computeMovingAverageBySameWeekday(
   history: OccupancyRecord[],
   targetDate: Date,
-  windowDays = MOVING_AVERAGE_WINDOW_DAYS
+  windowDays = MOVING_AVERAGE_WINDOW_DAYS,
+  asOf?: Date
 ): number | null {
   const targetDow = targetDate.getUTCDay()
-  const windowStart = new Date(targetDate)
-  windowStart.setUTCDate(windowStart.getUTCDate() - windowDays)
+  const windowEnd = asOf && asOf < targetDate ? asOf : targetDate
+  const windowStart = new Date(windowEnd.getTime() - windowDays * 86_400_000)
 
   const matches = history.filter(
-    (h) => h.date >= windowStart && h.date < targetDate && h.date.getUTCDay() === targetDow
+    (h) => h.date >= windowStart && h.date < windowEnd && h.date.getUTCDay() === targetDow
   )
   if (matches.length === 0) return null
-  return matches.reduce((sum, m) => sum + m.occupancy, 0) / matches.length
+  const sorted = matches.map((m) => m.occupancy).sort((a, b) => a - b)
+  const mid = Math.floor(sorted.length / 2)
+  // 稼働率は小数なので丸めない中央値
+  return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2
 }
 
 /**
@@ -208,9 +215,10 @@ export function computeDailyForecastCore(
   pace?: PaceInput,
   pattern?: PatternInput,
   fallbackOccupancy?: number,
-  marketImpact = 0
+  marketImpact = 0,
+  asOf?: Date
 ): Omit<DailyForecast, 'recommendedPrice' | 'predictedAdr' | 'modelVersion'> & { pace?: PaceResult; pattern?: PatternResult } {
-  const movingAverage = computeMovingAverageBySameWeekday(history, targetDate)
+  const movingAverage = computeMovingAverageBySameWeekday(history, targetDate, undefined, asOf)
   const yearOverYear = computeYearOverYearOccupancy(history, targetDate)
   const eventImpact = computeEventImpact(events, targetDate)
   const weekendAdjustment = computeWeekendAdjustment(targetDate, weekendDays)
@@ -318,7 +326,7 @@ async function loadForecastContext(input: Pick<ForecastInput, 'hotelId' | 'start
         startDate: { lte: endDate },
         OR: [{ endDate: { gte: startDate } }, { excludeFromHistory: true, endDate: { gte: historyWindowStart } }],
       },
-      select: { startDate: true, endDate: true, expectedImpact: true, excludeFromHistory: true },
+      select: { startDate: true, endDate: true, expectedImpact: true, excludeFromHistory: true, type: true },
     }),
     prisma.priceRank.findMany({
       where: { hotelId, isActive: true },
@@ -504,7 +512,7 @@ function computeForecasts(ctx: ForecastContext, modelOverride?: ForecastInput['m
             // 前年同曜日が特殊日なら比べない（予約済みの下限だけかける）
             lastYearOtbRooms: lastYearIsSpecial
               ? null
-              : otbAtLead(curveByStayDate.get(lastYearDate.getTime()) ?? [], leadDays),
+              : otbAtLeadForPastDay(curveByStayDate.get(lastYearDate.getTime()) ?? [], leadDays),
             lastYearFinalRooms: lastYearIsSpecial ? null : (lastYearSoldByDate.get(lastYearDate.getTime()) ?? null),
             totalRooms: hotel.totalRooms,
           }
@@ -532,7 +540,8 @@ function computeForecasts(ctx: ForecastContext, modelOverride?: ForecastInput['m
       pace,
       prediction ? { prediction, leadDays } : undefined,
       coldStart?.occupancy,
-      market.impact
+      market.impact,
+      today
     )
     // 止めている部屋の分は売れない。予測稼働率（客室数に対する割合）を販売可能室数の割合で頭打ちにする。
     // 需要レベル・推奨ランクは需要の強さなので変えない（部屋が減っても需要は減らない）
@@ -556,8 +565,8 @@ function computeForecasts(ctx: ForecastContext, modelOverride?: ForecastInput['m
     const dayModel = modelOverride ?? modelForStance(typeModel, stance?.stance)
     const dayWeights = weightsForModel(weights, dayModel)
 
-    const baseAdr = computeBaseAdr(adrHistory, date)
-    const adrRank = computeAdrRank(adrHistory, date, rankPrices)
+    const baseAdr = computeBaseAdr(adrHistory, date, undefined, today)
+    const adrRank = computeAdrRank(adrHistory, date, rankPrices, undefined, today)
     const competitor = computeCompetitorRank(competitorHistory, date, competitorRankPrices, {
       offsetPct: strategyConfig?.competitorOffsetPct ?? 0,
       now,

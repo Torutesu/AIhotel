@@ -67,14 +67,14 @@ export async function provisionTenantService(input: ProvisionTenantInput): Promi
     })
     return {
       tenant: { id: tenant.id, name: tenant.name, code: tenant.code },
-      hotel: { id: hotel.id, name: hotel.name, tenantId: tenant.id, prefectureCode: hotel.prefectureCode, weatherAreaCode: hotel.weatherAreaCode },
+      hotel: { id: hotel.id, name: hotel.name, tenantId: tenant.id, prefectureCode: hotel.prefectureCode, municipalityCode: hotel.municipalityCode, weatherAreaCode: hotel.weatherAreaCode },
       admin: { id: admin.id, email: admin.email, name: admin.name },
     }
   })
 
   // 天気は失敗しても立ち上げを失敗にしない（翌日の外部要因ジョブで取り直す）。テストでは外に出ない
   if (config.NODE_ENV !== 'test') try {
-    await runWeatherForHotels([{ id: result.hotel.id, tenantId: result.hotel.tenantId, prefectureCode: result.hotel.prefectureCode, weatherAreaCode: result.hotel.weatherAreaCode }])
+    await runWeatherForHotels([{ id: result.hotel.id, tenantId: result.hotel.tenantId, prefectureCode: result.hotel.prefectureCode, municipalityCode: result.hotel.municipalityCode, weatherAreaCode: result.hotel.weatherAreaCode }])
   } catch (error) {
     logger.warn({ hotelId: result.hotel.id, err: error }, '立ち上げ直後の天気の取得に失敗しました（日次の外部要因ジョブで取り直します）')
   }

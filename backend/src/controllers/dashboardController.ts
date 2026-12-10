@@ -11,7 +11,8 @@ import {
   createKpiSnapshotService,
 } from '../services/dashboardService.js'
 import { getInventoryService } from '../services/inventoryService.js'
-import type { UpdateAlertStatusInput, MonthTargetInput, InventoryQuery } from '../lib/validators.js'
+import { getChannelGrowthService } from '../services/channelGrowth.js'
+import type { UpdateAlertStatusInput, MonthTargetInput, InventoryQuery, ChannelGrowthQuery } from '../lib/validators.js'
 
 /**
  * 月別KPI取得
@@ -118,4 +119,13 @@ export const postKpiSnapshot = asyncHandler(async (req: Request, res: Response) 
 export const getInventory = asyncHandler(async (req: Request, res: Response) => {
   const { hotelId, start, days, compareDays } = req.query as unknown as InventoryQuery
   sendSuccess(res, await getInventoryService(hotelId, start, days, compareDays))
+})
+
+/**
+ * 伸び率の高いサイト（予約明細の予約日で、直近 days 日とその前の days 日を比べる）
+ * GET /api/v1/dashboard/channel-growth?hotelId=&days=7
+ */
+export const getChannelGrowth = asyncHandler(async (req: Request, res: Response) => {
+  const { hotelId, days } = req.query as unknown as ChannelGrowthQuery
+  sendSuccess(res, await getChannelGrowthService(hotelId, days))
 })

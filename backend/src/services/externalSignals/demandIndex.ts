@@ -102,7 +102,7 @@ export async function getDemandIndexService(hotelId: string, months: number) {
     prisma.dailyData.findMany({ where: { hotelId, date: { gte: from, lt: today } }, select: { date: true, occupancy: true } }),
     prisma.event.findMany({
       where: { hotelId, endDate: { gte: from }, startDate: { lte: until } },
-      select: { name: true, startDate: true, endDate: true, expectedImpact: true, excludeFromHistory: true, source: true },
+      select: { name: true, startDate: true, endDate: true, expectedImpact: true, excludeFromHistory: true, type: true, source: true },
     }),
     prisma.marketSignal.findMany({
       where: { hotelId, periodEnd: { gte: today }, periodStart: { lte: until } },

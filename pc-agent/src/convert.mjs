@@ -1,0 +1,205 @@
+// @ts-check
+import { parseDate } from './dates.mjs'
+import { isPiiHeader } from './pii.mjs'
+
+/**
+ * 列の指定。
+ * - "受付日" … 見出しが「受付日」の列（見出し無しの CSV は "#3" で3列目）
+ * - { column, map, default } … 値を対応表で読み替える（map に無い値は default。default も無ければエラー）
+ * - { concat: [列, 列], separator } … 列をつなぐ（予約番号＋枝番など）
+ * - { sum: [列, 列] } … 数を足す（大人＋子供など）
+ * - { value } … 固定の値
+ * @typedef {string | { column: string, map?: Record<string, unknown>, default?: unknown }
+ *   | { concat: string[], separator?: string } | { sum: string[] } | { value: unknown }} ColumnSpec
+ */
+
+/** @typedef {'date' | 'int' | 'number' | 'bool' | 'string' | 'dateTime'} FieldType */
+/** @typedef {{ type: FieldType, required?: boolean, enum?: readonly string[], min?: number, max?: number, maxLength?: number, nullable?: boolean }} FieldDef */
+
+/** @param {string} spec @param {string[]} headers */
+function columnIndex(spec, headers) {
+  const byNumber = /^#(\d+)$/.exec(spec)
+  if (byNumber) return Number(byNumber[1]) - 1
+  return headers.indexOf(spec)
+}
+
+/** @param {ColumnSpec} spec @returns {string[]} */
+export function referencedColumns(spec) {
+  if (typeof spec === 'string') return [spec]
+  if ('column' in spec) return [spec.column]
+  if ('concat' in spec) return spec.concat
+  if ('sum' in spec) return spec.sum
+  return []
+}
+
+/**
+ * 対応表が CSV の列と合っているか、個人情報の列を指していないかを確かめる
+ * @param {Record<string, ColumnSpec>} columns
+ * @param {string[]} headers
+ * @param {Record<string, FieldDef>} fields
+ * @returns {string[]} 問題の一覧（空なら OK）
+ */
+export function checkMapping(columns, headers, fields) {
+  const problems = []
+  for (const [target, spec] of Object.entries(columns)) {
+    if (!fields[target]) problems.push(`「${target}」は送る項目にありません（${Object.keys(fields).join('・')}）`)
+    for (const col of referencedColumns(spec)) {
+      if (isPiiHeader(col)) problems.push(`「${target}」が個人情報の列「${col}」を指しています。個人情報は送れません`)
+      if (columnIndex(col, headers) < 0) problems.push(`「${target}」の列「${col}」が CSV にありません`)
+    }
+  }
+  for (const [name, def] of Object.entries(fields)) {
+    if (def.required && !(name in columns)) problems.push(`必須の項目「${name}」の列が指定されていません`)
+  }
+  return problems
+}
+
+/** @param {string} raw */
+function parseNumber(raw) {
+  const cleaned = raw.replace(/[,，\s¥￥円]/g, '').replace(/^△|^▲/, '-')
+  if (cleaned === '') return null
+  const n = Number(cleaned)
+  return Number.isFinite(n) ? n : NaN
+}
+
+const TRUE_WORDS = new Set(['true', '1', 'yes', 'y', 'はい', '○', '〇', '有', 'あり', 'ns', 'noshow'])
+const FALSE_WORDS = new Set(['false', '0', 'no', 'n', 'いいえ', '×', '無', 'なし', ''])
+
+/**
+ * 1つの値を型に合わせて直す。直せなければ Error を投げる（値そのものはメッセージに入れない — 個人情報が混ざらないように）
+ * @param {unknown} value
+ * @param {FieldDef} def
+ */
+function coerce(value, def) {
+  if (value === null || value === undefined) return null
+  if (typeof value !== 'string') {
+    // 対応表の map・value で書いた値（数・真偽値・null）
+    return value
+  }
+  const text = value.trim()
+  if (text === '') return null
+  switch (def.type) {
+    case 'date': {
+      const d = parseDate(text)
+      if (!d) throw new Error('日付として読めません')
+      return d
+    }
+    case 'dateTime': {
+      const t = Date.parse(text.replace(/\//g, '-').replace(' ', 'T'))
+      if (Number.isNaN(t)) throw new Error('日時として読めません')
+      return new Date(t).toISOString()
+    }
+    case 'int':
+    case 'number': {
+      const n = parseNumber(text)
+      if (n === null) return null
+      if (Number.isNaN(n)) throw new Error('数として読めません')
+      if (def.type === 'int' && !Number.isInteger(n)) throw new Error('整数ではありません')
+      return n
+    }
+    case 'bool': {
+      const lower = text.toLowerCase()
+      if (TRUE_WORDS.has(lower)) return true
+      if (FALSE_WORDS.has(lower)) return false
+      throw new Error('はい・いいえとして読めません')
+    }
+    default:
+      return text
+  }
+}
+
+/**
+ * @param {ColumnSpec} spec
+ * @param {string[]} cells
+ * @param {string[]} headers
+ */
+function pick(spec, cells, headers) {
+  /** @param {string} col */
+  const cell = (col) => cells[columnIndex(col, headers)] ?? ''
+  if (typeof spec === 'string') return cell(spec)
+  if ('value' in spec) return spec.value
+  if ('concat' in spec) {
+    const parts = spec.concat.map((c) => cell(c).trim()).filter((p) => p !== '')
+    return parts.join(spec.separator ?? '-')
+  }
+  if ('sum' in spec) {
+    let total = 0
+    let any = false
+    for (const c of spec.sum) {
+      const n = parseNumber(cell(c))
+      if (n === null) continue
+      if (Number.isNaN(n)) throw new Error(`「${c}」が数として読めません`)
+      total += n
+      any = true
+    }
+    return any ? String(total) : ''
+  }
+  const raw = cell(spec.column).trim()
+  if (spec.map) {
+    if (Object.prototype.hasOwnProperty.call(spec.map, raw)) return spec.map[raw]
+    if ('default' in spec) return spec.default
+    throw new Error(`対応表（map）に無い値です（列「${spec.column}」）`)
+  }
+  if (raw === '' && 'default' in spec) return spec.default
+  return raw
+}
+
+/**
+ * @typedef {{ column: string, equals?: string[], empty?: boolean }} SkipRule
+ * 行を飛ばす条件（「仮予約」「ウェイティング」など送らない行）
+ */
+
+/**
+ * CSV の行を送る形に直す
+ * @param {{ headers: string[], records: { cells: string[], line: number }[] }} table
+ * @param {Record<string, ColumnSpec>} columns
+ * @param {Record<string, FieldDef>} fields
+ * @param {SkipRule[]} [skip]
+ */
+export function convertRows(table, columns, fields, skip = []) {
+  /** @type {Record<string, unknown>[]} */
+  const rows = []
+  /** @type {{ line: number, field: string, reason: string }[]} */
+  const errors = []
+  let skipped = 0
+  for (const record of table.records) {
+    const skipThis = skip.some((rule) => {
+      const v = (record.cells[columnIndex(rule.column, table.headers)] ?? '').trim()
+      if (rule.empty && v === '') return true
+      return Boolean(rule.equals?.includes(v))
+    })
+    if (skipThis) {
+      skipped++
+      continue
+    }
+    /** @type {Record<string, unknown>} */
+    const row = {}
+    let ok = true
+    for (const [target, spec] of Object.entries(columns)) {
+      const def = fields[target]
+      if (!def) continue
+      try {
+        const value = coerce(pick(spec, record.cells, table.headers), def)
+        if (value === null) {
+          if (def.required) throw new Error('値がありません')
+          if (def.nullable) row[target] = null
+          continue
+        }
+        if (def.enum && !def.enum.includes(/** @type {string} */ (value))) throw new Error(`${def.enum.join('・')} のどれかにしてください`)
+        if (typeof value === 'number') {
+          if (def.min !== undefined && value < def.min) throw new Error(`${def.min} 以上にしてください`)
+          if (def.max !== undefined && value > def.max) throw new Error(`${def.max} 以下にしてください`)
+        }
+        if (typeof value === 'string' && def.maxLength !== undefined && value.length > def.maxLength) {
+          throw new Error(`${def.maxLength} 文字までです`)
+        }
+        row[target] = value
+      } catch (error) {
+        ok = false
+        errors.push({ line: record.line, field: target, reason: error instanceof Error ? error.message : String(error) })
+      }
+    }
+    if (ok) rows.push(row)
+  }
+  return { rows, errors, skipped }
+}

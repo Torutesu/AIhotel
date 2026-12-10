@@ -40,7 +40,8 @@ const asNumber = (v: unknown): number | null => {
  */
 export function parseVacantHotelResponse(body: unknown, adultNum: number): PlanCharge[] {
   const hotels = (body as Json | null)?.hotels
-  if (!Array.isArray(hotels)) return []
+  // 200 で hotels が無い応答は形が変わったか壊れている。空室なし（満室）と読み違えないよう、例外にする
+  if (!Array.isArray(hotels)) throw new Error('楽天トラベル API の応答の形が想定と違います（hotels がありません）')
   const plans: PlanCharge[] = []
   for (const entry of hotels) {
     const parts: unknown[] = Array.isArray(entry) ? entry : Array.isArray((entry as Json)?.hotel) ? ((entry as Json).hotel as unknown[]) : []
@@ -133,7 +134,11 @@ export function createRakutenTravelSource(options: RakutenTravelOptions): Compet
     const byHotelNo = new Map<string, string[]>()
     for (const t of targets) {
       const hotelNo = parseRakutenHotelNo(t.url)
-      if (!hotelNo) throw new Error(`楽天トラベルの URL から施設番号を読み取れません（${t.competitorName}: ${t.url}）`)
+      if (!hotelNo) {
+        // この競合だけ取らない（結果に入れないので、呼び出し元がこの競合の失敗として記録する）
+        logger.warn({ competitor: t.competitorName }, '楽天トラベルの URL から施設番号を読み取れないため、この競合は取りません')
+        continue
+      }
       byHotelNo.set(hotelNo, [...(byHotelNo.get(hotelNo) ?? []), t.competitorId])
     }
     const hotelNos = [...byHotelNo.keys()]
@@ -142,7 +147,7 @@ export function createRakutenTravelSource(options: RakutenTravelOptions): Compet
       chunks.push(hotelNos.slice(i, i + RAKUTEN_MAX_HOTELS_PER_REQUEST))
     }
 
-    const result = new Map<string, FetchedRate[]>(targets.map((t) => [t.competitorId, []]))
+    const result = new Map<string, FetchedRate[]>([...byHotelNo.values()].flat().map((id) => [id, []]))
     for (const stayDate of stayDates) {
       // hotelNo → 人数 → 素泊まりの最安値（null は空室はあるが素泊まりが無い） / 空室の有無
       const prices = new Map<string, Array<number | null>>()
@@ -175,7 +180,9 @@ export function createRakutenTravelSource(options: RakutenTravelOptions): Compet
     key: 'rakuten',
     fetchBatch,
     async fetch(target, stayDates) {
-      return (await fetchBatch([target], stayDates)).get(target.competitorId) ?? []
+      const rates = (await fetchBatch([target], stayDates)).get(target.competitorId)
+      if (!rates) throw new Error(`楽天トラベルの URL から施設番号を読み取れません（${target.competitorName}: ${target.url}）`)
+      return rates
     },
   }
 }

@@ -10,7 +10,7 @@
 //    近傍の ADR・ピックアップ型・着地の4象限も同じ重みで出す
 // 着地の4象限（稼働×単価）の区分けは dayType.ts。ここは DB 非依存の純関数で、テストで固定する。
 
-import { otbAtLead, type BookingCurvePoint } from './pace.js'
+import { otbAtLead, otbAtLeadForPastDay, type BookingCurvePoint } from './pace.js'
 import type { HolidayRun } from '../../lib/jpHolidays.js'
 import type { TravelSeasonKey } from '../../lib/travelSeasons.js'
 
@@ -315,7 +315,7 @@ export function predictFromNeighbors(input: PatternPredictInput, history: Patter
 
   const scored = history.map((h) => {
     let d = contextDistance(context, h.context)
-    const hOtb = otbAtLead(h.points, lead)
+    const hOtb = otbAtLeadForPastDay(h.points, lead)
     if (otbRooms != null && hOtb != null) d += (Math.abs(otbRooms - hOtb) / totalRooms) * paceW
     else if (otbRooms != null) d += 0.5 // 比べられない日は少し遠くする
     // 終わった区間の入り方（区間ごとの差の二乗平均）
