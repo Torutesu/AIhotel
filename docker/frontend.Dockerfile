@@ -3,9 +3,9 @@
 # This is a pnpm monorepo, so the build context MUST be the repository root:
 #   docker build -f docker/frontend.Dockerfile -t hotel-revenue-frontend .
 #
-# next.config.mjs does not set output: 'standalone', so this image ships the
-# regular `.next` build output plus node_modules and runs `next start`
-# (rather than the standalone server.js approach).
+# This image builds with NEXT_STANDALONE=true, so the runtime image ships only
+# the traced production dependencies and runs the generated server.js. The
+# full workspace node_modules (including devDependencies) stays in the build stage.
 #
 # Environment variables:
 #   BACKEND_URL           (runtime, server-side) origin that the /api/* route
@@ -49,6 +49,7 @@ COPY shared ./shared
 ARG NEXT_PUBLIC_DEMO_MODE
 ENV NEXT_PUBLIC_DEMO_MODE=${NEXT_PUBLIC_DEMO_MODE}
 ENV NEXT_TELEMETRY_DISABLED=1
+ENV NEXT_STANDALONE=true
 
 RUN pnpm --filter frontend build
 
@@ -61,18 +62,11 @@ WORKDIR /app
 ENV NODE_ENV=production
 ENV NEXT_TELEMETRY_DISABLED=1
 
-# Root-level workspace files (needed by pnpm's symlinked node_modules layout).
-COPY --from=build --chown=node:node /app/package.json ./package.json
-COPY --from=build --chown=node:node /app/pnpm-lock.yaml ./pnpm-lock.yaml
-COPY --from=build --chown=node:node /app/pnpm-workspace.yaml ./pnpm-workspace.yaml
-COPY --from=build --chown=node:node /app/node_modules ./node_modules
-
-# Frontend runtime artifacts: node_modules (symlinks into the root .pnpm
-# store above), the Next.js build output, and static assets.
-COPY --from=build --chown=node:node /app/frontend/package.json ./frontend/package.json
-COPY --from=build --chown=node:node /app/frontend/node_modules ./frontend/node_modules
-COPY --from=build --chown=node:node /app/frontend/next.config.mjs ./frontend/next.config.mjs
-COPY --from=build --chown=node:node /app/frontend/.next ./frontend/.next
+# standalone には server.js と、Next.js が本番実行に必要と判断した最小限の
+# node_modules だけが入る（devDependencies は入らない）。静的アセットと public は
+# standalone に含まれないため、Next.js の公式手順どおり別途コピーする。
+COPY --from=build --chown=node:node /app/frontend/.next/standalone ./
+COPY --from=build --chown=node:node /app/frontend/.next/static ./frontend/.next/static
 COPY --from=build --chown=node:node /app/frontend/public ./frontend/public
 
 WORKDIR /app/frontend
@@ -86,4 +80,4 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
 
 # BACKEND_URL is read at runtime by the /api/* route handler (not by rewrites(),
 # which would bake the build-time value into routes-manifest.json).
-CMD ["npx", "next", "start", "-p", "3000"]
+CMD ["node", "server.js"]
