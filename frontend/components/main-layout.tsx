@@ -228,7 +228,7 @@ export function MainLayout() {
           })}
         </nav>
 
-        <div className="space-y-3 border-t border-sidebar-border p-3">
+        <div className="shrink-0 space-y-3 border-t border-sidebar-border p-3">
           <button
             onClick={() => selectTab("settings")}
             title={collapsed ? "設定" : undefined}
@@ -275,9 +275,9 @@ export function MainLayout() {
   </>
 
   return (
-    <div className="flex h-dvh bg-background overflow-hidden">
+    <div className="fixed inset-0 flex overflow-hidden bg-background">
       <a href="#main-content" className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[150] focus:rounded-lg focus:bg-primary focus:px-4 focus:py-3 focus:text-primary-foreground">本文へ移動</a>
-      <aside className={cn("hidden shrink-0 flex-col border-r border-sidebar-border bg-sidebar md:flex", collapsed ? "w-[72px]" : "w-66")}>
+      <aside className={cn("hidden min-h-0 shrink-0 flex-col border-r border-sidebar-border bg-sidebar md:flex", collapsed ? "w-[72px]" : "w-66")}>
         {sidebarContent}
       </aside>
       <DialogPrimitive.Root open={mobileNavOpen} onOpenChange={setMobileNavOpen}>
@@ -295,7 +295,7 @@ export function MainLayout() {
       </DialogPrimitive.Root>
 
 
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         {/* モバイル用トップバー */}
         <div className="flex min-h-16 shrink-0 flex-wrap items-center gap-x-3 border-b border-sidebar-border bg-sidebar px-3 py-2 md:hidden">
           <Button
@@ -322,7 +322,7 @@ export function MainLayout() {
         <TrialBanner />
 
         {/* Main Content Area */}
-        <main key={activeTab} id="main-content" tabIndex={-1} aria-label={TAB_TITLES[activeTab]} className="min-h-0 flex-1 overflow-auto pb-24 outline-none">
+        <main key={activeTab} id="main-content" tabIndex={-1} aria-label={TAB_TITLES[activeTab]} className="relative min-h-0 flex-1 overflow-auto overscroll-contain pb-20 outline-none md:pb-24">
           {/* タブごとにエラー境界で囲む。key でタブを切り替えたら境界の状態も戻す（#91） */}
           <ErrorBoundary key={activeTab}>
             {activeTab === "dashboard" && <DashboardTab onAlertNavigate={handleAlertNavigate} />}
