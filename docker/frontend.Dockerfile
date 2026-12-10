@@ -61,6 +61,9 @@ FROM node:22-slim AS runtime
 WORKDIR /app
 ENV NODE_ENV=production
 ENV NEXT_TELEMETRY_DISABLED=1
+# standalone の server.js は HOSTNAME を listen アドレスに使う。Docker がコンテナ名を入れると
+# ループバックのヘルスチェックに応答しなくなるため、明示的に全インターフェースで待つ
+ENV HOSTNAME=0.0.0.0
 
 # standalone には server.js と、Next.js が本番実行に必要と判断した最小限の
 # node_modules だけが入る（devDependencies は入らない）。静的アセットと public は
