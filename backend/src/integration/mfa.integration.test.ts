@@ -171,16 +171,35 @@ describeIntegration('多要素認証（21-3・23-2）', () => {
       expect(replay.status).toBe(401)
     })
 
+    it('別々の回復コードが同時に使われても、使ったものが書き戻されない', async () => {
+      const [a, b] = await Promise.all([loginRequest(OPERATOR_A, recoveryCodes[2]), loginRequest(OPERATOR_A, recoveryCodes[3])])
+      // 条件つきの更新なので、片方は失敗することがある（その場合はもう一度入れれば通る）
+      expect([a.status, b.status]).toContain(200)
+      const stored = await prisma.user.findUniqueOrThrow({ where: { id: ids[OPERATOR_A] }, select: { mfaRecoveryCodes: true } })
+      const usedCount = [a, b].filter((r) => r.status === 200).length
+      expect(stored.mfaRecoveryCodes).toHaveLength(10 - usedCount)
+      for (const [res, code] of [[a, recoveryCodes[2]], [b, recoveryCodes[3]]] as const) {
+        if (res.status === 200) expect((await loginRequest(OPERATOR_A, code)).status).toBe(401)
+      }
+      await prisma.user.update({ where: { id: ids[OPERATOR_A] }, data: { failedLoginCount: 0 } })
+    })
+
+    it('回復コードはハイフンを抜いても使える', async () => {
+      const res = await loginRequest(OPERATOR_A, recoveryCodes[4].replace('-', '').toUpperCase())
+      expect(res.status, JSON.stringify(res.body)).toBe(200)
+    })
+
     it('回復コードは1回だけ使え、使ったことが監査に残る', async () => {
       const ok = await loginRequest(OPERATOR_A, recoveryCodes[0])
       expect(ok.status, JSON.stringify(ok.body)).toBe(200)
       const again = await loginRequest(OPERATOR_A, recoveryCodes[0])
       expect(again.status).toBe(401)
-      const used = await prisma.auditLog.count({ where: { userId: ids[OPERATOR_A], action: 'MFA_RECOVERY_CODE_USED' } })
-      expect(used).toBe(1)
+      const before = await prisma.auditLog.count({ where: { userId: ids[OPERATOR_A], action: 'MFA_RECOVERY_CODE_USED' } })
+      expect(before).toBeGreaterThanOrEqual(1)
 
       const status = await request(app).get('/api/v1/auth/mfa').set('Authorization', `Bearer ${ok.body.data.tokens.accessToken}`)
-      expect(status.body.data).toMatchObject({ enabled: true, recoveryCodesRemaining: 9 })
+      const stored = await prisma.user.findUniqueOrThrow({ where: { id: ids[OPERATOR_A] }, select: { mfaRecoveryCodes: true } })
+      expect(status.body.data).toMatchObject({ enabled: true, recoveryCodesRemaining: stored.mfaRecoveryCodes.length })
     })
 
     it('/auth/me とユーザー一覧にも秘密は出ない', async () => {
@@ -196,6 +215,19 @@ describeIntegration('多要素認証（21-3・23-2）', () => {
       expect(list.status, JSON.stringify(list.body)).toBe(200)
       expect(list.body.data.find((u: { email: string }) => u.email === OPERATOR_A).mfaEnabled).toBe(true)
       expectNoSecrets(list.body)
+    })
+
+    it('設定画面でのパスワード・コードの誤りもロックの回数に数える', async () => {
+      const token = tokens[OPERATOR_A]
+      await prisma.user.update({ where: { id: ids[OPERATOR_A] }, data: { failedLoginCount: 0, lockedUntil: null } })
+      for (let i = 0; i < 5; i++) {
+        const res = await request(app).post('/api/v1/auth/mfa/recovery-codes').set('Authorization', `Bearer ${token}`).send({ code: 'zzzz-zzzz' })
+        expect(res.status).toBe(400)
+      }
+      const locked = await request(app).post('/api/v1/auth/mfa/disable').set('Authorization', `Bearer ${token}`).send({ password: PASSWORD, code: recoveryCodes[1] })
+      expect(locked.status).toBe(429)
+      expect(await prisma.auditLog.count({ where: { userId: ids[OPERATOR_A], action: 'ACCOUNT_LOCKED' } })).toBeGreaterThanOrEqual(1)
+      await prisma.user.update({ where: { id: ids[OPERATOR_A] }, data: { failedLoginCount: 0, lockedUntil: null } })
     })
 
     it('無効にするにはパスワードとコードの両方が要る', async () => {

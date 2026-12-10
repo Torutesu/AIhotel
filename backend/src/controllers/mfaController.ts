@@ -47,7 +47,7 @@ export const enableMfa = asyncHandler(async (req: Request, res: Response) => {
 /** POST /api/v1/auth/mfa/disable — パスワードとコードで無効にする */
 export const disableMfa = asyncHandler(async (req: Request, res: Response) => {
   const { password, code } = req.body as MfaDisableInput
-  await disableMfaService(req.user!.userId, password, code)
+  await disableMfaService(req.user!.userId, password, code, { ipAddress: req.ip, userAgent: req.headers['user-agent'] })
   await auditSelf(req, 'MFA_DISABLED')
   sendSuccess(res, null, 200, '多要素認証を無効にしました')
 })
@@ -55,7 +55,7 @@ export const disableMfa = asyncHandler(async (req: Request, res: Response) => {
 /** POST /api/v1/auth/mfa/recovery-codes — 回復コードを作り直す */
 export const regenerateRecoveryCodes = asyncHandler(async (req: Request, res: Response) => {
   const { code } = req.body as MfaCodeInput
-  const result = await regenerateRecoveryCodesService(req.user!.userId, code)
+  const result = await regenerateRecoveryCodesService(req.user!.userId, code, { ipAddress: req.ip, userAgent: req.headers['user-agent'] })
   await auditSelf(req, 'MFA_RECOVERY_CODES_REGENERATED')
   sendSuccess(res, result, 200, '回復コードを作り直しました')
 })

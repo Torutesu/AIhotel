@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
+import { createCipheriv, createDecipheriv, createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto'
 
 // 多要素認証（TOTP — RFC 6238。クラウドチェック 21-3・23-2）。認証アプリ（Google Authenticator・Microsoft Authenticator 等）と同じ
 // 30秒・6桁・HMAC-SHA1。ライブラリに頼らず Node の crypto だけで作る（依存を増やさない）。
@@ -105,23 +105,30 @@ export function decryptSecret(stored: string, keyBase64: string): string {
   return Buffer.concat([decipher.update(Buffer.from(data, 'base64')), decipher.final()]).toString('utf8')
 }
 
-// ---- 回復コード（端末をなくしたとき用）。xxxx-xxxx（小文字の英数。紛らわしい文字を除く）を10個。DB にはハッシュだけ ----
+// ---- 回復コード（端末をなくしたとき用）。xxxx-xxxx（小文字の英数。紛らわしい文字を除く）を10個。DB には鍵つきハッシュだけ ----
 
 const RECOVERY_ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789'
 export const RECOVERY_CODE_COUNT = 10
 
 export function generateRecoveryCodes(count = RECOVERY_CODE_COUNT): string[] {
   return Array.from({ length: count }, () => {
-    const bytes = randomBytes(8)
-    const chars = [...bytes].map((b) => RECOVERY_ALPHABET[b % RECOVERY_ALPHABET.length])
+    // 剰余の偏りを避けるため randomInt で1文字ずつ選ぶ
+    const chars = Array.from({ length: 8 }, () => RECOVERY_ALPHABET[randomInt(RECOVERY_ALPHABET.length)])
     return `${chars.slice(0, 4).join('')}-${chars.slice(4).join('')}`
   })
 }
 
+/** 大文字・空白・ハイフンの有無は問わない（「abcd-efgh」も「ABCDEFGH」も同じ） */
 export function normalizeRecoveryCode(code: string): string {
-  return code.trim().toLowerCase().replace(/\s/g, '')
+  return code.toLowerCase().replace(/[\s-]/g, '')
 }
 
-export function hashRecoveryCode(code: string): string {
-  return createHash('sha256').update(normalizeRecoveryCode(code)).digest('hex')
+/**
+ * 回復コードのハッシュ。コードは約39ビットしかないので、素の SHA-256 では DB の写しから総当たりで戻せる。
+ * MFA_ENCRYPTION_KEY を鍵にした HMAC にして、DB だけでは戻せないようにする
+ */
+export function hashRecoveryCode(code: string, keyBase64: string): string {
+  return createHmac('sha256', Buffer.from(keyBase64, 'base64'))
+    .update(`recovery-code:${normalizeRecoveryCode(code)}`)
+    .digest('hex')
 }

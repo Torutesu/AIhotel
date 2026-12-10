@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { describe, it, expect } from 'vitest'
 import {
   base32Decode,
@@ -57,11 +58,21 @@ describe('秘密鍵の暗号化と回復コード', () => {
     expect(() => decryptSecret(stored, Buffer.alloc(32, 8).toString('base64'))).toThrow()
   })
 
-  it('回復コードは xxxx-xxxx が10個で重ならず、ハッシュは大文字・空白を無視する', () => {
+  it('回復コードは xxxx-xxxx が10個で重ならず、ハッシュは大文字・空白・ハイフンの有無を無視する', () => {
+    const key = Buffer.alloc(32, 7).toString('base64')
     const codes = generateRecoveryCodes()
     expect(codes).toHaveLength(10)
     expect(new Set(codes).size).toBe(10)
     for (const c of codes) expect(c).toMatch(/^[a-z2-9]{4}-[a-z2-9]{4}$/)
-    expect(hashRecoveryCode(` ${codes[0].toUpperCase()} `)).toBe(hashRecoveryCode(codes[0]))
+    expect(hashRecoveryCode(` ${codes[0].toUpperCase()} `, key)).toBe(hashRecoveryCode(codes[0], key))
+    expect(hashRecoveryCode(codes[0].replace('-', ''), key)).toBe(hashRecoveryCode(codes[0], key))
+  })
+
+  it('回復コードのハッシュは鍵つき（DB の写しだけでは総当たりで戻せない）', () => {
+    const code = 'abcd-efgh'
+    const a = hashRecoveryCode(code, Buffer.alloc(32, 7).toString('base64'))
+    const b = hashRecoveryCode(code, Buffer.alloc(32, 8).toString('base64'))
+    expect(a).not.toBe(b)
+    expect(a).not.toBe(createHash('sha256').update('abcdefgh').digest('hex'))
   })
 })

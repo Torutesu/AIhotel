@@ -12,6 +12,7 @@ import {
 import { ApiError, BadRequestError } from '../middlewares/errorHandler.js'
 import { writeAuditLog } from './auditService.js'
 import { checkLoginFailureSpike } from './loginFailureWatch.js'
+import { ACCOUNT_LOCK_MINUTES, MAX_FAILED_LOGIN_ATTEMPTS, isLocked, registerFailedAttempt, type RequestContext } from './accountLockout.js'
 import { consumeMfaCode, MFA_CODE_INVALID_MESSAGE, MFA_CODE_REQUIRED_MESSAGE } from './mfaService.js'
 import { generateTemporaryPassword } from './usersService.js'
 import { logger } from '../utils/logger.js'
@@ -41,10 +42,6 @@ interface RegisterInput {
   tenantId?: string
 }
 
-interface RequestContext {
-  ipAddress?: string
-  userAgent?: string
-}
 
 interface AuthResult {
   /** trial はトライアルのユーザーだけに付く（画面上部に残り日数を出す）。ログイン以外では付けない */
@@ -66,10 +63,7 @@ interface AuthResult {
  */
 export const INVALID_CREDENTIALS_MESSAGE = 'メールアドレスまたはパスワードが正しくありません'
 
-/** 連続でこの回数だけ失敗するとアカウントをロックする（#78） */
-export const MAX_FAILED_LOGIN_ATTEMPTS = 5
-/** ロックの長さ（#78） */
-export const ACCOUNT_LOCK_MINUTES = 15
+export { MAX_FAILED_LOGIN_ATTEMPTS, ACCOUNT_LOCK_MINUTES }
 
 export { isPasswordExpired }
 
@@ -95,40 +89,6 @@ async function flagExpiredPassword(user: {
     newValue: { passwordChangedAt: user.passwordChangedAt.toISOString(), maxAgeDays: PASSWORD_MAX_AGE_DAYS },
   })
   return true
-}
-
-/**
- * パスワード不一致を数え、上限に達したらアカウントをロックする（#78）。
- *
- * increment で数えるので、同時に届いた失敗も取りこぼさない。ロックしたら回数は 0 に戻し、
- * ロックが明けたら再び上限まで試せるようにする。ロックは監査ログ ACCOUNT_LOCKED に残す。
- */
-async function registerFailedPassword(
-  user: { id: string; tenantId: string | null; email: string },
-  ctx?: RequestContext
-): Promise<void> {
-  const updated = await prisma.user.update({
-    where: { id: user.id },
-    data: { failedLoginCount: { increment: 1 } },
-    select: { failedLoginCount: true },
-  })
-  if (updated.failedLoginCount < MAX_FAILED_LOGIN_ATTEMPTS) return
-
-  const lockedUntil = new Date(Date.now() + ACCOUNT_LOCK_MINUTES * 60_000)
-  await prisma.user.update({
-    where: { id: user.id },
-    data: { failedLoginCount: 0, lockedUntil },
-  })
-  await writeAuditLog({
-    tenantId: user.tenantId,
-    userId: user.id,
-    action: 'ACCOUNT_LOCKED',
-    entity: 'User',
-    entityId: user.id,
-    newValue: { email: user.email, lockedUntil: lockedUntil.toISOString() },
-    ipAddress: ctx?.ipAddress,
-    userAgent: ctx?.userAgent,
-  })
 }
 
 /**
@@ -244,7 +204,7 @@ export async function loginService(input: LoginInput, ctx?: RequestContext): Pro
   // アカウント列挙と、有効／無効・ロック状態の判別を防ぐ。失敗理由は監査ログにのみ残す。
   // ロック中は正しいパスワードでも通さない（通すとロックが総当たりの妨げにならない）
   const tenantSuspended = Boolean(user?.tenant && !user.tenant.isActive)
-  const locked = Boolean(user?.lockedUntil && user.lockedUntil > new Date())
+  const locked = Boolean(user && isLocked(user))
   if (!user || locked || !isValidPassword || !user.isActive || tenantSuspended) {
     const reason = !user
       ? 'USER_NOT_FOUND'
@@ -256,7 +216,7 @@ export async function loginService(input: LoginInput, ctx?: RequestContext): Pro
             ? 'INACTIVE'
             : 'TENANT_SUSPENDED'
     if (user && !locked && !isValidPassword) {
-      await registerFailedPassword(user, ctx)
+      await registerFailedAttempt(user, ctx)
     }
     await recordLoginFailure(
       { email, reason, tenantId: user?.tenantId ?? null, userId: user?.id ?? null },
@@ -290,7 +250,7 @@ export async function loginService(input: LoginInput, ctx?: RequestContext): Pro
     }
     const used = await consumeMfaCode(user.id, input.mfaCode)
     if (!used) {
-      await registerFailedPassword(user, ctx)
+      await registerFailedAttempt(user, ctx)
       await recordLoginFailure({ email, reason: 'BAD_MFA_CODE', tenantId: user.tenantId, userId: user.id }, ctx)
       throw new ApiError(401, MFA_CODE_INVALID_MESSAGE, [{ field: 'mfaCode', message: MFA_CODE_INVALID_MESSAGE }])
     }
