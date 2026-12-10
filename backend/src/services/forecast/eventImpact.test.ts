@@ -33,5 +33,6 @@ describe('computeEventImpact', () => {
   })
   it('特殊日（台風・災害）は需要を押し上げない', () => {
     expect(computeEventImpact([ev('high', true)], d('2026-12-10'))).toBe(0)
+    expect(computeEventImpact([{ ...ev('high'), type: 'weather' }], d('2026-12-10'))).toBe(0)
   })
 })

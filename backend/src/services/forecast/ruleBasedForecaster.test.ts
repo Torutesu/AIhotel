@@ -31,6 +31,18 @@ describe('computeMovingAverageBySameWeekday', () => {
     expect(result).toBeCloseTo((0.8 + 0.9) / 2, 5)
   })
 
+  it('今日を渡すと先の日でも直近28日の同曜日を使い、台風の1日には中央値で引っ張られない', () => {
+    // 今日 2026-07-10、宿泊日 2026-08-07（金・残28日）。宿泊日の前28日だと実績が1日も無い
+    const today = d(2026, 7, 10)
+    const history: OccupancyRecord[] = [
+      { date: d(2026, 7, 3), occupancy: 0.1 }, // 台風
+      { date: d(2026, 6, 26), occupancy: 0.8 },
+      { date: d(2026, 6, 19), occupancy: 0.8 },
+    ]
+    expect(computeMovingAverageBySameWeekday(history, d(2026, 8, 7))).toBeNull()
+    expect(computeMovingAverageBySameWeekday(history, d(2026, 8, 7), undefined, today)).toBe(0.8)
+  })
+
   it('該当データがなければ null を返す', () => {
     const target = d(2026, 7, 10)
     const result = computeMovingAverageBySameWeekday([], target)
