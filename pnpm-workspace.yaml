@@ -3,4 +3,5 @@ packages:
   - 'backend'
   - 'shared'
   - 'e2e'
+  - 'pc-agent'
 

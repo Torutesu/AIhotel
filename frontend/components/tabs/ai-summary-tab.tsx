@@ -8,7 +8,7 @@ import { PageHeading } from "@/components/page-heading"
 // イベントと周辺の新規ホテルは登録データ（GET /events・GET /new-hotels）を表示し、個別登録と規定フォーム（CSV）の取り込みができる。
 // 要因のカードをクリックすると一覧が開き、CSV に書き出せる。
 
-import { useState, type ReactNode } from "react"
+import { useRef, useState, type ReactNode } from "react"
 import { Badge } from "@/components/ui/badge"
 import { ExternalLink, Sun, Plane, Calendar, Building2, type LucideIcon } from "lucide-react"
 import { useAuth } from "@/components/auth-provider"
@@ -33,7 +33,6 @@ import type { Event as HotelEvent } from "@shared/types"
 function upcomingPeriodLabel(): string {
   const from = new Date()
   from.setDate(1)
-  from.setMonth(from.getMonth() + 1)
   const to = new Date(from)
   to.setMonth(to.getMonth() + 5)
   return `${from.getFullYear()}年${from.getMonth() + 1}月〜${to.getFullYear()}年${to.getMonth() + 1}月`
@@ -78,8 +77,8 @@ function RegisteredSummary({
       ) : (
         <ul className="space-y-1">
           {items.map((item) => (
-            <li key={item.key} className="flex items-baseline justify-between gap-2 text-xs">
-              <span className="truncate font-medium">{item.label}</span>
+            <li key={item.key} className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 text-xs">
+              <span className="min-w-0 flex-1 basis-40 break-words font-medium">{item.label}</span>
               <span className="flex-shrink-0 tabular-nums text-muted-foreground">{item.detail}</span>
             </li>
           ))}
@@ -91,6 +90,8 @@ function RegisteredSummary({
 
 export function AISummaryTab() {
   const { hotelId } = useAuth()
+  const categoryTrigger = useRef<HTMLElement | null>(null)
+  const restoreCategoryFocus = (event: Event) => { event.preventDefault(); categoryTrigger.current?.focus() }
   const [openCategory, setOpenCategory] = useState<string | null>(null)
   const eventsQuery = useApiQuery<HotelEvent[]>(hotelId ? () => api.events(hotelId) : null, [hotelId], "イベントの取得に失敗しました")
   const hotelsQuery = useApiQuery<NewHotelOpening[]>(hotelId ? () => api.newHotels(hotelId) : null, [hotelId], "新規ホテルの取得に失敗しました")
@@ -138,7 +139,7 @@ export function AISummaryTab() {
 
   return (
     <div className="workspace-page">
-      <PageHeading title="外部需要動向" description={`外部要因に基づく先6ヶ月（${upcomingPeriodLabel()}）のマーケット動向予測`} />
+      <PageHeading title="外部需要動向" description={`外部要因に基づく当月から6ヶ月（${upcomingPeriodLabel()}）のマーケット動向予測`} />
 
       {/* AI総合予測コメント（日次バッチが Claude API で作る — D-13） */}
       <AiOutlookCard hotelId={hotelId} />
@@ -151,7 +152,7 @@ export function AISummaryTab() {
       <WeeklyOutlookSection data={factorsQuery.data} loading={factorsQuery.loading} error={factorsQuery.error} onRetry={factorsQuery.reload} />
 
       {/* 外部要因カテゴリ別詳細（時間軸b: 要因による期間）。カードをクリックすると一覧・CSV出力（2026-10） */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,20rem),1fr))] gap-4">
         {CATEGORIES.map((category) => (
           <FactorCategoryCard
             key={category.key}
@@ -159,11 +160,11 @@ export function AISummaryTab() {
             icon={category.icon}
             factors={signalFactors(category.key)}
             linkLabel={SIGNAL_CATEGORIES.has(category.key) ? "一覧・CSV出力" : "一覧・登録・CSV"}
-            onOpen={() => setOpenCategory(category.key)}
+            onOpen={(trigger) => { categoryTrigger.current = trigger; setOpenCategory(category.key) }}
             top={SIGNAL_CATEGORIES.has(category.key) ? factorStatus : registered[category.key]}
             emptyText={
               SIGNAL_CATEGORIES.has(category.key) && !factorsQuery.loading && !factorsQuery.error
-                ? "まだ集めた動きがありません。外部要因エージェントがホテルごとに週1回集めます。"
+                ? "この区分の情報はまだありません。取得状況は「外部要因の取得状況」で確認できます。"
                 : undefined
             }
           />
@@ -173,6 +174,7 @@ export function AISummaryTab() {
       <EventsDialog
         open={openCategory === "events"}
         onOpenChange={(open) => !open && setOpenCategory(null)}
+        onCloseAutoFocus={restoreCategoryFocus}
         events={eventsQuery.data}
         loading={eventsQuery.loading}
         error={eventsQuery.error}
@@ -181,6 +183,7 @@ export function AISummaryTab() {
       <NewHotelsDialog
         open={openCategory === "hotels"}
         onOpenChange={(open) => !open && setOpenCategory(null)}
+        onCloseAutoFocus={restoreCategoryFocus}
         hotels={hotelsQuery.data}
         loading={hotelsQuery.loading}
         error={hotelsQuery.error}
@@ -189,6 +192,7 @@ export function AISummaryTab() {
       <FactorListDialog
         open={openedCategory != null}
         onOpenChange={(open) => !open && setOpenCategory(null)}
+        onCloseAutoFocus={restoreCategoryFocus}
         category={openedCategory?.name ?? ""}
         factors={openedCategory ? signalFactors(openedCategory.key) : []}
         attribution={factorsQuery.data?.weatherAttribution}

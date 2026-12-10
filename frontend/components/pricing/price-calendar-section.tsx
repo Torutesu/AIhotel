@@ -253,7 +253,7 @@ export function PriceCalendarSection({
                       <DayTypeHelp />
                     </th>
                     <th className="text-center py-2 px-2 font-medium whitespace-nowrap">
-                      <HeaderHelp align="center" label="アラート" help="AI の需要予測による需要水準のアラート（A: 需要が非常に高い 〜 E: 需要が非常に低い）です。" />
+                      <HeaderHelp align="center" label="アラート" help="部屋タイプごとの予測稼働率に基づく需要水準（A: 非常に高い 〜 E: 非常に低い）。ALL は有効なタイプの中で最も高い水準です。" />
                     </th>
                     <th className="text-right py-2 px-2 font-medium whitespace-nowrap bg-muted/40">予算ADR</th>
                     <th className="text-right py-2 px-2 font-medium whitespace-nowrap">

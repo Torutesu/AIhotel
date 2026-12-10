@@ -4,7 +4,7 @@ import type { Express } from 'express'
 import bcrypt from 'bcryptjs'
 import { PrismaClient } from '@prisma/client'
 
-// IP 制限（#12）の統合テスト。supertest のアクセス元は 127.0.0.1（::ffff:127.0.0.1）になる。
+// IP 制限（#12）の統合テスト。テスト用サーバーの接続先と同じループバックを許可する。
 // DATABASE_URL が無ければスキップし、専用テナント（プレフィクス iptest）で検証する。
 
 const hasDatabase = Boolean(process.env.DATABASE_URL)
@@ -24,6 +24,7 @@ const EMAILS = {
 describeIntegration('IP 制限（#12）', () => {
   let app: Express
   let prisma: PrismaClient
+  let loopbackIp: string
   const tokens: Record<string, string> = {}
 
   const auth = (token: string) => ({ Authorization: `Bearer ${token}` })
@@ -42,6 +43,9 @@ describeIntegration('IP 制限（#12）', () => {
   beforeAll(async () => {
     const appModule = await import('../app.js')
     app = appModule.app as unknown as Express
+    const probe = request(app).get('/livez')
+    loopbackIp = new URL(probe.url).hostname === '[::1]' ? '::1' : '127.0.0.1'
+    expect((await probe).status).toBe(200)
     prisma = new PrismaClient()
     await cleanup()
     const password = await bcrypt.hash(PASSWORD, 10)
@@ -67,7 +71,7 @@ describeIntegration('IP 制限（#12）', () => {
     expect((await request(app).get('/api/v1/settings/ip-restriction').set(auth(tokens.manager))).status).toBe(403)
     const res = await request(app).get('/api/v1/settings/ip-restriction').set(auth(tokens.admin))
     expect(res.status).toBe(200)
-    expect(res.body.data).toMatchObject({ enabled: false, entries: [], currentIp: '127.0.0.1' })
+    expect(res.body.data).toMatchObject({ enabled: false, entries: [], currentIp: loopbackIp })
   })
 
   it('自分のアクセス元が入っていない許可リストでは有効にできない（締め出し防止）', async () => {
@@ -76,7 +80,7 @@ describeIntegration('IP 制限（#12）', () => {
       .set(auth(tokens.admin))
       .send({ enabled: true, entries: [{ cidr: '203.0.113.0/24', label: '本社' }] })
     expect(res.status).toBe(400)
-    expect(res.body.error).toContain('127.0.0.1')
+    expect(res.body.error).toContain(loopbackIp)
 
     const bad = await request(app)
       .put('/api/v1/settings/ip-restriction')
@@ -89,7 +93,7 @@ describeIntegration('IP 制限（#12）', () => {
     const ok = await request(app)
       .put('/api/v1/settings/ip-restriction')
       .set(auth(tokens.admin))
-      .send({ enabled: true, entries: [{ cidr: '127.0.0.1', label: 'テスト' }, { cidr: '203.0.113.0/24', label: '本社' }] })
+      .send({ enabled: true, entries: [{ cidr: loopbackIp, label: 'テスト' }, { cidr: '203.0.113.0/24', label: '本社' }] })
     expect(ok.status, JSON.stringify(ok.body)).toBe(200)
     expect((await request(app).get('/api/v1/auth/me').set(auth(tokens.manager))).status).toBe(200)
     const refreshToken = (await login(EMAILS.manager)).body.data.tokens.refreshToken

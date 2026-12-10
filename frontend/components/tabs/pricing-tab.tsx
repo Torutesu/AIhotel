@@ -6,7 +6,8 @@ import { PageHeading } from "@/components/page-heading"
 //
 // 実データ: GET /pricing/calendar・GET/PUT /pricing/strategy・GET /pricing/simulation・
 //           POST /pricing/recompute・GET /events（登録・取り込みは外部需要動向 — 2026-10）
-// サンプル表示: AI価格最適化の提案（Claude API未実装）
+// AI価格最適化の提案は日次バッチが Claude API で作る（D-13。ANTHROPIC_API_KEY が無いときは出さない）。
+// サンプル表示: 現在の料金ランク（SC）・販売価格の履歴（HR）— サイトコントローラー連携の後
 
 import { useEffect, useMemo, useState } from "react"
 import { Button } from "@/components/ui/button"
@@ -16,6 +17,7 @@ import { ErrorCard } from "@/components/error-state"
 import { LabeledMonthPicker } from "@/components/month-picker"
 import { useAppState, usePeriod } from "@/components/app-state-provider"
 import { useAuth } from "@/components/auth-provider"
+import { useJstDate } from "@/hooks/use-jst-date"
 import { useApiQuery } from "@/hooks/use-api-query"
 
 import { LandingForecastSummary } from "@/components/pricing/landing-forecast-summary"
@@ -32,6 +34,7 @@ import { AiPricingProposals } from "@/components/pricing/ai-pricing-proposals"
 import type { Event as HotelEvent } from "@shared/types"
 import { monthRange, toDateStr } from "@/lib/date"
 import { average } from "@/lib/format"
+import { kpiRatio, roundRate, roundYen } from "@shared/pricing"
 
 interface PricingTabProps {
   /** 日別分析から遷移してきた際に開く対象日 */
@@ -46,6 +49,11 @@ export function PricingTab({ focusDate, onFocusDateHandled }: PricingTabProps = 
   const { setTab } = useAppState()
   // 対象年月は全タブ共有（URL の ?year=&month= と同期 — U-8）
   const { year: selectedYear, month: selectedMonth, periodMonth, setPeriodMonth } = usePeriod()
+
+  const currentMonth = useJstDate().slice(0, 7)
+  useEffect(() => {
+    if (pricingView === "review" && periodMonth < currentMonth) setPeriodMonth(currentMonth)
+  }, [pricingView, periodMonth, currentMonth, setPeriodMonth])
 
   // 日別分析から遷移してきた日（該当行をハイライトする）
   const [highlightedDate, setHighlightedDate] = useState<string | null>(
@@ -150,15 +158,43 @@ export function PricingTab({ focusDate, onFocusDateHandled }: PricingTabProps = 
   // 現在値（実績が確定した日のみを集計した実データ）。
   // 着地予測は GET /pricing/simulation（LandingForecastSummary）が担当し、ここでは算出しない（U-2）。
   const currentPerformance = useMemo(() => {
-    const actualDays = monthsData.flatMap((m) => m.calendar).filter((d) => d.actualAdr != null)
+    const actualDays = monthsData
+      .flatMap((m) => m.calendar)
+      .filter((d) => d.actualOccupancy != null || d.actualAdr != null)
+    // 表示ルール（はいむるぶし導入計画 P1-10）: 日の値を平均せず合計の比で出す。
+    // ADR = 売上 ÷ 販売室数、稼働率 = 販売室数 ÷ 販売可能室数、RevPAR = 売上 ÷ 販売可能室数（OCC×ADR にしない）
+    let revenue = 0
+    let revenueRooms = 0
+    let soldRooms = 0
+    let sellableRooms = 0
+    for (const d of actualDays) {
+      if (d.onHandRooms == null) continue
+      const sellable = d.availableRooms
+      if (sellable != null) {
+        soldRooms += d.onHandRooms
+        sellableRooms += sellable
+      }
+      if (d.currentRevenue != null) {
+        revenue += d.currentRevenue
+        revenueRooms += d.onHandRooms
+      }
+    }
+    // 販売可能室数を返さない API（デモ）のときは従来どおり日の値から
+    if (sellableRooms === 0 && revenueRooms === 0) {
+      return {
+        adr: average(actualDays.map((d) => d.actualAdr)),
+        occupancy: average(actualDays.map((d) => d.actualOccupancy)),
+        revPar: null,
+      }
+    }
+    const revenueSellable = actualDays.reduce(
+      (sum, d) => (d.onHandRooms != null && d.currentRevenue != null && d.availableRooms != null ? sum + d.availableRooms : sum),
+      0,
+    )
     return {
-      adr: average(actualDays.map((d) => d.actualAdr)),
-      occupancy: average(actualDays.map((d) => d.actualOccupancy)),
-      revPar: average(
-        actualDays.map((d) =>
-          d.actualAdr != null && d.actualOccupancy != null ? d.actualAdr * d.actualOccupancy : null,
-        ),
-      ),
+      adr: roundYen(kpiRatio(revenue, revenueRooms)),
+      occupancy: roundRate(kpiRatio(soldRooms, sellableRooms)),
+      revPar: roundYen(kpiRatio(revenue, revenueSellable)),
     }
   }, [monthsData])
 
@@ -202,6 +238,7 @@ export function PricingTab({ focusDate, onFocusDateHandled }: PricingTabProps = 
               id="pricing-period"
               label="表示月"
               value={periodMonth}
+              minMonth={pricingView === "review" ? currentMonth : undefined}
               onChange={setPeriodMonth}
             />
 

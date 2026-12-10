@@ -67,7 +67,7 @@ describeIntegration('競合価格の定期取得（#9 段階B）', () => {
       ['rakuten', 'succeeded', 2],
       ['jalan', 'failed', 0],
     ])
-    expect(results[1]).toMatchObject({ consecutiveFailure: false, errorMessage: 'ページの構造が変わりました' })
+    expect(results[1]).toMatchObject({ consecutiveFailure: false, errorMessage: '競合A: ページの構造が変わりました' })
 
     const rows = await prisma.competitorPriceData.findMany({ where: { competitorId: competitorA }, orderBy: { date: 'asc' } })
     expect(rows.map((r) => [r.date.toISOString().slice(0, 10), r.price1P, r.soldOut, r.dataSource])).toEqual([
@@ -124,7 +124,7 @@ describeIntegration('競合価格の定期取得（#9 段階B）', () => {
       competitorsWithUrl: 1,
       consecutiveFailures: 2,
       lastSucceededAt: null,
-      lastRun: { status: 'failed', errorMessage: 'ページの構造が変わりました' },
+      lastRun: { status: 'failed', errorMessage: '競合A: ページの構造が変わりました' },
     })
   })
 
@@ -150,6 +150,32 @@ describeIntegration('競合価格の定期取得（#9 段階B）', () => {
     const later = new Date(Date.now() + 25 * 3600_000)
     await fetchCompetitorRatesForHotel(HOTEL, [blocked], later)
     expect(calls).toBe(2)
+    await prisma.competitorFetchRun.deleteMany({ where: { source: 'official', hotelId: HOTEL } })
+  })
+
+  it('1社だけ失敗しても、他社の結果は保存して失敗した競合を記録に残す（古く取った競合から順に取る）', async () => {
+    const extra = await prisma.competitor.create({
+      data: { tenantId: TENANT, hotelId: HOTEL, name: '競合C', otaUrls: { official: 'https://example.com/c-o' } },
+    })
+    await prisma.competitor.updateMany({ where: { id: competitorA }, data: { otaUrls: { official: 'https://example.com/a-o' } } })
+    const order: string[] = []
+    const partial: CompetitorRateSource = {
+      key: 'official',
+      fetch: async (target, dates) => {
+        order.push(target.competitorName)
+        if (target.competitorName === '競合A') throw new Error('ページの構造が変わりました')
+        return [{ stayDate: dates[0], price1P: 15000, price2P: null, price3P: null, soldOut: false }]
+      },
+    }
+    const [result] = await fetchCompetitorRatesForHotel(HOTEL, [partial])
+    expect(result).toMatchObject({ status: 'succeeded', observations: 1 })
+    expect(result.errorMessage).toContain('競合A')
+    const saved = await prisma.competitorRateObservation.count({ where: { competitorId: extra.id, source: 'official' } })
+    expect(saved).toBe(1)
+    // 次の回は、まだ1度も取れていない競合A を先に取る
+    order.length = 0
+    await fetchCompetitorRatesForHotel(HOTEL, [partial])
+    expect(order[0]).toBe('競合A')
     await prisma.competitorFetchRun.deleteMany({ where: { source: 'official', hotelId: HOTEL } })
   })
 

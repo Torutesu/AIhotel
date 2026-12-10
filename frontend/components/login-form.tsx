@@ -11,7 +11,7 @@ import { Label } from "@/components/ui/label"
 import { Button } from "@/components/ui/button"
 import { Loader2, AlertCircle } from "lucide-react"
 import { useAuth } from "@/components/auth-provider"
-import { ApiClientError } from "@/lib/api"
+import { ApiClientError, isMfaCodeRequired } from "@/lib/api"
 import { BrandLockup } from "@/components/brand-lockup"
 
 export function LoginForm() {
@@ -22,6 +22,9 @@ export function LoginForm() {
   const [password, setPassword] = useState("")
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // 多要素認証（21-3・23-2）: パスワードが正しく、コードが要る人だけ2段階目に進む
+  const [mfaStep, setMfaStep] = useState(false)
+  const [mfaCode, setMfaCode] = useState("")
 
   const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
@@ -29,14 +32,27 @@ export function LoginForm() {
     setSubmitting(true)
     setError(null)
     try {
-      await login(email, password)
+      await login(email, password, mfaStep ? mfaCode.trim() : undefined)
     } catch (err) {
+      if (!mfaStep && isMfaCodeRequired(err)) {
+        // 1段階目でコードを求められた: エラーではなく入力欄を出す
+        setMfaStep(true)
+        return
+      }
+      if (mfaStep) setMfaCode("")
       setError(
         err instanceof ApiClientError ? err.message : "ログインに失敗しました。もう一度お試しください。"
       )
     } finally {
       setSubmitting(false)
     }
+  }
+
+  const backToPassword = () => {
+    setMfaStep(false)
+    setMfaCode("")
+    setPassword("")
+    setError(null)
   }
 
   return (
@@ -53,6 +69,28 @@ export function LoginForm() {
         <CardContent className="px-6 sm:px-8">
           {sessionNotice && <p role="status" className="mb-4 text-sm text-muted-foreground">{sessionNotice}</p>}
           <form className="space-y-5" onSubmit={handleSubmit}>
+            {mfaStep ? (
+              <div className="space-y-2">
+                <Label htmlFor="login-mfa-code">確認コード</Label>
+                <Input
+                  id="login-mfa-code"
+                  className="h-11 bg-background/40 font-mono tracking-widest"
+                  autoComplete="one-time-code"
+                  inputMode="text"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  autoFocus
+                  placeholder="123456"
+                  value={mfaCode}
+                  onChange={(e) => setMfaCode(e.target.value)}
+                  required
+                />
+                <p className="text-xs text-muted-foreground">
+                  認証アプリに表示されている6桁のコードを入力してください。端末が手元に無いときは回復コード（xxxx-xxxx）も使えます。
+                </p>
+              </div>
+            ) : (
+              <>
             {!personalTrial && <div className="space-y-2">
               <Label htmlFor="login-email">メールアドレス</Label>
               <Input
@@ -80,6 +118,8 @@ export function LoginForm() {
                 required
               />
             </div>
+              </>
+            )}
 
             {error && (
               <div className="flex items-start gap-2 rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">
@@ -90,8 +130,13 @@ export function LoginForm() {
 
             <Button type="submit" className="mt-2 h-11 w-full" disabled={submitting}>
               {submitting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-              ログイン
+              {mfaStep ? "確認してログイン" : "ログイン"}
             </Button>
+            {mfaStep && (
+              <Button type="button" variant="ghost" className="w-full" onClick={backToPassword}>
+                別のアカウントでログインする
+              </Button>
+            )}
           </form>
 
 

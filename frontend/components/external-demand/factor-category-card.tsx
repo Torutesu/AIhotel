@@ -29,7 +29,7 @@ interface FactorCategoryCardProps {
   factors: ExternalFactorRow[]
   /** 右上の案内（例「一覧・CSV出力」） */
   linkLabel: string
-  onOpen: () => void
+  onOpen: (trigger: HTMLElement) => void
   /** カードの上部（登録データの要約など） */
   top?: ReactNode
   /** 行が無いときの案内。省略すると何も出さない */
@@ -42,17 +42,17 @@ export function FactorCategoryCard({ name, icon: Icon, factors, linkLabel, onOpe
       role="button"
       tabIndex={0}
       aria-label={`${name}の一覧を開く`}
-      onClick={onOpen}
+      onClick={(event) => onOpen(event.currentTarget)}
       onKeyDown={(e) => {
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault()
-          onOpen()
+          onOpen(e.currentTarget)
         }
       }}
       className="cursor-pointer transition-colors hover:border-primary/50 hover:bg-muted/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
     >
       <CardHeader className="pb-3">
-        <CardTitle className="flex items-center justify-between gap-2 text-base font-medium">
+        <CardTitle className="flex flex-wrap items-center justify-between gap-2 text-base font-medium">
           <span className="flex items-center gap-2">
             <Icon className="h-4 w-4" aria-hidden />
             {name}

@@ -87,7 +87,7 @@ export function splitCsvRecords(text: string): Array<{ line: number; raw: string
 
 /** 書き出しで数式の実行を防ぐために付けた先頭の ' を外す（' のあとが = + - @ のときだけ） */
 export function unescapeCsvCell(value: string): string {
-  return value.replace(/^'(?=[=+\-@])/, "")
+  return value.replace(/^'(?=\s*[=+\-@])/, "")
 }
 
 /**

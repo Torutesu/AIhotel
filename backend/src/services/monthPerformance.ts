@@ -30,6 +30,8 @@ export interface PerformanceLastYear {
   date: Date
   soldRooms: number | null
   revenue: number | null
+  /** 前年のその日の販売可能室数。無ければ客室数 */
+  availableRooms?: number | null
 }
 
 export interface PerformanceRow {
@@ -97,7 +99,11 @@ export function aggregatePerformance(
             days: ly.length,
             soldRooms: lyRooms,
             revenue: Math.round(lyRevenue),
-            occupancy: totalRooms > 0 ? round3(lyRooms / (totalRooms * ly.length)) : null,
+            // 分母は前年の販売可能室数（表示ルール A-01）
+            occupancy: (() => {
+              const lyCapacity = ly.reduce((a, d) => a + (d.availableRooms ?? totalRooms), 0)
+              return lyCapacity > 0 ? round3(lyRooms / lyCapacity) : null
+            })(),
             adr: lyRooms > 0 ? Math.round(lyRevenue / lyRooms) : null,
           }
         : null,
@@ -145,7 +151,7 @@ async function loadMonthPerformanceDays(hotelId: string, year: number, month: nu
     }
   })
   const lastYear = new Map<number, PerformanceLastYear>(
-    [...context.lastYearDaily.values()].map((d) => [d.date.getTime(), { date: d.date, soldRooms: d.soldRooms, revenue: d.totalRevenue }])
+    [...context.lastYearDaily.values()].map((d) => [d.date.getTime(), { date: d.date, soldRooms: d.soldRooms, revenue: d.totalRevenue, availableRooms: d.availableRooms ?? null }])
   )
   const predictedByDate = new Map(recommendations.map((r) => [r.date.getTime(), r.predictedOccupancy]))
   return { hotel, totalRooms, today, days, lastYear, curves: context.curves, predictedByDate }

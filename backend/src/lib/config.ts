@@ -47,6 +47,14 @@ const envSchema = z.object({
   JWT_EXPIRES_IN: z.string().regex(/^\d+[dhms]$/).default('15m'),
   JWT_REFRESH_EXPIRES_IN: z.string().regex(/^\d+[dhms]$/).default('7d'),
 
+  // 多要素認証（TOTP — クラウドチェック 21-3・23-2）の秘密鍵を DB で暗号化する鍵（AES-256-GCM）。
+  // 32バイトを base64 で（openssl rand -base64 32）。未設定なら多要素認証の設定を始められない（既に有効な人のログインもできないので、
+  // 一度設定したら外さない・変えない。変えると全員の多要素認証を設定し直しになる）
+  MFA_ENCRYPTION_KEY: z
+    .string()
+    .refine((v) => Buffer.from(v, 'base64').length === 32, 'MFA_ENCRYPTION_KEY は32バイトを base64 で指定してください（openssl rand -base64 32）')
+    .optional(),
+
   // グレースフルシャットダウン（#139）。SIGTERM から強制終了までの上限。ECS の stopTimeout（既定30秒）より短くする
   SHUTDOWN_TIMEOUT_MS: z.coerce.number().int().min(1000).max(115_000).default(25_000),
   // SIGTERM のあと、新しい接続の受け付けをやめるまで待つ時間。その間 /readyz は 503 を返す。
@@ -188,9 +196,13 @@ const envSchema = z.object({
   // 読み取り処理を手で書いていないサイト（Booking.com・Agoda）の料金を、描画したページから読むモデル（AI で読む取得）
   COMPETITOR_EXTRACT_MODEL: z.string().min(1).default('claude-opus-5-5'),
 
-  // 監査ログの保持日数（#49-5 / #21 D2-2）。設定すると日次バッチがこれより古い行を削除する。
-  // 未設定なら削除しない（保持期間はクライアント確認中のため、既定では消さない）
-  AUDIT_LOG_RETENTION_DAYS: z.coerce.number().int().min(30, '監査ログの保持は30日以上にしてください').optional(),
+  // 監査ログの保持日数（#49-5 / #21 D2-2）。設定すると日次バッチがこれより古い行を削除する。未設定なら削除しない。
+  // 顧客には操作・認証・運営の閲覧のログを1年保持すると約束している（クラウドチェック 15-1〜15-3・要件書 I-5）ので、365日未満にはできない
+  AUDIT_LOG_RETENTION_DAYS: z.coerce
+    .number()
+    .int()
+    .min(365, '監査ログの保持は365日以上にしてください（顧客に1年保持を約束している）')
+    .optional(),
 
   // 受信の記録と通知（#141・#144）。連携キーで送ってくるホテルに、この時間データが届かなければ通知する（job integration-watch）。
   // 毎日1回送る前提で、1日＋余裕。台風などで止まっている間は、最初の1回だけ通知して、届いたら自動で解決する

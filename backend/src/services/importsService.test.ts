@@ -9,6 +9,10 @@ describe('computeDailyMetrics（#82）', () => {
   it('販売室数が0の日は ADR を出さない', () => {
     expect(computeDailyMetrics(0, 0, 100)).toEqual({ occupancy: 0, adr: null, revPar: 0 })
   })
+
+  it('販売可能室数が0の日（休館）は稼働率・RevPAR を出さない（A-10）', () => {
+    expect(computeDailyMetrics(0, 0, 0)).toEqual({ occupancy: null, adr: null, revPar: null })
+  })
 })
 
 describe('findImportRowErrors（#82）', () => {

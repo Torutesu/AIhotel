@@ -71,8 +71,8 @@ describe('computeLandingProjection', () => {
   it('客室数が0でもゼロ除算しない', () => {
     const result = computeLandingProjection([{ soldRooms: 0, totalRevenue: 0 }], [], 0, 30)
 
-    expect(result.projectedOccupancy).toBe(0)
-    expect(result.projectedRevPar).toBe(0)
+    expect(result.projectedOccupancy).toBeNull()
+    expect(result.projectedRevPar).toBeNull()
   })
 })
 

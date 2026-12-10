@@ -5,7 +5,7 @@
 // 日のタイプの判定の正は backend/src/services/forecast/dayType.ts。ここはデモ表示のための同じ手順の簡易版（型は固定）。
 
 import type { Event as HotelEvent } from "@shared/types"
-import { toRoomTypeDay } from "@shared/pricing"
+import { toRoomTypeDay, highestDemandAlert } from "@shared/pricing"
 import { createSeededRandom } from "@/lib/format"
 import { MOCK_HOTEL } from "./client"
 import {
@@ -780,4 +780,11 @@ export function importMockEvents(hotelId: string, rows: EventImportRow[], dryRun
     setMockEvents(next)
   }
   return { dryRun, total: rows.length, created: rows.length - updated, updated, startDate: starts[0], endDate: ends[ends.length - 1] }
+}
+
+/** ALL の需要アラートは有効な各タイプの最高水準。タイプ別APIと同じ計算結果を集約する。 */
+export function mockPricingCalendarAllTypes(hotelId: string, year: number, month: number): PricingCalendar {
+  const all = enrichMockPricingCalendar(mockPricingCalendar(hotelId, year, month))
+  const types = mockRoomTypes(hotelId).filter(t => t.isActive && t.count > 0).map(t => mockPricingCalendarForRoomType(hotelId, year, month, t.id))
+  return { ...all, calendar: all.calendar.map((day, i) => ({ ...day, demandLevel: highestDemandAlert(types.map(t => t.calendar[i]?.demandLevel ?? null)) })) }
 }

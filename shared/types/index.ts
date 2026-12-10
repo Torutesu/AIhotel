@@ -48,6 +48,8 @@ export interface User {
   isActive: boolean
   /** 管理者が一時パスワードを発行した後、本人が変更するまで true（#89） */
   mustChangePassword?: boolean
+  /** 多要素認証（TOTP）を有効にしているか（21-3・23-2）。ユーザー一覧で管理者がリセットできるかの判断に使う */
+  mfaEnabled?: boolean
   /** トライアル（デモ）のユーザーだけに付く期限。ログインと /auth/me が返す */
   trial?: { expiresAt: string } | null
   lastLoginAt: Date | null
@@ -265,12 +267,13 @@ export interface KPIData {
 export interface KPISummary {
   roomRevenue: number
   soldRooms: number
-  adr: number
-  occupancyRate: number
-  revPar: number
+  /** 分母が 0 の指標は null（表示ルール A-10 — shared/pricing/kpi.ts） */
+  adr: number | null
+  occupancyRate: number | null
+  revPar: number | null
   guests: number
-  dor: number
-  guestUnitPrice: number
+  dor: number | null
+  guestUnitPrice: number | null
 }
 
 // ======================================
@@ -818,7 +821,7 @@ export interface ReviewScore {
 }
 
 /** App-approved ranks; never imply transmission to an external rate controller. */
-export interface RankChange { date: string; roomTypeId: string; rank: number }
-export interface ApprovedRank extends RankChange { label: string; approvedBy: string; approvedAt: string }
-export interface RankApprovalState { hotelId: string; year: number; month: number; version: number; entries: ApprovedRank[] }
+export interface RankChange { date: string; roomTypeId: string; rank: number; keep?: boolean }
+export interface ApprovedRank extends RankChange { decision?: "KEEP" | "UP" | "DOWN" | "SET"; previousRank?: number; label: string; approvedBy: string; approvedAt: string }
+export interface RankApprovalState { hotelId: string; year: number; month: number; version: number; entries: ApprovedRank[]; previousDay?: { date: string; entries: ApprovedRank[] | null } }
 export interface ApproveRanksRequest { hotelId: string; year: number; month: number; expectedVersion: number; password: string; changes: RankChange[] }

@@ -1,7 +1,5 @@
 "use client"
 
-import { Sparkles } from "lucide-react"
-
 // AI価格最適化の提案（D-13 で実データに）。日次バッチが Claude API で作る提案（AiComment の section = pricing、
 // content は {level, text} の配列の JSON）を出す。まだ作られていなければそう書く（固定文のサンプルは出さない）。
 
@@ -41,7 +39,6 @@ export function AiPricingProposals({ hotelId }: { hotelId: string | null }) {
     <Card className="border-border bg-card" data-testid="ai-pricing-proposals">
       <CardHeader className="pb-1">
         <CardTitle className="flex flex-wrap items-center gap-2 text-base font-medium">
-          <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-secondary"><Sparkles className="size-4" aria-hidden /></span>
           AI価格最適化の提案
           {query.data && (
             <span className="text-xs font-normal text-muted-foreground">（{formatGeneratedAt(query.data.generatedAt)} に AI が作成）</span>
@@ -54,14 +51,14 @@ export function AiPricingProposals({ hotelId }: { hotelId: string | null }) {
         ) : query.error ? (
           <ErrorState message={query.error} onRetry={query.reload} />
         ) : proposals.length === 0 ? (
-          <p className="text-sm text-muted-foreground">まだ AI の提案がありません。日次バッチが毎朝、需要予測・予算・アラートをもとに作ります。</p>
+          <p className="text-sm text-muted-foreground">まだ AI の提案がありません。需要予測・予算・アラートをもとに、毎朝更新します。</p>
         ) : (
           <div className="grid gap-3 text-sm leading-relaxed xl:grid-cols-3">
             {proposals.map((proposal, index) => {
               const style = PROPOSAL_LEVEL_STYLE[proposal.level]
               return (
-                <div key={index} className="flex items-start gap-3 rounded-lg bg-muted/50 p-3">
-                  <Badge className={`${style.className} mt-0.5 flex-shrink-0 px-1.5 text-[10px]`}>{style.label}</Badge>
+                <div key={index} className="space-y-2 border-t pt-3">
+                  <Badge className={`${style.className} px-2 text-xs font-medium`}>{style.label}</Badge>
                   <p>{proposal.text}</p>
                 </div>
               )

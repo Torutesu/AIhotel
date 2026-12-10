@@ -3,32 +3,32 @@ import { ApiError, NotFoundError } from '../middlewares/errorHandler.js'
 import { addUtcDays, monthRange, todayJst } from '../lib/date.js'
 import {maxOf, median, minOf} from '../lib/stats.js'
 import { loadMonthContext } from './dayContextService.js'
-import { loadSellableRooms } from './capacity.js'
+import { loadSellableRooms, sellableRoomNights } from './capacity.js'
 import { loadOnHandRevenue } from './onHandRevenue.js'
 import { buildDayTypeTimeline } from './forecast/dayType.js'
 import { leadDaysBetween, otbAtLead } from './forecast/pace.js'
 import { loadDayTypeModel } from './dayTypeService.js'
 import { loadDayClassOverrides } from './dayClassService.js'
 import { specialDayName } from './forecast/specialDays.js'
-import { roomTypeMixFrom, toRoomTypeDay } from '@hotel-revenue-system/shared/pricing'
+import { highestDemandAlert, kpiRatio, roomTypeMixFrom, roundRate, roundYen, toRoomTypeDay } from '@hotel-revenue-system/shared/pricing'
 
 /** タイプ別の AI 想定値に使う、過去の販売構成を見る日数 */
 export const ROOM_TYPE_MIX_DAYS = 90
 
 /** タイプ別の数値に使うクエリ（その月のタイプ別の実績・過去 ROOM_TYPE_MIX_DAYS 日の販売構成・有効なタイプの室数） */
-function loadRoomTypeQueries(hotelId: string, roomTypeId: string, start: Date, end: Date, today: Date) {
+function loadRoomTypeQueries(hotelId: string, roomTypeId: string | undefined, start: Date, end: Date, today: Date) {
   const mixFrom = addUtcDays(today, -ROOM_TYPE_MIX_DAYS)
   return Promise.all([
-    prisma.dailyRoomData.findMany({
+    roomTypeId ? prisma.dailyRoomData.findMany({
       where: { roomTypeId, dailyData: { hotelId, date: { gte: start, lt: end } } },
       select: { soldRooms: true, revenue: true, dailyData: { select: { date: true } } },
-    }),
+    }) : Promise.resolve([]),
     prisma.dailyRoomData.groupBy({
       by: ['roomTypeId'],
       where: { roomType: { hotelId, isActive: true }, dailyData: { hotelId, date: { gte: mixFrom, lt: today } } },
       _sum: { soldRooms: true, revenue: true },
     }),
-    prisma.roomType.findMany({ where: { hotelId, isActive: true }, select: { count: true } }),
+    prisma.roomType.findMany({ where: { hotelId, isActive: true }, select: { id: true, count: true } }),
   ])
 }
 
@@ -76,7 +76,7 @@ export async function getPricingCalendarService(hotelId: string, year: number, m
     loadMonthContext(hotelId, hotel.totalRooms, year, month, { lastYearCurves: false }),
     loadDayTypeModel(hotelId, today),
     // タイプ別: その月のタイプ別の実績と、配分に使う過去の販売構成（有効なタイプだけで割合を出す）。ALL のときは取らない
-    roomType ? loadRoomTypeQueries(hotelId, roomType.id, start, end, today) : null,
+    loadRoomTypeQueries(hotelId, roomType?.id, start, end, today),
     loadSellableRooms(hotelId, hotel.totalRooms, start, end),
     loadOnHandRevenue(hotelId, start > today ? start : today, end, hotel.compCountsAsSold),
     // ホテルが指定した休前日・休日・平日（月末の祝前日の判定に翌月1日も読む）
@@ -185,7 +185,16 @@ export async function getPricingCalendarService(hotelId: string, year: number, m
 
   // そのホテルのいちばん上のランク（画面のランクの色分けの基準。ホテルごとに段階数が違う — F-SET-02）
   const maxRank = priceRanks.length > 0 ? priceRanks[priceRanks.length - 1].rank : null
-  if (!roomType || !typeQueries) return { hotelId, year, month, totalRooms, maxRank, roomType: null, calendar }
+  if (!roomType) {
+    const [, totals, types] = typeQueries
+    const count = types.reduce((sum, t) => sum + t.count, 0)
+    const mixes = types.filter(t => t.count > 0).map(t => ({
+      count: t.count, hotelRooms: totalRooms, actual: null,
+      mix: roomTypeMixFrom(totals.map(v => ({roomTypeId:v.roomTypeId,soldRooms:v._sum.soldRooms ?? 0,revenue:v._sum.revenue ?? 0})), t.id, count > 0 ? t.count / count : 0),
+    }))
+    return { hotelId, year, month, totalRooms, maxRank, roomType: null,
+      calendar: calendar.map(day => ({ ...day, demandLevel: highestDemandAlert(mixes.map(ctx => toRoomTypeDay(day, ctx).demandLevel)) })) }
+  }
 
   const [typeActuals, mixTotals, activeTypes] = typeQueries
   const activeCount = activeTypes.reduce((a, t) => a + t.count, 0)
@@ -403,8 +412,9 @@ export interface LandingProjection {
   projectedRevenue: number
   projectedRooms: number
   projectedAdr: number | null
-  projectedOccupancy: number
-  projectedRevPar: number
+  /** 分母（販売可能室数）が 0 のときは null（表示ルール A-10） */
+  projectedOccupancy: number | null
+  projectedRevPar: number | null
   /** 内訳（UI で「実績◯日＋予測◯日」と出せるように返す） */
   actualDays: number
   predictedDays: number
@@ -426,7 +436,9 @@ export function computeLandingProjection(
   actuals: ProjectionActualDay[],
   predictions: ProjectionPredictedDay[],
   totalRooms: number,
-  daysInMonth: number
+  daysInMonth: number,
+  /** 月の販売可能室数の合計（故障・休館を除く — 表示ルール A-01・A-03）。省略時は客室数 × 日数 */
+  sellableRoomNights?: number
 ): LandingProjection {
   let revenue = 0
   let rooms = 0
@@ -446,14 +458,14 @@ export function computeLandingProjection(
     predictedDays += 1
   }
 
-  const roomNights = totalRooms * daysInMonth
+  const roomNights = sellableRoomNights ?? totalRooms * daysInMonth
 
   return {
     projectedRevenue: Math.round(revenue),
     projectedRooms: rooms,
     projectedAdr: rooms > 0 ? Math.round(revenue / rooms) : null,
-    projectedOccupancy: roomNights > 0 ? Math.round((rooms / roomNights) * 1000) / 1000 : 0,
-    projectedRevPar: roomNights > 0 ? Math.round(revenue / roomNights) : 0,
+    projectedOccupancy: roundRate(kpiRatio(rooms, roomNights)),
+    projectedRevPar: roundYen(kpiRatio(revenue, roomNights)),
     actualDays: actuals.length,
     predictedDays,
   }
@@ -489,7 +501,14 @@ export async function recomputeSimulationService(hotelId: string, year: number, 
     (r) => !actualDates.has(r.date.toISOString().slice(0, 10))
   )
 
-  const projection = computeLandingProjection(actuals, predictions, hotel.totalRooms, daysInMonth)
+  const sellableOf = await loadSellableRooms(hotelId, hotel.totalRooms, start, new Date(end.getTime() - 86_400_000))
+  const projection = computeLandingProjection(
+    actuals,
+    predictions,
+    hotel.totalRooms,
+    daysInMonth,
+    sellableRoomNights(sellableOf, start, daysInMonth)
+  )
 
   const simulation = await prisma.monthlyLandingSimulation.upsert({
     where: { hotelId_year_month: { hotelId, year, month } },

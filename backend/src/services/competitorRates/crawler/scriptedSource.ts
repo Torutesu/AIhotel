@@ -2,7 +2,7 @@ import { config } from '../../../lib/config.js'
 import { logger } from '../../../utils/logger.js'
 import type { CompetitorPriceSourceKey, CompetitorRateSource, FetchTarget, FetchedRate } from '../types.js'
 import { PoliteFetcher, RobotsDisallowedError } from './politeFetcher.js'
-import { SiteBlockedError } from './pageSignals.js'
+import { detectBlock, SiteBlockedError } from './pageSignals.js'
 import { selectCrawlDates } from './plan.js'
 import { launchBrowser, type BrowserSession } from './browser.js'
 
@@ -96,8 +96,14 @@ export function createScriptedSource(
         await fetcher.permit(url)
         const page = await browser.newPage()
         try {
-          await page.goto(url, { waitUntil: 'networkidle', timeout: 60_000 })
-          return await page.content()
+          const response = (await page.goto(url, { waitUntil: 'networkidle', timeout: 60_000 })) as { status?: () => number } | null
+          const status = typeof response?.status === 'function' ? response.status() : 200
+          const html = await page.content()
+          // HTTP で取るときと同じく、止められた兆候（403・CAPTCHA など）を見たらすぐやめる
+          const blocked = detectBlock(status, html)
+          if (blocked) throw new SiteBlockedError(url, blocked)
+          if (status >= 400) throw new Error(`HTTP ${status}: ${url}`)
+          return html
         } finally {
           await page.close()
         }

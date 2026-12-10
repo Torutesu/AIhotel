@@ -40,11 +40,22 @@ export async function notifyIntegrationIssue(
   notice: IntegrationNotice,
   deps: NotifierDeps = {}
 ): Promise<{ mailed: number; webhook: boolean }> {
+  return sendOpsNotice(buildIntegrationNoticeText(notice), deps)
+}
+
+/**
+ * 運用担当への通知（メールと Webhook）。連携の異常と、不正ログインの疑い（loginFailureWatch）が使う。
+ * 宛先は連携の通知と同じ（INTEGRATION_ALERT_EMAILS・INTEGRATION_ALERT_WEBHOOK_URL）。送信の失敗では投げない
+ */
+export async function sendOpsNotice(
+  notice: { subject: string; text: string },
+  deps: NotifierDeps = {}
+): Promise<{ mailed: number; webhook: boolean }> {
   const m = deps.mailer ?? mailer
   const emails = deps.emails ?? config.INTEGRATION_ALERT_EMAILS
   const webhookUrl = deps.webhookUrl ?? config.INTEGRATION_ALERT_WEBHOOK_URL
   const doFetch = deps.fetchImpl ?? fetch
-  const { subject, text } = buildIntegrationNoticeText(notice)
+  const { subject, text } = notice
 
   let mailed = 0
   if (m.enabled) {
@@ -53,7 +64,7 @@ export async function notifyIntegrationIssue(
         await m.send({ to, subject, text })
         mailed += 1
       } catch (error) {
-        logger.warn({ err: error }, '連携の異常の通知メールを送れませんでした')
+        logger.warn({ err: error }, '運用担当への通知メールを送れませんでした')
       }
     }
   }
@@ -68,9 +79,9 @@ export async function notifyIntegrationIssue(
         signal: AbortSignal.timeout(5000),
       })
       webhook = res.ok
-      if (!res.ok) logger.warn({ status: res.status }, '連携の異常の通知 Webhook が失敗しました')
+      if (!res.ok) logger.warn({ status: res.status }, '運用担当への通知 Webhook が失敗しました')
     } catch (error) {
-      logger.warn({ err: error }, '連携の異常の通知 Webhook を送れませんでした')
+      logger.warn({ err: error }, '運用担当への通知 Webhook を送れませんでした')
     }
   }
 

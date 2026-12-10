@@ -1,4 +1,6 @@
 "use client"
+
+import { mockPricingCalendarAllTypes } from "./demo-revenue"
 import { bookingBalance, type BookingComparison, type BookingLedgerRow } from "@shared/pricing/reservation-comparison"
 
 // バックエンドAPIクライアント（C-6）。画面は必ず @/lib/api から import する。
@@ -26,17 +28,17 @@ import type {
   CompetitorPrices, MonthlyTrend, CompetitorAnalysis, CreateEventInput, UpdateEventInput,
   CreatePriceRankInput, UpdateHotelSettingsInput, SetupStatus, CreateCompetitorInput, UpdateCompetitorInput,
   DashboardPreference, UserPreferences, CompetitorFetchSourceStatus, EventImportRow, ImportResult, NewHotelInput,
-  NewHotelOpening, InventoryResponse
+  NewHotelOpening, InventoryResponse, MfaStatus, MfaSetup, ChannelGrowthResponse
 } from "./types"
 import {
-  mockDashboardKpi, mockAlerts, mockAiSummary, mockPricingCalendar,
+  mockDashboardKpi, mockAlerts, mockAiSummary,
   mockCompetitorPrices, mockMonthlyTrend, mockCompetitorAnalysis, getMockPriceRanks, mockStrategy,
   setMockStrategy, setMockEvents, getMockEvents, mockKpiSnapshots, mockPricingSimulation, mockBudgetYear,
   mockCompetitorSettings, mockUsers, mockReviewScores, updateMockAlertStatus, getMockDashboardPreference,
   setMockDashboardPreference, getMockPriceBounds, addMockPriceBound, removeMockPriceBound
 } from "./demo-data"
 import {
-  enrichMockPricingCalendar, mockPricingCalendarForRoomType, mockBookingCurveDetail, mockDayInsight, mockDaySimulation, getMockNewHotels, addMockNewHotel,
+  mockPricingCalendarForRoomType, mockBookingCurveDetail, mockDayInsight, mockDaySimulation, getMockNewHotels, addMockNewHotel,
   updateMockNewHotel, removeMockNewHotel, importMockNewHotels, importMockEvents
 } from "./demo-revenue"
 import { adminEndpoints } from "./admin"
@@ -45,8 +47,11 @@ import { mockChatReply } from "./demo-chat"
 import { demoShared, demoSharedStatus } from "./demo-shared"
 import { currentTrialId } from "@/lib/demo-trials/link"
 import { analysisEndpoints } from "./analysis"
-import { mockInventory } from "./demo-inventory"
+import { mockInventory, mockChannelGrowth } from "./demo-inventory"
 import { externalSignalsEndpoints } from "./externalSignals"
+
+/** AI チャットを待つ上限（ミリ秒） */
+export const CHAT_TIMEOUT_MS = 60_000
 
 // フロントエンドが扱うホテルは APIレスポンス型（weekendDays が number[] 確定）に統一する（U-6）
 export type { Hotel, PriceRank, RoomType, RoomTypeInput, TenantSummary, AuditLogItem }
@@ -65,7 +70,7 @@ export * from "./types"
 export type * from "./externalSignals"
 export {
   ApiClientError, getAccessToken, getRefreshToken, storeTokens, clearTokens, isDemoModeEnabled,
-  isDemoDataInUse, subscribeDemoData, AUTH_EXPIRED_EVENT
+  isDemoDataInUse, subscribeDemoData, AUTH_EXPIRED_EVENT, isMfaCodeRequired
 } from "./client"
 export type { BinaryDownload } from "./client"
 
@@ -188,7 +193,11 @@ export const api = {
     return result
   },
 
-  async login(email: string, password: string): Promise<LoginResult> {
+  /**
+   * ログイン。多要素認証を有効にしている人は mfaCode（6桁のコードか回復コード）が要る。
+   * 要るのに無いときは 401 で fieldErrors に mfaCode が入る（isMfaCodeRequired で判定する）
+   */
+  async login(email: string, password: string, mfaCode?: string): Promise<LoginResult> {
     if (isDemoModeEnabled() && currentTrialId()) {
       const result = await demoLogin("", password)
       markDemoDataInUse()
@@ -199,7 +208,7 @@ export const api = {
     try {
       const result = await rawRequest<LoginResult>("/api/v1/auth/login", {
         method: "POST",
-        body: JSON.stringify({ email, password }),
+        body: JSON.stringify({ email, password, ...(mfaCode && { mfaCode }) }),
       })
       storeTokens(result.tokens.accessToken, result.tokens.refreshToken)
       return result
@@ -252,6 +261,35 @@ export const api = {
     } finally {
       clearTokens()
     }
+  },
+
+  /** 本人の多要素認証の状態（21-3・23-2） */
+  mfaStatus(): Promise<MfaStatus> {
+    // デモ（バックエンド無し）では「この環境では使えない」と出す
+    return withDemoFallback(
+      () => rawRequest("/api/v1/auth/mfa"),
+      () => ({ available: false, enabled: false, enabledAt: null, recoveryCodesRemaining: 0 }),
+    )
+  },
+
+  /** 多要素認証の設定を始める。認証アプリに読ませる otpauth URI と、手で入れる鍵を返す */
+  startMfaSetup(): Promise<MfaSetup> {
+    return rawRequest("/api/v1/auth/mfa/setup", { method: "POST" })
+  },
+
+  /** 認証アプリのコードで有効にする。回復コードはこの戻り値で1回だけ得られる */
+  enableMfa(code: string): Promise<{ recoveryCodes: string[] }> {
+    return rawRequest("/api/v1/auth/mfa/enable", { method: "POST", body: JSON.stringify({ code }) })
+  },
+
+  /** パスワードとコード（か回復コード）で無効にする */
+  async disableMfa(password: string, code: string): Promise<void> {
+    await rawRequest("/api/v1/auth/mfa/disable", { method: "POST", body: JSON.stringify({ password, code }) })
+  },
+
+  /** 回復コードを作り直す。古い回復コードは使えなくなる */
+  regenerateRecoveryCodes(code: string): Promise<{ recoveryCodes: string[] }> {
+    return rawRequest("/api/v1/auth/mfa/recovery-codes", { method: "POST", body: JSON.stringify({ code }) })
   },
 
   me(): Promise<User & { hotel?: Hotel | null }> {
@@ -321,6 +359,14 @@ export const api = {
     )
   },
 
+  /** 伸び率の高いサイト（予約明細から。直近 days 日とその前の days 日） */
+  channelGrowth(hotelId: string, days = 7): Promise<ChannelGrowthResponse> {
+    return withDemoFallback(
+      () => rawRequest(`/api/v1/dashboard/channel-growth?hotelId=${hotelId}&days=${days}`),
+      async () => mockChannelGrowth(days)
+    )
+  },
+
   /** minLevel を指定するとその重要度以上のみ取得（ダッシュボードは4＝Level 5・4のみ） */
   alerts(hotelId: string, minLevel?: number): Promise<AlertItem[]> {
     const levelParam = minLevel != null ? `&minLevel=${minLevel}` : ""
@@ -330,10 +376,32 @@ export const api = {
     )
   },
 
-  /** AI チャット（D-13）。会話はブラウザが持ち、毎回まとめて送る */
-  chat(hotelId: string, messages: Array<{ role: "user" | "assistant"; content: string }>): Promise<{ reply: string }> {
+  /**
+   * AI チャット（D-13）。会話はブラウザが持ち、毎回まとめて送る。context は開いている画面と月（質問に月が無いときの材料）。
+   * 60秒で諦める（サーバーは45秒で Claude API を打ち切る）
+   */
+  chat(
+    hotelId: string,
+    messages: Array<{ role: "user" | "assistant"; content: string }>,
+    context?: { tab?: string; year?: number; month?: number }
+  ): Promise<{ reply: string }> {
     return withDemoFallback(
-      () => rawRequest("/api/v1/chat", { method: "POST", body: JSON.stringify({ hotelId, messages }) }),
+      async () => {
+        const controller = new AbortController()
+        const timer = setTimeout(() => controller.abort(), CHAT_TIMEOUT_MS)
+        try {
+          return await rawRequest<{ reply: string }>("/api/v1/chat", {
+            method: "POST",
+            body: JSON.stringify({ hotelId, messages, ...(context ? { context } : {}) }),
+            signal: controller.signal,
+          })
+        } catch (err) {
+          if (controller.signal.aborted) throw new ApiClientError(504, "AI の答えに時間がかかっています。少し待ってから、質問を短くしてもう一度お試しください")
+          throw err
+        } finally {
+          clearTimeout(timer)
+        }
+      },
       async () => ({ reply: mockChatReply(messages[messages.length - 1]?.content ?? "") })
     )
   },
@@ -354,7 +422,7 @@ export const api = {
       () =>
         roomTypeId
           ? mockPricingCalendarForRoomType(hotelId, year, month, roomTypeId)
-          : enrichMockPricingCalendar(mockPricingCalendar(hotelId, year, month))
+          : mockPricingCalendarAllTypes(hotelId, year, month)
     )
   },
 
@@ -479,7 +547,7 @@ export const api = {
     hotelId: string,
     year: number,
     month: number,
-    format: "pdf" | "excel"
+    format: "pdf" | "excel" | "csv"
   ): Promise<BinaryDownload> {
     return rawBinaryRequest(
       `/api/v1/reports/monthly?hotelId=${hotelId}&year=${year}&month=${month}&format=${format}`
@@ -490,7 +558,7 @@ export const api = {
   periodReport(
     hotelId: string,
     range: { fromYear: number; fromMonth: number; months: number; kind: "quarterly" | "annual" | "custom" },
-    format: "pdf" | "excel"
+    format: "pdf" | "excel" | "csv"
   ): Promise<BinaryDownload> {
     return rawBinaryRequest(
       `/api/v1/reports/period?hotelId=${hotelId}&fromYear=${range.fromYear}&fromMonth=${range.fromMonth}&months=${range.months}&kind=${range.kind}&format=${format}`

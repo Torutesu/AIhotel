@@ -6,7 +6,7 @@ export function authAudit(input: {
   action?: "invite" | "reset" | "disable" | "enable" | "invite_completed" | "reset_completed"
   subjectId?: string
   status: number
-  reason: "success" | "credential_or_session_invalid" | "forbidden" | "rate_limited" | "storage_unavailable" | "invalid_request" | "internal_error"
+  reason: "login_rejected" | "session_missing" | "session_rejected" | "success" | "credential_or_session_invalid" | "forbidden" | "rate_limited" | "storage_unavailable" | "invalid_request" | "internal_error"
 }) {
   try {
     console.info(JSON.stringify({

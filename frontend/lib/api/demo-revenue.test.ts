@@ -1,3 +1,4 @@
+import { demandAlertForOccupancy } from "@shared/pricing"
 import { describe, it, expect } from "vitest"
 
 import { eventsOnDate } from "@/components/pricing/pricing-constants"
@@ -156,7 +157,7 @@ describe("mockPricingCalendarForRoomType（日別価格カレンダーのタイ�
   const all = enrichMockPricingCalendar(mockPricingCalendar("demo", y, m))
   const types = mockRoomTypes("demo")
 
-  it("タイプの室数で返し、予算は持たない（null）。日のタイプ・料金ランク・需要のアラートは ALL と同じ", () => {
+  it("タイプの室数で返し、予算は持たない（null）。日のタイプ・料金ランクは共通、需要アラートはタイプ別予測に基づく", () => {
     const type = types[2]
     const cal = mockPricingCalendarForRoomType("demo", y, m, type.id)
     expect(cal.totalRooms).toBe(type.count)
@@ -165,7 +166,7 @@ describe("mockPricingCalendarForRoomType（日別価格カレンダーのタイ�
       expect([d.budgetRooms, d.budgetOccupancy, d.budgetAdr, d.budgetRevenue]).toEqual([null, null, null, null])
       expect(d.dayType).toBe(all.calendar[i].dayType)
       expect(d.recommendedRank).toBe(all.calendar[i].recommendedRank)
-      expect(d.demandLevel).toBe(all.calendar[i].demandLevel)
+      expect(d.demandLevel).toBe(demandAlertForOccupancy(d.predictedOccupancy))
       if (d.predictedOccupancy != null) expect(d.predictedOccupancy).toBeLessThanOrEqual(1)
     })
   })

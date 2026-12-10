@@ -513,8 +513,8 @@ describeIntegration('需要予測と推奨価格（#76 / #77 / #90）', () => {
 
     it('特殊日に登録した期間の実績は、同曜日平均の基準に使わない', async () => {
       await setWeights(100, 0, 0)
-      const lastWeek = { gte: addUtcDays(today, -7), lte: addUtcDays(today, -1) }
-      // 直近1週間だけ満室（台風明けの特需などを想定）
+      const lastWeek = { gte: addUtcDays(today, -14), lte: addUtcDays(today, -1) }
+      // 直近2週間だけ満室（台風明けの特需などを想定）。同曜日は中央値なので、1週だけの外れ値では動かない
       await prisma.dailyData.updateMany({ where: { hotelId: HOTEL, date: lastWeek }, data: { occupancy: 1 } })
       try {
         await recomputeAndReadRanks()
@@ -526,14 +526,14 @@ describeIntegration('需要予測と推奨価格（#76 / #77 / #90）', () => {
             hotelId: HOTEL,
             name: '台風の影響',
             type: 'weather',
-            startDate: iso(addUtcDays(today, -7)),
+            startDate: iso(addUtcDays(today, -14)),
             endDate: iso(addUtcDays(today, -1)),
             excludeFromHistory: true,
           })
         expect(created.status, JSON.stringify(created.body)).toBe(201)
         await recomputeAndReadRanks()
         const excluded = await readPredictedOccupancy()
-        // 満室の週を外すと同曜日平均（0.625 → 0.5）と近傍（満室の日が近傍から消える）が戻り、予測稼働率が下がる。
+        // 満室の2週を外すと同曜日の中央値（0.75 → 0.5）と近傍（満室の日が近傍から消える）が戻り、予測稼働率が下がる。
         // v6 は近傍の着地を強く混ぜるので、ランクの丸めでは差が消える日があるため予測稼働率で比べる
         excluded.forEach((occ, i) => expect(occ).toBeLessThan(withSpike[i]))
       } finally {

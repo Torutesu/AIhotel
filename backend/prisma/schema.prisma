@@ -112,6 +112,15 @@ model User {
   // 最後にパスワードを変えた時刻。PASSWORD_MAX_AGE_DAYS（90日）を過ぎたら mustChangePassword を立てて
   // 変更を求める（チェックシート 22-5「3か月ごとに更新」）
   passwordChangedAt  DateTime  @default(now())
+  // 多要素認証（TOTP — クラウドチェック 21-3・23-2）。秘密鍵は MFA_ENCRYPTION_KEY で暗号化して持つ（平文を DB に置かない）。
+  // mfaPendingSecret は設定の途中（確認コードを入れる前）の鍵。mfaLastUsedStep は同じコードの使い回しを防ぐ
+  mfaEnabled         Boolean   @default(false)
+  mfaSecret          String?
+  mfaPendingSecret   String?
+  mfaEnabledAt       DateTime?
+  mfaLastUsedStep    Int?
+  // 回復コード（端末をなくしたとき用。SHA-256 のハッシュだけ。使ったものは消す）
+  mfaRecoveryCodes   String[]  @default([])
   createdAt          DateTime  @default(now())
   updatedAt          DateTime  @updatedAt
 
@@ -451,6 +460,7 @@ model RoomType {
   updatedAt DateTime @updatedAt
 
   dailyRoomData          DailyRoomData[]
+  alerts                 Alert[]
   aiPriceRecommendations AiPriceRecommendation[]
   reservations           Reservation[]
   roomClosures           RoomClosure[]
@@ -835,6 +845,8 @@ model Alert {
   tenant     Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   hotelId    String
   hotel      Hotel         @relation(fields: [hotelId], references: [id], onDelete: Cascade)
+  roomTypeId String?
+  roomType RoomType? @relation(fields: [roomTypeId], references: [id], onDelete: SetNull)
   severity   AlertSeverity
   /// 重要度レベル 1-5（5が最重要）。ダッシュボードには5・4のみ表示する（F-DASH-05）
   level      Int           @default(3)

@@ -23,6 +23,14 @@ export interface AuditLogEntry {
     | 'PASSWORD_RESET'
     // パスワードの有効期限切れで変更を求めた（チェックシート 22-5）
     | 'PASSWORD_EXPIRED'
+    // 運営（PLATFORM_ADMIN）がテナントのホテルのデータを開いた（要件書 I-5・クラウドチェック 9-4「当社が閲覧したときの操作履歴」）
+    | 'VIEW'
+    // 多要素認証（21-3・23-2）。有効化・本人の無効化・管理者のリセット・回復コードでのログインと作り直し
+    | 'MFA_ENABLED'
+    | 'MFA_DISABLED'
+    | 'MFA_RESET'
+    | 'MFA_RECOVERY_CODE_USED'
+    | 'MFA_RECOVERY_CODES_REGENERATED'
   entity: string
   entityId?: string | null
   oldValue?: unknown
@@ -118,4 +126,55 @@ export async function purgeOldAuditLogsService(retentionDays: number, now: Date 
   const threshold = new Date(now.getTime() - retentionDays * 86_400_000)
   const { count } = await prisma.auditLog.deleteMany({ where: { createdAt: { lt: threshold } } })
   return { deleted: count }
+}
+
+// ======================================
+// 運営の閲覧の記録（要件書 I-5、クラウドチェック 9-4）
+// ======================================
+
+/** 同じ運営ユーザー・ホテル・画面の領域は、この間隔に1回だけ記録する（画面を開くと API が何本も呼ばれるため） */
+export const PLATFORM_VIEW_INTERVAL_MS = 60 * 60 * 1000
+const recentPlatformViews = new Map<string, number>()
+
+/** /api/v1/<領域>/... の領域（例 analysis・pricing）。クエリは含めない */
+export function apiAreaOf(path: string): string {
+  const segments = path.split('?')[0].split('/').filter(Boolean)
+  const v1 = segments.indexOf('v1')
+  return (v1 >= 0 ? segments[v1 + 1] : segments[0]) ?? ''
+}
+
+/**
+ * 運営（PLATFORM_ADMIN）がテナントのホテルのデータにアクセスしたことを監査ログに残す。
+ * 1時間・領域ごとに1回（コンテナごとの記憶なので、複数台では台数分まで重なる）。
+ * 記録の失敗で本処理は止めない（writeAuditLog と同じ）
+ */
+export async function recordPlatformAccess(
+  input: { userId: string; tenantId: string; hotelId: string; method: string; path: string; ipAddress?: string; userAgent?: string },
+  now: number = Date.now()
+): Promise<boolean> {
+  const area = apiAreaOf(input.path)
+  const key = `${input.userId}|${input.hotelId}|${area}`
+  const last = recentPlatformViews.get(key)
+  if (last !== undefined && now - last < PLATFORM_VIEW_INTERVAL_MS) return false
+  recentPlatformViews.set(key, now)
+  // 記憶が増え続けないよう、古いものを捨てる
+  if (recentPlatformViews.size > 5000) {
+    for (const [k, t] of recentPlatformViews) if (now - t >= PLATFORM_VIEW_INTERVAL_MS) recentPlatformViews.delete(k)
+  }
+  await writeAuditLog({
+    tenantId: input.tenantId,
+    userId: input.userId,
+    action: 'VIEW',
+    entity: 'PlatformAccess',
+    entityId: input.hotelId,
+    newValue: { area, method: input.method, path: input.path.split('?')[0] },
+    ipAddress: input.ipAddress,
+    userAgent: input.userAgent,
+  })
+  return true
+}
+
+/** テスト用: 記憶を消す */
+export function resetPlatformAccessMemory(): void {
+  recentPlatformViews.clear()
 }

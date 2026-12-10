@@ -642,6 +642,8 @@ seed を流し直すと、seed のアカウントの期限は数え直す。
 - `PATCH /api/v1/dashboard/alerts/:id` - アラートの状態遷移（ACKNOWLEDGEDはOPERATORも可、RESOLVEDは**MANAGER以上**）
 - `POST /api/v1/dashboard/kpi/snapshot` - 当日時点のKPIスナップショット生成（**MANAGER以上**。月初比較の元データ）
 - `GET /api/v1/dashboard/inventory` - 在庫表（`hotelId`, `start`, `days`=1〜31（既定14）, `compareDays`=1〜90（既定7）。予約明細から
+- `GET /api/v1/dashboard/channel-growth` - 伸び率の高いサイト（`hotelId`, `days`=1〜31（既定7）。予約明細の予約日で直近 days 日とその前の days 日の室泊数をチャネルごとに比べる）
+- `POST /api/v1/chat` - AI チャット（`hotelId`, `messages`（最後は質問・20件まで）, `context`（任意。開いている画面 `tab` と `year`・`month`）。`ANTHROPIC_API_KEY` が無ければ 503、45秒で打ち切って 504、混雑は 503）
   タイプ別の残室・比較時点からの増減・故障部屋・個人/団体の予約・団体種別ごとの wash 想定 — P1-1・P1-3・P1-4）
 
 ### Pricing (`backend/src/routes/pricing.ts`)

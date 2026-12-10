@@ -116,7 +116,7 @@ export function ChannelAnalysisSection(props: AnalysisSectionProps) {
 
 const yen = (v: number | null | undefined) => (v == null ? "-" : `¥${v.toLocaleString("ja-JP")}`)
 
-/** 区分ごとの集計とネット ADR（A-06。ネット ADR = 税抜売上 ×（1 − 手数料率）÷ 室数） */
+/** 区分ごとの集計とネット ADR（A-05。ネット ADR = 税抜売上 ×（1 − 手数料率）÷ 室数。売上の定義が税込みなら消費税10%を外す） */
 export function ChannelCategoryTable({ categories, channels }: { categories: ChannelCategoryRow[]; channels: ChannelBreakdown["channels"] }) {
   const missingRate = channels.filter((c) => c.commissionRate == null).length
   return (
@@ -150,6 +150,9 @@ export function ChannelCategoryTable({ categories, channels }: { categories: Cha
           </tbody>
         </table>
       </div>
+      <p className="text-[11px] text-muted-foreground">
+        ※ 手数料控除後の売上は税抜きです（売上の定義が税込みのホテルは消費税10%を外してから手数料を引きます。入湯税・宿泊税は外しません）。
+      </p>
       {missingRate > 0 && (
         <p className="text-[11px] text-muted-foreground">
           ※ 手数料率の登録が無いチャネル（{missingRate}社）は、手数料を引かずに足しています。

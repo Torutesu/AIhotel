@@ -92,25 +92,27 @@ export function mapPriceToRank(price: number, ranks: RankPrice[]): number | null
 }
 
 /**
- * 基準ADR: 直近 windowDays 以内の同曜日ADR実績の平均。
+ * 基準ADR: 直近 windowDays 以内の同曜日ADR実績の中央値（1日の外れ値に引っ張られない）。
  * 同曜日の実績が無ければ窓内の全実績平均にフォールバックし、それも無ければ null。
  * ADR観点のランクと predictedAdr（#77）の両方の起点になる。
  */
 export function computeBaseAdr(
   history: AdrRecord[],
   targetDate: Date,
-  windowDays = DEFAULT_ADR_WINDOW_DAYS
+  windowDays = DEFAULT_ADR_WINDOW_DAYS,
+  asOf?: Date
 ): number | null {
-  const windowStart = new Date(targetDate)
-  windowStart.setUTCDate(windowStart.getUTCDate() - windowDays)
+  // asOf（今日）を渡すと、先の日でも直近の実績で取る（窓の終わりは宿泊日と今日の早いほう — 稼働率の移動平均と同じ）
+  const windowEnd = asOf && asOf < targetDate ? asOf : targetDate
+  const windowStart = new Date(windowEnd.getTime() - windowDays * 86_400_000)
 
-  const inWindow = history.filter((h) => h.date >= windowStart && h.date < targetDate)
+  const inWindow = history.filter((h) => h.date >= windowStart && h.date < windowEnd)
   if (inWindow.length === 0) return null
 
   const sameWeekday = inWindow.filter((h) => h.date.getUTCDay() === targetDate.getUTCDay())
   const source = sameWeekday.length > 0 ? sameWeekday : inWindow
 
-  return source.reduce((sum, h) => sum + h.adr, 0) / source.length
+  return median(source.map((h) => h.adr))
 }
 
 /**
@@ -121,10 +123,11 @@ export function computeAdrRank(
   history: AdrRecord[],
   targetDate: Date,
   ranks: RankPrice[],
-  windowDays = DEFAULT_ADR_WINDOW_DAYS
+  windowDays = DEFAULT_ADR_WINDOW_DAYS,
+  asOf?: Date
 ): number | null {
   if (ranks.length === 0) return null
-  const baseAdr = computeBaseAdr(history, targetDate, windowDays)
+  const baseAdr = computeBaseAdr(history, targetDate, windowDays, asOf)
   return baseAdr == null ? null : mapPriceToRank(baseAdr, ranks)
 }
 
@@ -317,8 +320,9 @@ export function applyRankGuardrails(params: {
     }
   }
 
-  const lower = Math.max(1, guardrails.minRank ?? 1)
-  const upper = Math.min(params.maxRank, guardrails.maxRank ?? params.maxRank)
+  // 上限・下限は料金表の段階数（maxRank）の中に収める。下限が段階数を超える設定（80段階なのに R90）でも、料金の無いランクを推奨しない
+  const upper = Math.max(1, Math.min(params.maxRank, guardrails.maxRank ?? params.maxRank))
+  const lower = Math.min(upper, Math.max(1, guardrails.minRank ?? 1))
   if (rank < lower) {
     applied.push({ key: guardrails.boundSource?.min === 'period' ? 'periodMinRank' : 'minRank', from: rank, to: lower })
     rank = lower

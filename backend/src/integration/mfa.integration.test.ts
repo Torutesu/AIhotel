@@ -1,0 +1,288 @@
+import { describe, it, expect, beforeAll, afterAll } from 'vitest'
+import request from 'supertest'
+import type { Express } from 'express'
+import bcrypt from 'bcryptjs'
+import { PrismaClient } from '@prisma/client'
+import { totpCode, totpStep } from '../lib/totp.js'
+
+// 多要素認証（TOTP — クラウドチェック 21-3・23-2）の統合テスト。
+// - 設定 → コードで有効化 → 回復コードは1回だけ返る
+// - 有効な人はコード無しでログインできない。誤りは失敗として監査に残る。同じコードは2回通らない
+// - 回復コードは1回だけ使える
+// - 秘密（暗号化した鍵・回復コードのハッシュ）はどの応答にも出ない
+// - 管理者のリセットは一時パスワードの発行と同じ権限（MANAGER は ADMIN を外せない・他テナントは見えない）
+//
+// DATABASE_URL が無ければスキップする。データはプレフィクス mfatest で作って消す。
+
+// CI が設定していなくても動くように、アプリを読む前にテスト用の鍵を入れる（config は読み込み時に固まる）
+process.env.MFA_ENCRYPTION_KEY ??= Buffer.alloc(32, 7).toString('base64')
+
+const hasDatabase = Boolean(process.env.DATABASE_URL)
+const describeIntegration = hasDatabase ? describe : describe.skip
+
+const PREFIX = 'mfatest'
+const PASSWORD = 'Test123456'
+const TENANT_A = `${PREFIX}-tenant-a`
+const TENANT_B = `${PREFIX}-tenant-b`
+const HOTEL_A = `${PREFIX}-hotel-a`
+const OPERATOR_A = `${PREFIX}-operator-a@example.com`
+const ADMIN_A = `${PREFIX}-admin-a@example.com`
+const ADMIN_A2 = `${PREFIX}-admin-a2@example.com`
+const MANAGER_A = `${PREFIX}-manager-a@example.com`
+const ADMIN_B = `${PREFIX}-admin-b@example.com`
+
+const SECRET_FIELDS = ['mfaSecret', 'mfaPendingSecret', 'mfaRecoveryCodes', 'mfaLastUsedStep']
+
+function expectNoSecrets(body: unknown) {
+  const text = JSON.stringify(body)
+  for (const field of SECRET_FIELDS) expect(text).not.toContain(field)
+}
+
+describeIntegration('多要素認証（21-3・23-2）', () => {
+  let app: Express
+  let prisma: PrismaClient
+  const tokens: Record<string, string> = {}
+  const ids: Record<string, string> = {}
+
+  async function cleanup() {
+    const users = await prisma.user.findMany({ where: { email: { startsWith: PREFIX } }, select: { id: true } })
+    await prisma.auditLog.deleteMany({
+      where: { OR: [{ tenantId: { startsWith: PREFIX } }, { userId: { in: users.map((u) => u.id) } }] },
+    })
+    await prisma.refreshToken.deleteMany({ where: { userId: { in: users.map((u) => u.id) } } })
+    await prisma.user.deleteMany({ where: { email: { startsWith: PREFIX } } })
+    await prisma.tenant.deleteMany({ where: { id: { startsWith: PREFIX } } })
+  }
+
+  function loginRequest(email: string, mfaCode?: string) {
+    return request(app)
+      .post('/api/v1/auth/login')
+      .send({ email, password: PASSWORD, ...(mfaCode !== undefined && { mfaCode }) })
+  }
+
+  async function login(email: string) {
+    const res = await loginRequest(email)
+    expect(res.status, JSON.stringify(res.body)).toBe(200)
+    return res.body.data.tokens.accessToken as string
+  }
+
+  /** 本人のトークンで設定を始めて有効にし、鍵・有効にしたときの時間帯・回復コードを返す */
+  async function enable(token: string) {
+    const setup = await request(app).post('/api/v1/auth/mfa/setup').set('Authorization', `Bearer ${token}`)
+    expect(setup.status, JSON.stringify(setup.body)).toBe(200)
+    const secret = setup.body.data.secret as string
+    const step = totpStep()
+    const res = await request(app)
+      .post('/api/v1/auth/mfa/enable')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ code: totpCode(secret, step) })
+    expect(res.status, JSON.stringify(res.body)).toBe(200)
+    return { secret, step, recoveryCodes: res.body.data.recoveryCodes as string[] }
+  }
+
+  beforeAll(async () => {
+    app = (await import('../app.js')).app as unknown as Express
+    prisma = new PrismaClient()
+    await cleanup()
+
+    await prisma.tenant.createMany({
+      data: [
+        { id: TENANT_A, code: TENANT_A, name: 'テナントA' },
+        { id: TENANT_B, code: TENANT_B, name: 'テナントB' },
+      ],
+    })
+    await prisma.hotel.create({ data: { id: HOTEL_A, tenantId: TENANT_A, name: '自ホテル', totalRooms: 50 } })
+    const password = await bcrypt.hash(PASSWORD, 10)
+    await prisma.user.createMany({
+      data: [
+        { email: OPERATOR_A, password, name: 'オペレーターA', role: 'OPERATOR', tenantId: TENANT_A },
+        { email: ADMIN_A, password, name: '管理者A', role: 'ADMIN', tenantId: TENANT_A },
+        { email: ADMIN_A2, password, name: '管理者A2', role: 'ADMIN', tenantId: TENANT_A },
+        { email: MANAGER_A, password, name: 'マネージャーA', role: 'MANAGER', tenantId: TENANT_A },
+        { email: ADMIN_B, password, name: '管理者B', role: 'ADMIN', tenantId: TENANT_B },
+      ],
+    })
+    for (const u of await prisma.user.findMany({ where: { email: { startsWith: PREFIX } }, select: { id: true, email: true } })) {
+      ids[u.email] = u.id
+    }
+    for (const email of [OPERATOR_A, ADMIN_A, ADMIN_A2, MANAGER_A, ADMIN_B]) tokens[email] = await login(email)
+  })
+
+  afterAll(async () => {
+    if (!prisma) return
+    await cleanup()
+    await prisma.$disconnect()
+  })
+
+  it('誤ったコードでは有効にならず、正しいコードで有効になって回復コードが10個返る', async () => {
+    const token = tokens[OPERATOR_A]
+    const status = await request(app).get('/api/v1/auth/mfa').set('Authorization', `Bearer ${token}`)
+    expect(status.body.data).toMatchObject({ available: true, enabled: false })
+
+    const setup = await request(app).post('/api/v1/auth/mfa/setup').set('Authorization', `Bearer ${token}`)
+    expect(setup.status).toBe(200)
+    expect(setup.body.data.otpauthUri).toContain('otpauth://totp/')
+    const wrong = await request(app).post('/api/v1/auth/mfa/enable').set('Authorization', `Bearer ${token}`).send({ code: totpCode(setup.body.data.secret, totpStep() + 5) })
+    expect(wrong.status).toBe(400)
+    expect((await prisma.user.findUniqueOrThrow({ where: { id: ids[OPERATOR_A] } })).mfaEnabled).toBe(false)
+  })
+
+  describe('有効にした利用者のログイン', () => {
+    let secret: string
+    let step: number
+    let recoveryCodes: string[]
+
+    beforeAll(async () => {
+      ;({ secret, step, recoveryCodes } = await enable(tokens[OPERATOR_A]))
+    })
+
+    it('回復コードは10個で、DB にはハッシュしか残らない', async () => {
+      expect(recoveryCodes).toHaveLength(10)
+      const stored = await prisma.user.findUniqueOrThrow({
+        where: { id: ids[OPERATOR_A] },
+        select: { mfaEnabled: true, mfaSecret: true, mfaRecoveryCodes: true },
+      })
+      expect(stored.mfaEnabled).toBe(true)
+      expect(stored.mfaSecret).not.toContain(secret)
+      for (const code of recoveryCodes) expect(stored.mfaRecoveryCodes).not.toContain(code)
+    })
+
+    it('コード無しでは 401 で、コードの入力を求める', async () => {
+      const res = await loginRequest(OPERATOR_A)
+      expect(res.status).toBe(401)
+      expect(res.body.errors).toEqual([expect.objectContaining({ field: 'mfaCode' })])
+    })
+
+    it('誤ったコードは 401 で、失敗として監査に残る', async () => {
+      const res = await loginRequest(OPERATOR_A, totpCode(secret, step + 5))
+      expect(res.status).toBe(401)
+      const failures = await prisma.auditLog.findMany({ where: { userId: ids[OPERATOR_A], action: 'LOGIN_FAILED' } })
+      expect(failures.some((f) => (f.newValue as { reason?: string } | null)?.reason === 'BAD_MFA_CODE')).toBe(true)
+    })
+
+    it('正しいコードで入れ、同じコードはもう通らない', async () => {
+      const code = totpCode(secret, step + 1)
+      const ok = await loginRequest(OPERATOR_A, code)
+      expect(ok.status, JSON.stringify(ok.body)).toBe(200)
+      expect(ok.body.data.user.mfaEnabled).toBe(true)
+      expectNoSecrets(ok.body)
+
+      const replay = await loginRequest(OPERATOR_A, code)
+      expect(replay.status).toBe(401)
+    })
+
+    it('別々の回復コードが同時に使われても、使ったものが書き戻されない', async () => {
+      const [a, b] = await Promise.all([loginRequest(OPERATOR_A, recoveryCodes[2]), loginRequest(OPERATOR_A, recoveryCodes[3])])
+      // 条件つきの更新なので、片方は失敗することがある（その場合はもう一度入れれば通る）
+      expect([a.status, b.status]).toContain(200)
+      const stored = await prisma.user.findUniqueOrThrow({ where: { id: ids[OPERATOR_A] }, select: { mfaRecoveryCodes: true } })
+      const usedCount = [a, b].filter((r) => r.status === 200).length
+      expect(stored.mfaRecoveryCodes).toHaveLength(10 - usedCount)
+      for (const [res, code] of [[a, recoveryCodes[2]], [b, recoveryCodes[3]]] as const) {
+        if (res.status === 200) expect((await loginRequest(OPERATOR_A, code)).status).toBe(401)
+      }
+      await prisma.user.update({ where: { id: ids[OPERATOR_A] }, data: { failedLoginCount: 0 } })
+    })
+
+    it('回復コードはハイフンを抜いても使える', async () => {
+      const res = await loginRequest(OPERATOR_A, recoveryCodes[4].replace('-', '').toUpperCase())
+      expect(res.status, JSON.stringify(res.body)).toBe(200)
+    })
+
+    it('回復コードは1回だけ使え、使ったことが監査に残る', async () => {
+      const ok = await loginRequest(OPERATOR_A, recoveryCodes[0])
+      expect(ok.status, JSON.stringify(ok.body)).toBe(200)
+      const again = await loginRequest(OPERATOR_A, recoveryCodes[0])
+      expect(again.status).toBe(401)
+      const before = await prisma.auditLog.count({ where: { userId: ids[OPERATOR_A], action: 'MFA_RECOVERY_CODE_USED' } })
+      expect(before).toBeGreaterThanOrEqual(1)
+
+      const status = await request(app).get('/api/v1/auth/mfa').set('Authorization', `Bearer ${ok.body.data.tokens.accessToken}`)
+      const stored = await prisma.user.findUniqueOrThrow({ where: { id: ids[OPERATOR_A] }, select: { mfaRecoveryCodes: true } })
+      expect(status.body.data).toMatchObject({ enabled: true, recoveryCodesRemaining: stored.mfaRecoveryCodes.length })
+    })
+
+    it('/auth/me とユーザー一覧にも秘密は出ない', async () => {
+      const me = await request(app).get('/api/v1/auth/me').set('Authorization', `Bearer ${tokens[OPERATOR_A]}`)
+      expect(me.status).toBe(200)
+      expect(me.body.data.mfaEnabled).toBe(true)
+      expectNoSecrets(me.body)
+
+      const list = await request(app)
+        .get('/api/v1/users')
+        .query({ hotelId: HOTEL_A })
+        .set('Authorization', `Bearer ${tokens[ADMIN_A]}`)
+      expect(list.status, JSON.stringify(list.body)).toBe(200)
+      expect(list.body.data.find((u: { email: string }) => u.email === OPERATOR_A).mfaEnabled).toBe(true)
+      expectNoSecrets(list.body)
+    })
+
+    it('設定画面でのパスワード・コードの誤りもロックの回数に数える', async () => {
+      const token = tokens[OPERATOR_A]
+      await prisma.user.update({ where: { id: ids[OPERATOR_A] }, data: { failedLoginCount: 0, lockedUntil: null } })
+      for (let i = 0; i < 5; i++) {
+        const res = await request(app).post('/api/v1/auth/mfa/recovery-codes').set('Authorization', `Bearer ${token}`).send({ code: 'zzzz-zzzz' })
+        expect(res.status).toBe(400)
+      }
+      const locked = await request(app).post('/api/v1/auth/mfa/disable').set('Authorization', `Bearer ${token}`).send({ password: PASSWORD, code: recoveryCodes[1] })
+      expect(locked.status).toBe(429)
+      expect(await prisma.auditLog.count({ where: { userId: ids[OPERATOR_A], action: 'ACCOUNT_LOCKED' } })).toBeGreaterThanOrEqual(1)
+      await prisma.user.update({ where: { id: ids[OPERATOR_A] }, data: { failedLoginCount: 0, lockedUntil: null } })
+    })
+
+    it('無効にするにはパスワードとコードの両方が要る', async () => {
+      const token = tokens[OPERATOR_A]
+      const badPassword = await request(app)
+        .post('/api/v1/auth/mfa/disable')
+        .set('Authorization', `Bearer ${token}`)
+        .send({ password: 'wrong-password', code: recoveryCodes[1] })
+      expect(badPassword.status).toBe(400)
+
+      const ok = await request(app)
+        .post('/api/v1/auth/mfa/disable')
+        .set('Authorization', `Bearer ${token}`)
+        .send({ password: PASSWORD, code: recoveryCodes[1] })
+      expect(ok.status, JSON.stringify(ok.body)).toBe(200)
+      expect(await prisma.auditLog.count({ where: { userId: ids[OPERATOR_A], action: 'MFA_DISABLED' } })).toBe(1)
+
+      // 無効にしたらコード無しで入れる
+      expect((await loginRequest(OPERATOR_A)).status).toBe(200)
+    })
+  })
+
+  describe('管理者のリセット', () => {
+    beforeAll(async () => {
+      await enable(tokens[ADMIN_A2])
+    })
+
+    it('MANAGER は ADMIN のものを外せず、他テナントの管理者からは見えない', async () => {
+      const byManager = await request(app)
+        .post(`/api/v1/users/${ids[ADMIN_A2]}/reset-mfa`)
+        .set('Authorization', `Bearer ${tokens[MANAGER_A]}`)
+      expect(byManager.status).toBe(403)
+
+      const byOtherTenant = await request(app)
+        .post(`/api/v1/users/${ids[ADMIN_A2]}/reset-mfa`)
+        .set('Authorization', `Bearer ${tokens[ADMIN_B]}`)
+      expect(byOtherTenant.status).toBe(404)
+      expect((await loginRequest(ADMIN_A2)).status).toBe(401)
+    })
+
+    it('同じテナントの ADMIN が外すと、コード無しで入れるようになり、監査に残る', async () => {
+      const res = await request(app)
+        .post(`/api/v1/users/${ids[ADMIN_A2]}/reset-mfa`)
+        .set('Authorization', `Bearer ${tokens[ADMIN_A]}`)
+      expect(res.status, JSON.stringify(res.body)).toBe(200)
+      expect(await prisma.auditLog.count({ where: { entityId: ids[ADMIN_A2], action: 'MFA_RESET' } })).toBe(1)
+      expect(await prisma.refreshToken.count({ where: { userId: ids[ADMIN_A2] } })).toBe(0)
+      expect((await loginRequest(ADMIN_A2)).status).toBe(200)
+    })
+
+    it('自分のものは管理者リセットでは外せない', async () => {
+      const res = await request(app)
+        .post(`/api/v1/users/${ids[ADMIN_A]}/reset-mfa`)
+        .set('Authorization', `Bearer ${tokens[ADMIN_A]}`)
+      expect(res.status).toBe(400)
+    })
+  })
+})

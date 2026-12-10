@@ -1,6 +1,7 @@
 import { prisma } from '../lib/prisma.js'
-import { monthRange } from '../lib/date.js'
+import { monthRange, todayJst } from '../lib/date.js'
 import { loadReservationHotel, soldReservationWhere } from './reservationScope.js'
+import { loadSellableRooms, sellableRoomNights } from './capacity.js'
 
 // 予約明細の集計（D-13 — 分析タブの「予約動向（リードタイム・キャンセル）」と「利用人数別」を実データにする）。
 // 対象月の泊（ルームナイト）を、予約ごとに次の区分で分ける:
@@ -29,8 +30,8 @@ export const LEAD_WINDOWS: Array<{ label: string; min: number; max: number }> = 
   { label: '361日以上前', min: 361, max: Infinity },
 ]
 export const GUEST_SEGMENTS = ['1名', '2名', '3名', '4名以上', '人数不明'] as const
-/** 月の予約の積み上がりの残日数（画面の月のブッキングカーブと同じ） */
-export const SEGMENT_CURVE_LEADS = [180, 150, 120, 90, 75, 60, 45, 30, 21, 14, 7, 3, 1, 0]
+/** 月の予約の積み上がりの残日数。表示ルール A-06 の区分（3/7/14/21/30/45/60/90/120/180/240/360日前）に前日と結果 */
+export const SEGMENT_CURVE_LEADS = [360, 240, 180, 120, 90, 60, 45, 30, 21, 14, 7, 3, 1, 0]
 
 export interface ReservationRecord {
   bookedDate: Date
@@ -40,6 +41,8 @@ export interface ReservationRecord {
   guests: number | null
   revenue: number | null
   cancelledDate: Date | null
+  /** ノーショー（予約どおり来なかった — P1-11）。無い取り込みは false 扱い */
+  noShow?: boolean
 }
 
 /** 対象月の泊だけを取り出した、予約ごとの数 */
@@ -118,12 +121,45 @@ export interface AggregateInput {
   start: Date
   end: Date
   totalRooms: number
+  /** 月の販売可能室数の合計（故障・休館を除く — 表示ルール A-01）。省略時は客室数 × 日数 */
+  sellableRoomNights?: number
+  /** 今日（ノーショー率の「到着予定」を今日より前の到着に限る）。省略時は月の全到着 */
+  today?: Date
+}
+
+/**
+ * 月のキャンセル率とノーショー率（表示ルール A-08）。
+ * キャンセル率 = 取り消された室泊 ÷ 予約された室泊（取消を含む）。
+ * ノーショー率 = ノーショーの室数 ÷ 到着予定の室数（対象月に到着する、取り消されていない予約。今日以降の到着は数えない）。
+ * 分母が0のときは null（A-10）
+ */
+export function cancelAndNoShowRates(rows: ReservationRecord[], start: Date, end: Date, today?: Date) {
+  const parts = monthParts(rows, start, end)
+  const booked = sum(parts.map((p) => p.roomNights))
+  const cancelledNights = sum(parts.filter((p) => p.cancelled).map((p) => p.roomNights))
+  const arrivals = rows.filter(
+    (r) =>
+      r.cancelledDate == null &&
+      r.checkInDate.getTime() >= start.getTime() &&
+      r.checkInDate.getTime() < end.getTime() &&
+      (today == null || r.checkInDate.getTime() < today.getTime())
+  )
+  const expectedArrivalRooms = sum(arrivals.map((r) => r.rooms))
+  const noShowRooms = sum(arrivals.filter((r) => r.noShow).map((r) => r.rooms))
+  return {
+    bookedRoomNights: booked,
+    cancelledRoomNights: cancelledNights,
+    cancelRate: booked > 0 ? round1((cancelledNights / booked) * 100) : null,
+    expectedArrivalRooms,
+    noShowRooms,
+    noShowRate: expectedArrivalRooms > 0 ? round1((noShowRooms / expectedArrivalRooms) * 100) : null,
+  }
 }
 
 /** 予約動向（リードタイム別の予約とキャンセル） */
-export function aggregateBookingWindows({ rows, lastYearRows, start, end, totalRooms }: AggregateInput) {
+export function aggregateBookingWindows({ rows, lastYearRows, start, end, totalRooms, sellableRoomNights, today }: AggregateInput) {
   const days = Math.round((end.getTime() - start.getTime()) / DAY_MS)
-  const capacity = totalRooms * days
+  const capacity = sellableRoomNights ?? totalRooms * days
   const parts = monthParts(rows, start, end)
   const lyStart = new Date(Date.UTC(start.getUTCFullYear() - 1, start.getUTCMonth(), 1))
   const lyEnd = new Date(Date.UTC(end.getUTCFullYear() - 1, end.getUTCMonth(), 1))
@@ -169,7 +205,7 @@ export function aggregateBookingWindows({ rows, lastYearRows, start, end, totalR
       yoy: yoyPct(c.roomNights, lyParts.length > 0 ? ly.roomNights : null),
     }
   })
-  return { bookings, cancels, reservations: parts.length }
+  return { bookings, cancels, summary: cancelAndNoShowRates(rows, start, end, today), reservations: parts.length }
 }
 
 export function guestSegment(r: Pick<ReservationRecord, "guests" | "rooms">): (typeof GUEST_SEGMENTS)[number] {
@@ -194,9 +230,9 @@ function roomsAsOfLead(parts: MonthPart[], lead: number): number {
 }
 
 /** 利用人数別（需要構成の表と同じ項目）と、区分ごとの月の予約の積み上がり */
-export function aggregateGuestCounts({ rows, lastYearRows, start, end, totalRooms }: AggregateInput) {
+export function aggregateGuestCounts({ rows, lastYearRows, start, end, totalRooms, sellableRoomNights }: AggregateInput) {
   const days = Math.round((end.getTime() - start.getTime()) / DAY_MS)
-  const capacity = totalRooms * days
+  const capacity = sellableRoomNights ?? totalRooms * days
   const parts = monthParts(rows, start, end)
   const lyStart = new Date(Date.UTC(start.getUTCFullYear() - 1, start.getUTCMonth(), 1))
   const lyEnd = new Date(Date.UTC(end.getUTCFullYear() - 1, end.getUTCMonth(), 1))
@@ -238,12 +274,14 @@ async function loadMonth(hotelId: string, year: number, month: number) {
   const { start, end } = monthRange(year, month)
   const ly = monthRange(year - 1, month)
   // 泊数は最大60泊なので、60日前のチェックインまで見れば対象月にかかる予約はすべて入る
-  const select = { bookedDate: true, checkInDate: true, nights: true, rooms: true, guests: true, revenue: true, cancelledDate: true } as const
+  const select = { bookedDate: true, checkInDate: true, nights: true, rooms: true, guests: true, revenue: true, cancelledDate: true, noShow: true } as const
   const [rows, lastYearRows] = await Promise.all([
     prisma.reservation.findMany({ where: { hotelId, ...sold, checkInDate: { gte: new Date(start.getTime() - 60 * DAY_MS), lt: end } }, select }),
     prisma.reservation.findMany({ where: { hotelId, ...sold, checkInDate: { gte: new Date(ly.start.getTime() - 60 * DAY_MS), lt: ly.end } }, select }),
   ])
-  return { rows, lastYearRows, start, end, totalRooms: hotel.totalRooms }
+  const sellableOf = await loadSellableRooms(hotelId, hotel.totalRooms, start, new Date(end.getTime() - DAY_MS))
+  const days = Math.round((end.getTime() - start.getTime()) / DAY_MS)
+  return { rows, lastYearRows, start, end, totalRooms: hotel.totalRooms, sellableRoomNights: sellableRoomNights(sellableOf, start, days), today: todayJst() }
 }
 
 // ---- 区分（チャネル・部屋タイプ）ごとの月の予約の積み上がり（分析タブの需要構成 — D-13） ----

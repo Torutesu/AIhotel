@@ -33,10 +33,18 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   PASSWORD_CHANGED: "パスワード変更",
   PASSWORD_EXPIRED: "パスワードの期限切れ",
   PASSWORD_RESET: "一時パスワードの発行",
+  // 多要素認証（21-3・23-2）
+  MFA_ENABLED: "多要素認証の有効化",
+  MFA_DISABLED: "多要素認証の無効化",
+  MFA_RESET: "多要素認証の解除（管理者）",
+  MFA_RECOVERY_CODE_USED: "回復コードでのログイン",
+  MFA_RECOVERY_CODES_REGENERATED: "回復コードの再発行",
+  // 運営（サービス提供側）がこのホテルのデータを開いた（1時間・画面の領域ごとに1回 — 要件書 I-5）
+  VIEW: "運営の閲覧",
 }
 
 /** 注意を向けるべき操作 */
-const WARNING_ACTIONS = new Set(["LOGIN_FAILED", "ACCOUNT_LOCKED", "TOKEN_REUSE_DETECTED"])
+const WARNING_ACTIONS = new Set(["LOGIN_FAILED", "ACCOUNT_LOCKED", "TOKEN_REUSE_DETECTED", "MFA_RESET", "MFA_RECOVERY_CODE_USED"])
 
 const ALL_ACTIONS = "__all__"
 

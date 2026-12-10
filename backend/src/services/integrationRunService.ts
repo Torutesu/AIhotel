@@ -19,7 +19,7 @@ import { notifyIntegrationIssue, type NotifierDeps } from './integrationNotifier
 export const INGEST_KINDS = ['reservations', 'otb', 'daily-data'] as const
 export type IngestKind = (typeof INGEST_KINDS)[number]
 /** 受け口で記録するもの（販売停止・団体は「届いた」には数えない） */
-export type RecordedKind = IngestKind | 'room-closures' | 'groups' | 'ota-promotions'
+export type RecordedKind = IngestKind | 'room-closures' | 'groups' | 'ota-promotions' | 'competitor-prices' | 'booking-curve'
 export type IntegrationRunKind = RecordedKind | 'agent-report'
 
 const KIND_LABELS: Record<IntegrationRunKind, string> = {
@@ -29,6 +29,8 @@ const KIND_LABELS: Record<IntegrationRunKind, string> = {
   'room-closures': '販売停止（故障部屋）',
   groups: '団体',
   'ota-promotions': 'OTA 販促',
+  'competitor-prices': '競合価格',
+  'booking-curve': '過去の予約積上',
   'agent-report': '取得 PC の実行',
 }
 

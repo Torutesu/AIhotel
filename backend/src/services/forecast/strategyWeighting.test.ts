@@ -127,6 +127,11 @@ describe('computeCompetitorRank', () => {
 describe('applyRankGuardrails (#17)', () => {
   const base = { minRank: null, maxRank: null, maxDailyRankChange: 3, hysteresisRanks: 1 }
 
+  it('下限が料金表の段階数を超えていても、段階数の中に収める（80段階なのに R90 を推奨しない）', () => {
+    const result = applyRankGuardrails({ rank: 40, previousRank: null, guardrails: { ...base, minRank: 90 }, maxRank: 80 })
+    expect(result.rank).toBe(80)
+  })
+
   it('前回との差がヒステリシス以内なら前回のまま据え置く', () => {
     const result = applyRankGuardrails({ rank: 11, previousRank: 10, guardrails: base, maxRank: 40 })
     expect(result).toEqual({ rank: 10, applied: [{ key: 'hysteresis', from: 11, to: 10 }] })

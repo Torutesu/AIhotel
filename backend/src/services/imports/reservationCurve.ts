@@ -68,7 +68,10 @@ export function reservationsToCurve(
   const points: Array<{ stayDate: string; daysBefore: number; roomsBooked: number }> = []
   for (let stay = from; stay <= to; stay += DAY_MS) {
     const list = byStay.get(stay) ?? []
-    for (const lead of leads) {
+    // 先の宿泊日は「取り込んだ日の時点」の点も作る。節目の残日数にしか点が無いと、残40日などで今の予約数が分からなくなる
+    const todayLead = Math.round((stay - limit) / DAY_MS)
+    const allLeads = todayLead >= 0 && !leads.includes(todayLead) ? [...leads, todayLead] : leads
+    for (const lead of allLeads) {
       const asOf = stay - lead * DAY_MS
       if (asOf < earliestBooking || asOf > limit) continue
       // asOf の日の終わりの時点: その日までに予約され、その日までに取り消されていない

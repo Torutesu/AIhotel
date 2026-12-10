@@ -1,4 +1,5 @@
 import { prisma } from '../lib/prisma.js'
+import { kpiRatio, roundDor, roundRate, roundYen } from '@hotel-revenue-system/shared/pricing'
 import { BadRequestError, NotFoundError } from '../middlewares/errorHandler.js'
 import { monthRange, todayJst } from '../lib/date.js'
 
@@ -39,8 +40,8 @@ export interface ComparisonTarget {
 /** 実績側の集計値（比率算出に使う最小項目） */
 export interface ActualAggregate {
   revenue: number
-  adr: number
-  occupancy: number
+  adr: number | null
+  occupancy: number | null
 }
 
 /** 1軸ぶんの比較結果（対予算・対前年の比率と、比較に使った目標値） */
@@ -216,12 +217,13 @@ export function aggregateBudgets(
 export interface ActualSummary {
   roomRevenue: number
   soldRooms: number
-  adr: number
-  occupancyRate: number
-  revPar: number
+  /** 分母が 0 の指標は null（表示ルール A-10 — shared/pricing/kpi.ts） */
+  adr: number | null
+  occupancyRate: number | null
+  revPar: number | null
   guests: number
-  dor: number
-  guestUnitPrice: number
+  dor: number | null
+  guestUnitPrice: number | null
   actualDays: number
 }
 
@@ -249,19 +251,20 @@ export function computeSummary(
       : actualDays.length > 0
         ? (available / actualDays.length) * periodDays
         : 0
-  const adr = soldRooms > 0 ? totalRevenue / soldRooms : 0
-  const occupancyRate = roomNights > 0 ? soldRooms / roomNights : 0
-  const revPar = roomNights > 0 ? totalRevenue / roomNights : 0
+  // DOR・客単価は人数のある日だけで出す（人数の無い日の販売室数・売上を混ぜると低く出る — A-01）
+  const dorDays = actualDays.filter((d) => d.guests != null && d.soldRooms != null)
+  const arpgDays = actualDays.filter((d) => d.guests != null && d.totalRevenue != null)
+  const total = (days: ActualDayRecord[], pick: (d: ActualDayRecord) => number | null) => days.reduce((sum, d) => sum + (pick(d) ?? 0), 0)
 
   return {
     roomRevenue: Math.round(totalRevenue),
     soldRooms,
-    adr: Math.round(adr),
-    occupancyRate: Math.round(occupancyRate * 1000) / 1000,
-    revPar: Math.round(revPar),
+    adr: roundYen(kpiRatio(totalRevenue, soldRooms)),
+    occupancyRate: roundRate(kpiRatio(soldRooms, roomNights)),
+    revPar: roundYen(kpiRatio(totalRevenue, roomNights)),
     guests,
-    dor: soldRooms > 0 ? Math.round((guests / soldRooms) * 100) / 100 : 0,
-    guestUnitPrice: guests > 0 ? Math.round(totalRevenue / guests) : 0,
+    dor: roundDor(kpiRatio(total(dorDays, (d) => d.guests), total(dorDays, (d) => d.soldRooms))),
+    guestUnitPrice: roundYen(kpiRatio(total(arpgDays, (d) => d.totalRevenue), total(arpgDays, (d) => d.guests))),
     actualDays: actualDays.length,
   }
 }
@@ -481,6 +484,7 @@ export async function getAlertsService(hotelId: string, minLevel?: number) {
       status: { not: 'RESOLVED' },
       ...(minLevel != null && { level: { gte: minLevel } }),
     },
+    include: { roomType: { select: { id: true, name: true } } },
     orderBy: [{ level: 'desc' }, { detectedAt: 'desc' }],
     take: MAX_OPEN_ALERTS,
   })

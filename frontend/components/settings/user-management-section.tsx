@@ -12,6 +12,7 @@
 //  - 運営（PLATFORM_ADMIN）ユーザーの操作と運営ロールの付与は運営のみ
 //  - MANAGER は ADMIN ユーザーを操作できず、ADMIN ロールも付与できない
 //  - 自分自身のロール変更・無効化はできない
+//  - 多要素認証を外す（端末をなくしたとき — 21-3・23-2）は、設定している人の行だけに出す。権限は一時パスワードと同じ
 // それでも 400/403 が返った場合はバックエンドのメッセージをそのまま表示する。
 
 import { useCallback, useMemo, useState } from "react"
@@ -72,6 +73,7 @@ export function UserManagementSection() {
   const [updatingId, setUpdatingId] = useState<string | null>(null)
   const [pendingDeactivate, setPendingDeactivate] = useState<User | null>(null)
   const [pendingReset, setPendingReset] = useState<User | null>(null)
+  const [pendingMfaReset, setPendingMfaReset] = useState<User | null>(null)
   // メールで届けられなかった一時パスワード（#89）。kind は発行の理由（招待 / 再発行）
   const [issuedPassword, setIssuedPassword] = useState<{
     kind: "invite" | "reset"
@@ -164,6 +166,22 @@ export function UserManagementSection() {
     }
   }
 
+  /** 多要素認証を外す（端末をなくし、回復コードも無いとき）。本人は次のログインで設定し直す */
+  const resetMfa = async (target: User) => {
+    setUpdatingId(target.id)
+    try {
+      await api.resetUserMfa(target.id)
+      setUsers((prev) => prev?.map((u) => (u.id === target.id ? { ...u, mfaEnabled: false } : u)) ?? prev)
+      toast.success(`${target.name} の多要素認証を外しました`, {
+        description: "本人に、ログイン後に設定タブで設定し直すよう伝えてください。",
+      })
+    } catch (err) {
+      toast.error(err instanceof ApiClientError ? err.message : "多要素認証を外せませんでした")
+    } finally {
+      setUpdatingId(null)
+    }
+  }
+
   const setActive = async (target: User, isActive: boolean) => {
     setUpdatingId(target.id)
     try {
@@ -226,7 +244,7 @@ export function UserManagementSection() {
           <div>
             <CardTitle>ユーザー管理</CardTitle>
             <CardDescription>
-              同じテナントのユーザーの一覧・招待・ロール変更・有効/無効・一時パスワードの発行を行います（現在{" "}
+              同じテナントのユーザーの一覧・招待・ロール変更・有効/無効・一時パスワードの発行・多要素認証の解除を行います（現在{" "}
               {users.length} 名）
               {!isAdmin && "。管理者ユーザーの変更と管理者ロールの付与は管理者のみ行えます"}
             </CardDescription>
@@ -324,6 +342,14 @@ export function UserManagementSection() {
                             無効
                           </span>
                         )}
+                        {target.mfaEnabled && (
+                          <span
+                            className="ml-1 rounded-full border px-2 py-0.5 text-xs font-medium text-muted-foreground"
+                            title="多要素認証を設定しています"
+                          >
+                            多要素認証
+                          </span>
+                        )}
                       </td>
                       <td className="px-3 py-2 text-center">
                         {busy ? (
@@ -372,6 +398,23 @@ export function UserManagementSection() {
                             }
                           >
                             一時パスワード
+                          </Button>
+                        )}
+                        {!busy && target.mfaEnabled && (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            disabled={!editable || self}
+                            onClick={() => setPendingMfaReset(target)}
+                            title={
+                              self
+                                ? "自分の多要素認証は「アカウントのセキュリティ」から無効にしてください"
+                                : !editable
+                                  ? notEditableReason(target)
+                                  : undefined
+                            }
+                          >
+                            多要素認証を外す
                           </Button>
                         )}
                       </td>
@@ -430,6 +473,26 @@ export function UserManagementSection() {
           {issuedPassword && <OneTimePasswordField password={issuedPassword.password} />}
         </DialogContent>
       </Dialog>
+
+      {/* 多要素認証を外す（21-3・23-2） */}
+      <ConfirmDialog
+        open={pendingMfaReset !== null}
+        onOpenChange={(open) => {
+          if (!open) setPendingMfaReset(null)
+        }}
+        title="多要素認証を外しますか？"
+        description={
+          pendingMfaReset
+            ? `「${pendingMfaReset.name}」はパスワードだけでログインできるようになり、ログイン中の端末はすべてログアウトされます。端末をなくした本人からの依頼であることを確かめてから行ってください。`
+            : undefined
+        }
+        confirmLabel="外す"
+        onConfirm={() => {
+          const target = pendingMfaReset
+          setPendingMfaReset(null)
+          if (target) void resetMfa(target)
+        }}
+      />
 
       {/* 無効化の確認（F-5） */}
       <ConfirmDialog

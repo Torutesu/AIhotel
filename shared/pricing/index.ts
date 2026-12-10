@@ -36,6 +36,7 @@ const round3 = (v: number) => Math.round(v * 1000) / 1000
 
 /** タイプ別に置き換える値（予算は持たないので null） */
 export interface RoomTypeDayValues {
+  demandLevel: DemandAlert | null
   budgetRooms: null
   budgetOccupancy: null
   budgetAdr: null
@@ -58,7 +59,7 @@ export interface RoomTypeDayValues {
  *   PMS／サイトコントローラー連携まで無いので null
  * - AI の想定値: ホテル全体の予測を、過去のタイプ別の販売構成（室数の比）と単価の比で配る。
  *   部屋売り（人数で価格が変わらない）を前提にした配り方。人数売りの施設は DOR と客単価で出す（導入時に対応）
- * - 料金ランク・需要のアラート・日のタイプ・競合はタイプ共通（日の性質・全タイプ共通のランクの段階）
+ * - 料金ランク・日のタイプ・競合はタイプ共通。需要アラートはタイプ別の予測稼働率から判定する。
  */
 export function toRoomTypeDay<
   T extends {
@@ -96,6 +97,7 @@ export function toRoomTypeDay<
     predictedRooms != null && expectedAdrBase != null ? Math.round(predictedRooms * expectedAdrBase * mix.adrRatio) : null
 
   const values: RoomTypeDayValues = {
+    demandLevel: demandAlertForOccupancy(predictedOccupancy),
     budgetRooms: null,
     budgetOccupancy: null,
     budgetAdr: null,
@@ -113,6 +115,21 @@ export function toRoomTypeDay<
   return { ...day, ...values }
 }
 
-export { rankCellKey, rankChangesError, applyRankApproval } from './rank-approval.js'
+export { rankCellKey, rankChangesError, applyRankApproval, keepRankError, withPreviousDayRanks } from './rank-approval.js'
 export { bookingBalance } from './reservation-comparison.js'
 export type { BookingLedgerRow, BookingBalance, BookingComparison } from './reservation-comparison.js'
+
+export * from './kpi.js'
+export type DemandAlert = 'A' | 'B' | 'C' | 'D' | 'E'
+/** 既存の需要予測と同じ閾値。需要の高さであり、ダッシュボードの是正優先度とは別。 */
+export function demandAlertForOccupancy(value: number | null): DemandAlert | null {
+  if (value == null || !Number.isFinite(value)) return null
+  if (value > 0.9) return 'A'
+  if (value > 0.8) return 'B'
+  if (value > 0.65) return 'C'
+  if (value > 0.5) return 'D'
+  return 'E'
+}
+export function highestDemandAlert(levels: Array<DemandAlert | null>): DemandAlert | null {
+  return levels.filter((v): v is DemandAlert => v != null).sort()[0] ?? null
+}

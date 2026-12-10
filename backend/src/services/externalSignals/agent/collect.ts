@@ -1,6 +1,6 @@
 import Anthropic from '@anthropic-ai/sdk'
 import { config } from '../../../lib/config.js'
-import { SUBMIT_FINDINGS_INPUT_SCHEMA, sanitizeFindings, type AgentFindings } from './findings.js'
+import { SUBMIT_FINDINGS_INPUT_SCHEMA, normalizeSourceUrl, sanitizeFindings, type AgentFindings } from './findings.js'
 
 // 外部要因エージェント（D-13）: ホテルの所在地をもとに、Claude が Web 検索で周辺の外部要因を集め、
 // submit_findings ツールで決まった形にして返す。DB には触れない（保存は save.ts）。
@@ -79,9 +79,14 @@ export function buildUserPrompt(hotel: AgentHotel, today: Date): string {
 /** テストで差し替えられるよう、使う API だけを型にする */
 export type MessagesClient = Pick<Anthropic['beta']['messages'], 'create'>
 
-export function createAgentClient(): MessagesClient | null {
+/** options はチャットのように待たせられない呼び出しで、再試行とタイムアウトを短くするためのもの */
+export function createAgentClient(options: { maxRetries?: number; timeoutMs?: number } = {}): MessagesClient | null {
   if (!config.ANTHROPIC_API_KEY) return null
-  return new Anthropic({ apiKey: config.ANTHROPIC_API_KEY, maxRetries: 3 }).beta.messages
+  return new Anthropic({
+    apiKey: config.ANTHROPIC_API_KEY,
+    maxRetries: options.maxRetries ?? 3,
+    ...(options.timeoutMs ? { timeout: options.timeoutMs } : {}),
+  }).beta.messages
 }
 
 export async function collectExternalFactors(
@@ -101,6 +106,17 @@ export async function collectExternalFactors(
   let inputTokens = 0
   let outputTokens = 0
   let nudged = false
+  // 検索で実際に返ってきたページの URL。出典がここに無い項目は保存しない（モデルが作った出典を通さない）
+  const seenUrls = new Set<string>()
+  const collectUrls = (content: Anthropic.Beta.BetaContentBlock[]) => {
+    for (const block of content) {
+      if (block.type !== 'web_search_tool_result' || !Array.isArray(block.content)) continue
+      for (const r of block.content) {
+        const normalized = 'url' in r && typeof r.url === 'string' ? normalizeSourceUrl(r.url) : null
+        if (normalized) seenUrls.add(normalized)
+      }
+    }
+  }
 
   for (let turn = 0; turn < MAX_TURNS; turn++) {
     const response = await client.create({
@@ -129,11 +145,12 @@ export async function collectExternalFactors(
     if (response.stop_reason === 'refusal') {
       throw new Error(`外部要因の調査を断られました（${response.stop_details?.category ?? '理由不明'}）`)
     }
+    collectUrls(response.content)
     const submit = response.content.find(
       (b): b is Anthropic.Beta.BetaToolUseBlock => b.type === 'tool_use' && b.name === 'submit_findings'
     )
     if (submit) {
-      const { findings, dropped } = sanitizeFindings(submit.input, window)
+      const { findings, dropped } = sanitizeFindings(submit.input, window, { today: iso(today), seenUrls })
       return { findings, dropped, model: response.model, webSearches, inputTokens, outputTokens }
     }
 

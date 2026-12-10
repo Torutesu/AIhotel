@@ -118,3 +118,13 @@ describe('期間レポート', () => {
     expect(total.lastYearRevenue).toBe(2000)
   })
 })
+
+describe('CSV report', () => {
+ it('BOM、引用符・改行、数式対策、未登録と0の区別、比率の百分率変換', async () => {
+  const { generateReportCsv } = await import('./reportsService.js')
+  const csv=generateReportCsv('=HYPERLINK("x")\nホテル', [], [{date:'2030-01-01',dayOfWeek:'火',isWeekend:false,isHoliday:false,occupancy:0.5,adr:0,revPar:null,totalRevenue:0,soldRooms:1,guests:null}]).toString('utf8')
+  expect(csv.charCodeAt(0)).toBe(0xfeff)
+  expect(csv).toContain('"\'=HYPERLINK(""x"")\nホテル"')
+  expect(csv).toContain('2030-01-01,火,50,0,,0,1,,平日,\r\n')
+ })
+})

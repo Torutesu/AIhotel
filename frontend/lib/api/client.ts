@@ -40,6 +40,11 @@ export class ApiClientError extends Error {
   }
 }
 
+/** ログインで多要素認証のコードを求められた（パスワードは正しかった）か */
+export function isMfaCodeRequired(err: unknown): boolean {
+  return err instanceof ApiClientError && err.status === 401 && err.fieldErrors.some((e) => e.field === "mfaCode")
+}
+
 // ---- Token storage ----
 
 export function getAccessToken(): string | null {

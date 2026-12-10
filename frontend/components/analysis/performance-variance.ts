@@ -63,18 +63,22 @@ export function buildVarianceRows(days: DailyPerformanceDay[]): VarianceRow[] {
   })
 }
 
+/** 日の販売可能室数（故障・休館を除く — A-01）。API が返さないときは客室数 */
+const capacityOf = (d: Pick<DailyPerformanceDay, "availableRooms">, totalRooms: number) => d.availableRooms ?? totalRooms
+
 /**
- * 指標を日ごとに足し上げた月の値（ADR = 売上 ÷ 室数、REV-Per = 売上 ÷ 客室数×日数）。
+ * 指標を日ごとに足し上げた月の値（ADR = 売上 ÷ 室数、REV-Per = 売上 ÷ 販売可能室数の合計）。
+ * capacities は list と同じ並びの日の販売可能室数。
  * 1日でも値の欠けた指標は出さない（欠けた日を 0 と数えると、予算未登録の月に差異が実績そのものになる）
  */
-function totalOf(list: Array<DayMetrics | null>, totalRooms: number): DayMetrics | null {
+function totalOf(list: Array<DayMetrics | null>, capacities: number[]): DayMetrics | null {
   if (list.length === 0 || list.some((m) => m == null)) return null
   const valid = list as DayMetrics[]
   const sumOf = (pick: (m: DayMetrics) => number | null) =>
     valid.every((m) => pick(m) != null) ? valid.reduce((s, m) => s + (pick(m) as number), 0) : null
   const rooms = sumOf((m) => m.soldRooms)
   const revenue = sumOf((m) => m.revenue)
-  const capacity = totalRooms * valid.length
+  const capacity = capacities.reduce((a, b) => a + b, 0)
   return {
     soldRooms: rooms,
     occupancy: rooms != null && capacity > 0 ? rooms / capacity : null,
@@ -87,14 +91,15 @@ function totalOf(list: Array<DayMetrics | null>, totalRooms: number): DayMetrics
 /** 月計: 結果の出た日だけで、実績と比べる相手を同じ日の集合で足し上げてから差を取る */
 export function summarizeVariance(days: DailyPerformanceDay[], totalRooms: number) {
   const done = days.filter((d) => d.actual != null)
-  const actual = totalOf(done.map((d) => d.actual), totalRooms)
+  const caps = (list: DailyPerformanceDay[]) => list.map((d) => capacityOf(d, totalRooms))
+  const actual = totalOf(done.map((d) => d.actual), caps(done))
   const pick = (f: (d: DailyPerformanceDay) => DayMetrics | null) => {
     // 比べる相手の値がある日だけ（予算が未登録なら日割り予算の項目はすべて null）
     const pairs = done.filter((d) => {
       const target = f(d)
       return target != null && (target.soldRooms != null || target.revenue != null)
     })
-    return { actual: totalOf(pairs.map((d) => d.actual), totalRooms), target: totalOf(pairs.map(f), totalRooms) }
+    return { actual: totalOf(pairs.map((d) => d.actual), caps(pairs)), target: totalOf(pairs.map(f), caps(pairs)) }
   }
   const budget = pick((d) => d.budget)
   const ai = pick((d) => d.ai)
@@ -167,7 +172,9 @@ export function buildFigureRows(days: DailyPerformanceDay[]): FigureRow[] {
 export function summarizeFigures(days: DailyPerformanceDay[], totalRooms: number) {
   const done = days.filter((d) => d.actual != null)
   const pending = days.filter((d) => d.actual == null && d.onHand?.soldRooms != null)
-  const actualTotal = totalOf(done.map((d) => d.actual), totalRooms)
+  const caps = (list: DailyPerformanceDay[]) => list.map((d) => capacityOf(d, totalRooms))
+  const sumCaps = (list: DailyPerformanceDay[]) => caps(list).reduce((a, b) => a + b, 0)
+  const actualTotal = totalOf(done.map((d) => d.actual), caps(done))
   const rooms = (actualTotal?.soldRooms ?? 0) + pending.reduce((a, d) => a + (d.onHand?.soldRooms ?? 0), 0)
   const countedDays = done.length + pending.length
   // 先の日の予約の売上（予約明細から — P2-6）が全部の日にあれば、実績＋予約で ADR・REV-Per・売上を出す。無ければ結果の出た日だけ
@@ -175,17 +182,18 @@ export function summarizeFigures(days: DailyPerformanceDay[], totalRooms: number
   const onHandRevenue = withRevenue ? pending.reduce((a, d) => a + (d.onHand?.revenue ?? 0), 0) : 0
   const revenue = withRevenue && (done.length === 0 || actualTotal?.revenue != null) ? (actualTotal?.revenue ?? 0) + onHandRevenue : (actualTotal?.revenue ?? null)
   const revenueRooms = withRevenue ? rooms : (actualTotal?.soldRooms ?? 0)
-  const revenueDays = withRevenue ? countedDays : done.length
+  const countedCapacity = sumCaps(done) + sumCaps(pending)
+  const revenueCapacity = withRevenue ? countedCapacity : sumCaps(done)
   const value: DayMetrics = {
     soldRooms: countedDays > 0 ? rooms : null,
-    occupancy: countedDays > 0 && totalRooms > 0 ? rooms / (totalRooms * countedDays) : null,
+    occupancy: countedDays > 0 && countedCapacity > 0 ? rooms / countedCapacity : null,
     adr: revenue != null && revenueRooms > 0 ? revenue / revenueRooms : null,
-    revPar: revenue != null && revenueDays > 0 && totalRooms > 0 ? revenue / (totalRooms * revenueDays) : null,
+    revPar: revenue != null && revenueCapacity > 0 ? revenue / revenueCapacity : null,
     revenue,
   }
-  const landing = totalOf(days.map((d) => d.actual ?? d.ai), totalRooms)
-  const budget = totalOf(days.map((d) => d.budget), totalRooms)
-  const ai = totalOf(days.map((d) => d.ai), totalRooms)
+  const landing = totalOf(days.map((d) => d.actual ?? d.ai), caps(days))
+  const budget = totalOf(days.map((d) => d.budget), caps(days))
+  const ai = totalOf(days.map((d) => d.ai), caps(days))
   const lastYear = done.filter((d) => d.lastYear != null)
   return {
     actualDays: done.length,
@@ -193,7 +201,7 @@ export function summarizeFigures(days: DailyPerformanceDay[], totalRooms: number
     /** ADR・REV-Per・売上に先の日の予約の売上を含めたか */
     includesOnHandRevenue: withRevenue,
     cells: figureCells(value, ai, budget, landing),
-    yoy: yearOverYearOf(totalOf(lastYear.map((d) => d.actual), totalRooms), totalOf(lastYear.map((d) => d.lastYear), totalRooms)),
+    yoy: yearOverYearOf(totalOf(lastYear.map((d) => d.actual), caps(lastYear)), totalOf(lastYear.map((d) => d.lastYear), caps(lastYear))),
   }
 }
 

@@ -77,6 +77,16 @@ describe("buildVarianceRows / summarizeVariance", () => {
     expect(s.budget.revenue).toBeNull()
     expect(s.budget.adr).toBeNull()
   })
+
+  it("稼働率・REV-Per は販売可能室数（故障・休館を除く — A-01）で割る", () => {
+    const closed = days.map((d, i) => (i === 1 ? { ...d, availableRooms: 60 } : d))
+    const s = summarizeVariance(closed, 100)
+    // 100 + 60 室 → 140 ÷ 160
+    expect(s.actual?.occupancy).toBeCloseTo(140 / 160)
+    expect(s.actual?.revPar).toBeCloseTo((80 * 12000 + 60 * 10000) / 160)
+    // 実数は 結果2日＋予約1日: (140 + 30) ÷ (100 + 60 + 100)
+    expect(summarizeFigures(closed, 100).cells.occupancy.value).toBeCloseTo(170 / 260)
+  })
 })
 
 describe("buildFigureRows / summarizeFigures（実数と想定値で見る）", () => {

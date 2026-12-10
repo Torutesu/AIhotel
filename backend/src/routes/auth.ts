@@ -8,7 +8,10 @@ import {
   registerSchema,
   refreshTokenSchema,
   changePasswordSchema,
+  mfaCodeSchema,
+  mfaDisableSchema,
 } from '../lib/validators.js'
+import { disableMfa, enableMfa, getMfaStatus, regenerateRecoveryCodes, startMfaSetup } from '../controllers/mfaController.js'
 import {
   login,
   register,
@@ -65,5 +68,13 @@ router.post('/logout-all', authenticate, logoutAll)
 router.get('/me', authenticate, getMe)
 // 本人のパスワード変更（#89）。一時パスワードの変更待ちでも呼べる（authenticate が許可）
 router.put('/password', authenticate, validate(changePasswordSchema), changePassword)
+
+// 多要素認証（TOTP — 21-3・23-2）。どのロールでも自分のものを設定できる。
+// コードの総当たりを防ぐため、コードを確かめるものはログインと同じ厳しいレート制限をかける
+router.get('/mfa', authenticate, getMfaStatus)
+router.post('/mfa/setup', authenticate, startMfaSetup)
+router.post('/mfa/enable', authenticate, loginLimiter, validate(mfaCodeSchema), enableMfa)
+router.post('/mfa/disable', authenticate, loginLimiter, validate(mfaDisableSchema), disableMfa)
+router.post('/mfa/recovery-codes', authenticate, loginLimiter, validate(mfaCodeSchema), regenerateRecoveryCodes)
 
 export const authRouter = router

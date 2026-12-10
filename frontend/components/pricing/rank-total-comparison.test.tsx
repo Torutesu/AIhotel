@@ -1,0 +1,25 @@
+import { describe, it, expect } from 'vitest'
+import { fireEvent, render, screen, within } from '@testing-library/react'
+import { RankTotalComparison } from './rank-total-comparison'
+import type { PricingCalendarDay } from '@/lib/api'
+import type { PriceRank } from '@shared/types'
+
+const day = (date: string) => ({date,budgetRooms:50,budgetRevenue:500000,onHandRooms:30,currentRevenue:300000,predictedOccupancy:0.5,predictedAdr:10000,expectedRevenue:500000,recommendedRank:1,recommendedPrice:10000} as PricingCalendarDay)
+const days = [day('2027-01-01'),day('2027-01-02')]
+const props = {days,totalRooms:100,today:'2027-01-01',filter:'all',calendars:[{hotelId:'h',year:2027,month:1,roomTypeId:'t',totalRooms:100,calendar:days}],ranks:[{rank:1,price1P:10000},{rank:2,price1P:20000}] as PriceRank[],approvals:{hotelId:'h',year:2027,month:1,version:0,entries:[]},drafts:{},elasticity:1}
+
+describe('TOTAL比較の操作', () => {
+  it('月合計・選択日の切替と下書き取消を反映する', () => {
+    const {rerender} = render(<RankTotalComparison {...props} />)
+    const row = () => within(screen.getByRole('row',{name:/変更後の見込み/})).getAllByRole('cell').map(c=>c.textContent)
+    expect(row().join(' ')).toContain('1,000,000')
+    fireEvent.change(screen.getByRole('combobox',{name:'TOTAL比較の対象'}),{target:{value:'2027-01-01'}})
+    expect(row().join(' ')).toContain('500,000')
+    rerender(<RankTotalComparison {...props} drafts={{'2027-01-01|t':{date:'2027-01-01',roomTypeId:'t',rank:2}}} />)
+    expect(row().join(' ')).toContain('600,000')
+    rerender(<RankTotalComparison {...props} totalRooms={200} drafts={{'2027-01-01|t':{date:'2027-01-01',roomTypeId:'t',rank:2}}} />)
+    expect(row()).toEqual(['未取得','未取得','未取得'])
+    rerender(<RankTotalComparison {...props} />)
+    expect(row().join(' ')).toContain('500,000')
+  })
+})

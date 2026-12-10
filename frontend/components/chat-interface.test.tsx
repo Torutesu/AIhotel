@@ -1,13 +1,14 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 import { fireEvent, render, screen } from "@testing-library/react"
 
-import { ChatInterface } from "./chat-interface"
+import { ChatInterface, toConversation } from "./chat-interface"
 import { ApiClientError } from "@/lib/api"
 
 // AI チャット（D-13 — POST /api/v1/chat。定型のサンプルの答えはデモモードだけ）
 
 const chat = vi.fn()
-vi.mock("@/components/auth-provider", () => ({ useAuth: () => ({ hotelId: "h1" }) }))
+let hotelId = "h1"
+vi.mock("@/components/auth-provider", () => ({ useAuth: () => ({ hotelId }) }))
 vi.mock("@/lib/api", async (orig) => ({
   ...(await orig<typeof import("@/lib/api")>()),
   api: { chat: (...a: unknown[]) => chat(...a) },
@@ -21,9 +22,15 @@ function ask(text: string) {
 describe("ChatInterface", () => {
   beforeEach(() => {
     chat.mockReset()
+    hotelId = "h1"
     vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })))
   })
   afterEach(() => vi.unstubAllGlobals())
+
+  it("入力欄の下に、個人情報を入れないよう注意書きを出す（AI リスクシート No.2）", () => {
+    render(<ChatInterface isOpen onClose={vi.fn()} />)
+    expect(screen.getByTestId("chat-privacy-note").textContent).toContain("個人情報は入力しないでください")
+  })
 
   it("挨拶を除いた会話を送り、AI の答えを出す", async () => {
     chat.mockResolvedValueOnce({ reply: "今月の着地見込みは予算比 95.0% です。" }).mockResolvedValueOnce({ reply: "12/5（金）です。" })
@@ -31,7 +38,7 @@ describe("ChatInterface", () => {
     expect(screen.queryByText(/サンプル/)).toBeNull()
     ask("今月は予算に届きそう？")
     expect(await screen.findByText("今月の着地見込みは予算比 95.0% です。")).toBeTruthy()
-    expect(chat).toHaveBeenCalledWith("h1", [{ role: "user", content: "今月は予算に届きそう？" }])
+    expect(chat).toHaveBeenCalledWith("h1", [{ role: "user", content: "今月は予算に届きそう？" }], undefined)
     ask("上げる日は？")
     expect(await screen.findByText("12/5（金）です。")).toBeTruthy()
     expect(chat.mock.calls[1][1]).toEqual([
@@ -88,5 +95,52 @@ describe("ChatInterface", () => {
     fireEvent.click(screen.getByText("もう一度送る"))
     expect(await screen.findByText("お答えします。")).toBeTruthy()
     expect(chat.mock.calls[1][1]).toEqual([{ role: "user", content: "予算は？" }])
+  })
+
+  it("開いている画面と月を一緒に送り、答えの箇条書き・太字を描く（HTML は文字のまま）", async () => {
+    chat.mockResolvedValueOnce({ reply: "残室は次のとおりです。\n・12/20（日）残り**18室**\n・12/26（土）残り3室\n<img src=x onerror=alert(1)>" })
+    render(<ChatInterface isOpen onClose={vi.fn()} context={{ tab: "ダイナミックプライシング", year: 2027, month: 1 }} />)
+    ask("残室は？")
+    const item = await screen.findByText(/12\/20/)
+    expect(item.tagName).toBe("LI")
+    expect(screen.getByText("18室").tagName).toBe("STRONG")
+    expect(screen.getByText("<img src=x onerror=alert(1)>")).toBeTruthy()
+    expect(document.querySelector("img")).toBeNull()
+    expect(chat.mock.calls[0][2]).toEqual({ tab: "ダイナミックプライシング", year: 2027, month: 1 })
+  })
+
+  it("よくある質問は押すとすぐ送る", async () => {
+    chat.mockResolvedValueOnce({ reply: "届きそうです。" })
+    render(<ChatInterface isOpen onClose={vi.fn()} />)
+    fireEvent.click(screen.getByText("今月は予算に届きそう？"))
+    expect(await screen.findByText("届きそうです。")).toBeTruthy()
+    expect(chat.mock.calls[0][1]).toEqual([{ role: "user", content: "今月は予算に届きそう？" }])
+  })
+
+  it("新しい会話で会話を消し、ホテルを切り替えても消す", async () => {
+    chat.mockResolvedValue({ reply: "答え" })
+    const { rerender } = render(<ChatInterface isOpen onClose={vi.fn()} />)
+    ask("質問1")
+    expect(await screen.findByText("答え")).toBeTruthy()
+    fireEvent.click(screen.getByLabelText("新しい会話を始める"))
+    expect(screen.queryByText("質問1")).toBeNull()
+    ask("質問2")
+    expect(await screen.findByText("答え")).toBeTruthy()
+    hotelId = "h2"
+    rerender(<ChatInterface isOpen onClose={vi.fn()} />)
+    expect(screen.queryByText("質問2")).toBeNull()
+  })
+
+  it("送る会話は直近20件までで、AI の答えから始めない", () => {
+    const history = Array.from({ length: 23 }, (_, i) => ({
+      id: String(i),
+      role: (i % 2 === 0 ? "user" : "assistant") as "user" | "assistant",
+      content: `m${i}`,
+      timestamp: new Date(),
+    }))
+    const conversation = toConversation(history)
+    expect(conversation[0]).toEqual({ role: "user", content: "m4" })
+    expect(conversation).toHaveLength(19)
+    expect(conversation[conversation.length - 1].content).toBe("m22")
   })
 })

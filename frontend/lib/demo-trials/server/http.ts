@@ -103,7 +103,13 @@ export async function handle(request: NextRequest, options: HandlerOptions, run:
   if (options.admin || operation !== "protected-operation") {
     const body = await response.clone().json().catch(() => null)
     const status = response.status === 200 && (body?.data?.loggedIn === false || body?.data?.active === false || body?.data === null && request.method === "POST") ? 401 : response.status
-    const reason = status < 400 ? "success" : status === 401 ? "credential_or_session_invalid" : status === 403 ? "forbidden" : status === 429 ? "rate_limited" : status === 503 ? "storage_unavailable" : status < 500 ? "invalid_request" : "internal_error"
+    // Only classify facts known at this boundary. Do not infer expiry from an unverified cookie.
+    const unauthorizedReason = operation === "session" && request.method === "POST"
+      ? "login_rejected"
+      : options.admin
+        ? request.cookies.get(ADMIN_COOKIE)?.value ? "session_rejected" : "session_missing"
+        : "credential_or_session_invalid"
+    const reason = status < 400 ? "success" : status === 401 ? unauthorizedReason : status === 403 ? "forbidden" : status === 429 ? "rate_limited" : status === 503 ? "storage_unavailable" : status < 500 ? "invalid_request" : "internal_error"
     authAudit({ requestId, operation, status, reason, method: request.method === "GET" || request.method === "POST" || request.method === "DELETE" ? request.method : "OTHER" })
   }
   return response

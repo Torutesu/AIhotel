@@ -15,6 +15,21 @@ export interface LoginResult {
   tokens: { accessToken: string; refreshToken: string }
 }
 
+/** GET /api/v1/auth/mfa — 本人の多要素認証（21-3・23-2） */
+export interface MfaStatus {
+  /** この環境で使えるか（サーバーに暗号化の鍵が設定されているか） */
+  available: boolean
+  enabled: boolean
+  enabledAt: string | null
+  recoveryCodesRemaining: number
+}
+
+/** POST /api/v1/auth/mfa/setup — 認証アプリに読ませる URI と、手で入れる鍵 */
+export interface MfaSetup {
+  secret: string
+  otpauthUri: string
+}
+
 /** 1軸ぶんの比較結果（F-DASH-02）。比率は実績÷目標、目標未設定なら null */
 export interface ComparisonAxis {
   budgetRevenue: number | null
@@ -35,12 +50,13 @@ export interface ComparisonAxis {
 export interface ActualSummary {
   roomRevenue: number
   soldRooms: number
-  adr: number
-  occupancyRate: number
-  revPar: number
+  /** 分母が 0 の指標は null（表示ルール A-10 — shared/pricing/kpi.ts） */
+  adr: number | null
+  occupancyRate: number | null
+  revPar: number | null
   guests: number
-  dor: number
-  guestUnitPrice: number
+  dor: number | null
+  guestUnitPrice: number | null
   actualDays: number
   /** 期間のうち実績の無い日数（年度累計のみ。稼働率・REV-Per の分母から除いている — P2-2） */
   missingDays?: number
@@ -118,6 +134,8 @@ export interface KpiSnapshot {
 }
 
 export interface AlertItem {
+  roomTypeId?: string | null
+  roomType?: { id: string; name: string } | null
   id: string
   severity: "RED" | "YELLOW"
   /** 重要度 1-5（5が最重要）。ダッシュボードは5・4のみ表示（F-DASH-05） */
@@ -180,6 +198,8 @@ export interface PricingCalendarDay {
   onHandAdr: number | null
   /** 現在売上（結果の出た日は実績。先の日は予約明細の売上） */
   currentRevenue: number | null
+  /** 販売可能室数（客室数から故障・休館を除いた室数 — P1-3）。API が返さないとき（デモ）は undefined */
+  availableRooms?: number | null
   /** 想定売上 = AI の予測稼働率 × 客室数 × 予測ADR */
   expectedRevenue: number | null
   /**
@@ -381,7 +401,8 @@ export interface RecommendationRationale {
 export interface BookingCurvePoint {
   daysBefore: number
   roomsBooked: number
-  occupancy: number
+  /** 販売可能室数が0の日（休館）は null（A-10） */
+  occupancy: number | null
 }
 
 export interface BookingCurve {
@@ -518,6 +539,8 @@ export interface DayMetrics {
 
 export interface DailyPerformanceDay {
   date: string
+  /** 販売可能室数（故障・休館を除く — A-01）。この項目を返す前のバックエンド・デモでは undefined（客室数を使う） */
+  availableRooms?: number
   /** 実績（まだ結果の出ていない日は null） */
   actual: DayMetrics | null
   /** 予約実数（結果の出ていない日の今の予約室数・稼働率。単価・売上は予約明細に売上があるときだけ） */
@@ -945,7 +968,7 @@ export interface IntegrationRunsView {
   hasActiveKey: boolean
   runs: Array<{
     id: string
-    kind: IntegrationIngestKind | "room-closures" | "groups" | "agent-report"
+    kind: IntegrationIngestKind | "room-closures" | "groups" | "ota-promotions" | "competitor-prices" | "booking-curve" | "agent-report"
     status: IntegrationRunStatus
     dryRun: boolean
     rowCount: number | null
@@ -974,6 +997,10 @@ export interface SetupWorkbookResult {
   priceRanks: { created: number; updated: number }
   competitors: { created: number; updated: number }
   budgets: { created: number; updated: number }
+  /** 販売チャネル（区分・手数料率）。このシートを足す前のバックエンドでは undefined */
+  salesChannels?: { created: number; updated: number }
+  /** 価格戦略をシートの値に更新するか */
+  strategyUpdated?: boolean
 }
 
 /** GET /settings/competitors/fetch-status の1行（取得元ごとの取得状況 — #9 段階C） */
@@ -1023,6 +1050,18 @@ export interface BookingWindows {
     avgNights: number | null
     yoy: number | null
   }>
+  /**
+   * 月のキャンセル率とノーショー率（表示ルール A-08。%、分母0は null）。
+   * キャンセル率 = 取消室泊 ÷ 予約室泊、ノーショー率 = ノーショー室数 ÷ 到着予定の室数（今日より前の到着）。この項目を返す前のバックエンドでは undefined
+   */
+  summary?: {
+    bookedRoomNights: number
+    cancelledRoomNights: number
+    cancelRate: number | null
+    expectedArrivalRooms: number
+    noShowRooms: number
+    noShowRate: number | null
+  }
   /** 対象月の泊にかかる予約明細の件数（0 なら未取り込み） */
   reservations: number
 }
@@ -1341,4 +1380,25 @@ export interface AnalysisPreference {
   otherAnalysis: CrossAnalysisItem
   reservationTypeView: "reservation" | "group"
   includeBatch: boolean
+}
+
+/** 伸び率の高いサイト（GET /dashboard/channel-growth — 予約明細の予約日で直近と前の期間を比べる） */
+export interface ChannelGrowthRow {
+  channel: string
+  name: string
+  roomNights: number
+  previousRoomNights: number
+  revenue: number
+  /** (直近 − 前) ÷ 前。前の期間が 0 なら null（新規） */
+  growthRate: number | null
+}
+
+export interface ChannelGrowthResponse {
+  current: { from: string; to: string }
+  previous: { from: string; to: string }
+  days: number
+  top: ChannelGrowthRow[]
+  channels: ChannelGrowthRow[]
+  totals: { roomNights: number; previousRoomNights: number }
+  hasReservations: boolean
 }

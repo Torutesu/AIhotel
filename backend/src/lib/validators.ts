@@ -63,6 +63,17 @@ export const loginSchema = z.object({
   email: z.string().trim().toLowerCase().email('有効なメールアドレスを入力してください'),
   // パスワード強度は登録時に強制する。ログイン時は空でないことのみ検証する
   password: z.string().min(1, 'パスワードは必須です'),
+  // 多要素認証の確認コード（6桁）か回復コード（xxxx-xxxx）。有効な人だけが要る（21-3・23-2）
+  mfaCode: z.string().trim().min(1).max(20).optional(),
+})
+
+/** 多要素認証: 有効化・回復コードの作り直し（認証アプリのコード）と、無効化（パスワード＋コード） */
+export const mfaCodeSchema = z.object({
+  code: z.string().trim().min(1, '確認コードを入力してください').max(20),
+})
+export const mfaDisableSchema = z.object({
+  password: z.string().min(1, 'パスワードは必須です'),
+  code: z.string().trim().min(1, '確認コードを入力してください').max(20),
 })
 
 /** パスワードの強度（登録・変更で共通 — #89。長さと文字の種類は shared の方針 — #142、チェックシート 22-5） */
@@ -1059,6 +1070,13 @@ export const inventoryQuerySchema = z.object({
 })
 export type InventoryQuery = z.infer<typeof inventoryQuerySchema>
 
+/** 伸び率の高いサイト（ダッシュボード）。直近 days 日とその前の days 日を比べる */
+export const channelGrowthQuerySchema = z.object({
+  hotelId: z.string().min(1),
+  days: z.coerce.number().int().min(1).max(31).default(7),
+})
+export type ChannelGrowthQuery = z.infer<typeof channelGrowthQuerySchema>
+
 export const kpiComparisonQuerySchema = monthQuerySchema.extend({
   baseDate: dateOnlyInputSchema.optional(),
 })
@@ -1106,7 +1124,7 @@ export const monthlyReportQuerySchema = z.object({
   hotelId: entityIdSchema,
   year: z.coerce.number().int().min(2020).max(2100),
   month: z.coerce.number().int().min(1).max(12),
-  format: z.enum(['pdf', 'excel']),
+  format: z.enum(['pdf', 'excel', 'csv']),
 })
 
 /** 期間レポート（四半期・年次・カスタム）。開始の年月から months か月（24か月まで） */
@@ -1115,7 +1133,7 @@ export const periodReportQuerySchema = z.object({
   fromYear: z.coerce.number().int().min(2020).max(2100),
   fromMonth: z.coerce.number().int().min(1).max(12),
   months: z.coerce.number().int().min(1).max(24, '期間は24か月までにしてください'),
-  format: z.enum(['pdf', 'excel']),
+  format: z.enum(['pdf', 'excel', 'csv']),
   kind: z.enum(['quarterly', 'annual', 'custom']).optional(),
 })
 
@@ -1316,6 +1334,8 @@ export const updatePreferencesSchema = z.object({
 // ======================================
 
 export type LoginInput = z.infer<typeof loginSchema>
+export type MfaCodeInput = z.infer<typeof mfaCodeSchema>
+export type MfaDisableInput = z.infer<typeof mfaDisableSchema>
 export type RegisterInput = z.infer<typeof registerSchema>
 export type CreateHotelInput = z.infer<typeof createHotelSchema>
 export type CreatePriceRankInput = z.infer<typeof createPriceRankSchema>
@@ -1386,13 +1406,22 @@ export const chatSchema = z.object({
     .min(1)
     .max(20, '会話が長すぎます。新しい会話を始めてください')
     .refine((list) => list[list.length - 1]?.role === 'user', '最後のメッセージは質問にしてください'),
+  // 利用者が開いている画面（タブの表示名）と月。質問に日付・月が無いとき、この月の日ごとの材料を足す
+  context: z
+    .object({
+      tab: z.string().trim().max(40).optional(),
+      year: z.number().int().min(2000).max(2100).optional(),
+      month: z.number().int().min(1).max(12).optional(),
+    })
+    .strict()
+    .optional(),
 })
 export type ChatInput = z.infer<typeof chatSchema>
 
 export const approveRanksSchema = monthQuerySchema.extend({
   expectedVersion: z.number().int().min(0),
   password: z.string().min(1).max(256),
-  changes: z.array(z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), roomTypeId: entityIdSchema, rank: z.number().int().min(1).max(40) }).strict()).min(1).max(1000),
+  changes: z.array(z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), roomTypeId: entityIdSchema, rank: z.number().int().min(1).max(MAX_PRICE_RANKS), keep: z.boolean().optional() }).strict()).min(1).max(1000),
 }).strict()
 
 export const bookingComparisonQuerySchema = monthQuerySchema.extend({ baseDate: dateOnlyInputSchema.refine(d => d <= todayJst() && d.getTime() >= todayJst().getTime() - 365 * 86400000, "比較日は過去365日以内を指定してください") })

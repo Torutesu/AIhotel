@@ -39,7 +39,7 @@ describe("AiPricingProposals / AiOutlookCard", () => {
     })
     const { unmount } = render(<AiPricingProposals hotelId="h1" />)
     expect(await screen.findByText("12/5（金）はランクの引き上げを検討してください。")).toBeInTheDocument()
-    expect(screen.getByText("レベル高")).toBeInTheDocument()
+    expect(screen.getByText("優先度：高")).toBeInTheDocument()
     expect(mocks.aiSummary).toHaveBeenCalledWith("h1", "pricing")
     unmount()
 

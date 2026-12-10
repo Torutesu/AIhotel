@@ -38,7 +38,7 @@ export async function getBookingCurveService(hotelId: string, stayDate: Date) {
 
   // 稼働率は販売可能室数で割る（故障・休館を除く — P1-3）
   const availableRooms = sellableOf(stayDate)
-  const occupancyOf = (rooms: number) => (availableRooms > 0 ? Math.round((rooms / availableRooms) * 1000) / 1000 : 0)
+  const occupancyOf = (rooms: number) => (availableRooms > 0 ? Math.round((rooms / availableRooms) * 1000) / 1000 : null)
   const budget = context.budgets[context.days.findIndex((d) => d.getTime() === stayDate.getTime())]
   const lastYearDate = lastYearSameWeekday(stayDate)
   const lastYear = context.lastYearDaily.get(lastYearDate.getTime())

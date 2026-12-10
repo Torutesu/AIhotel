@@ -3,7 +3,11 @@ export interface BookingLedgerRow {
   bookedDate: string; checkInDate: string; cancelledDate: string | null
   nights: number; rooms: number; revenue: number | null; guests: number | null
 }
-export function bookingBalance(rows: BookingLedgerRow[], year: number, month: number, asOf: string, totalRooms: number) {
+/**
+ * 稼働率・RevPAR の分母は販売可能室数（故障・休館を除く — 表示ルール A-01〜A-10）。
+ * sellableRoomNights（その月の販売可能室数の合計）が分かれば渡す。無ければ totalRooms × 日数
+ */
+export function bookingBalance(rows: BookingLedgerRow[], year: number, month: number, asOf: string, totalRooms: number, sellableRoomNights?: number) {
   const start = Date.UTC(year, month - 1, 1), end = Date.UTC(year, month, 1), day = 86400000
   const active = rows.filter(r => r.bookedDate <= asOf && (!r.cancelledDate || r.cancelledDate > asOf))
   let roomNights = 0, revenue = 0, guests = 0, missingRevenue = false, missingGuests = false
@@ -17,7 +21,7 @@ export function bookingBalance(rows: BookingLedgerRow[], year: number, month: nu
     if (r.guests == null) missingGuests = true
     else guests += r.guests * nights
   }
-  const capacity = totalRooms * (end - start) / day
+  const capacity = sellableRoomNights ?? totalRooms * (end - start) / day
   return { roomNights, revenue: missingRevenue ? null : Math.round(revenue), guests: missingGuests ? null : guests,
     adr: missingRevenue || !roomNights ? null : Math.round(revenue / roomNights),
     occupancy: capacity ? roomNights / capacity : null,
