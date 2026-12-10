@@ -30,4 +30,38 @@ MFAは専用ローカルPostgreSQLと実APIで検査する。既存の公開ア�
 - backend/frontend/shared型検査、backend/frontend Lint、E2E型検査成功。
 - MFA実APIブラウザ試験: Chromium 7.0秒、WebKit iPhone 13 10.3秒、2件成功。設定・QR表示・有効化・パスワード後の確認コード要求・回復コードログイン・再読込維持・使用済み回復コード拒否・TOTPログイン・残数更新・無効化・通常ログイン復帰を検証。
 - 依存監査の指摘0件。ローカル実行ログは /tmp/aihotel-q10/（一時ファイル）。
-- backend/frontendビルド、git diff --check成功。公開確認結果はデプロイ完了後に追記する。
+- backend/frontendビルド、git diff --check成功。公開確認結果は下記。
+
+
+### デプロイ時の検証
+
+- 501a22cの両公開デプロイは成功。共有保存・運営権限分離の検査も成功。
+- 開発依存更新d8b309eの最初のデプロイは frozen-lockfile 検査で停止。Viteの直接依存^7.3.8とoverride ^7.3.7のspecifier不一致をローカルでも再現した。バージョン実体は7.3.8で同じ。afe206eで範囲をそろえ、lockfile再生成後にfrozen install・Lint・全依存auditを再確認。失敗デプロイは公開エイリアスを更新していない。
+- 初回開始前のロールバック先（8ce0927）: 配布 dpl_2fVUWoPcvgHroP95tFqY87pWY28N、運営 dpl_14282ADbggQLjxm2Dp6SxaPpTGeD。
+- 中間成功版（501a22c）: 配布 dpl_GrQJXotg9qfbXfMGRck3MADTxFKC、運営 dpl_4QMETDTw2AkUzgW4XF1Jmf2rCkCp。
+- 環境変数・既存運営アカウント・パスワード・トライアルの設定変更なし。MFAの有効化・解除は隔離ローカルDBのテストユーザーだけ。
+
+
+### 最終公開版QA（2026-12-10 13時台 JST）
+
+公開コード: **afe206e**（501a22cの認証ログ改善とMFA E2E、d8b309eの開発依存更新を含む）。両プロジェクトのRoot Directoryはfrontend、キャッシュなしでProductionデプロイしReadyを確認。
+
+| 対象 | Deployment ID | 固定URL |
+| --- | --- | --- |
+| 配布用 | dpl_Bg1fqoitLsx9Tgp1jyeztvQH5rHy | https://a-ihotel-frontend-l9hqicw9e-torutesus-projects.vercel.app |
+| 運営用 | dpl_HzTKGioNDuXvXL6XM4eWGmf1Hg9K | https://a-ihotel-frontend-z1j5-6tnod307n-torutesus-projects.vercel.app |
+
+- 配布エイリアス https://a-ihotel-frontend.vercel.app : status HTTP200、shared=true、adminConsole=false、adminConfigured=true、匿名管理API=403。
+- 運営エイリアス https://a-ihotel-frontend-z1j5.vercel.app : status HTTP200、shared=true、adminConsole=true、adminConfigured=true、匿名管理API=401。
+- Chromeの既存本人セッションで、最終デプロイ後の再読込→設定→アカウント→運営一覧更新成功。追加運営は利用中、主要アカウントは維持と表示。トライアル発行ダイアログのお客様/販売店様・30日を確認してキャンセル。発行・延長・停止・再設定は実行しない。
+- 配布ルートはパスワードを求めずデモへ入り、再読込後も表示。期限1月7日・残り28日。配布側の設定にはトライアル管理（運営）がない。
+- 最終版の運営・配布両方で、ダッシュボード、ダイナミックプライシング、分析、レポート、外部需要動向、設定の見出し/本文表示を待って確認。これは各機能の保存を網羅する受入試験ではなく、公開後の表示・遷移スモーク検査。
+- MFA欄はVercelデモでは「この環境では多要素認証を使えません（サーバーの設定が必要です）」と表示。実APIでのMFA機能検証は上記の隔離環境で完了。Vercelデモの運営認証にMFAを有効化したとは扱わない。
+- 公開後10分範囲の取得ログでrelease=afe206eのsession成功3件、operators成功3件、protected-operation成功2件を確認。匿名検査の拒否はsession_missingとして記録され、今回の分類改善が公開ランタイムに反映されている。期間内取得分だけの観測であり継続監視の保証ではない。
+- 公開版への新規パスワード入力は行っていない。ユーザーが前回ログインしたセッションを再読込・管理APIで確認した。
+
+## 残る確認
+
+- 個別の過去ログイン不一致は、該当時刻のPOSTログ・再設定状態が不足しており未確定。確認済み欠陥と個別事故を混同しない。
+- 実運用バックエンド環境でのMFA暗号鍵・DB migration・通知等の設定と実端末での受入は別工程。今回の対象はユーザー指定のVercel 2サイトで、AWS環境は操作していない。
+- 施設別仕様・SC接続仕様・帳票指定・指標定義等の回答待ちは既存一覧どおり。今回の変更で確定扱いにしない。
