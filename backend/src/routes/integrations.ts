@@ -10,10 +10,12 @@ import {
   importGroupBookingsSchema,
   integrationRunReportSchema,
   importOtaPromotionsSchema,
+  importCompetitorPricesSchema,
+  importBookingCurveSchema,
 } from '../lib/validators.js'
 import { importOtaPromotions } from '../controllers/otaPromotionsController.js'
 import { importRoomClosures } from '../controllers/roomClosuresController.js'
-import { importDailyData, importOtb, importReservations } from '../controllers/importsController.js'
+import { importBookingCurve, importCompetitorPrices, importDailyData, importOtb, importReservations } from '../controllers/importsController.js'
 import { getIntegrationStatus, reportIntegrationRun } from '../controllers/integrationKeysController.js'
 import { recordIntegrationRun } from '../middlewares/integrationRunRecorder.js'
 
@@ -95,6 +97,26 @@ integrationsRouter.post(
   bindHotelFromIntegrationKey,
   validate(importOtaPromotionsSchema),
   importOtaPromotions
+)
+
+// POST /api/v1/integrations/imports/competitor-prices — 取得 PC が OTA の画面から読んだ競合価格（#9。人の取り込みと同じ形）
+integrationsRouter.post(
+  '/imports/competitor-prices',
+  recordIntegrationRun('competitor-prices'),
+  jsonBody,
+  bindHotelFromIntegrationKey,
+  validate(importCompetitorPricesSchema),
+  importCompetitorPrices
+)
+
+// POST /api/v1/integrations/imports/booking-curve — 過去の予約積上の一括取り込み（立ち上げのとき。D-13）
+integrationsRouter.post(
+  '/imports/booking-curve',
+  recordIntegrationRun('booking-curve'),
+  jsonBody,
+  bindHotelFromIntegrationKey,
+  validate(importBookingCurveSchema),
+  importBookingCurve
 )
 
 // POST /api/v1/integrations/runs — 取得 PC からの実行の報告（成功・失敗・中断）。

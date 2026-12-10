@@ -48,6 +48,8 @@ export interface User {
   isActive: boolean
   /** 管理者が一時パスワードを発行した後、本人が変更するまで true（#89） */
   mustChangePassword?: boolean
+  /** 多要素認証（TOTP）を有効にしているか（21-3・23-2）。ユーザー一覧で管理者がリセットできるかの判断に使う */
+  mfaEnabled?: boolean
   /** トライアル（デモ）のユーザーだけに付く期限。ログインと /auth/me が返す */
   trial?: { expiresAt: string } | null
   lastLoginAt: Date | null

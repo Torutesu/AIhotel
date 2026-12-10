@@ -36,7 +36,8 @@ interface AuthContextValue {
   reloadHotels: () => Promise<void>
   /** パスワード変更の後などに、保持しているログインユーザーを差し替える（#89） */
   replaceUser: (user: User) => Promise<void>
-  login: (email: string, password: string) => Promise<void>
+  /** mfaCode は多要素認証を有効にしている人だけ（2段階目で入れる） */
+  login: (email: string, password: string, mfaCode?: string) => Promise<void>
   logout: () => Promise<void>
 }
 
@@ -196,9 +197,9 @@ export function AuthProvider({ children, initialTrialAccess }: {
     return () => window.removeEventListener(AUTH_EXPIRED_EVENT, onExpired)
   }, [])
 
-  const login = useCallback(async (email: string, password: string) => {
+  const login = useCallback(async (email: string, password: string, mfaCode?: string) => {
     const version = ++generation.current
-    const result = await api.login(email, password)
+    const result = await api.login(email, password, mfaCode)
     const resolvedHotels = await hotelsFor(result.user)
     if (version !== generation.current) return
     setSessionNotice(null)

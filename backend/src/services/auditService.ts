@@ -25,6 +25,12 @@ export interface AuditLogEntry {
     | 'PASSWORD_EXPIRED'
     // 運営（PLATFORM_ADMIN）がテナントのホテルのデータを開いた（要件書 I-5・クラウドチェック 9-4「当社が閲覧したときの操作履歴」）
     | 'VIEW'
+    // 多要素認証（21-3・23-2）。有効化・本人の無効化・管理者のリセット・回復コードでのログインと作り直し
+    | 'MFA_ENABLED'
+    | 'MFA_DISABLED'
+    | 'MFA_RESET'
+    | 'MFA_RECOVERY_CODE_USED'
+    | 'MFA_RECOVERY_CODES_REGENERATED'
   entity: string
   entityId?: string | null
   oldValue?: unknown

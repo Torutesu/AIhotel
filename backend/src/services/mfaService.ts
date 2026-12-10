@@ -1,0 +1,222 @@
+import type { Prisma } from '@prisma/client'
+import { prisma } from '../lib/prisma.js'
+import { config } from '../lib/config.js'
+import { APP_NAME } from '../lib/brand.js'
+import { verifyPassword } from '../lib/auth.js'
+import {
+  decryptSecret,
+  encryptSecret,
+  generateRecoveryCodes,
+  generateTotpSecret,
+  hashRecoveryCode,
+  otpauthUri,
+  verifyTotp,
+} from '../lib/totp.js'
+import { ApiError, BadRequestError, NotFoundError } from '../middlewares/errorHandler.js'
+import { logger } from '../utils/logger.js'
+import type { UserActor } from './usersService.js'
+import { isLocked, registerFailedAttempt, type RequestContext } from './accountLockout.js'
+
+// 多要素認証（TOTP — クラウドチェック 21-3・23-2「全ロールの MFA」）。
+//
+// - 本人が設定タブで始める: 秘密鍵を作って QR コード（otpauth URI）を出す → 認証アプリのコードを1回入れて有効にする
+//   → 回復コードを10個、1回だけ見せる（DB にはハッシュだけ）
+// - 有効な人はログインでパスワードに加えて6桁のコード（か回復コード）を入れる（authService.loginService）
+// - 端末をなくしたら、回復コードでログインして設定し直すか、管理者がリセットする（一時パスワードの発行と同じ権限）
+// - 秘密鍵は MFA_ENCRYPTION_KEY（AES-256-GCM）で暗号化して持つ。未設定の環境では設定を始められない
+
+// 秘密の列は lib/prisma.ts の既定では読まない。ここでは select で明示して読む
+
+export const MFA_CODE_REQUIRED_MESSAGE = '認証アプリの確認コード（6桁）か回復コードを入力してください'
+export const MFA_CODE_INVALID_MESSAGE = '確認コードが正しくありません'
+const MFA_UNAVAILABLE_MESSAGE = '多要素認証の確認ができません。時間をおいて再度お試しいただくか、運用担当に連絡してください'
+const LOCKED_MESSAGE = '失敗が続いたため、しばらく操作できません。時間をおいて再度お試しください'
+
+function encryptionKey(): string {
+  if (!config.MFA_ENCRYPTION_KEY) {
+    throw new ApiError(503, 'この環境では多要素認証を設定できません（MFA_ENCRYPTION_KEY が未設定です）。運用担当に連絡してください')
+  }
+  return config.MFA_ENCRYPTION_KEY
+}
+
+export interface MfaStatus {
+  /** この環境で多要素認証を使えるか（暗号化の鍵が設定されているか） */
+  available: boolean
+  enabled: boolean
+  enabledAt: Date | null
+  recoveryCodesRemaining: number
+}
+
+export async function getMfaStatusService(userId: string): Promise<MfaStatus> {
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { mfaEnabled: true, mfaEnabledAt: true, mfaRecoveryCodes: true },
+  })
+  if (!user) throw new NotFoundError('ユーザー')
+  return {
+    available: Boolean(config.MFA_ENCRYPTION_KEY),
+    enabled: user.mfaEnabled,
+    enabledAt: user.mfaEnabledAt,
+    recoveryCodesRemaining: user.mfaEnabled ? user.mfaRecoveryCodes.length : 0,
+  }
+}
+
+/** 設定を始める。新しい秘密鍵を作り、確認が済むまでは「途中」の鍵として持つ（やり直すたびに作り直す） */
+export async function startMfaSetupService(userId: string): Promise<{ secret: string; otpauthUri: string }> {
+  const key = encryptionKey()
+  const user = await prisma.user.findUnique({ where: { id: userId }, select: { email: true, mfaEnabled: true } })
+  if (!user) throw new NotFoundError('ユーザー')
+  if (user.mfaEnabled) throw new ApiError(409, '多要素認証は既に有効です。設定し直すときは、いったん無効にしてください')
+  const secret = generateTotpSecret()
+  await prisma.user.update({ where: { id: userId }, data: { mfaPendingSecret: encryptSecret(secret, key) } })
+  return { secret, otpauthUri: otpauthUri(secret, user.email, APP_NAME) }
+}
+
+/** 認証アプリのコードを確かめて有効にする。回復コードを返す（この1回だけ） */
+export async function enableMfaService(userId: string, code: string): Promise<{ recoveryCodes: string[] }> {
+  const key = encryptionKey()
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { mfaEnabled: true, mfaPendingSecret: true },
+  })
+  if (!user) throw new NotFoundError('ユーザー')
+  if (user.mfaEnabled) throw new ApiError(409, '多要素認証は既に有効です')
+  if (!user.mfaPendingSecret) throw new BadRequestError('先に「設定を始める」で QR コードを表示してください')
+  const secret = decryptSecret(user.mfaPendingSecret, key)
+  const step = verifyTotp(secret, code)
+  if (step === null) {
+    throw new ApiError(400, MFA_CODE_INVALID_MESSAGE, [{ field: 'code', message: '認証アプリに出ている6桁のコードを入力してください（時計がずれていると合いません）' }])
+  }
+  const recoveryCodes = generateRecoveryCodes()
+  await prisma.user.update({
+    where: { id: userId },
+    data: {
+      mfaEnabled: true,
+      mfaEnabledAt: new Date(),
+      mfaSecret: user.mfaPendingSecret,
+      mfaPendingSecret: null,
+      mfaLastUsedStep: step,
+      mfaRecoveryCodes: recoveryCodes.map((c) => hashRecoveryCode(c, key)),
+    },
+  })
+  return { recoveryCodes }
+}
+
+/**
+ * コード（6桁）か回復コードを確かめ、使ったものは二度と使えないようにする。
+ * 同時に同じコードが届いても、条件つきの更新で1回だけ通す
+ */
+export async function consumeMfaCode(userId: string, code: string, now: number = Date.now()): Promise<'totp' | 'recovery' | null> {
+  // 鍵の設定漏れ・取り違えは利用者の誤りではない。失敗として数えて（ロック・不正ログインの通知）しまわないよう、503 で止める
+  if (!config.MFA_ENCRYPTION_KEY) {
+    logger.error({ userId }, '多要素認証が有効な利用者がいますが MFA_ENCRYPTION_KEY が未設定です。ログインできません')
+    throw new ApiError(503, MFA_UNAVAILABLE_MESSAGE)
+  }
+  const key = config.MFA_ENCRYPTION_KEY
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { mfaEnabled: true, mfaSecret: true, mfaLastUsedStep: true, mfaRecoveryCodes: true },
+  })
+  if (!user?.mfaEnabled || !user.mfaSecret) return null
+
+  let secret: string
+  try {
+    secret = decryptSecret(user.mfaSecret, key)
+  } catch (error) {
+    logger.error({ err: error, userId }, '多要素認証の秘密鍵を復号できません（MFA_ENCRYPTION_KEY が変わった可能性）')
+    throw new ApiError(503, MFA_UNAVAILABLE_MESSAGE)
+  }
+
+  const step = verifyTotp(secret, code, now, user.mfaLastUsedStep)
+  if (step !== null) {
+    const { count } = await prisma.user.updateMany({
+      where: { id: userId, OR: [{ mfaLastUsedStep: null }, { mfaLastUsedStep: { lt: step } }] },
+      data: { mfaLastUsedStep: step },
+    })
+    return count === 1 ? 'totp' : null
+  }
+
+  const hash = hashRecoveryCode(code, key)
+  if (!user.mfaRecoveryCodes.includes(hash)) return null
+  // 読んだときと一覧が変わっていないときだけ書く。別の回復コードが同時に使われても、使った方を書き戻さない
+  const { count } = await prisma.user.updateMany({
+    where: { id: userId, mfaRecoveryCodes: { equals: user.mfaRecoveryCodes } },
+    data: { mfaRecoveryCodes: user.mfaRecoveryCodes.filter((h) => h !== hash) },
+  })
+  return count === 1 ? 'recovery' : null
+}
+
+const CLEARED: Prisma.UserUpdateInput = {
+  mfaEnabled: false,
+  mfaEnabledAt: null,
+  mfaSecret: null,
+  mfaPendingSecret: null,
+  mfaLastUsedStep: null,
+  mfaRecoveryCodes: [],
+}
+
+const LOCK_FIELDS = { id: true, tenantId: true, email: true, lockedUntil: true } as const
+
+/**
+ * 本人が無効にする。パスワードとコード（か回復コード）の両方を求める。
+ * どちらの誤りもログインの失敗と同じく数えてロックする（セッションを盗んだ人に、ここで総当たりさせない）
+ */
+export async function disableMfaService(userId: string, password: string, code: string, ctx?: RequestContext): Promise<void> {
+  const user = await prisma.user.findUnique({ where: { id: userId }, select: { ...LOCK_FIELDS, password: true, mfaEnabled: true } })
+  if (!user) throw new NotFoundError('ユーザー')
+  if (!user.mfaEnabled) throw new BadRequestError('多要素認証は有効になっていません')
+  if (isLocked(user)) throw new ApiError(429, LOCKED_MESSAGE)
+  if (!(await verifyPassword(password, user.password))) {
+    await registerFailedAttempt(user, ctx)
+    throw new ApiError(400, 'パスワードが正しくありません', [{ field: 'password', message: 'パスワードが正しくありません' }])
+  }
+  if (!(await consumeMfaCode(userId, code))) {
+    await registerFailedAttempt(user, ctx)
+    throw new ApiError(400, MFA_CODE_INVALID_MESSAGE, [{ field: 'code', message: MFA_CODE_INVALID_MESSAGE }])
+  }
+  await prisma.user.update({ where: { id: userId }, data: CLEARED })
+}
+
+/** 回復コードを作り直す（残りが少なくなったとき）。コードを求める。古いものは使えなくなる */
+export async function regenerateRecoveryCodesService(userId: string, code: string, ctx?: RequestContext): Promise<{ recoveryCodes: string[] }> {
+  const key = encryptionKey()
+  const user = await prisma.user.findUnique({ where: { id: userId }, select: { ...LOCK_FIELDS, mfaEnabled: true } })
+  if (!user) throw new NotFoundError('ユーザー')
+  if (!user.mfaEnabled) throw new BadRequestError('多要素認証は有効になっていません')
+  if (isLocked(user)) throw new ApiError(429, LOCKED_MESSAGE)
+  if (!(await consumeMfaCode(userId, code))) {
+    await registerFailedAttempt(user, ctx)
+    throw new ApiError(400, MFA_CODE_INVALID_MESSAGE, [{ field: 'code', message: MFA_CODE_INVALID_MESSAGE }])
+  }
+  const recoveryCodes = generateRecoveryCodes()
+  await prisma.user.update({ where: { id: userId }, data: { mfaRecoveryCodes: recoveryCodes.map((c) => hashRecoveryCode(c, key)) } })
+  return { recoveryCodes }
+}
+
+/**
+ * 管理者が利用者の多要素認証を外す（端末をなくし、回復コードも無いとき）。権限は一時パスワードの発行と同じ:
+ * 自テナント（ホテルに所属する管理者は自ホテル）の利用者だけ、MANAGER は ADMIN を外せない、運営は運営だけが外せる。
+ * 自分のものは外せない（本人は設定タブで無効にする）。以前のセッションはすべて断つ
+ */
+export async function resetUserMfaService(id: string, actor: UserActor): Promise<{ tenantId: string | null; email: string }> {
+  const isPlatformAdmin = actor.role === 'PLATFORM_ADMIN'
+  const target = await prisma.user.findFirst({
+    where: { id, ...(!isPlatformAdmin && { tenantId: actor.tenantId ?? '__no_tenant__' }) },
+    select: { id: true, tenantId: true, hotelId: true, role: true, email: true, mfaEnabled: true },
+  })
+  if (!target) throw new NotFoundError('ユーザー')
+  if (!isPlatformAdmin && actor.hotelId !== null && target.hotelId !== actor.hotelId) throw new NotFoundError('ユーザー')
+  if (id === actor.userId) throw new BadRequestError('自分の多要素認証は設定タブの「多要素認証」から無効にしてください')
+  if (!isPlatformAdmin && target.role === 'PLATFORM_ADMIN') {
+    throw new ApiError(403, '運営（PLATFORM_ADMIN）ユーザーの多要素認証を外せるのは運営のみです')
+  }
+  if (actor.role === 'MANAGER' && target.role === 'ADMIN') {
+    throw new ApiError(403, 'ADMIN ユーザーの多要素認証を外せるのは ADMIN のみです')
+  }
+  if (!target.mfaEnabled) throw new BadRequestError('この利用者は多要素認証を設定していません')
+  await prisma.$transaction([
+    prisma.user.update({ where: { id }, data: CLEARED }),
+    prisma.refreshToken.deleteMany({ where: { userId: id } }),
+  ])
+  return { tenantId: target.tenantId, email: target.email }
+}

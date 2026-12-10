@@ -28,7 +28,7 @@ import type {
   CompetitorPrices, MonthlyTrend, CompetitorAnalysis, CreateEventInput, UpdateEventInput,
   CreatePriceRankInput, UpdateHotelSettingsInput, SetupStatus, CreateCompetitorInput, UpdateCompetitorInput,
   DashboardPreference, UserPreferences, CompetitorFetchSourceStatus, EventImportRow, ImportResult, NewHotelInput,
-  NewHotelOpening, InventoryResponse
+  NewHotelOpening, InventoryResponse, MfaStatus, MfaSetup
 } from "./types"
 import {
   mockDashboardKpi, mockAlerts, mockAiSummary,
@@ -67,7 +67,7 @@ export * from "./types"
 export type * from "./externalSignals"
 export {
   ApiClientError, getAccessToken, getRefreshToken, storeTokens, clearTokens, isDemoModeEnabled,
-  isDemoDataInUse, subscribeDemoData, AUTH_EXPIRED_EVENT
+  isDemoDataInUse, subscribeDemoData, AUTH_EXPIRED_EVENT, isMfaCodeRequired
 } from "./client"
 export type { BinaryDownload } from "./client"
 
@@ -190,7 +190,11 @@ export const api = {
     return result
   },
 
-  async login(email: string, password: string): Promise<LoginResult> {
+  /**
+   * ログイン。多要素認証を有効にしている人は mfaCode（6桁のコードか回復コード）が要る。
+   * 要るのに無いときは 401 で fieldErrors に mfaCode が入る（isMfaCodeRequired で判定する）
+   */
+  async login(email: string, password: string, mfaCode?: string): Promise<LoginResult> {
     if (isDemoModeEnabled() && currentTrialId()) {
       const result = await demoLogin("", password)
       markDemoDataInUse()
@@ -201,7 +205,7 @@ export const api = {
     try {
       const result = await rawRequest<LoginResult>("/api/v1/auth/login", {
         method: "POST",
-        body: JSON.stringify({ email, password }),
+        body: JSON.stringify({ email, password, ...(mfaCode && { mfaCode }) }),
       })
       storeTokens(result.tokens.accessToken, result.tokens.refreshToken)
       return result
@@ -254,6 +258,35 @@ export const api = {
     } finally {
       clearTokens()
     }
+  },
+
+  /** 本人の多要素認証の状態（21-3・23-2） */
+  mfaStatus(): Promise<MfaStatus> {
+    // デモ（バックエンド無し）では「この環境では使えない」と出す
+    return withDemoFallback(
+      () => rawRequest("/api/v1/auth/mfa"),
+      () => ({ available: false, enabled: false, enabledAt: null, recoveryCodesRemaining: 0 }),
+    )
+  },
+
+  /** 多要素認証の設定を始める。認証アプリに読ませる otpauth URI と、手で入れる鍵を返す */
+  startMfaSetup(): Promise<MfaSetup> {
+    return rawRequest("/api/v1/auth/mfa/setup", { method: "POST" })
+  },
+
+  /** 認証アプリのコードで有効にする。回復コードはこの戻り値で1回だけ得られる */
+  enableMfa(code: string): Promise<{ recoveryCodes: string[] }> {
+    return rawRequest("/api/v1/auth/mfa/enable", { method: "POST", body: JSON.stringify({ code }) })
+  },
+
+  /** パスワードとコード（か回復コード）で無効にする */
+  async disableMfa(password: string, code: string): Promise<void> {
+    await rawRequest("/api/v1/auth/mfa/disable", { method: "POST", body: JSON.stringify({ password, code }) })
+  },
+
+  /** 回復コードを作り直す。古い回復コードは使えなくなる */
+  regenerateRecoveryCodes(code: string): Promise<{ recoveryCodes: string[] }> {
+    return rawRequest("/api/v1/auth/mfa/recovery-codes", { method: "POST", body: JSON.stringify({ code }) })
   },
 
   me(): Promise<User & { hotel?: Hotel | null }> {

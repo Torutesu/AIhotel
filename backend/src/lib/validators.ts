@@ -63,6 +63,17 @@ export const loginSchema = z.object({
   email: z.string().trim().toLowerCase().email('有効なメールアドレスを入力してください'),
   // パスワード強度は登録時に強制する。ログイン時は空でないことのみ検証する
   password: z.string().min(1, 'パスワードは必須です'),
+  // 多要素認証の確認コード（6桁）か回復コード（xxxx-xxxx）。有効な人だけが要る（21-3・23-2）
+  mfaCode: z.string().trim().min(1).max(20).optional(),
+})
+
+/** 多要素認証: 有効化・回復コードの作り直し（認証アプリのコード）と、無効化（パスワード＋コード） */
+export const mfaCodeSchema = z.object({
+  code: z.string().trim().min(1, '確認コードを入力してください').max(20),
+})
+export const mfaDisableSchema = z.object({
+  password: z.string().min(1, 'パスワードは必須です'),
+  code: z.string().trim().min(1, '確認コードを入力してください').max(20),
 })
 
 /** パスワードの強度（登録・変更で共通 — #89。長さと文字の種類は shared の方針 — #142、チェックシート 22-5） */
@@ -1316,6 +1327,8 @@ export const updatePreferencesSchema = z.object({
 // ======================================
 
 export type LoginInput = z.infer<typeof loginSchema>
+export type MfaCodeInput = z.infer<typeof mfaCodeSchema>
+export type MfaDisableInput = z.infer<typeof mfaDisableSchema>
 export type RegisterInput = z.infer<typeof registerSchema>
 export type CreateHotelInput = z.infer<typeof createHotelSchema>
 export type CreatePriceRankInput = z.infer<typeof createPriceRankSchema>

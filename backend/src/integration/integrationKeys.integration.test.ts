@@ -286,6 +286,42 @@ describeIntegration('連携キーの受け口（#141）', () => {
       expect(await prisma.reservation.count({ where: { hotelId: HOTEL_A } })).toBe(1)
     })
 
+    it('競合価格と過去の予約積上も取り込め、受信の記録に種類つきで残る（はいむるぶし導入計画 §3）', async () => {
+      const { key, id } = await issueKey()
+      await prisma.competitor.create({ data: { tenantId: TENANT_A, hotelId: HOTEL_A, name: '競合X' } })
+
+      const prices = await request(app)
+        .post('/api/v1/integrations/imports/competitor-prices')
+        .set('Authorization', `Bearer ${key}`)
+        .send({ rows: [{ competitorName: '競合X', date: '2026-12-20', price1P: 12000, price2P: 18000, price3P: null }] })
+      expect(prices.status, JSON.stringify(prices.body)).toBe(200)
+      const competitor = await prisma.competitor.findFirstOrThrow({ where: { hotelId: HOTEL_A, name: '競合X' } })
+      expect(await prisma.competitorPriceData.count({ where: { competitorId: competitor.id } })).toBe(1)
+
+      const curve = await request(app)
+        .post('/api/v1/integrations/imports/booking-curve')
+        .set('Authorization', `Bearer ${key}`)
+        .send({ rows: [{ stayDate: '2026-10-10', daysBefore: 30, roomsBooked: 12 }, { stayDate: '2026-10-10', daysBefore: 0, roomsBooked: 40 }] })
+      expect(curve.status, JSON.stringify(curve.body)).toBe(200)
+      expect(await prisma.bookingCurveData.count({ where: { hotelId: HOTEL_A, stayDate: new Date('2026-10-10T00:00:00Z') } })).toBe(2)
+
+      const runs = await prisma.integrationRun.findMany({
+        where: { hotelId: HOTEL_A, integrationKeyId: id },
+        select: { kind: true, status: true, rowCount: true },
+      })
+      expect(runs).toEqual(
+        expect.arrayContaining([
+          { kind: 'competitor-prices', status: 'SUCCEEDED', rowCount: 1 },
+          { kind: 'booking-curve', status: 'SUCCEEDED', rowCount: 2 },
+        ])
+      )
+      const audit = await prisma.auditLog.findFirstOrThrow({
+        where: { tenantId: TENANT_A, entity: 'BookingCurveData', entityId: HOTEL_A },
+        orderBy: { createdAt: 'desc' },
+      })
+      expect(audit.newValue).toMatchObject({ import: 'booking-curve', via: 'integration-key', integrationKeyId: id })
+    })
+
     it('入力が不正なら、人の取り込みと同じ 400', async () => {
       const { key } = await issueKey()
       const res = await request(app)
