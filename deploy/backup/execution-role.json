@@ -1,0 +1,86 @@
+{
+  "trust": {
+    "Version": "2012-10-17",
+    "Statement": [
+      {
+        "Effect": "Allow",
+        "Principal": {
+          "Service": "cloudformation.amazonaws.com"
+        },
+        "Action": "sts:AssumeRole"
+      }
+    ]
+  },
+  "policy": {
+    "Version": "2012-10-17",
+    "Statement": [
+      {
+        "Effect": "Allow",
+        "Action": [
+          "s3:CreateBucket",
+          "s3:DeleteBucket",
+          "s3:GetBucket*",
+          "s3:PutBucket*",
+          "s3:DeleteBucketPolicy",
+          "s3:GetLifecycleConfiguration",
+          "s3:PutLifecycleConfiguration",
+          "s3:GetEncryptionConfiguration",
+          "s3:PutEncryptionConfiguration",
+          "s3:ListBucket",
+          "s3:GetBucketObjectLockConfiguration"
+        ],
+        "Resource": "arn:aws:s3:::revest-stg-backup-255378883650-ap-northeast-1"
+      },
+      {
+        "Effect": "Allow",
+        "Action": [
+          "kms:CreateKey",
+          "kms:DescribeKey",
+          "kms:GetKeyPolicy",
+          "kms:GetKeyRotationStatus",
+          "kms:ListResourceTags"
+        ],
+        "Resource": "*"
+      },
+      {
+        "Effect": "Allow",
+        "Action": [
+          "kms:TagResource",
+          "kms:UntagResource",
+          "kms:PutKeyPolicy",
+          "kms:EnableKeyRotation"
+        ],
+        "Resource": "arn:aws:kms:ap-northeast-1:255378883650:key/*"
+      },
+      {
+        "Effect": "Allow",
+        "Action": [
+          "iam:PutRolePolicy",
+          "iam:GetRolePolicy",
+          "iam:DeleteRolePolicy"
+        ],
+        "Resource": "arn:aws:iam::255378883650:role/revest-stg-ssm"
+      },
+      {
+        "Effect": "Allow",
+        "Action": [
+          "cloudwatch:PutMetricAlarm",
+          "cloudwatch:DeleteAlarms",
+          "cloudwatch:TagResource",
+          "cloudwatch:UntagResource"
+        ],
+        "Resource": [
+          "arn:aws:cloudwatch:ap-northeast-1:255378883650:alarm:revest-stg-health-repair-backup-missing",
+          "arn:aws:cloudwatch:ap-northeast-1:255378883650:alarm:revest-stg-health-repair-backup-failed"
+        ]
+      },
+      {
+        "Effect": "Allow",
+        "Action": [
+          "cloudwatch:DescribeAlarms"
+        ],
+        "Resource": "*"
+      }
+    ]
+  }
+}

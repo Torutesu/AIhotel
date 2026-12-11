@@ -1,0 +1,31 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "Temporary notification acceptance test; does not alter live backup alarms.",
+  "Metadata": {
+    "AWSToolsMetrics": {
+      "AWSAgentToolkit": "aws-cloudformation"
+    }
+  },
+  "Resources": {
+    "Alarm": {
+      "Type": "AWS::CloudWatch::Alarm",
+      "Properties": {
+        "AlarmName": "revest-stg-health-repair-backup-qa",
+        "Namespace": "Revest/BackupQA",
+        "MetricName": "Success",
+        "Period": 60,
+        "EvaluationPeriods": 1,
+        "Statistic": "Maximum",
+        "Threshold": 1,
+        "ComparisonOperator": "LessThanThreshold",
+        "TreatMissingData": "notBreaching",
+        "AlarmActions": [
+          "arn:aws:sns:ap-northeast-1:255378883650:revest-stg-health-repair-notifications"
+        ],
+        "OKActions": [
+          "arn:aws:sns:ap-northeast-1:255378883650:revest-stg-health-repair-notifications"
+        ]
+      }
+    }
+  }
+}

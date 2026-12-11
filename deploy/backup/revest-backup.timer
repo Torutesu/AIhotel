@@ -1,0 +1,12 @@
+[Unit]
+Description=Hourly database backup
+
+[Timer]
+OnCalendar=*-*-* *:05:00 UTC
+OnActiveSec=2min
+RandomizedDelaySec=30
+Persistent=true
+Unit=revest-backup.service
+
+[Install]
+WantedBy=timers.target

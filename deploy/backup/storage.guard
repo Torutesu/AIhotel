@@ -1,0 +1,12 @@
+rule backup_storage {
+ Resources.Bucket.DeletionPolicy == 'Retain'
+ Resources.Key.DeletionPolicy == 'Retain'
+ Resources.Key.Properties.EnableKeyRotation == true
+ Resources.Bucket.Properties.VersioningConfiguration.Status == 'Enabled'
+ Resources.Bucket.Properties.PublicAccessBlockConfiguration.BlockPublicAcls == true
+ Resources.Bucket.Properties.PublicAccessBlockConfiguration.BlockPublicPolicy == true
+ Resources.Bucket.Properties.PublicAccessBlockConfiguration.IgnorePublicAcls == true
+ Resources.Bucket.Properties.PublicAccessBlockConfiguration.RestrictPublicBuckets == true
+ Resources.Bucket.Properties.BucketEncryption.ServerSideEncryptionConfiguration.*.ServerSideEncryptionByDefault.SSEAlgorithm == 'aws:kms'
+ Resources.MissingBackupAlarm.Properties.TreatMissingData == 'breaching'
+}
