@@ -6,6 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useTheme } from "next-themes";
 import {
   Building2,
+  ChartNoAxesColumn,
   Clock3,
   LayoutDashboard,
   LogOut,
@@ -22,6 +23,7 @@ import { Input } from "@/components/ui/input";
 import { ErrorState } from "@/components/error-state";
 import { TenantManagementSection } from "@/components/settings/tenant-management-section";
 import { OperatorAccountsSection } from "@/components/settings/operator-accounts-section";
+import { OperationsUsage } from "@/components/operations-usage";
 import {
   OperationsAgencies,
   OperationsCustomers,
@@ -44,6 +46,12 @@ const views = [
     label: "顧客一覧",
     icon: Building2,
     description: "顧客情報と担当範囲を管理します。",
+  },
+  {
+    id: "usage",
+    label: "活用状況",
+    icon: ChartNoAxesColumn,
+    description: "顧客ごとの利用頻度と、機能がどこまで使われているかを確認します。",
   },
   {
     id: "trials",
@@ -263,6 +271,9 @@ function ConsoleContent({
             ))}
           {current.id === "agencies" && platform && <OperationsAgencies />}
           {current.id === "operators" && platform && <OperatorAccountsSection />}
+          {current.id === "usage" && (
+            <OperationsUsage scope={platform ? "all" : "assigned"} />
+          )}
           {current.id === "trials" && (
             <TrialManagementSection
               platform={platform && isDemoModeEnabled()}
@@ -429,7 +440,7 @@ function ConsoleContent({
                       )}
                     </ul>
                     <p className="text-xs leading-6 text-muted-foreground">
-                      日時は日本時間、最終ログインはアカウント単位の記録です。機能別の閲覧・操作回数の集計は、このコンソールにはまだ接続していません。
+                      日時は日本時間、最終ログインはアカウント単位の記録です。機能別の閲覧・操作回数は「活用状況」で確認できます。
                     </p>
                   </section>
                 </>

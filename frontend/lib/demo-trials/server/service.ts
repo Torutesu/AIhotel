@@ -252,6 +252,7 @@ export async function deleteTrial(kv: DemoKv, id: string, actor?: OperationsIden
   const approvalKeys = Object.values(await kv.hgetall(rankApprovalIndexKey(id)))
   await Promise.all(approvalKeys.map(key => kv.del(key)))
   await kv.del(rankApprovalIndexKey(id))
+  await kv.del(`usage:trial:${id}`)
 }
 
 /** 全体管理者だけが担当を変更する。呼び出し側で代理店の有効性を確認する */

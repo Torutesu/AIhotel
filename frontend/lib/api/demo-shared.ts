@@ -98,8 +98,11 @@ export const demoShared = {
   saveCustomer(input: CustomerInput, id?: string): Promise<OperationsCustomer> {
     return call(id ? `/api/demo/operations/customers/${encodeURIComponent(id)}` : "/api/demo/operations/customers", { method: id ? "PUT" : "POST", body: JSON.stringify(input) })
   },
-  customerDetail(id: string): Promise<{ customer: OperationsCustomer; trials: TrialSummary[] }> {
+  customerDetail(id: string): Promise<{ customer: OperationsCustomer; trials: TrialSummary[]; report: import("@shared/types").UsageReport }> {
     return call(`/api/demo/operations/customers/${encodeURIComponent(id)}`)
+  },
+  usageReport(): Promise<import("@shared/types").UsageReport> {
+    return call("/api/demo/usage")
   },
   assignTrial(id: string, agencyId: string | null): Promise<TrialSummary> {
     return call(`/api/demo/trials/${encodeURIComponent(id)}/assignment`, { method: "PUT", body: JSON.stringify({ agencyId }) })
