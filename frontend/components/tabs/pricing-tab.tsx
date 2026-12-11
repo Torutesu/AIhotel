@@ -12,6 +12,7 @@ import { PageHeading } from "@/components/page-heading"
 import { useEffect, useMemo, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Skeleton } from "@/components/ui/skeleton"
 import { ErrorCard } from "@/components/error-state"
 import { LabeledMonthPicker } from "@/components/month-picker"
@@ -29,8 +30,8 @@ import {
 } from "@/components/pricing/pricing-constants"
 
 import { api, type PricingCalendarDay, type RoomType } from "@/lib/api"
-import { RankReviewSection } from "@/components/pricing/rank-review-section"
 import { AiPricingProposals } from "@/components/pricing/ai-pricing-proposals"
+import { RankReviewSection } from "@/components/pricing/rank-review-section"
 import type { Event as HotelEvent } from "@shared/types"
 import { monthRange, toDateStr } from "@/lib/date"
 import { average } from "@/lib/format"
@@ -216,7 +217,7 @@ export function PricingTab({ focusDate, onFocusDateHandled }: PricingTabProps = 
 
   return (
     <div className="workspace-page workspace-page-wide">
-      <PageHeading title="ダイナミックプライシング" description="需要予測と予約の進み方をもとに、日ごとの価格を確認・調整します。" />
+      <PageHeading title="ダイナミックプライシング" description="予算・予約・需要予測を見比べ、日ごとの料金を検討します。" />
 
       {/* AI価格最適化の提案（日次バッチが Claude API で作る — D-13） */}
       <AiPricingProposals hotelId={hotelId} />
@@ -244,54 +245,59 @@ export function PricingTab({ focusDate, onFocusDateHandled }: PricingTabProps = 
 
           </div>
 
-          <div className="flex gap-4 border-b mb-4" role="tablist" aria-label="料金の検討方法">
-            {[['calendar','ランク設定・日別状況'],['review','ランク変更案']].map(([value,label]) => <button key={value} role="tab" id={`pricing-tab-${value}`} aria-controls={`pricing-panel-${value}`} tabIndex={pricingView === value ? 0 : -1} onKeyDown={(event) => {
-              if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return
-              event.preventDefault()
-              const next = event.key === "Home" ? "calendar" : event.key === "End" ? "review" : value === "calendar" ? "review" : "calendar"
-              setPricingView(next)
-              document.getElementById(`pricing-tab-${next}`)?.focus()
-            }} aria-selected={pricingView === value} className={`min-h-11 px-2 text-sm border-b-2 ${pricingView === value ? 'border-foreground font-semibold' : 'border-transparent text-muted-foreground'}`} onClick={() => setPricingView(value)}>{label}</button>)}
-          </div>
-          <div role="tabpanel" id="pricing-panel-review" aria-labelledby="pricing-tab-review" hidden={pricingView !== "review"}><RankReviewSection key={`${hotelId}-${selectedYear}-${selectedMonth}`} hotelId={hotelId} year={selectedYear} month={selectedMonth} days={calendarData?.year === selectedYear && calendarData.month === selectedMonth ? calendarData.calendar : []} /></div>
-          <div role="tabpanel" id="pricing-panel-calendar" aria-labelledby="pricing-tab-calendar" hidden={pricingView !== "calendar"}>
-          {/* 着地予測（U-2 — GET /pricing/simulation / POST /pricing/recompute） */}
-          <LandingForecastSummary
-            showRecompute={false}
-            year={selectedYear}
-            month={selectedMonth}
-            current={currentPerformance}
-            currentLoading={loading}
-            onRecomputed={loadData}
-          />
-
-          <div className="my-4 border-t"></div>
-
-          {loading ? (
-            <Skeleton className="h-96 w-full" />
-          ) : (
-            monthsData.map((monthData) => (
-              <PriceCalendarSection
-                key={`${monthData.year}-${monthData.month}`}
-                monthData={monthData}
-                totalRooms={monthData.totalRooms ?? hotel?.totalRooms ?? null}
-                saleOpenDaysBefore={hotel?.saleOpenDaysBefore ?? null}
-                highlightedDate={highlightedDate}
-                events={events}
-                onSelectRowForAnalysis={setSelectedRowForAnalysis}
-                roomTypeSwitch={{
-                  options: roomTypeOptions,
-                  value: calendarRoomType,
-                  onChange: setCalendarRoomType,
-                  data: typeCalendarData,
-                  loading: typeCalendarLoading,
-                  error: typeCalendarError,
-                  onRetry: reloadTypeCalendar,
-                }}
+          <Tabs value={pricingView} onValueChange={setPricingView} className="gap-4">
+            <TabsList aria-label="料金の検討方法" className="h-auto min-h-11">
+              <TabsTrigger value="calendar" className="min-h-10">ランク設定・日別状況</TabsTrigger>
+              <TabsTrigger value="review" className="min-h-10">ランク変更案</TabsTrigger>
+            </TabsList>
+            <TabsContent value="review" forceMount className={pricingView === "review" ? undefined : "hidden"}>
+              <RankReviewSection
+                key={`${hotelId}-${selectedYear}-${selectedMonth}`}
+                hotelId={hotelId}
+                year={selectedYear}
+                month={selectedMonth}
+                days={calendarData?.year === selectedYear && calendarData.month === selectedMonth ? calendarData.calendar : []}
               />
-            ))
-          )}
-          </div>
+            </TabsContent>
+            <TabsContent value="calendar" forceMount className={pricingView === "calendar" ? undefined : "hidden"}>
+              {/* 着地予測（U-2 — GET /pricing/simulation / POST /pricing/recompute） */}
+              <LandingForecastSummary
+                showRecompute={false}
+                year={selectedYear}
+                month={selectedMonth}
+                current={currentPerformance}
+                currentLoading={loading}
+                onRecomputed={loadData}
+              />
+
+              <div className="my-4 border-t"></div>
+
+              {loading ? (
+                <Skeleton className="h-96 w-full" />
+              ) : (
+                monthsData.map((monthData) => (
+                  <PriceCalendarSection
+                    key={`${monthData.year}-${monthData.month}`}
+                    monthData={monthData}
+                    totalRooms={monthData.totalRooms ?? hotel?.totalRooms ?? null}
+                    saleOpenDaysBefore={hotel?.saleOpenDaysBefore ?? null}
+                    highlightedDate={highlightedDate}
+                    events={events}
+                    onSelectRowForAnalysis={setSelectedRowForAnalysis}
+                    roomTypeSwitch={{
+                      options: roomTypeOptions,
+                      value: calendarRoomType,
+                      onChange: setCalendarRoomType,
+                      data: typeCalendarData,
+                      loading: typeCalendarLoading,
+                      error: typeCalendarError,
+                      onRetry: reloadTypeCalendar,
+                    }}
+                  />
+                ))
+              )}
+            </TabsContent>
+          </Tabs>
         </CardContent>
       </Card>
 

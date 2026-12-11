@@ -1,7 +1,5 @@
 "use client"
 
-import { DataTableViewport } from "@/components/ui/data-table-viewport"
-
 // 日別価格カレンダー（テーブル表示）と オンハンド状況（U-15 で pricing-tab.tsx から分割）。
 // GET /pricing/calendar の実データを表示する。
 // 2026-10 の画面修正（DP02）で、オペレーターが価格を決める表として 予算・現在・AI の推奨を並べた。
@@ -13,6 +11,7 @@ import { useMemo, useState } from "react"
 import { Info } from "lucide-react"
 
 import { Badge } from "@/components/ui/badge"
+import { DataTableViewport } from "@/components/ui/data-table-viewport"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -208,24 +207,26 @@ export function PriceCalendarSection({
           </p>
           <SaleOpenNote year={monthData.year} month={monthData.month} daysBefore={saleOpenDaysBefore} />
           <div className="flex flex-wrap items-end gap-4">
-            {roomTypeSwitch && (                        <div className="flex items-center justify-center gap-1.5">
-                          <Label htmlFor="calendar-room-type" className="whitespace-nowrap text-[11px]">
-                            部屋タイプ
-                          </Label>
-                          <Select value={roomTypeSwitch.value} onValueChange={roomTypeSwitch.onChange}>
-                            <SelectTrigger id="calendar-room-type" className="h-7 w-40 text-xs" data-testid="calendar-room-type">
-                              <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                              <SelectItem value={ALL_ROOM_TYPES}>全タイプ</SelectItem>
-                              {roomTypeSwitch.options.map((t) => (
-                                <SelectItem key={t.id} value={t.id}>
-                                  {t.name}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                        </div>)}
+            {roomTypeSwitch && (
+              <div className="flex items-center justify-center gap-1.5">
+                <Label htmlFor="calendar-room-type" className="whitespace-nowrap text-[11px]">
+                  部屋タイプ
+                </Label>
+                <Select value={roomTypeSwitch.value} onValueChange={roomTypeSwitch.onChange}>
+                  <SelectTrigger id="calendar-room-type" className="h-7 w-40 text-xs" data-testid="calendar-room-type">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={ALL_ROOM_TYPES}>全タイプ</SelectItem>
+                    {roomTypeSwitch.options.map((t) => (
+                      <SelectItem key={t.id} value={t.id}>
+                        {t.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
             <div className="flex items-center gap-2">
               <Label htmlFor="calendar-demand">需要水準</Label>
               <Select value={demandFilter} onValueChange={setDemandFilter}>
@@ -243,8 +244,8 @@ export function PriceCalendarSection({
           {monthData.calendar.length === 0 ? (
             <p className="text-sm text-muted-foreground py-8 text-center">この月のデータがありません。</p>
           ) : (
-            <DataTableViewport label="日別価格カレンダー" bounded>
-              <table className="w-full text-xs">
+            <DataTableViewport label="日別価格カレンダー（縦横スクロール）" bounded>
+              <table className="w-full min-w-[1680px] text-xs">
                 <thead>
                   <tr className="border-b">
                     <th className="text-left py-2 px-2 font-medium whitespace-nowrap">日付</th>
