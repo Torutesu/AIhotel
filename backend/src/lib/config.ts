@@ -15,6 +15,10 @@ import { z } from 'zod'
 dotenv.config()
 
 const envSchema = z.object({
+  OPERATIONS_USAGE_KEY: z.preprocess(
+    (value) => (value === '' ? undefined : value),
+    z.string().min(32).optional(),
+  ),
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().min(1).max(65535).default(3001),
   // CORS で許可するオリジン。カンマ区切りで複数指定できる（S-10）。
@@ -164,6 +168,8 @@ const envSchema = z.object({
   EXTERNAL_AGENT_MODEL: z.string().min(1).default('claude-opus-5-5'),
   // AI チャット（D-13）。1ユーザー・15分あたりの質問の上限（Claude API の費用を抑える）
   CHAT_RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(30),
+  // 利用計測（固定イベント）の1ユーザー・15分あたりの送信上限。監査ログへの書き込み量を抑える
+  USAGE_RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(240),
   // 同じホテルを集め直す間隔（日）。Web 検索の費用を抑えるため既定は週1回
   EXTERNAL_AGENT_INTERVAL_DAYS: z.coerce.number().int().min(1).max(90).default(7),
   // 1ホテル・1回あたりの Web 検索の上限

@@ -1396,6 +1396,43 @@ export type UpdateAlertStatusInput = z.infer<typeof updateAlertStatusSchema>
 export type MonthTargetInput = z.infer<typeof monthTargetSchema>
 export type UpdatePreferencesInput = z.infer<typeof updatePreferencesSchema>
 
+// 利用状況の計測。固定イベントだけを許し、本文・入力値・自由記述は受け付けない。
+export const usageEventSchema = z
+  .object({
+    hotelId: entityIdSchema,
+    event: z.enum([
+      'view_dashboard',
+      'view_pricing',
+      'view_analysis',
+      'view_reports',
+      'view_ai-summary',
+      'view_settings',
+      'pricing_saved',
+      'report_exported',
+      'chat_completed',
+      'chat_sent',
+      'chat_failed',
+      'chat_retried',
+    ]),
+  })
+  .strict()
+export type UsageEventInput = z.infer<typeof usageEventSchema>
+
+// 運営BFFからの利用状況照会。AGENCY の空配列は「担当なし」であり、全件とは区別する。
+export const operationsUsageScopeSchema = z
+  .object({
+    actorId: z.string().min(1).max(200),
+    role: z.enum(['PLATFORM_ADMIN', 'AGENCY']),
+    tenantIds: z.array(entityIdSchema).max(1000).optional(),
+  })
+  .strict()
+  .superRefine((value, ctx) => {
+    if (value.role === 'AGENCY' && !value.tenantIds) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['tenantIds'], message: '代理店の照会には担当テナントの配列が必要です' })
+    }
+  })
+export type OperationsUsageScope = z.infer<typeof operationsUsageScopeSchema>
+
 // AI チャット（D-13）。会話はブラウザが持ち、毎回まとめて送る（サーバーに会話を保存しない）
 export const chatSchema = z.object({
   hotelId: entityIdSchema,
