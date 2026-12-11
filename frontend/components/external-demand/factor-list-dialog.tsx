@@ -4,6 +4,7 @@
 // 要因のケースが増えても見られるよう、カードをクリックすると全件を表で開き、CSV に書き出せる。
 // 中身は GET /external-signals/factors（天気は気象庁、ほかは外部要因エージェントが集めた市場の動き — D-13）。
 
+import { isDemoModeEnabled } from "@/lib/api"
 import { Download } from "lucide-react"
 
 import { Badge } from "@/components/ui/badge"
@@ -41,7 +42,8 @@ export function FactorListDialog({ open, onOpenChange, onCloseAutoFocus, categor
             variant="outline"
             size="sm"
             className="gap-2"
-            onClick={() => downloadCsv(`外部需要動向_${category}_${fileDateStamp()}.csv`, factorsToCsvRows(category, factors))}
+            disabled={factors.length === 0}
+            onClick={() => downloadCsv(`外部需要動向_${category}_${fileDateStamp()}${isDemoModeEnabled() ? "_サンプル" : ""}.csv`, factorsToCsvRows(category, factors, isDemoModeEnabled()))}
           >
             <Download className="h-4 w-4" aria-hidden />
             CSV出力
