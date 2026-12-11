@@ -3,7 +3,7 @@
 import * as DialogPrimitive from "@radix-ui/react-dialog"
 import type React from "react"
 
-import { useState, useRef, useEffect } from "react"
+import { useState, useRef, useEffect, useCallback } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { ScrollArea } from "@/components/ui/scroll-area"
@@ -99,6 +99,26 @@ export function ChatInterface({ isOpen, onClose, triggerRef, context }: ChatInte
     }
   }, [messages])
 
+  const resizeObserverRef = useRef<ResizeObserver | null>(null)
+  const attachScrollArea = useCallback((root: HTMLDivElement | null) => {
+    scrollAreaRef.current = root
+    resizeObserverRef.current?.disconnect()
+    if (!root || typeof ResizeObserver === "undefined") return
+    const viewport = () => root.querySelector<HTMLElement>("[data-slot=scroll-area-viewport]")
+    let previousHeight = viewport()?.clientHeight ?? 0
+    const observer = new ResizeObserver(() => {
+      const current = viewport()
+      if (!current) return
+      // 末尾を読んでいた場合は、モバイルのキーボードやアドレスバーで高さが変わっても最新回答を見失わない。
+      const wasAtBottom = current.scrollHeight - current.scrollTop - previousHeight <= 48
+      previousHeight = current.clientHeight
+      if (wasAtBottom) current.scrollTop = current.scrollHeight
+    })
+    resizeObserverRef.current = observer
+    observer.observe(root)
+  }, [])
+  useEffect(() => () => resizeObserverRef.current?.disconnect(), [])
+
   // 会話のうち、挨拶（最初の固定文）を除いたものを API に送る
   const send = async (history: Message[]) => {
     if (!hotelId) return
@@ -144,7 +164,7 @@ export function ChatInterface({ isOpen, onClose, triggerRef, context }: ChatInte
     <DialogPrimitive.Portal>
     <DialogPrimitive.Content aria-describedby="chat-scope" onCloseAutoFocus={event => { event.preventDefault(); triggerRef?.current?.focus() }} onInteractOutside={event => { if (!mobile) event.preventDefault() }} className="fixed inset-0 md:inset-auto md:bottom-24 md:right-6 w-full md:w-[420px] h-dvh md:h-[min(600px,calc(100dvh-7rem))] bg-card border-0 md:border border-border rounded-none md:rounded-2xl shadow-xl outline-none flex flex-col overflow-hidden z-50">
       {/* Header */}
-      <div className="flex items-center justify-between p-4 border-b border-border bg-muted/50">
+      <div className="flex items-center justify-between border-b border-border bg-muted/50 p-4 [@media(max-height:480px)]:p-2">
         <div className="flex items-center gap-3">
           <div>
             <DialogPrimitive.Title className="font-heading font-semibold tracking-tight">AIアシスタント</DialogPrimitive.Title>
@@ -167,7 +187,7 @@ export function ChatInterface({ isOpen, onClose, triggerRef, context }: ChatInte
       </p>
 
       {/* Messages */}
-      <ScrollArea className="min-h-0 flex-1 p-4" ref={scrollAreaRef}>
+      <ScrollArea className="min-h-0 flex-1 p-4 [@media(max-height:480px)]:p-2" ref={attachScrollArea}>
         <div className="space-y-4" role="log" aria-label="AIアシスタントとの会話" aria-live="polite">
           {messages.map((message) => (
             <div key={message.id} className={cn("flex", message.role === "user" ? "justify-end" : "justify-start")}>
@@ -215,7 +235,7 @@ export function ChatInterface({ isOpen, onClose, triggerRef, context }: ChatInte
 
       {/* Suggested Questions */}
       {messages.length === 1 && (
-        <div className="px-4 pb-3">
+        <div className="px-4 pb-3 [@media(max-height:480px)]:hidden">
           <p className="text-xs text-muted-foreground mb-2">よくある質問:</p>
           <div className="flex flex-wrap gap-2">
             {SUGGESTED_QUESTIONS.map((question) => (
@@ -234,7 +254,7 @@ export function ChatInterface({ isOpen, onClose, triggerRef, context }: ChatInte
       )}
 
       {/* Input */}
-      <div className="p-4 border-t border-border bg-background">
+      <div className="border-t border-border bg-background p-4 [@media(max-height:480px)]:p-2">
         <div className="flex gap-2">
           <Input
             ref={inputRef}
