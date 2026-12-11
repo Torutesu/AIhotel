@@ -144,6 +144,11 @@ export async function buildSetupWorkbookService(hotelId: string): Promise<{ buff
     '・価格戦略の重み（稼働率・ADR・競合）は3つとも入れて合計100%に。空欄の項目は今の値のまま。推奨ランクの下限・上限・1回に動かせるランク数は「なし」で制限なし',
   ].forEach((text) => guide.addRow([text]))
 
+  // This identifies the original export, not the user's authorization.
+  guide.addRow(['・確定分のみで取り込む場合、空欄は変更せず、料金ランクと価格戦略は保留します。'])
+  guide.getColumn(2).hidden = true
+  guide.getCell('B1').value = JSON.stringify([hotel.tenantId, hotel.id])
+
   const basic = wb.addWorksheet(SHEETS.basic)
   basic.columns = [
     { header: '項目', width: 20 },
@@ -593,7 +598,36 @@ export function parseSetupWorkbook(wb: ExcelJS.Workbook): { content: SetupWorkbo
 
 type Counts = { created: number; updated: number }
 
+// In staged onboarding, a missing required cell defers that row. Invalid values
+// in included rows still stop the entire transaction. Never publish a partial ladder.
+function preparePartial(wb: ExcelJS.Workbook) {
+  const deferred: string[] = []
+  const required: Array<[string, number]> = [
+    [SHEETS.basic, 2], [SHEETS.roomTypes, 4], [SHEETS.competitors, 1],
+    [SHEETS.salesChannels, 2], [SHEETS.budgets, 2],
+  ]
+  for (const name of [SHEETS.priceRanks, SHEETS.strategy]) {
+    const sheet = wb.getWorksheet(name)
+    if (sheet) wb.removeWorksheet(sheet.id)
+    deferred.push(name + '（全体）')
+  }
+  for (const [name, count] of required) {
+    const sheet = wb.getWorksheet(name)
+    if (!sheet) continue
+    for (const { rowNumber, cells } of dataRows(sheet)) {
+      const missing = Array.from({length: count}, (_, i) => i).some(i => !cellText(cells[i]))
+      const emptyBudget = name === SHEETS.budgets && ![2,3,4,5].some(i => cellText(cells[i]))
+      if (missing || emptyBudget) {
+        if (name !== SHEETS.basic || !cellText(cells[0])) deferred.push(name + ' ' + rowNumber + '行目')
+        sheet.getRow(rowNumber).values = []
+      }
+    }
+  }
+  return deferred
+}
+
 export interface SetupImportResult {
+  deferred?: string[]
   dryRun: boolean
   tenantId: string
   basicUpdated: boolean
@@ -611,6 +645,7 @@ export interface SetupImportResult {
 export async function importSetupWorkbookService(input: {
   hotelId: string
   fileBase64: string
+  partial?: boolean
   dryRun?: boolean
   /** 価格戦略の更新者（監査・画面の「最終更新」） */
   userId?: string
@@ -624,12 +659,28 @@ export async function importSetupWorkbookService(input: {
   } catch {
     throw new BadRequestError('Excel ファイル（.xlsx）として読み込めませんでした')
   }
+  const origin = wb.getWorksheet(SHEETS.guide)?.getCell('B1').value
+  if (origin !== JSON.stringify([hotel.tenantId, hotel.id])) {
+    throw new BadRequestError('出力元の施設が一致しないか、旧形式です。対象施設でシートを再出力してください')
+  }
+  if (!input.partial && wb.getWorksheet(SHEETS.guide)?.getCell('B2').value === 'partial-only') {
+    throw new BadRequestError('このシートは「確定分のみ」で取り込んでください')
+  }
+  const deferred = input.partial ? preparePartial(wb) : undefined
   const { content, errors } = parseSetupWorkbook(wb)
+  if (input.partial && content.basic.name && content.basic.name !== hotel.name) {
+    throw new BadRequestError('確定分のみの取り込みでは施設名を変更できません')
+  }
+  if (input.partial && (content.basic.prefectureCode || content.basic.municipalityCode)) {
+    const pref = content.basic.prefectureCode ?? hotel.prefectureCode
+    const city = content.basic.municipalityCode ?? hotel.municipalityCode
+    if (pref && city && !city.startsWith(pref)) throw new BadRequestError('登録済みの都道府県と市区町村が一致しません')
+  }
 
   const [roomTypes, priceRanks, competitors, budgets, salesChannels, currentStrategy] = await Promise.all([
     prisma.roomType.findMany({ where: { hotelId: hotel.id }, select: { code: true, isActive: true } }),
     prisma.priceRank.findMany({ where: { hotelId: hotel.id }, select: { rank: true, isActive: true } }),
-    prisma.competitor.findMany({ where: { hotelId: hotel.id }, select: { id: true, name: true, isActive: true } }),
+    prisma.competitor.findMany({ where: { hotelId: hotel.id }, select: { id: true, name: true, isActive: true, otaUrls: true } }),
     prisma.monthlyBudget.findMany({ where: { hotelId: hotel.id }, select: { year: true, month: true } }),
     prisma.salesChannel.findMany({ where: { hotelId: hotel.id }, select: { id: true, code: true } }),
     getStrategyService(hotel.id),
@@ -672,6 +723,20 @@ export async function importSetupWorkbookService(input: {
     }
   }
 
+  if (input.partial) {
+    const inactiveRooms = new Set(roomTypes.filter(r => !r.isActive).map(r => r.code))
+    const inactiveNames = new Set(competitors.filter(c => !c.isActive).map(c => c.name))
+    content.roomTypes = content.roomTypes.filter(r => {
+      if (!inactiveRooms.has(r.code)) return true
+      deferred?.push('停止中の部屋タイプ ' + r.code)
+      return false
+    })
+    content.competitors = content.competitors.filter(c => {
+      if (!inactiveNames.has(c.name)) return true
+      deferred?.push('停止中の競合 ' + c.name)
+      return false
+    })
+  }
   // 競合の上限（F-SET-03）は、取り込み後に有効になる件数で判定する
   const activeNames = new Set(competitors.filter((c) => c.isActive).map((c) => c.name))
   const afterImport = new Set([...activeNames, ...content.competitors.map((c) => c.name)])
@@ -697,6 +762,7 @@ export async function importSetupWorkbookService(input: {
   const channelByCode = new Map(salesChannels.map((c) => [c.code.toLowerCase(), c]))
 
   const result: SetupImportResult = {
+    ...(deferred ? { deferred } : {}),
     dryRun: Boolean(input.dryRun),
     tenantId: hotel.tenantId,
     basicUpdated: Object.keys(content.basic).length > 0,
@@ -716,6 +782,8 @@ export async function importSetupWorkbookService(input: {
     : null
   if (input.dryRun) return { ...result, strategyChange }
 
+  const keepBlanks = <T extends object>(values: T): Partial<T> =>
+    input.partial ? Object.fromEntries(Object.entries(values).filter(([, value]) => value != null)) as Partial<T> : values
   const tenantId = hotel.tenantId
   const hotelId = hotel.id
   await prisma.$transaction(
@@ -740,7 +808,12 @@ export async function importSetupWorkbookService(input: {
         if (existing) {
           await tx.competitor.update({
             where: { id: existing.id },
-            data: { category: c.category, address: c.address, otaUrls: c.otaUrls, isActive: true },
+            data: {
+              ...keepBlanks({ category: c.category, address: c.address }),
+              otaUrls: input.partial ? { ...(existing.otaUrls as Record<string, string> | null),
+                ...Object.fromEntries(Object.entries(c.otaUrls).filter(([, value]) => value != null)) } : c.otaUrls,
+              isActive: true,
+            },
           })
         } else {
           await tx.competitor.create({ data: { tenantId, hotelId, ...c } })
@@ -750,13 +823,13 @@ export async function importSetupWorkbookService(input: {
         const { year, month, ...values } = b
         await tx.monthlyBudget.upsert({
           where: { hotelId_year_month: { hotelId, year, month } },
-          update: values,
+          update: keepBlanks(values),
           create: { tenantId, hotelId, year, month, ...values },
         })
       }
       for (const c of content.salesChannels) {
         const existing = channelByCode.get(c.code.toLowerCase())
-        if (existing) await tx.salesChannel.update({ where: { id: existing.id }, data: c })
+        if (existing) await tx.salesChannel.update({ where: { id: existing.id }, data: keepBlanks(c) })
         else await tx.salesChannel.create({ data: { tenantId, hotelId, ...c } })
       }
       if (result.strategyUpdated) {

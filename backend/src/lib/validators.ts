@@ -844,6 +844,7 @@ export const copyHotelSettingsSchema = z.object({
 
 // 初期設定シート（Excel）の取り込み（#13）。ファイルは base64 で受け取る（express.json の 1mb に収まる大きさ）
 export const importSetupWorkbookSchema = z.object({
+  partial: z.boolean().optional(),
   dryRun: z.boolean().optional(),
   fileBase64: z
     .string()

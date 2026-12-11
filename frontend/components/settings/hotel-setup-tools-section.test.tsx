@@ -92,7 +92,10 @@ describe("HotelSetupToolsSection（#13）", () => {
     fireEvent.change(input, { target: { files: [new File(["x"], "setup.xlsx")] } })
     expect(await screen.findByText("部屋タイプ の 4行目: 定員は1〜20の整数")).toBeTruthy()
 
+    const partial = screen.getByRole("checkbox", { name: /確定分のみ/ })
+    fireEvent.click(partial)
     mocks.importSetupWorkbook.mockResolvedValue({
+      deferred: ["部屋タイプ 5行目"],
       dryRun: true,
       basicUpdated: true,
       roomTypes: { created: 1, updated: 2 },
@@ -104,9 +107,12 @@ describe("HotelSetupToolsSection（#13）", () => {
     })
     fireEvent.change(input, { target: { files: [new File(["x"], "setup.xlsx")] } })
     expect(await screen.findByText("部屋タイプ：新規 1・更新 2")).toBeTruthy()
+    expect(mocks.importSetupWorkbook).toHaveBeenLastCalledWith("h1", expect.any(String), true, true)
+    expect((partial as HTMLInputElement).disabled).toBe(true)
+    expect(screen.getByText(/部屋タイプ 5行目/)).toBeTruthy()
     expect(screen.getByText("販売チャネル：新規 6・更新 0")).toBeTruthy()
     expect(screen.getByText("価格戦略：シートの値に揃える")).toBeTruthy()
     fireEvent.click(screen.getByRole("button", { name: "取り込む" }))
-    await waitFor(() => expect(mocks.importSetupWorkbook).toHaveBeenLastCalledWith("h1", expect.any(String), false))
+    await waitFor(() => expect(mocks.importSetupWorkbook).toHaveBeenLastCalledWith("h1", expect.any(String), false, true))
   })
 })

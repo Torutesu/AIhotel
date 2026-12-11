@@ -1001,6 +1001,7 @@ export type CopyableSettingsItem = "roomTypes" | "priceRanks" | "strategy"
 
 /** 初期設定シートの取り込み結果（シートごとの新規・更新の件数） */
 export interface SetupWorkbookResult {
+  deferred?: string[]
   dryRun: boolean
   basicUpdated: boolean
   roomTypes: { created: number; updated: number }

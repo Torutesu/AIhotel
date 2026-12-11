@@ -145,10 +145,10 @@ export const adminEndpoints = {
   },
 
   /** 初期設定シートの取り込み。不正な箇所は ApiClientError.fieldErrors（field は「シート名!行番号」） */
-  importSetupWorkbook(hotelId: string, fileBase64: string, dryRun: boolean): Promise<SetupWorkbookResult> {
+  importSetupWorkbook(hotelId: string, fileBase64: string, dryRun: boolean, partial = false): Promise<SetupWorkbookResult> {
     return rawRequest(`/api/v1/hotels/${hotelId}/setup-workbook`, {
       method: "POST",
-      body: JSON.stringify({ fileBase64, dryRun }),
+      body: JSON.stringify({ fileBase64, dryRun, partial }),
     })
   },
 
