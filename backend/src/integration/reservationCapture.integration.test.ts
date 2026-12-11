@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import request from 'supertest'
-import type { Express } from 'express'
+import type { Server } from 'node:http'
+import { once } from 'node:events'
 import { PrismaClient } from '@prisma/client'
 import bcrypt from 'bcryptjs'
 import { randomBytes, createHash } from 'node:crypto'
@@ -11,7 +12,7 @@ import type { MessagesClient } from '../services/externalSignals/agent/collect.j
 
 const suite = process.env.DATABASE_URL ? describe : describe.skip
 suite('毎日の予約取得: 履歴・最新値・計算・UIの施設分離 (Task-readiness)', () => {
-  let app: Express
+  let app: Server
   const db = new PrismaClient()
   const A = 'capturetest-a', B = 'capturetest-b', C = 'capturetest-c'
   const today = todayJst(), stay = addUtcDays(today, 10)
@@ -28,7 +29,8 @@ suite('毎日の予約取得: 履歴・最新値・計算・UIの施設分離 (T
     await db.tenant.deleteMany({ where: { id: { in: [A, B] } } })
   }
   beforeAll(async () => {
-    app = (await import('../app.js')).app as unknown as Express
+    app = (await import('../app.js')).app.listen(0, '127.0.0.1')
+    await once(app, 'listening')
     await clean()
     for (const id of [A, B]) await db.tenant.create({ data: { id, code: id, name: id } })
     for (const [id, tenantId] of [[A, A], [B, B], [C, A]]) {
@@ -45,7 +47,7 @@ suite('毎日の予約取得: 履歴・最新値・計算・UIの施設分離 (T
     await db.user.create({ data: { email: 'capturetest@example.com', password: await bcrypt.hash('Test12345', 10), name: 'test', role: 'ADMIN', tenantId: A } })
     token = (await request(app).post('/api/v1/auth/login').send({ email: 'capturetest@example.com', password: 'Test12345' })).body.data.tokens.accessToken
   })
-  afterAll(async () => { await clean(); await db.$disconnect() })
+  afterAll(async () => { app?.close(); await clean(); await db.$disconnect() })
 
   it('他社・同じ契約の別施設を指定した送信は拒否する', async () => {
     for (const hotelId of [B, C]) expect((await post(base, { ...capture('wrong'), hotelId })).status).toBe(403)

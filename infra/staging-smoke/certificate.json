@@ -1,0 +1,20 @@
+{
+  "Resources": {
+    "Certificate": {
+      "Type": "AWS::CertificateManager::Certificate",
+      "Properties": {
+        "DomainName": "staging.revenewstream.com",
+        "SubjectAlternativeNames": [
+          "origin.staging.revenewstream.com"
+        ],
+        "ValidationMethod": "DNS",
+        "Tags": [
+          {
+            "Key": "Environment",
+            "Value": "stg"
+          }
+        ]
+      }
+    }
+  }
+}

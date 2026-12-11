@@ -1,0 +1,12 @@
+version: 0.2
+phases:
+  install:
+    runtime-versions:
+      nodejs: 22
+    commands:
+      - npm install -g pnpm@10.12.1 --force
+      - pnpm --filter @hotel-revenue-system/backend... install --frozen-lockfile
+      - npm install --prefix /tmp/pg @embedded-postgres/linux-x64@16.16.0-beta.19
+  build:
+    commands:
+      - bash infra/staging-smoke/run.sh
