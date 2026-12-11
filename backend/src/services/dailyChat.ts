@@ -35,10 +35,10 @@ export async function dailyChat(hotelId: string, question: string, today = today
     rank && rank.recommendedRank != null && rank.recommendedRank === day.recommendedRank ?
       (day.rankLabel ?? String(rank.recommendedRank)) + '（' + value(day.recommendedPrice, '円') + '、' + localTime(rank.computedAt) + ' 計算）' : '未計算'
   return [
-    iso + ' の施設全体（データベース照会・日本時間）',
+    iso + '（データベース照会・日本時間）',
     '・予約 ' + value(day.onHandRooms, '室') + '、残室 ' + value(remaining, '室') + '、人数 ' + value(day.onHandGuests, '人'),
     '・予約売上 ' + value(day.currentRevenue, '円') + '、稼働率 ' + (day.currentOccupancy == null ? '未取得' : (day.currentOccupancy * 100).toFixed(1) + '%'),
-    '・TL現在ランク ' + (day.currentScCapturedAt ? (day.currentScRankCode ?? '未設定') + (day.currentScStale ? '（取得が古い）' : '') : '未取得'),
+    '・TL現在ランク ' + (day.currentScCapturedAt ? (day.currentScRankCode ?? '未設定') + '（' + day.currentScRateGroupCode + '、' + localTime(new Date(day.currentScCapturedAt)) + ' 取得）' + (day.currentScStale ? '（取得が古い）' : '') : '未取得'),
     '・推奨ランク ' + proposal,
     capture ? '予約取得 ' + localTime(capture.capturedAt) : '予約取得日時は未確認です。',
   ].join('\n')

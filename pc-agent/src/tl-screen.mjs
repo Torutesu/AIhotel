@@ -37,7 +37,7 @@ export function inspectScreen(config, screen, request, now = new Date()) {
   const ds = config.datasets[0]
   if (config.datasets.length !== 1 || ds.kind !== 'site-controller-rates' || ds.file !== 'tl-rates.csv' ||
       ds.columns.date !== '宿泊日' || ds.columns.rankCode !== '料金ランク' ||
-      screen.origin !== 'https://tl-lincoln.net' ||
+      !(screen.origin === 'https://tl-lincoln.net' || screen.origin === 'https://www.tl-lincoln.net') ||
       required(scope.facilityId) !== screen.facilityId || required(scope.facilityName) !== screen.facilityName ||
       required(scope.netGroup) !== screen.netGroup || request.netGroup !== scope.netGroup ||
       required(config.expectedHotelId) !== request.hotelId || required(ds.rateGroupCode) !== request.rateGroupCode ||

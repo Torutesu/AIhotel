@@ -185,6 +185,7 @@ export function PriceCalendarSection({
     () => (selectedType ? (typeData?.calendar ?? []) : monthData.calendar),
     [selectedType, typeData, monthData.calendar],
   )
+  const tlGroup = days.find(d => d.currentScRateGroupCode)?.currentScRateGroupCode
   const filteredDays = days.filter((day) => demandFilter === "all" || day.demandLevel === demandFilter)
   const tableRooms = selectedType ? (typeData?.totalRooms ?? null) : totalRooms
   const summary = useMemo(() => summarizeCalendar(days, tableRooms), [days, tableRooms])
@@ -206,6 +207,13 @@ export function PriceCalendarSection({
               ? `数値は「${selectedType.name}」（${typeData?.totalRooms ?? "-"}室）の値です。予算はタイプ別には持たないため「-」で表示します。料金ランクは全タイプ共通の段階です。`
               : "数値は全タイプの合計（ALL）、料金ランクは基準の部屋タイプ（1名料金）のランクです。表の上の「部屋タイプ」で切り替えられます。"}
           </p>
+          {tlGroup && (
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md border bg-muted/30 px-3 py-2 text-xs">
+              <span className="font-medium">TL現在ランクの対象</span>
+              <strong className="break-all">{tlGroup}</strong>
+              <span className="text-muted-foreground">各日の取得日時は日本時間です。推奨ランクはレブストの提案です。</span>
+            </div>
+          )}
           <SaleOpenNote year={monthData.year} month={monthData.month} daysBefore={saleOpenDaysBefore} />
           <div className="flex flex-wrap items-end gap-4">
             {roomTypeSwitch && (                        <div className="flex items-center justify-center gap-1.5">
@@ -392,6 +400,9 @@ export function PriceCalendarSection({
                         <td className="text-center py-2 px-2">
                           {day.currentScCapturedAt ? <span title={`TLリンカーン / ${day.currentScRateGroupCode ?? ""} / 取得 ${new Date(day.currentScCapturedAt).toLocaleString("ja-JP", { timeZone: "Asia/Tokyo" })}`}>
                             <span className="font-semibold">{day.currentScRankCode ?? "未設定"}</span>
+                            <time dateTime={day.currentScCapturedAt} className="block whitespace-nowrap text-[10px] font-normal tabular-nums text-muted-foreground">
+                              {new Date(day.currentScCapturedAt).toLocaleString("ja-JP", { timeZone: "Asia/Tokyo", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })}
+                            </time>
                             {day.currentScStale && <span className="block text-[10px] text-amber-700 dark:text-amber-400">取得が古い</span>}
                           </span> : <span className="text-muted-foreground text-[10px]">未取得</span>}
                         </td>

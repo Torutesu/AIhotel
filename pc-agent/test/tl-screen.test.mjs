@@ -48,3 +48,9 @@ test('verify requires a new observation after submission and every target change
   assert.throws(()=>inspectScreen(config,screen,verify,now))
   assert.throws(()=>inspectScreen(config,{...after,observedAt:verify.sentAt},verify,now))
 })
+
+test('www付きの正式なHTTPS originを許可し、別ホスト・HTTP・ポート・パスを拒否', () => {
+  const read = (/** @type {string} */ origin) => inspectScreen(config, {...screen,origin}, request, now)
+  assert.equal(read('https://www.tl-lincoln.net'), read('https://tl-lincoln.net'))
+  for (const origin of ['http://www.tl-lincoln.net','https://www.tl-lincoln.net.invalid','https://www.tl-lincoln.net:8080','https://www.tl-lincoln.net/path']) assert.throws(()=>read(origin))
+})

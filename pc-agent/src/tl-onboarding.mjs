@@ -14,7 +14,7 @@ function label(s) {
 
 /** @param {Record<string,any>} screen @param {typeof fetch} [request] */
 export async function onboarding(screen, request = fetch) {
-  if (screen.origin !== 'https://tl-lincoln.net' || screen.view !== 'プラン・料金一覧' ||
+  if (!(screen.origin === 'https://tl-lincoln.net' || screen.origin === 'https://www.tl-lincoln.net') || screen.view !== 'プラン・料金一覧' ||
       screen.facilityName !== 'はいむるぶし' || screen.edit || !Array.isArray(screen.days) || !screen.days.length ||
       !Number.isFinite(Date.parse(screen.observedAt))) throw Error('施設または取得画面を確認してください')
   const facilityId = label(screen.facilityId), netGroup = label(screen.netGroup)

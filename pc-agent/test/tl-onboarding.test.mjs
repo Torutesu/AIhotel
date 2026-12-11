@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { onboarding } from '../src/tl-onboarding.mjs'
 
-const screen = { origin:'https://tl-lincoln.net', view:'プラン・料金一覧', facilityName:'はいむるぶし', facilityId:'001', netGroup:'客室',
+const screen = { origin:'https://www.tl-lincoln.net', view:'プラン・料金一覧', facilityName:'はいむるぶし', facilityId:'001', netGroup:'客室',
   observedAt:'2026-12-11T08:00:00Z', days:[{rows:[{plan:'朝食付',rank:'AS'}]}], password:'discard-me' }
 test('確認用ファイルは必要項目のみ。通信は資格情報を含まないGETのみ', async () => {
   const result = await onboarding(screen, async (url, options) => {
