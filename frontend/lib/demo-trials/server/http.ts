@@ -89,11 +89,21 @@ async function executeHandler(
     }
     const response = await run(kv, actor!)
     if (actor && response.status < 400 && (request.method !== "GET" || /^\/api\/demo\/trials\/[^/]+$/.test(request.nextUrl.pathname))) {
+      const body = await response.clone().json().catch(() => null)
+      const data = body?.data
+      const target: Record<string, string | null> = {}
+      if (data && typeof data === "object" && !Array.isArray(data)) {
+        for (const key of ["tenantId", "agencyId", "trialId", "customerId", "operatorId"]) {
+          const value = (data as Record<string, unknown>)[key]
+          if (typeof value === "string" || value === null) target[key] = value
+        }
+      }
       await kv.hset("operations:audit", randomUUID(), JSON.stringify({
         actorId: actor.id,
         role: actor.role,
         method: request.method,
         path: request.nextUrl.pathname,
+        ...target,
         at: new Date().toISOString(),
       })).catch(() => { console.error("[operations:audit] 保存済みの操作の監査記録に失敗しました") })
     }

@@ -430,4 +430,29 @@ describe("operations agency isolation", () => {
     expect((await response.json()).data.password).toBeTruthy();
     expect(await listTrials(kv, Date.now(), aa.identity)).toHaveLength(1);
   });
+
+  it("records target ids for access-changing operations in the audit trail", async () => {
+    const cookie = await adminLogin(kv, "test-owner-password", null);
+    const req = new NextRequest(
+      "https://admin.example.test/api/demo/production-usage",
+      {
+        method: "PUT",
+        headers: { cookie: `demo_admin=${cookie}` },
+      },
+    );
+    const response = await handle(req, { admin: true }, async () =>
+      ok({ tenantId: "tenant-a", agencyId: null }),
+    );
+    expect(response.status).toBe(200);
+    const entries = Object.values(await kv.hgetall("operations:audit")).map(
+      (entry) => JSON.parse(entry),
+    );
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({
+      method: "PUT",
+      path: "/api/demo/production-usage",
+      tenantId: "tenant-a",
+      agencyId: null,
+    });
+  });
 });

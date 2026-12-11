@@ -24,6 +24,7 @@ import { ErrorState } from "@/components/error-state";
 import { TenantManagementSection } from "@/components/settings/tenant-management-section";
 import { OperatorAccountsSection } from "@/components/settings/operator-accounts-section";
 import { OperationsUsage } from "@/components/operations-usage";
+import { ProductionUsage } from "@/components/operations/production-usage";
 import {
   OperationsAgencies,
   OperationsCustomers,
@@ -127,6 +128,7 @@ function ConsoleContent({
   const { resolvedTheme, setTheme } = useTheme();
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("all");
+  const [usageSource, setUsageSource] = useState<"trial" | "customer">("trial");
   const trials = useApiQuery(
     () => api.trials(),
     [current.id],
@@ -272,7 +274,33 @@ function ConsoleContent({
           {current.id === "agencies" && platform && <OperationsAgencies />}
           {current.id === "operators" && platform && <OperatorAccountsSection />}
           {current.id === "usage" && (
-            <OperationsUsage scope={platform ? "all" : "assigned"} />
+            <div className="space-y-5">
+              <div
+                role="group"
+                aria-label="利用状況の対象"
+                className="flex flex-wrap gap-2"
+              >
+                <Button
+                  variant={usageSource === "trial" ? "default" : "outline"}
+                  aria-pressed={usageSource === "trial"}
+                  onClick={() => setUsageSource("trial")}
+                >
+                  トライアル
+                </Button>
+                <Button
+                  variant={usageSource === "customer" ? "default" : "outline"}
+                  aria-pressed={usageSource === "customer"}
+                  onClick={() => setUsageSource("customer")}
+                >
+                  本番顧客
+                </Button>
+              </div>
+              {usageSource === "customer" ? (
+                <ProductionUsage platform={platform} />
+              ) : (
+                <OperationsUsage scope={platform ? "all" : "assigned"} />
+              )}
+            </div>
           )}
           {current.id === "trials" && (
             <TrialManagementSection
