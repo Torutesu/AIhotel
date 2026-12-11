@@ -2,6 +2,7 @@ import { loadRecommendationHold } from './recommendationHold.js'
 import { loadSiteControllerDays } from './siteControllerCaptureService.js'
 import { prisma } from '../lib/prisma.js'
 import { ApiError, NotFoundError } from '../middlewares/errorHandler.js'
+import { resolveCompetitorOccupancy, COMPETITOR_PRICE_MAX_AGE_HOURS } from './forecast/strategyWeighting.js'
 import { addUtcDays, monthRange, todayJst } from '../lib/date.js'
 import {maxOf, median, minOf} from '../lib/stats.js'
 import { loadMonthContext } from './dayContextService.js'
@@ -70,9 +71,9 @@ export async function getPricingCalendarService(hotelId: string, year: number, m
         date: { gte: start, lt: end },
         // 競合の削除は論理削除なので、isActive で絞らないと削除した競合の価格が
         // 代表値（中央値・最小・最大）に残り続ける（#90）
-        competitor: { hotelId, isActive: true },
+        competitor: { hotelId, isActive: true }, soldOut: false, tenantId: hotel.tenantId,
       },
-      select: { date: true, price1P: true },
+      select: { date: true, price1P: true, price2P: true, observedAt: true, updatedAt: true },
     }),
     // 前年同曜日の予約積上はカレンダーでは使わない（日のタイプは型の典型カーブで判定する）
     loadMonthContext(hotelId, hotel.totalRooms, year, month, { lastYearCurves: false }),
@@ -85,21 +86,25 @@ export async function getPricingCalendarService(hotelId: string, year: number, m
     loadDayClassOverrides(hotelId, start, end),
   ])
 
-  const [scDays, hold] = await Promise.all([
+  const [scDays, hold, strategy] = await Promise.all([
     loadSiteControllerDays(hotelId, start, addUtcDays(end, -1), roomType?.code ?? ''),
     loadRecommendationHold(hotelId, start, addUtcDays(end, -1), today),
+    getStrategyService(hotelId),
   ])
   const totalRooms = hotel.totalRooms
   const rankByNumber = new Map(priceRanks.map((r) => [r.rank, r]))
   const actualByDate = new Map(dailyData.map((d) => [d.date.toISOString().slice(0, 10), d]))
 
-  // 競合平均（日別）
+  const competitorPeople = resolveCompetitorOccupancy(strategy.competitorOccupancy, hotel.hotelType)
+  const now = Date.now()
   const competitorByDate = new Map<string, number[]>()
   for (const cp of competitorPrices) {
-    if (cp.price1P == null) continue
+    const price = competitorPeople === 2 ? cp.price2P : cp.price1P
+    const age = now - (cp.observedAt ?? cp.updatedAt).getTime()
+    if (price == null || price <= 0 || age < 0 || (cp.date >= today && age > COMPETITOR_PRICE_MAX_AGE_HOURS * 3600000)) continue
     const key = cp.date.toISOString().slice(0, 10)
     const list = competitorByDate.get(key) ?? []
-    list.push(cp.price1P)
+    list.push(price)
     competitorByDate.set(key, list)
   }
 
@@ -170,6 +175,8 @@ export async function getPricingCalendarService(hotelId: string, year: number, m
       actualOccupancy: actual?.occupancy ?? null,
       actualAdr: actual?.adr ?? null,
       // 競合料金の代表値。1社の極端な価格に引きずられない中央値を使う（C-9）
+      competitorPeople,
+      competitorSampleCount: compPrices?.length ?? 0,
       competitorMedianPrice: median(compPrices ?? []),
       competitorMinPrice: minOf(compPrices ?? []),
       competitorMaxPrice: maxOf(compPrices ?? []),

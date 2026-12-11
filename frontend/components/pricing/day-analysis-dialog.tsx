@@ -52,6 +52,7 @@ export function buildCalendarInsights(day: PricingCalendarDay): DayInsightItem[]
   const items: DayInsightItem[] = []
   const date = parseDateStr(day.date)
   const label = `${date.getMonth() + 1}月${date.getDate()}日（${DAY_NAMES[date.getDay()]}）`
+  if (day.recommendationHold) return [{ type: "info", title: "推奨を保留中", content: day.recommendationHold }]
   if (day.demandLevel === "A" || day.demandLevel === "B") {
     items.push({
       type: "positive",
@@ -66,14 +67,15 @@ export function buildCalendarInsights(day: PricingCalendarDay): DayInsightItem[]
       content: `アラートが「${day.demandLevel}」で、稼働率予測も${pct(day.predictedOccupancy)}と低水準です。料金ランクの引き下げや需要喚起策の検討を推奨します。`,
     })
   }
-  if (day.competitorMedianPrice != null) {
+  const ownPrice = day.competitorPeople === 2 ? day.price2P : day.price1P ?? day.recommendedPrice
+  if (day.competitorMedianPrice != null && day.competitorMedianPrice > 0 && ownPrice != null && ownPrice > 0 && day.recommendedPrice != null) {
     const median = day.competitorMedianPrice
-    const diff = (day.recommendedPrice ?? 0) - median
+    const diff = ownPrice - median
     const diffPercent = median > 0 ? (diff / median) * 100 : 0
     items.push({
       type: "info",
       title: "競合分析",
-      content: `競合ホテルの価格水準（中央値）は${yen(median)}で、推奨価格は${diff >= 0 ? "+" : ""}${diffPercent.toFixed(1)}%（${diff >= 0 ? "高め" : "低め"}）です。`,
+      content: `${day.competitorPeople ?? 1}名料金の競合中央値は${yen(median)}、自館の推奨ランクは${yen(ownPrice)}です。${diff === 0 ? "同額です。" : `中央値より${Math.abs(diffPercent).toFixed(1)}% ${diff > 0 ? "高め" : "低め"}です。`}`,
     })
   }
   if (day.actualAdr != null && day.actualOccupancy != null) {
@@ -188,7 +190,7 @@ function DayAnalysisContent({ day, onClose }: { day: PricingCalendarDay; onClose
             </Card>
             <Card>
               <CardHeader className="pb-3">
-                <CardTitle className="text-sm font-medium text-muted-foreground">競合価格水準（中央値）</CardTitle>
+                <CardTitle className="text-sm font-medium text-muted-foreground">競合中央値（{day.competitorPeople ?? 1}名{day.competitorSampleCount != null ? `・${day.competitorSampleCount}施設` : ""}）</CardTitle>
               </CardHeader>
               <CardContent>
                 <div className="text-2xl font-semibold">{yen(day.competitorMedianPrice)}</div>

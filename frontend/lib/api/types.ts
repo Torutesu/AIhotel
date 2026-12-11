@@ -178,6 +178,8 @@ export interface PricingCalendarDay {
   actualOccupancy: number | null
   actualAdr: number | null
   /** 競合価格水準の代表値。1社の極端な価格に引きずられない中央値を使う（C-9） */
+  competitorPeople?: 1 | 2
+  competitorSampleCount?: number
   competitorMedianPrice: number | null
   competitorMinPrice: number | null
   competitorMaxPrice: number | null

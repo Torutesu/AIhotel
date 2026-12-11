@@ -336,7 +336,7 @@ async function loadForecastContext(input: Pick<ForecastInput, 'hotelId' | 'start
     // 対象期間の競合価格。論理削除した競合は含めない（#90）
     prisma.competitorPriceData.findMany({
       where: {
-        competitor: { hotelId, isActive: true },
+        competitor: { hotelId, isActive: true }, soldOut: false, tenantId: hotel.tenantId,
         date: { gte: startDate, lte: endDate },
       },
       select: { date: true, price1P: true, price2P: true, observedAt: true, updatedAt: true },
@@ -403,7 +403,7 @@ async function loadForecastContext(input: Pick<ForecastInput, 'hotelId' | 'start
   const competitorOccupancy = resolveCompetitorOccupancy(strategyConfig?.competitorOccupancy, hotel.hotelType)
   const competitorHistory: CompetitorPriceRecord[] = competitorPrices.flatMap((c) => {
     const price = competitorOccupancy === 2 ? c.price2P : c.price1P
-    return price == null ? [] : [{ date: c.date, price, observedAt: c.observedAt ?? c.updatedAt }]
+    return price == null || price <= 0 ? [] : [{ date: c.date, price, observedAt: c.observedAt ?? c.updatedAt }]
   })
 
   const maxRank = priceRanks.length > 0 ? Math.max(...priceRanks.map((r) => r.rank)) : DEFAULT_MAX_RANK
