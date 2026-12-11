@@ -22,6 +22,9 @@ import { TrialCreateDialog, toCreateTrialRequest, type TrialFormValues } from ".
 import { TrialCredentialsDialog } from "./trial-credentials-dialog"
 import { TrialCommandBox } from "./trial-command-box"
 import type { TrialCommand } from "@/lib/trial-command"
+import { AgencySelect } from "@/components/operations-directory"
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { demoShared } from "@/lib/api/demo-shared"
 
 /** 延長ボタンで足す日数 */
 const EXTEND_DAYS = 30
@@ -40,7 +43,10 @@ export function trialStatusBadge(trial: TrialSummary): { label: string; variant:
 
 type PendingAction = { kind: "reset" | "delete"; trial: TrialSummary }
 
-export function TrialManagementSection() {
+export function TrialManagementSection({ platform = false }: { platform?: boolean }) {
+  const agencies = useApiQuery(() => platform ? demoShared.agencies() : Promise.resolve([]), [platform], "代理店を取得できませんでした")
+  const [assignment, setAssignment] = useState<TrialSummary | null>(null)
+  const [owner, setOwner] = useState<string | null>(null)
   const { data, loading, error, reload } = useApiQuery<TrialSummary[]>(
     () => api.trials(),
     [],
@@ -184,6 +190,7 @@ export function TrialManagementSection() {
                     <tr key={trial.id} className="border-b align-top last:border-0">
                       <td className="py-2 pr-3">
                         <span className="font-medium">{trial.name}</span>
+                        {platform && <p className="my-1 text-muted-foreground">担当：{trial.agencyId ? agencies.data?.find(a => a.id === trial.agencyId)?.name ?? "代理店" : "全体管理者のみ"}</p>}
                         <Badge variant="outline" className="ml-2 text-[10px]">
                           {TRIAL_KIND_LABELS[trial.kind]}
                         </Badge>
@@ -204,6 +211,7 @@ export function TrialManagementSection() {
                       </td>
                       <td className="py-2">
                         <div className="flex flex-wrap gap-1">
+                          {platform && <Button variant="outline" size="sm" className="h-7 px-2 text-xs" disabled={busy} onClick={() => { setAssignment(trial); setOwner(trial.agencyId ?? null) }}>担当変更</Button>}
                           <Button variant="outline" size="sm" className="h-7 px-2 text-xs" disabled={busy}
                             onClick={() => void run(trial.id, async () => {
                               setCredentials(await api.trialLoginInfo(trial.id))
@@ -253,6 +261,17 @@ export function TrialManagementSection() {
         )}
       </CardContent>
 
+      <Dialog open={!!assignment} onOpenChange={open => { if (!open) setAssignment(null) }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>トライアルの担当代理店を変更</DialogTitle>
+            <DialogDescription>割り当てた代理店に、ログイン情報と操作権限を共有します。元の代理店はアクセスできなくなります。</DialogDescription>
+          </DialogHeader>
+          <p className="break-words text-sm">{assignment?.name}</p>
+          <AgencySelect accounts={agencies.data ?? []} value={owner} onChange={setOwner} />
+          <Button disabled={!!busyId} onClick={() => { if (assignment) void run(assignment.id, async () => { await demoShared.assignTrial(assignment.id, owner); setAssignment(null) }, "担当変更に失敗しました") }}>担当を変更する</Button>
+        </DialogContent>
+      </Dialog>
       <TrialCreateDialog open={createOpen} onOpenChange={setCreateOpen} saving={saving} onSubmit={(v) => void handleCreate(v)} />
       <TrialCredentialsDialog credentials={credentials} onClose={() => setCredentials(null)} />
       <ConfirmDialog

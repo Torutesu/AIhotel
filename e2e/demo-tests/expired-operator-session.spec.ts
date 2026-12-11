@@ -5,6 +5,8 @@ test("運営セッションが失効したら保存済みユーザーを復元�
   await page.getByLabel("メールアドレス", { exact: true }).fill("owner@example.test")
   await page.getByLabel("パスワード", { exact: true }).fill("local-e2e-owner-pass")
   await page.getByRole("button", { name: "ログイン", exact: true }).click()
+  await expect(page.getByRole("heading", { name: "概要", exact: true })).toBeVisible()
+  await page.goto("/operations?section=trials")
   await expect(page.getByRole("button", { name: "トライアルを発行", exact: true })).toBeVisible()
   await page.context().clearCookies()
   await page.reload()
