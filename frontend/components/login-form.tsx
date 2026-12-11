@@ -14,10 +14,10 @@ import { useAuth } from "@/components/auth-provider"
 import { ApiClientError, isMfaCodeRequired } from "@/lib/api"
 import { BrandLockup } from "@/components/brand-lockup"
 
-export function LoginForm() {
+export function LoginForm({ audience = "hotel" }: { audience?: "hotel" | "operations" }) {
   const { login, sessionNotice } = useAuth()
   const params = useSearchParams()
-  const personalTrial = process.env.NEXT_PUBLIC_DEMO_MODE === "true" && params.has("trial")
+  const personalTrial = audience !== "operations" && process.env.NEXT_PUBLIC_DEMO_MODE === "true" && params.has("trial")
   const [email, setEmail] = useState("")
   const [password, setPassword] = useState("")
   const [submitting, setSubmitting] = useState(false)
@@ -64,7 +64,7 @@ export function LoginForm() {
         <CardHeader className="px-6 sm:px-8">
           <BrandLockup size="large" className="mb-6" />
           <h1 className="text-xl font-semibold tracking-tight">ログイン</h1>
-          <CardDescription>{personalTrial ? "トライアル専用のログイン画面です。受け取ったパスワードを入力してください" : "ホテル収益管理システムにログインしてください"}</CardDescription>
+          <CardDescription>{audience === "operations" ? "全体管理者または代理店のアカウントでログインしてください。ホテル向けアカウントでは利用できません。" : personalTrial ? "トライアル専用のログイン画面です。受け取ったパスワードを入力してください" : "ホテル収益管理システムにログインしてください"}</CardDescription>
         </CardHeader>
         <CardContent className="px-6 sm:px-8">
           {sessionNotice && <p role="status" className="mb-4 text-sm text-muted-foreground">{sessionNotice}</p>}
