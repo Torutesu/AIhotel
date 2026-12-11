@@ -113,6 +113,11 @@ export async function main(argv) {
     return failed ? EXIT.FAILED : EXIT.OK
   }
 
+  if (command === 'auth-required') {
+    await mkdir(config.stateDir, { recursive: true })
+    await writeFile(join(config.stateDir, 'auth-required.json'), JSON.stringify({ source: 'TL_LINCOLN', requiredAt: new Date().toISOString() }))
+  }
+
   let key
   try {
     key = readIntegrationKey(config.credential)
@@ -131,8 +136,6 @@ export async function main(argv) {
     return EXIT.OK
   }
   if (command === 'auth-required') {
-    await mkdir(config.stateDir, { recursive: true })
-    await writeFile(join(config.stateDir, 'auth-required.json'), JSON.stringify({ source: 'TL_LINCOLN', requiredAt: new Date().toISOString() }))
     const result = await runAgent({ ...config, datasets: [] }, { api, outbox: createOutbox(join(config.stateDir, 'outbox'), key), logger: createLogger(join(config.stateDir, 'logs')) })
     return result.code
   }
