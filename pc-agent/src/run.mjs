@@ -1,6 +1,7 @@
 // @ts-check
 // 1回の実行: CSV を読む → 変換 → 業務日付の確認 → ためたデータを送り直す → 今回の分を送る → 報告。
 // 数字は CSV から変換するだけで、AI に作らせない（導入計画 §2.1）
+import { checkObservation } from './observation.mjs'
 import { randomUUID } from 'node:crypto'
 import { addDays, todayJst } from './dates.mjs'
 import { readdir, readFile, rm, stat, writeFile, mkdir } from 'node:fs/promises'
@@ -19,7 +20,7 @@ import { ApiError } from './api.mjs'
 /** @typedef {ReturnType<typeof import('./api.mjs').createApi>} Api */
 /** @typedef {ReturnType<typeof import('./outbox.mjs').createOutbox>} Outbox */
 
-export const EXIT = { OK: 0, FAILED: 1, CONFIG: 2, ABORTED: 3, LOCKED: 4 }
+export const EXIT = { OK: 0, FAILED: 1, CONFIG: 2, ABORTED: 3, LOCKED: 4, QUEUED: 5 }
 
 /** ファイル名の * と ? だけの簡単な照合 @param {string} pattern */
 export function globToRegExp(pattern) {
@@ -47,10 +48,12 @@ export async function loadDataset(ds, files) {
   const problems = []
   /** @type {{ file: string, line: number, field: string, reason: string }[]} */
   const errors = []
+  let observationText = ''
   let skipped = 0
   const encodings = new Set()
   for (const file of files) {
     const decoded = decodeBytes(await readFile(file), ds.encoding ?? 'auto')
+    if (ds.kind === 'site-controller-rates') observationText = decoded.text
     encodings.add(decoded.encoding)
     const table = toTable(parseCsv(decoded.text, ds.delimiter ?? ','), ds.headerRow ?? 1)
     const mappingProblems = checkMapping(ds.columns, table.headers, def.fields)
@@ -63,7 +66,7 @@ export async function loadDataset(ds, files) {
     errors.push(...result.errors.map((e) => ({ file, ...e })))
     skipped += result.skipped
   }
-  return { rows, problems, errors, skipped, encodings: [...encodings] }
+  return { rows, problems, errors, skipped, observationText, encodings: [...encodings] }
 }
 
 /** @param {Payload} p */
@@ -161,9 +164,11 @@ export async function runAgent(config, deps) {
       }
       if (ds.kind === 'site-controller-rates') {
         if (loaded.rows.length === 0 || loaded.rows.length > 401) throw new Error('TL料金データは1〜401日を1回で送ってください')
+        if (files.length !== 1) throw Error('TLの取得ファイルが複数あります')
+        const observation = checkObservation(config, loaded.observationText, loaded.rows, now)
         const dates = loaded.rows.map((r) => String(r.date)).sort()
         built.payloads = [{ kind: ds.kind, rowCount: loaded.rows.length, note: '料金変更画面の取得値', body: {
-          runId: randomUUID(), source: 'TL_LINCOLN', capturedAt: now.toISOString(), rateGroupCode: ds.rateGroupCode,
+          ...observation, source: 'TL_LINCOLN', rateGroupCode: ds.rateGroupCode,
           roomTypeCode: ds.roomTypeCode ?? '', stayFrom: dates[0], stayTo: dates.at(-1), complete: true, rows: loaded.rows,
         } }]
       }
@@ -217,8 +222,7 @@ export async function runAgent(config, deps) {
       try {
         entry = await outbox.read(file)
       } catch {
-        await outbox.remove(file)
-        failures.push(`ためたデータを読めないので消しました（連携キーを変えた可能性 — ${file}）`)
+        failures.push(`ためたデータを読めないため暗号化したまま残しました（連携キーを変えた可能性 — ${file}）`)
         continue
       }
       try {
@@ -227,8 +231,7 @@ export async function runAgent(config, deps) {
         sent.push(`再送 ${entry.kind === 'runs' ? '実行の報告' : describe(entry)}`)
       } catch (error) {
         if (error instanceof ApiError && !error.retryable) {
-          await outbox.remove(file)
-          failures.push(`再送が受け付けられませんでした（${entry.kind}）: ${error.message}`)
+          failures.push(`暗号化して保持中。再送が受け付けられませんでした（${entry.kind}）: ${error.message}`)
           continue
         }
         offline = true
@@ -292,12 +295,14 @@ export async function runAgent(config, deps) {
   if (queued > 0) parts.push(`回線が使えないため ${queued} 件をためました`)
   if (failures.length > 0) parts.push(`失敗: ${failures.join('、')}`)
   if (parts.length === 0) parts.push('送るデータがありませんでした')
+  const waiting = offline && !deps.serverDryRun
+  if (waiting && queued === 0) parts.push('受領確認待ち。回線の復旧後に再送してください')
+  const status = failures.length > 0 ? 'FAILED' : waiting ? 'ABORTED' : 'SUCCEEDED'
   const message = parts.join(' / ')
-  const status = failures.length > 0 ? 'FAILED' : 'SUCCEEDED'
   if (!deps.serverDryRun) await sendReport({ ...deps, api, expectedHotelId: config.expectedHotelId, offlineHint: offline }, { status, startedAt, finishedAt: new Date().toISOString(), message })
   if (failures.length > 0) logger.error(message)
   else logger.info(message)
-  return { code: failures.length > 0 ? EXIT.FAILED : EXIT.OK, message }
+  return { code: failures.length > 0 ? EXIT.FAILED : waiting ? EXIT.QUEUED : EXIT.OK, message }
 }
 
 /** 取り込みの結果から、件数だけをログに残す（値は残さない） @param {unknown} result */

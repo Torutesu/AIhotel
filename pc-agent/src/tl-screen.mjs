@@ -1,3 +1,4 @@
+import { observationCsv } from './observation.mjs'
 import { readFile, mkdir, writeFile, link, unlink, access } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { randomUUID } from 'node:crypto'
@@ -55,7 +56,7 @@ export function inspectScreen(config, screen, request, now = new Date()) {
   })
   if (rows.at(-1)?.date !== to) throw Error('取得期間不足')
   if (request.mode === 'read' && screen.view === 'プラン・料金一覧' && !screen.edit) {
-    return ['宿泊日,料金ランク', ...rows.map(r => r.date + ',' + r.code), ''].join('\r\n')
+    return observationCsv(config, new Date(screen.observedAt).toISOString(), rows.map(r => r.date + ',' + r.code))
   }
   if (from !== to || from < todayJst(now) || rank(request.before) === rank(request.after)) throw Error('変更日・ランク不正')
   if (request.mode === 'verify' && screen.view === 'プラン・料金一覧' && !screen.edit && rows[0].code === request.after &&

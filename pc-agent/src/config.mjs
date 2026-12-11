@@ -23,6 +23,7 @@ import { DATASETS } from './datasets.mjs'
  * @typedef {{
  *   apiBaseUrl: string,
  *   expectedHotelId: string,
+ *   tlScreen?: Record<string,any>,
  *   reservationSnapshots: boolean,
  *   credential: import('./credential.mjs').CredentialSpec,
  *   workDir: string,
@@ -82,7 +83,7 @@ export function validateConfig(raw, configPath) {
   const abs = (p) => (typeof p === 'string' ? (isAbsolute(p) ? p : resolve(base, p)) : '')
 
   if (typeof c.apiBaseUrl !== 'string' || !/^https?:\/\//.test(c.apiBaseUrl)) problems.push('apiBaseUrl（レブストの URL）を https:// から書いてください')
-  else if (c.apiBaseUrl.startsWith('http://') && !/^http:\/\/(localhost|127\.0\.0\.1)/.test(c.apiBaseUrl)) {
+  else if (!/^https:\/\/[a-zA-Z0-9.-]+(:[0-9]+)?\/?$/.test(c.apiBaseUrl) && !/^http:\/\/(localhost|127\.0\.0\.1)(:[0-9]+)?\/?$/.test(c.apiBaseUrl)) {
     problems.push('apiBaseUrl は https にしてください（http は手元の試験だけ）')
   }
   if (typeof c.expectedHotelId !== 'string' || !c.expectedHotelId.trim()) problems.push('expectedHotelId（送信先の施設ID）を必ず指定してください')
@@ -107,11 +108,14 @@ export function validateConfig(raw, configPath) {
     if (d?.encoding && !['utf-8', 'shift_jis', 'auto'].includes(d.encoding)) problems.push(`${where}.encoding は utf-8・shift_jis・auto のどれかにしてください`)
     if (d?.mode && !['replace', 'upsert'].includes(d.mode)) problems.push(`${where}.mode は replace か upsert にしてください`)
   }
+  if (seen.has('site-controller-rates') && (!c.tlScreen || c.datasets.length !== 1 || c.apiBaseUrl !== 'https://staging.revenewstream.com')) problems.push('TL画面取得には専用設定と承認済みのステージングURLが必要です')
+  if (!Number.isFinite(Number(c.maxSourceAgeHours ?? 24)) || Number(c.maxSourceAgeHours ?? 24) <= 0) problems.push('maxSourceAgeHours が不正です')
   if (problems.length > 0) throw new Error(`設定ファイル（${configPath}）に誤りがあります:\n- ${problems.join('\n- ')}`)
 
   return {
     apiBaseUrl: c.apiBaseUrl,
     expectedHotelId: c.expectedHotelId.trim(),
+    tlScreen: c.tlScreen,
     reservationSnapshots: c.reservationSnapshots === true,
     credential: cred,
     workDir: abs(c.workDir ?? './work'),
