@@ -14,6 +14,7 @@ import { cn } from "@/lib/utils"
 import { ChatMarkdown } from "@/components/chat-markdown"
 import { APP_NAME } from "@/lib/brand"
 import type { Message } from "@shared/types"
+import { trackUsage } from "@/lib/api/usage"
 
 const GREETING_ID = "greeting"
 
@@ -101,16 +102,19 @@ export function ChatInterface({ isOpen, onClose, triggerRef, context, onRestoreF
   }, [messages])
 
   // 会話のうち、挨拶（最初の固定文）を除いたものを API に送る
-  const send = async (history: Message[]) => {
+  const send = async (history: Message[], retry = false) => {
     if (!hotelId) return
     const gen = generation.current
+    void trackUsage(retry ? "chat_retried" : "chat_sent", hotelId)
     setIsTyping(true)
     setError(null)
     try {
       const { reply } = await api.chat(hotelId, toConversation(history), context)
+      void trackUsage("chat_completed", hotelId)
       if (gen !== generation.current) return
       setMessages((prev) => [...prev, { id: `${Date.now()}-a`, role: "assistant", content: reply, timestamp: new Date() }])
     } catch (err) {
+      void trackUsage("chat_failed", hotelId)
       if (gen !== generation.current) return
       setError(err instanceof ApiClientError && err.message ? err.message : "AI の答えを取得できませんでした")
     } finally {
@@ -206,7 +210,7 @@ export function ChatInterface({ isOpen, onClose, triggerRef, context, onRestoreF
           {error && (
             <div className="space-y-2 rounded-lg border border-destructive/40 bg-destructive/5 px-4 py-3 text-sm" role="alert">
               <p>{error}</p>
-              <Button size="sm" variant="outline" onClick={() => send(messages)} disabled={isTyping}>
+              <Button size="sm" variant="outline" onClick={() => send(messages, true)} disabled={isTyping}>
                 もう一度送る
               </Button>
             </div>

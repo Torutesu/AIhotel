@@ -8,7 +8,9 @@ import { ApiClientError } from "@/lib/api"
 
 const chat = vi.fn()
 let hotelId = "h1"
+const usage = vi.hoisted(() => vi.fn())
 vi.mock("@/components/auth-provider", () => ({ useAuth: () => ({ hotelId }) }))
+vi.mock("@/lib/api/usage", () => ({ trackUsage: usage }))
 vi.mock("@/lib/api", async (orig) => ({
   ...(await orig<typeof import("@/lib/api")>()),
   api: { chat: (...a: unknown[]) => chat(...a) },
@@ -23,6 +25,7 @@ describe("ChatInterface", () => {
   beforeEach(() => {
     chat.mockReset()
     hotelId = "h1"
+    usage.mockReset()
     vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })))
   })
   afterEach(() => vi.unstubAllGlobals())
@@ -39,6 +42,8 @@ describe("ChatInterface", () => {
     ask("今月は予算に届きそう？")
     expect(await screen.findByText("今月の着地見込みは予算比 95.0% です。")).toBeTruthy()
     expect(chat).toHaveBeenCalledWith("h1", [{ role: "user", content: "今月は予算に届きそう？" }], undefined)
+    expect(usage).toHaveBeenCalledWith("chat_sent", "h1")
+    expect(usage).toHaveBeenCalledWith("chat_completed", "h1")
     ask("上げる日は？")
     expect(await screen.findByText("12/5（金）です。")).toBeTruthy()
     expect(chat.mock.calls[1][1]).toEqual([
@@ -69,6 +74,12 @@ describe("ChatInterface", () => {
     fireEvent.click(screen.getByText("もう一度送る"))
     expect(await screen.findByText("お答えします。")).toBeTruthy()
     expect(chat.mock.calls[1][1]).toEqual([{ role: "user", content: "予算は？" }])
+    expect(usage.mock.calls.map((call) => call[0])).toEqual([
+      "chat_sent",
+      "chat_failed",
+      "chat_retried",
+      "chat_completed",
+    ])
   })
 
   it("開いている画面と月を一緒に送り、答えの箇条書き・太字を描く（HTML は文字のまま）", async () => {

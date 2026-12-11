@@ -43,6 +43,7 @@ import type { AlertLinkTarget } from "@/lib/alert-link"
 import { BrandLockup } from "@/components/brand-lockup"
 import { APP_NAME } from "@/lib/brand"
 import { parseDateStr } from "@/lib/date"
+import { trackUsage } from "@/lib/api/usage"
 
 const tabs = [
   { id: "dashboard" as const, label: "ダッシュボード", icon: LayoutDashboard },
@@ -77,13 +78,22 @@ export function MainLayout() {
   const [pricingFocusDate, setPricingFocusDate] = useState<Date | null>(null)
   // ログアウト確認ダイアログ（F-5）
   const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false)
-  const { user, loading, logout, restoreError, retryRestore, canSwitchHotel, hotels } = useAuth()
+  const { user, loading, logout, restoreError, retryRestore, canSwitchHotel, hotels, hotelId } = useAuth()
   const router = useRouter()
   const operationsUser = (user?.operationsAccess || user?.role === "PLATFORM_ADMIN") && process.env.NEXT_PUBLIC_DEMO_ADMIN_CONSOLE === "true"
 
   useEffect(() => {
     if (operationsUser) router.replace("/operations")
   }, [operationsUser, router])
+
+  const usageView = useRef("")
+  useEffect(() => {
+    const key = `${user?.id}:${hotelId}:${activeTab}`
+    if (user && user.role !== "PLATFORM_ADMIN" && hotelId && usageView.current !== key) {
+      usageView.current = key
+      void trackUsage(`view_${activeTab}`, hotelId)
+    }
+  }, [activeTab, user, hotelId])
 
   // 表示中のタブをブラウザのタブ名に反映する（F-8）
   useEffect(() => {
