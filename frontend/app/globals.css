@@ -213,15 +213,17 @@
   @media (min-width: 1280px) { .workspace-page { padding-inline: 2rem; } }
 }
 
-/* UI-Q4: 数値の比較と操作の位置を保つ。意味のある色はデータに限定する。 */
-@layer components {
+/* UI-Q4: 数値の比較と操作の位置を保つ。意味のある色はデータに限定する。
+   固定セルの不透明な背景はTailwindの半透明ユーティリティより後に効かせるため utilities 層に置く。 */
+@layer utilities {
   .data-table-viewport table { border-collapse: separate; border-spacing: 0; font-variant-numeric: tabular-nums; }
   .data-table-viewport thead { position: sticky; top: 0; z-index: 3; background: var(--card); box-shadow: 0 1px 0 var(--border); }
   .data-table-viewport thead th { border-bottom: 1px solid var(--border); }
   .data-table-viewport tbody td { border-bottom: 1px solid var(--border); }
   .data-table-viewport tbody tr:last-child td { border-bottom: 0; }
   .data-table-viewport tbody tr > :first-child,
-  .data-table-viewport thead tr:first-child > :first-child { position: sticky; left: 0; z-index: 1; background: var(--card); box-shadow: 1px 0 0 var(--border); }
+  .data-table-viewport thead tr:only-child > :first-child,
+  .data-table-viewport thead tr:first-child > :first-child[rowspan] { position: sticky; left: 0; z-index: 1; background: var(--card); box-shadow: 1px 0 0 var(--border); }
   .data-table-viewport tbody tr:hover > td,
   .data-table-viewport tbody tr:focus-visible > td { background: var(--accent); }
   .settings-group { scroll-margin-top: 7.5rem; }

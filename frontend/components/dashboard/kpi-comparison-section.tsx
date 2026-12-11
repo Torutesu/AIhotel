@@ -16,6 +16,7 @@ import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Calendar } from "@/components/ui/calendar"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import { DataTableViewport } from "@/components/ui/data-table-viewport"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Skeleton } from "@/components/ui/skeleton"
 import { ErrorState } from "@/components/error-state"
@@ -105,7 +106,7 @@ function buildRows(summary: DashboardKpi["summary"], snapshot: KpiSnapshot): Com
 
 function ComparisonTable({ rows, beforeLabel }: { rows: ComparisonRow[]; beforeLabel: string }) {
   return (
-    <div className="data-grid-scroll comparison-grid" role="region" aria-label="過去時点との比較表" tabIndex={0}>
+    <DataTableViewport label="過去時点との比較表">
       <table className="w-full border-collapse text-xs">
         <thead>
           <tr className="border-b bg-muted/30">
@@ -150,7 +151,7 @@ function ComparisonTable({ rows, beforeLabel }: { rows: ComparisonRow[]; beforeL
           ))}
         </tbody>
       </table>
-    </div>
+    </DataTableViewport>
   )
 }
 

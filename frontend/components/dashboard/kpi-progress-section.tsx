@@ -1,13 +1,12 @@
 "use client"
 
-import { DataTableViewport } from "@/components/ui/data-table-viewport"
-
 // KPI進捗状況（U-15 で dashboard-tab.tsx から分割）
 // GET /dashboard/kpi の summary / comparison / simulation を表示する。
 
 import { useEffect, useMemo, useState } from "react"
 
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import { DataTableViewport } from "@/components/ui/data-table-viewport"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -389,7 +388,7 @@ export function KpiProgressSection({
       ) : kpi ? (
         <Card>
           <CardContent className="p-0 pt-2 pb-2">
-            <DataTableViewport label="KPI進捗状況">
+            <DataTableViewport label="KPI進捗の表" bounded>
               <table className="w-full min-w-[1040px] text-xs border-collapse [&_th]:px-3 [&_th]:py-2 [&_th]:whitespace-nowrap [&_td]:px-3 [&_td]:py-2.5 [&_td]:whitespace-nowrap">
                 <thead>
                   <tr className="border-b">
@@ -473,7 +472,7 @@ export function KpiProgressSection({
             ) : spanError || trendError ? (
               <ErrorState message={spanError ?? trendError!} onRetry={() => { retrySpan(); void reloadTrend() }} />
             ) : multiMonthTable ? (
-              <div className="data-grid-scroll month-trend-grid" role="region" aria-label="月別推移の表" tabIndex={0}>
+              <DataTableViewport label="月別推移の表" className="month-trend-grid">
                 <table className="w-full text-xs border-collapse">
                   <thead>
                     <tr className="border-b bg-muted/30">
@@ -506,7 +505,7 @@ export function KpiProgressSection({
                     ))}
                   </tbody>
                 </table>
-              </div>
+              </DataTableViewport>
             ) : (
               <p className="text-sm text-muted-foreground">
                 月別データを取得できませんでした。表示月数を変更して再度お試しください。

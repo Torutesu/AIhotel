@@ -90,7 +90,7 @@ export async function checkSharedUI(page: Page, testInfo: TestInfo, theme: "ligh
       }
       await page.screenshot({ path: testInfo.outputPath(`screen-${label}-${width}-${theme}.png`) })
       if (label === "ダイナミックプライシング" && width === 390) {
-        const calendar = page.getByRole("region", { name: "日別価格カレンダー", exact: true }).first()
+        const calendar = page.getByRole("region", { name: "日別価格カレンダー（縦横スクロール）", exact: true }).first()
         await calendar.scrollIntoViewIfNeeded()
         await calendar.evaluate(el => { el.scrollTop = 240; el.scrollLeft = 480 })
         await expect.poll(() => calendar.evaluate(el => el.scrollLeft)).toBeGreaterThan(100)
