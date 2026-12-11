@@ -17,6 +17,7 @@ const SECURITY_HEADERS = [
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  outputFileTracingRoot: path.resolve(__dirname, ".."),
   // X-Powered-By: Next.js を出さない（#85）
   poweredByHeader: false,
   async headers() {

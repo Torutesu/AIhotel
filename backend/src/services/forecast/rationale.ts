@@ -21,7 +21,7 @@ export interface RationaleFactor {
 export interface RationaleV1 {
   version: typeof RATIONALE_VERSION
   modelVersion: string
-  recommendedRank: number
+  recommendedRank: number | null
   factors: RationaleFactor[]
   /**
    * 予測稼働率への補正（稼働率観点の内訳）。

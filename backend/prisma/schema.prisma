@@ -59,6 +59,9 @@ model Tenant {
   pricingLockPeriods       PricingLockPeriod[]
   priceBoundPeriods        PriceBoundPeriod[]
   hotelIntegrations        HotelIntegration[]
+  reservationCaptureChunks ReservationCaptureChunk[]
+  siteControllerCaptures   SiteControllerCapture[]
+  reservationCaptures      ReservationCapture[]
   integrationKeys          IntegrationKey[]
   integrationRuns          IntegrationRun[]
   competitorObservations   CompetitorRateObservation[]
@@ -234,6 +237,7 @@ model Hotel {
   // 需要予測は過去の代わりにホテルタイプの典型的な予約の入り方（forecast/coldStart.ts）を使う。既存のホテルは null
   openedOn             DateTime?    @db.Date
   // 年度の起算月（1〜12。既定は4月 — はいむるぶし導入計画 P1-12、レビュー M-08）
+  scRateGroupCode String? // TL料金変更画面の表示対象グループ。未設定時は推測しない
   fiscalYearStartMonth Int          @default(4)
   // 客室売上の定義（取り込む売上が何を含むか。施設ごと — P1-2、A-02）
   revenueBasis         RevenueBasis @default(ROOM_GROSS)
@@ -256,6 +260,8 @@ model Hotel {
   pricingStrategyConfigs   PricingStrategyConfig[]
   pricingLockPeriods       PricingLockPeriod[]
   hotelIntegrations        HotelIntegration[]
+  siteControllerCaptures   SiteControllerCapture[]
+  reservationCaptures      ReservationCapture[]
   integrationKeys          IntegrationKey[]
   integrationRuns          IntegrationRun[]
   aiPriceRecommendations   AiPriceRecommendation[]
@@ -1390,4 +1396,64 @@ model RankApprovalMonth {
   updatedAt DateTime @updatedAt
   @@unique([hotelId, year, month])
   @@index([tenantId])
+}
+
+// A complete daily observation; chunks remain immutable after commit (Task-readiness).
+model ReservationCapture {
+  id              String   @id @default(cuid())
+  tenantId        String
+  tenant          Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  hotelId         String
+  hotel           Hotel    @relation(fields: [hotelId], references: [id], onDelete: Cascade)
+  runId           String
+  capturedAt      DateTime
+  stayFrom        DateTime @db.Date
+  stayTo          DateTime @db.Date
+  expectedChunks  Int
+  status          String   @default("STAGING")
+  committedAt     DateTime?
+  recomputeStatus String   @default("PENDING")
+  recomputeLease  DateTime?
+  recomputeError   String?
+  createdAt       DateTime @default(now())
+  chunks          ReservationCaptureChunk[]
+  @@unique([hotelId, runId])
+  @@index([tenantId])
+  @@index([hotelId, capturedAt])
+  @@index([status, recomputeStatus])
+}
+
+model ReservationCaptureChunk {
+  id        String @id @default(cuid())
+  tenantId  String
+  tenant    Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  captureId String
+  capture   ReservationCapture @relation(fields: [captureId], references: [id], onDelete: Cascade)
+  index     Int
+  hash      String
+  rows      Json
+  @@unique([captureId, index])
+  @@index([tenantId])
+}
+
+// Read-only TL-Lincoln rate screen observation, separate from approved changes.
+model SiteControllerCapture {
+  id            String @id @default(cuid())
+  tenantId      String
+  tenant        Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  hotelId       String
+  hotel         Hotel @relation(fields: [hotelId], references: [id], onDelete: Cascade)
+  runId         String
+  source        String @default("TL_LINCOLN")
+  capturedAt    DateTime
+  rateGroupCode String
+  roomTypeCode  String @default("")
+  stayFrom      DateTime @db.Date
+  stayTo        DateTime @db.Date
+  hash          String
+  rows          Json
+  createdAt     DateTime @default(now())
+  @@unique([hotelId, runId])
+  @@index([tenantId])
+  @@index([hotelId, rateGroupCode, roomTypeCode, capturedAt])
 }

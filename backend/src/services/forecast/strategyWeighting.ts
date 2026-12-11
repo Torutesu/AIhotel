@@ -173,12 +173,12 @@ export function computeCompetitorRank(
   const none = { rank: null, median: null, count: 0, observedAt: null }
   if (ranks.length === 0) return { ...none, excluded: 'no_data' }
 
-  const sameDay = prices.filter((p) => p.date.getTime() === targetDate.getTime())
+  const sameDay = prices.filter((p) => p.date.getTime() === targetDate.getTime() && Number.isFinite(p.price) && p.price > 0)
   if (sameDay.length === 0) return { ...none, excluded: 'no_data' }
 
   const now = options.now ?? new Date()
   const oldest = now.getTime() - COMPETITOR_PRICE_MAX_AGE_HOURS * 3_600_000
-  const fresh = sameDay.filter((p) => p.observedAt.getTime() >= oldest)
+  const fresh = sameDay.filter((p) => p.observedAt.getTime() >= oldest && p.observedAt <= now)
   if (fresh.length === 0) return { ...none, excluded: 'stale' }
 
   const representative = median(fresh.map((p) => p.price))

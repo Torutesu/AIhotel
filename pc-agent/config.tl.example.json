@@ -1,0 +1,22 @@
+{
+  "apiBaseUrl": "https://staging.revenewstream.com",
+  "expectedHotelId": "REPLACE_WITH_ASSIGNED_HOTEL_ID",
+  "tlScreen": {
+    "facilityId": "REPLACE_WITH_TL_FACILITY_ID",
+    "facilityName": "はいむるぶし",
+    "netGroup": "REPLACE_WITH_CONFIRMED_NET_GROUP",
+    "plans": ["REPLACE_WITH_FULL_PLAN_GROUP_NAME"]
+  },
+  "credential": { "type": "windows", "target": "revst-haimurubushi-tl" },
+  "workDir": "./work-tl",
+  "stateDir": "./state-tl",
+  "afterSend": "delete",
+  "businessDate": { "type": "none" },
+  "datasets": [{
+    "kind": "site-controller-rates",
+    "file": "tl-rates.csv",
+    "rateGroupCode": "REPLACE_WITH_CONFIRMED_RATE_GROUP",
+    "roomTypeCode": "REPLACE_WITH_CONFIRMED_ROOM_CODE",
+    "columns": { "date": "宿泊日", "rankCode": "料金ランク" }
+  }]
+}

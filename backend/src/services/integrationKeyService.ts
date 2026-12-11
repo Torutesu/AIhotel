@@ -158,7 +158,7 @@ export async function resolveIntegrationKeyService(
   // ホテルの所属が変わっていたら（通常は起きない）鍵は効かない
   if (!record.hotel.isActive || record.hotel.tenantId !== record.tenantId) return { ok: false, reason: 'invalid' }
   if (!record.tenant.isActive || isTrialExpired(record.tenant, now)) return { ok: false, reason: 'invalid' }
-  if (isBlockedByIpRestriction(record.tenant, clientIp)) return { ok: false, reason: 'ip_blocked' }
+  if (isBlockedByIpRestriction(record.tenant, clientIp, 'integration')) return { ok: false, reason: 'ip_blocked' }
 
   if (!record.lastUsedAt || now.getTime() - record.lastUsedAt.getTime() >= LAST_USED_WRITE_INTERVAL_MS) {
     await prisma.integrationKey.update({

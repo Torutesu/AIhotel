@@ -3,6 +3,16 @@ import { isBlockedByIpRestriction, isIpAllowed, normalizeIp, parseCidr, readAllo
 
 // IP 制限（#12）の許可リストの解釈と照合
 
+it('管理回線と送信回線を相互に拒否し、不明な用途も通さない', () => {
+  const tenant = { ipRestrictionEnabled: true, ipAllowlist: [
+    { cidr: '192.0.2.1', scope: 'integration' }, { cidr: '192.0.2.2', scope: 'web' }, { cidr: '192.0.2.3', scope: 'other' },
+  ] }
+  for (const [ip, web, integration] of [['192.0.2.1', true, false], ['192.0.2.2', false, true], ['192.0.2.3', true, true]] as const) {
+    expect(isBlockedByIpRestriction(tenant, ip)).toBe(web)
+    expect(isBlockedByIpRestriction(tenant, ip, 'integration')).toBe(integration)
+  }
+})
+
 describe('parseCidr', () => {
   it('単一アドレス・IPv4 / IPv6 の範囲を読み、不正な値は null', () => {
     expect(parseCidr('203.0.113.10')).toEqual({ address: '203.0.113.10', prefix: 32, family: 'ipv4' })

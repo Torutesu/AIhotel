@@ -57,6 +57,7 @@ export function createApi(options) {
       try {
         const res = await fetchImpl(`${base}${path}`, {
           method,
+          redirect: 'manual',
           headers: {
             Authorization: `Bearer ${options.key}`,
             Accept: 'application/json',
@@ -72,7 +73,15 @@ export function createApi(options) {
         } catch {
           json = null
         }
-        if (res.ok && json?.success !== false) return json?.data ?? null
+        if (res.ok && json?.success === true && json.data != null) {
+          const payload = /** @type {Record<string, any>} */ (body)
+          if (!path.endsWith('/site-controller-rates') ||
+              (json.data.runId === payload.runId && json.data.rows === payload.rows.length &&
+                (payload.dryRun === true ? json.data.dryRun === true : json.data.dryRun !== true))) return json.data
+        }
+        if (res.ok || (res.status >= 300 && res.status < 400)) {
+          throw new ApiError('レブストの受領確認ができません', { status: res.status, retryable: true })
+        }
         const retryable = res.status >= 500 || res.status === 429 || res.status === 408
         const message = json?.error ?? `サーバーが ${res.status} を返しました`
         last = new ApiError(message, { status: res.status, retryable, errors: json?.errors })

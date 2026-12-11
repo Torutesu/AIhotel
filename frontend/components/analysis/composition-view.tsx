@@ -6,14 +6,13 @@
 //  - グラフ: 構成比（販売室数・室料売上の2種）と、月のブッキングカーブ
 // 客単価・DOR・平均宿泊数は人数・泊数の入った予約データ（PMS/サイトコントローラー連携）が要るため、実データでは「-」になる。
 // 月のブッキングカーブは区分ごとの予約データが要る。行に予約明細から作った積み上がり（curve — D-13）があればそれを出し、
-// 無い区分（チャネル別・部屋タイプ別）は形をサンプルで出す（必ずサンプルと明示する）。
+// 無い区分では明細の取り込みを案内する。
 
 import { useMemo, useState, type ReactNode } from "react"
 import { Bar, BarChart, CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts"
 
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { SampleDataNotice } from "@/components/sample-data-notice"
 import { formatDor, formatPercent, formatPt, formatRooms, formatYen } from "@/lib/format"
 import { toNumber, type ChartTooltipProps } from "@/lib/chart-tooltip"
 import { cn } from "@/lib/utils"
@@ -200,38 +199,11 @@ export function CompositionShareCharts({ rows }: { rows: CompositionRow[] }) {
   )
 }
 
-/** 残日数 lead の時点で最終の何割が予約済みか（サンプルの形。早く埋まる区分ほど早く立ち上がる） */
-const CURVE_LEADS = [360, 240, 180, 120, 90, 60, 45, 30, 21, 14, 7, 3, 1, 0]
-/** サンプルの形が立ち上がり始める残日数（軸の左端 — A-06 の 360日前） */
-const SAMPLE_CURVE_SPAN = CURVE_LEADS[0]
-
-function sampleProgress(lead: number, earliness: number): number {
-  if (lead <= 0) return 1
-  if (lead >= SAMPLE_CURVE_SPAN) return 0
-  return Math.pow(1 - lead / SAMPLE_CURVE_SPAN, 1.2 + earliness * 1.4)
-}
-
-/**
- * 区分ごとの月のブッキングカーブ。区分を選んで、月の予約室数が 360日前 → 結果 でどう積み上がったかを前年と並べる。
- * 行に curve（予約明細から作った積み上がり — D-13）があればそれを使い、無ければ最終の室数に典型的な形を当てたサンプル。
- */
 export function SegmentMonthCurveChart({ rows, title }: { rows: CompositionRow[]; title: string }) {
   const candidates = useMemo(() => rows.filter((r) => r.key !== "__others" && (r.soldRooms ?? 0) > 0), [rows])
   const [selected, setSelected] = useState<string | null>(null)
   const current = candidates.find((r) => r.key === selected) ?? candidates[0]
-  const data = useMemo(() => {
-    if (!current) return []
-    if (current.curve) return current.curve.map((p) => ({ lead: p.lead, rooms: p.rooms, lastYear: p.lastYear }))
-    const index = candidates.indexOf(current)
-    const earliness = (index % 4) / 3
-    const final = current.soldRooms ?? 0
-    const lastYearFinal = current.yoy != null ? final / (1 + current.yoy / 100) : final * 0.95
-    return CURVE_LEADS.map((lead) => ({
-      lead,
-      rooms: Math.round(final * sampleProgress(lead, earliness)),
-      lastYear: Math.round(lastYearFinal * sampleProgress(lead, Math.max(0, earliness - 0.15))),
-    }))
-  }, [current, candidates])
+  const data = current?.curve ?? []
 
   if (!current) return null
   const CurveTooltip = ({ active, payload }: ChartTooltipProps) => {
@@ -267,9 +239,9 @@ export function SegmentMonthCurveChart({ rows, title }: { rows: CompositionRow[]
           </Select>
         </div>
       </div>
-      {!current.curve && (
-        <SampleDataNotice detail="この区分の予約明細が取り込まれていないため、最終の販売室数に典型的な形を当てたサンプルです。予約明細（予約日つき）を取り込むと実際の入り方を表示します。" />
-      )}
+      {data.length === 0 ? (
+        <p className="py-4 text-sm text-muted-foreground">この区分は予約明細が未取得です。予約日と宿泊日を含む明細を取り込むと、予約室数の推移を確認できます。</p>
+      ) : (<>
       <ResponsiveContainer width="100%" height={200}>
         <LineChart data={data} margin={{ top: 6, right: 16, left: 4, bottom: 4 }}>
           <CartesianGrid stroke="currentColor" opacity={0.08} />
@@ -300,6 +272,7 @@ export function SegmentMonthCurveChart({ rows, title }: { rows: CompositionRow[]
           前年同月
         </span>
       </div>
+      </>)}
     </div>
   )
 }

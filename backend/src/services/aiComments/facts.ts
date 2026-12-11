@@ -1,3 +1,4 @@
+import { loadRecommendationHold } from '../recommendationHold.js'
 import { prisma } from '../../lib/prisma.js'
 import { addUtcDays, DEFAULT_WEEKEND_DAYS } from '../../lib/date.js'
 import { NotFoundError } from '../../middlewares/errorHandler.js'
@@ -48,7 +49,7 @@ const ADJUSTMENT_NAMES: Record<string, string> = {
   coldStart: '実績が少ない',
 }
 
-export async function buildHotelFacts(hotelId: string, today: Date): Promise<HotelFacts> {
+export async function buildHotelFacts(hotelId: string, today: Date, forChat = false): Promise<HotelFacts> {
   const hotel = await prisma.hotel.findFirst({ where: { id: hotelId, isActive: true }, select: { name: true, totalRooms: true, weekendDays: true } })
   if (!hotel) throw new NotFoundError('ホテル')
   const months = Array.from({ length: 3 }, (_, i) => {
@@ -65,7 +66,7 @@ export async function buildHotelFacts(hotelId: string, today: Date): Promise<Hot
     prisma.aiPriceRecommendation.findMany({
       where: { hotelId, roomTypeId: null, date: { gte: today, lte: until30 } },
       orderBy: { date: 'asc' },
-      select: { date: true, predictedOccupancy: true, demandLevel: true, recommendedRank: true, rationale: true },
+      select: { date: true, predictedOccupancy: true, demandLevel: true, recommendedRank: true, computedAt: true, rationale: true },
     }),
     prisma.alert.findMany({
       where: { hotelId, status: { not: 'RESOLVED' }, level: { gte: 3 } },
@@ -112,7 +113,8 @@ export async function buildHotelFacts(hotelId: string, today: Date): Promise<Hot
   })
 
   type Rationale = { adjustments?: Array<{ key: string; impact: number }>; dayType?: { name: string | null } }
-  const next30Days = recs.map((r) => {
+  const hold = forChat ? await loadRecommendationHold(hotelId, today, until30, today) : null
+  const next30Days = recs.filter(r => !hold?.(r.date, r.computedAt)).map((r) => {
     const rationale = r.rationale as Rationale | null
     const drivers = (rationale?.adjustments ?? [])
       .filter((a) => Math.abs(a.impact) >= 0.02 && ADJUSTMENT_NAMES[a.key])

@@ -67,6 +67,18 @@ export async function authenticate(req: Request, _res: Response, next: NextFunct
     }
 
     const path = req.originalUrl.split('?')[0]
+    // Provisioned review accounts have a reserved immutable ID namespace.
+    // Never infer permission from a mutable email, display name or a JWT role.
+    if (subject.userId.startsWith('viewer-')) {
+      const personal = (req.method === 'PUT' && path === '/api/v1/auth/password') ||
+        (req.method === 'POST' && ['/api/v1/auth/logout', '/api/v1/auth/logout-all', '/api/v1/chat',
+          '/api/v1/auth/mfa/setup', '/api/v1/auth/mfa/enable', '/api/v1/auth/mfa/disable',
+          '/api/v1/auth/mfa/recovery-codes'].includes(path))
+      if (!subject.hotelId || !subject.tenantId || subject.role !== 'OPERATOR' ||
+          (!personal && req.method !== 'GET' && req.method !== 'HEAD')) {
+        throw new ApiError(403, '閲覧専用アカウントです。業務データは変更できません。')
+      }
+    }
     if (subject.mustChangePassword && !PASSWORD_CHANGE_ALLOWED_PATHS.has(path)) {
       throw new ApiError(403, 'パスワードの変更が必要です。新しいパスワードを設定してください')
     }

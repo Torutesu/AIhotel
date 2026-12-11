@@ -241,6 +241,7 @@ const saleOpenDaysBeforeSchema = z
 const weatherAreaCodeSchema = z.string().regex(/^\d{6}$/, '気象庁の予報区のコードは6桁の数字で指定してください').nullable().optional()
 
 export const updateHotelSettingsSchema = z.object({
+  scRateGroupCode: z.string().trim().min(1).max(100).nullable().optional(),
   name: z.string().min(1, 'ホテル名は必須です').max(200).optional(),
   address: z.string().max(500).optional(),
   phone: z.string().max(20).optional(),
@@ -1425,3 +1426,47 @@ export const approveRanksSchema = monthQuerySchema.extend({
 }).strict()
 
 export const bookingComparisonQuerySchema = monthQuerySchema.extend({ baseDate: dateOnlyInputSchema.refine(d => d <= todayJst() && d.getTime() >= todayJst().getTime() - 365 * 86400000, "比較日は過去365日以内を指定してください") })
+
+// A full PMS observation is staged in chunks, then committed atomically (Task-readiness).
+export const reservationCaptureChunkSchema = z.object({
+  hotelId: entityIdSchema,
+  runId: z.string().trim().min(1).max(100),
+  capturedAt: z.string().datetime({ offset: true }),
+  stayFrom: importDateSchema,
+  stayTo: importDateSchema,
+  expectedChunks: z.number().int().min(1).max(24),
+  chunkIndex: z.number().int().min(0).max(23),
+  rows: z.array(importReservationsSchema.shape.rows.element.strict()).max(10000),
+}).refine((d) => d.chunkIndex < d.expectedChunks, { path: ['chunkIndex'], message: '分割番号が範囲外です' })
+  .refine((d) => d.stayFrom <= d.stayTo && (Date.parse(d.stayTo) - Date.parse(d.stayFrom)) / 86_400_000 <= 400, { path: ['stayTo'], message: '対象期間は400日以内にしてください' })
+export type ReservationCaptureChunkInput = z.infer<typeof reservationCaptureChunkSchema>
+export const reservationCaptureCommitSchema = z.object({
+  hotelId: entityIdSchema,
+  runId: z.string().trim().min(1).max(100),
+  expectedRows: z.number().int().min(0).max(240000),
+  complete: z.literal(true),
+})
+export type ReservationCaptureCommitInput = z.infer<typeof reservationCaptureCommitSchema>
+
+// Complete date range from one TL rate group / room type. Missing dates cannot silently reuse old values.
+export const siteControllerCaptureSchema = z.object({
+  hotelId: entityIdSchema,
+  runId: z.string().trim().min(1).max(100),
+  source: z.literal('TL_LINCOLN'),
+  capturedAt: z.string().datetime({ offset: true }),
+  rateGroupCode: z.string().trim().min(1).max(100),
+  roomTypeCode: z.string().trim().max(50).default(''),
+  stayFrom: importDateSchema,
+  stayTo: importDateSchema,
+  complete: z.boolean(),
+  dryRun: z.boolean().optional(),
+  rows: z.array(z.object({
+    date: importDateSchema,
+    rankCode: z.string().trim().min(1).max(50).nullable(),
+    price1P: z.number().int().min(0).max(10000000).nullable().optional(),
+    price2P: z.number().int().min(0).max(10000000).nullable().optional(),
+    price3P: z.number().int().min(0).max(10000000).nullable().optional(),
+  }).strict()).min(1).max(401),
+}).strict().refine(d => d.complete || d.dryRun === true, { path: ['complete'], message: '保存には全日分の確定が必要です' })
+  .refine((d) => d.stayFrom <= d.stayTo && (Date.parse(d.stayTo) - Date.parse(d.stayFrom)) / 86400000 <= 400, { path: ['stayTo'], message: '対象期間は400日以内です' })
+export type SiteControllerCaptureInput = z.infer<typeof siteControllerCaptureSchema>
