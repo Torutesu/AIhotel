@@ -21,6 +21,8 @@ export interface AuditLogEntry {
     // 本人によるパスワード変更・管理者による一時パスワードの発行（#89）。パスワード自体は記録しない
     | 'PASSWORD_CHANGED'
     | 'PASSWORD_RESET'
+    // 利用状況の計測（本文・入力値を持たない固定イベント）
+    | 'USAGE'
     // パスワードの有効期限切れで変更を求めた（チェックシート 22-5）
     | 'PASSWORD_EXPIRED'
     // 運営（PLATFORM_ADMIN）がテナントのホテルのデータを開いた（要件書 I-5・クラウドチェック 9-4「当社が閲覧したときの操作履歴」）
@@ -106,7 +108,8 @@ export async function listAuditLogsService(query: AuditLogQuery) {
   const rows = await prisma.auditLog.findMany({
     where: {
       tenantId: hotel.tenantId,
-      ...(query.action && { action: query.action }),
+      // 高頻度の利用計測で認証・設定変更の監査証跡が埋もれないよう、明示指定がない一覧からは外す
+      ...(query.action ? { action: query.action } : { action: { not: 'USAGE' } }),
       ...((query.from || query.to) && { createdAt }),
     },
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
@@ -125,7 +128,8 @@ export async function listAuditLogsService(query: AuditLogQuery) {
  */
 export async function purgeOldAuditLogsService(retentionDays: number, now: Date = new Date()): Promise<{ deleted: number }> {
   const threshold = new Date(now.getTime() - retentionDays * 86_400_000)
-  const { count } = await prisma.auditLog.deleteMany({ where: { createdAt: { lt: threshold } } })
+  // 利用計測は90日の表示期間で別途削除する。監査証跡の保持期間が短くても計測期間を欠かない
+  const { count } = await prisma.auditLog.deleteMany({ where: { createdAt: { lt: threshold }, action: { not: 'USAGE' } } })
   return { deleted: count }
 }
 
