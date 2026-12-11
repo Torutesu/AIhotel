@@ -21,13 +21,13 @@ test('外部要因の画面とダウンロードCSVが一致し、日本語・�
     await dialog.getByRole('button',{name:'CSV出力',exact:true}).click()
     const download=await pending
     const stamp=new Date(Date.now()+9*3600000).toISOString().slice(0,10).replaceAll('-','')
-    expect(download.suggestedFilename()).toBe(`外部需要動向_${category}_${stamp}.csv`)
+    expect(download.suggestedFilename()).toBe(`外部需要動向_${category}_${stamp}_サンプル.csv`)
     const content=await readFile((await download.path())!,'utf8')
     expect(content.charCodeAt(0)).toBe(0xfeff)
     expect(content).toContain('\r\n')
     const rows=splitCsvRecords(content.slice(1)).filter(r=>r.raw).map(r=>splitCsvLine(r.raw).map(unescapeCsvCell))
-    expect(rows[0]).toEqual(['出どころ','区分','項目','状況','傾向','内容','指標','値','補足','根拠のURL'])
-    expect(rows.slice(1).every(r=>r.length===10&&r[1]===category)).toBe(true)
+    expect(rows[0]).toEqual(['出どころ','区分','項目','状況','傾向','内容','指標','値','補足','根拠のURL','データ区分'])
+    expect(rows.slice(1).every(r=>r.length===11&&r[1]===category&&r[10]==='デモ・サンプル')).toBe(true)
     for (const visible of visibleRows) {
       const matching=rows.slice(1).filter(r=>r[2]===visible.name)
       expect(matching).toHaveLength(Math.max(1,visible.kpis.length))
