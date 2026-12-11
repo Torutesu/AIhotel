@@ -51,7 +51,21 @@ COPY shared ./shared
 RUN pnpm --filter backend build
 
 # ---------------------------------------
-# Stage 3: runtime image
+# Stage 3: production-only deployment
+# ---------------------------------------
+FROM build AS deploy
+WORKDIR /app
+
+# backend と workspace 依存（shared）だけを production dependencies で固める。
+# frontend・e2e・pc-agent、テスト・lint 用の devDependencies は入れない。
+# prisma CLI は `migrate deploy` で使うため backend の production dependency に置く。
+RUN rm -rf /app/.deploy \
+  && pnpm --filter @hotel-revenue-system/backend deploy /app/.deploy --prod --legacy \
+  && cd /app/.deploy \
+  && ./node_modules/.bin/prisma generate
+
+# ---------------------------------------
+# Stage 4: runtime image
 # ---------------------------------------
 FROM node:22-slim AS runtime
 
@@ -62,27 +76,14 @@ RUN apt-get update \
 WORKDIR /app
 ENV NODE_ENV=production
 
-# Root-level workspace files (needed by pnpm's symlinked node_modules layout).
-# node_modules is copied as-is (including the generated Prisma client and the
-# prisma CLI used for `migrate deploy`); pruning devDependencies would drop
-# the CLI and the generated engine paths, so it is intentionally kept.
-COPY --from=build --chown=node:node /app/package.json ./package.json
-COPY --from=build --chown=node:node /app/pnpm-lock.yaml ./pnpm-lock.yaml
-COPY --from=build --chown=node:node /app/pnpm-workspace.yaml ./pnpm-workspace.yaml
-COPY --from=build --chown=node:node /app/node_modules ./node_modules
-
-# Backend runtime artifacts: compiled JS, node_modules (symlinks into the
-# root .pnpm store above), prisma/ (schema + migrations) for
-# `prisma migrate deploy`, and assets/ (Japanese font used by PDF reports).
-# shared の実行時コード（pricing・validation）。backend/node_modules/@hotel-revenue-system/shared は
-# ../../shared へのリンクなので、package.json（exports）と build 済みの dist/ を同じ場所に置く
-COPY --from=build --chown=node:node /app/shared/package.json ./shared/package.json
-COPY --from=build --chown=node:node /app/shared/dist ./shared/dist
-COPY --from=build --chown=node:node /app/backend/package.json ./backend/package.json
-COPY --from=build --chown=node:node /app/backend/node_modules ./backend/node_modules
-COPY --from=build --chown=node:node /app/backend/dist ./backend/dist
-COPY --from=build --chown=node:node /app/backend/prisma ./backend/prisma
-COPY --from=build --chown=node:node /app/backend/assets ./backend/assets
+# pnpm deploy の出力は backend/node_modules の中に shared も含めて自己完結している。
+# ルートの node_modules・frontend の依存はコピーしない。prisma/ は schema + migrations、
+# assets/ は PDF の日本語フォントに使う。
+COPY --from=deploy --chown=node:node /app/.deploy/package.json ./backend/package.json
+COPY --from=deploy --chown=node:node /app/.deploy/node_modules ./backend/node_modules
+COPY --from=deploy --chown=node:node /app/.deploy/dist ./backend/dist
+COPY --from=deploy --chown=node:node /app/.deploy/prisma ./backend/prisma
+COPY --from=deploy --chown=node:node /app/.deploy/assets ./backend/assets
 COPY --chown=node:node docker/backend-entrypoint.sh /app/backend/entrypoint.sh
 COPY --chown=node:node docker/database-url.mjs /app/backend/database-url.mjs
 
