@@ -104,6 +104,21 @@ export const demoShared = {
   usageReport(): Promise<import("@shared/types").UsageReport> {
     return call("/api/demo/usage")
   },
+  productionUsage(): Promise<import("@shared/types").UsageReport> {
+    return call("/api/demo/production-usage")
+  },
+  productionTenants(): Promise<import("@shared/types").ProductionUsageTenant[]> {
+    return call("/api/demo/production-usage?view=tenants")
+  },
+  assignProductionTenant(
+    tenantId: string,
+    agencyId: string | null,
+  ): Promise<{ tenantId: string; agencyId: string | null }> {
+    return call("/api/demo/production-usage", {
+      method: "PUT",
+      body: JSON.stringify({ tenantId, agencyId }),
+    })
+  },
   assignTrial(id: string, agencyId: string | null): Promise<TrialSummary> {
     return call(`/api/demo/trials/${encodeURIComponent(id)}/assignment`, { method: "PUT", body: JSON.stringify({ agencyId }) })
   },

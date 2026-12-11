@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { ChevronRight } from "lucide-react";
 import { useApiQuery } from "@/hooks/use-api-query";
-import { getUsageReport } from "@/lib/api/usage";
+import { getTrialUsageReport } from "@/lib/api/usage";
 import { ErrorState } from "@/components/error-state";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -27,7 +27,7 @@ export function OperationsUsage({
   scope?: "all" | "assigned";
 }) {
   const { data, loading, error, reload } = useApiQuery(
-    getUsageReport,
+    getTrialUsageReport,
     [],
     "活用状況を取得できませんでした",
   );
