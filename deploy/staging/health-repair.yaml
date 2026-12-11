@@ -1,0 +1,222 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: CloudWatch health checks for the existing Revest staging load balancer and host.
+Metadata:
+  AWSToolsMetrics:
+    AWSAgentToolkit: aws-cloudformation
+  com.aws.cloudformation.Context:
+    ref: [deploy/staging/README.md, docs/ui-review/2026-12-11-runtime-readiness-qa.md]
+    must:
+      - Use the dedicated staging instance role and staging load balancer.
+      - Only add monitoring resources; never replace the live instance or database.
+      - Keep credentials and notification recipient addresses out of this template.
+Parameters:
+  LoadBalancerFullName:
+    Type: String
+    AllowedPattern: 'app/[A-Za-z0-9-]+/[a-f0-9]+'
+  TargetGroupFullName:
+    Type: String
+    AllowedPattern: 'targetgroup/[A-Za-z0-9-]+/[a-f0-9]+'
+  MonitorInstanceId:
+    Type: String
+    AllowedPattern: 'i-[a-f0-9]{17}'
+  MonitorInstanceRoleName:
+    Type: String
+    AllowedPattern: 'revest-stg-[A-Za-z0-9-]+'
+Resources:
+  PublishHealthMetric:
+    Type: AWS::IAM::Policy
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Allow the staging host to publish its check result.
+        must: [Limit writes to the staging CloudWatch namespace.]
+    Properties:
+      PolicyName: !Sub '${AWS::StackName}-write-metric'
+      Roles: [!Ref MonitorInstanceRoleName]
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Action: cloudwatch:PutMetricData
+            Resource: '*'
+            Condition:
+              StringEquals:
+                cloudwatch:namespace: Revest/Staging
+  NoHealthyAlbTarget:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${AWS::StackName}-no-healthy-target'
+      AlarmDescription: No healthy target in the Revest staging target group.
+      Namespace: AWS/ApplicationELB
+      MetricName: HealthyHostCount
+      Dimensions:
+        - Name: LoadBalancer
+          Value: !Ref LoadBalancerFullName
+        - Name: TargetGroup
+          Value: !Ref TargetGroupFullName
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 3
+      DatapointsToAlarm: 2
+      Threshold: 1
+      ComparisonOperator: LessThanThreshold
+      TreatMissingData: breaching
+      ActionsEnabled: true
+      AlarmActions: [!Ref HealthTopic]
+      OKActions: [!Ref HealthTopic]
+  HostHealthCheckFailed:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${AWS::StackName}-host-health-failed'
+      AlarmDescription: Staging API, database or recalculation check failed or stopped reporting.
+      Namespace: Revest/Staging
+      MetricName: HostHealthy
+      Dimensions:
+        - Name: InstanceId
+          Value: !Ref MonitorInstanceId
+      Statistic: Minimum
+      Period: 60
+      EvaluationPeriods: 3
+      DatapointsToAlarm: 2
+      Threshold: 1
+      ComparisonOperator: LessThanThreshold
+      TreatMissingData: breaching
+      ActionsEnabled: true
+      AlarmActions: [!Ref HealthTopic]
+      OKActions: [!Ref HealthTopic]
+  NotificationKey:
+    Type: AWS::KMS::Key
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Properties:
+      Description: Encrypt Revest staging monitoring notifications only
+      EnableKeyRotation: true
+      Tags:
+        - Key: Project
+          Value: revest-health-repair
+      KeyPolicy:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AccountAdministration
+            Effect: Allow
+            Principal:
+              AWS: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:root'
+            Action: 'kms:*'
+            Resource: '*'
+          - Sid: AlarmEncryption
+            Effect: Allow
+            Principal:
+              Service: cloudwatch.amazonaws.com
+            Action: ['kms:Decrypt', 'kms:GenerateDataKey*']
+            Resource: '*'
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+              ArnLike:
+                aws:SourceArn: !Sub 'arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:${AWS::StackName}-*'
+          - Sid: QueueDeliveryEncryption
+            Effect: Allow
+            Principal:
+              Service: sns.amazonaws.com
+            Action: ['kms:Decrypt', 'kms:GenerateDataKey*']
+            Resource: '*'
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+              ArnEquals:
+                aws:SourceArn: !Sub 'arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:${AWS::StackName}-notifications'
+  HealthTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: !Sub '${AWS::StackName}-notifications'
+      KmsMasterKeyId: !GetAtt NotificationKey.Arn
+  TopicPolicy:
+    Type: AWS::SNS::TopicPolicy
+    Properties:
+      Topics: [!Ref HealthTopic]
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AllowScopedCloudWatchPublish
+            Effect: Allow
+            Principal:
+              Service: cloudwatch.amazonaws.com
+            Action: sns:Publish
+            Resource: !Ref HealthTopic
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+              ArnLike:
+                aws:SourceArn: !Sub 'arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:${AWS::StackName}-*'
+          - Sid: DenyInsecurePublish
+            Effect: Deny
+            Principal: '*'
+            Action: sns:Publish
+            Resource: !Ref HealthTopic
+            Condition:
+              Bool:
+                aws:SecureTransport: 'false'
+  VerificationQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub '${AWS::StackName}-verification'
+      KmsMasterKeyId: !GetAtt NotificationKey.Arn
+      MessageRetentionPeriod: 86400
+      VisibilityTimeout: 30
+  QueuePolicy:
+    Type: AWS::SQS::QueuePolicy
+    Properties:
+      Queues: [!Ref VerificationQueue]
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AllowScopedSnsDelivery
+            Effect: Allow
+            Principal:
+              Service: sns.amazonaws.com
+            Action: sqs:SendMessage
+            Resource: !GetAtt VerificationQueue.Arn
+            Condition:
+              ArnEquals:
+                aws:SourceArn: !Ref HealthTopic
+          - Sid: DenyInsecureQueueAccess
+            Effect: Deny
+            Principal: '*'
+            Action: 'sqs:*'
+            Resource: !GetAtt VerificationQueue.Arn
+            Condition:
+              Bool:
+                aws:SecureTransport: 'false'
+  VerificationSubscription:
+    Type: AWS::SNS::Subscription
+    DependsOn: QueuePolicy
+    Properties:
+      Protocol: sqs
+      TopicArn: !Ref HealthTopic
+      Endpoint: !GetAtt VerificationQueue.Arn
+      RawMessageDelivery: true
+  NotificationCanary:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${AWS::StackName}-qa-notification'
+      AlarmDescription: QA ONLY - synthetic notification and recovery test; no application outage
+      Namespace: Revest/QA
+      MetricName: NotificationCanary
+      Statistic: Minimum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: LessThanThreshold
+      TreatMissingData: notBreaching
+      ActionsEnabled: true
+      AlarmActions: [!Ref HealthTopic]
+      OKActions: [!Ref HealthTopic]
+Outputs:
+  LoadBalancerAlarmName:
+    Value: !Ref NoHealthyAlbTarget
+  HostAlarmName:
+    Value: !Ref HostHealthCheckFailed
+  NotificationTopicArn:
+    Value: !Ref HealthTopic
+  VerificationQueueUrl:
+    Value: !Ref VerificationQueue
+

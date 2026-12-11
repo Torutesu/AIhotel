@@ -1,0 +1,166 @@
+{
+  "revest-stg-qa-automation": {
+    "trust": {
+      "Version": "2012-10-17",
+      "Statement": [
+        {
+          "Effect": "Allow",
+          "Principal": {
+            "Service": "ssm.amazonaws.com"
+          },
+          "Action": "sts:AssumeRole",
+          "Condition": {
+            "StringEquals": {
+              "aws:SourceAccount": "255378883650"
+            },
+            "ArnLike": {
+              "aws:SourceArn": "arn:aws:ssm:ap-northeast-1:255378883650:automation-execution/*"
+            }
+          }
+        }
+      ]
+    },
+    "policies": {
+      "StagingQaCommands": {
+        "Version": "2012-10-17",
+        "Statement": [
+          {
+            "Effect": "Allow",
+            "Action": "ssm:SendCommand",
+            "Resource": [
+              "arn:aws:ec2:ap-northeast-1:255378883650:instance/i-06ba3ad5babadb971",
+              "arn:aws:ssm:ap-northeast-1::document/AWS-RunShellScript"
+            ]
+          },
+          {
+            "Effect": "Allow",
+            "Action": [
+              "ssm:GetCommandInvocation",
+              "ssm:ListCommandInvocations",
+              "ssm:ListCommands",
+              "ssm:DescribeInstanceInformation"
+            ],
+            "Resource": "*"
+          }
+        ]
+      }
+    }
+  },
+  "revest-stg-health-cfn": {
+    "trust": {
+      "Version": "2012-10-17",
+      "Statement": [
+        {
+          "Effect": "Allow",
+          "Principal": {
+            "Service": "cloudformation.amazonaws.com"
+          },
+          "Action": "sts:AssumeRole"
+        }
+      ]
+    },
+    "policies": {
+      "StagingHealthStack": {
+        "Version": "2012-10-17",
+        "Statement": [
+          {
+            "Effect": "Allow",
+            "Action": [
+              "cloudwatch:PutMetricAlarm",
+              "cloudwatch:DeleteAlarms",
+              "cloudwatch:DescribeAlarms",
+              "cloudwatch:TagResource",
+              "cloudwatch:UntagResource",
+              "cloudwatch:ListTagsForResource"
+            ],
+            "Resource": "arn:aws:cloudwatch:ap-northeast-1:255378883650:alarm:revest-stg-health-repair-*"
+          },
+          {
+            "Effect": "Allow",
+            "Action": [
+              "iam:GetRolePolicy",
+              "iam:PutRolePolicy",
+              "iam:DeleteRolePolicy"
+            ],
+            "Resource": "arn:aws:iam::255378883650:role/revest-stg-ssm"
+          }
+        ]
+      },
+      "StagingNotificationResources": {
+        "Version": "2012-10-17",
+        "Statement": [
+          {
+            "Effect": "Allow",
+            "Action": [
+              "sns:CreateTopic",
+              "sns:DeleteTopic",
+              "sns:GetTopicAttributes",
+              "sns:SetTopicAttributes",
+              "sns:TagResource",
+              "sns:UntagResource",
+              "sns:ListTagsForResource",
+              "sns:Subscribe"
+            ],
+            "Resource": "arn:aws:sns:ap-northeast-1:255378883650:revest-stg-health-repair-notifications"
+          },
+          {
+            "Effect": "Allow",
+            "Action": [
+              "sns:GetSubscriptionAttributes",
+              "sns:SetSubscriptionAttributes",
+              "sns:Unsubscribe"
+            ],
+            "Resource": "arn:aws:sns:ap-northeast-1:255378883650:revest-stg-health-repair-notifications:*"
+          },
+          {
+            "Effect": "Allow",
+            "Action": [
+              "sqs:CreateQueue",
+              "sqs:DeleteQueue",
+              "sqs:GetQueueAttributes",
+              "sqs:SetQueueAttributes",
+              "sqs:GetQueueUrl",
+              "sqs:TagQueue",
+              "sqs:UntagQueue",
+              "sqs:ListQueueTags"
+            ],
+            "Resource": "arn:aws:sqs:ap-northeast-1:255378883650:revest-stg-health-repair-verification"
+          },
+          {
+            "Effect": "Allow",
+            "Action": [
+              "kms:CreateKey"
+            ],
+            "Resource": "*",
+            "Condition": {
+              "StringEquals": {
+                "aws:RequestTag/Project": "revest-health-repair"
+              }
+            }
+          },
+          {
+            "Effect": "Allow",
+            "Action": [
+              "kms:TagResource",
+              "kms:UntagResource",
+              "kms:DescribeKey",
+              "kms:GetKeyPolicy",
+              "kms:PutKeyPolicy",
+              "kms:EnableKeyRotation",
+              "kms:GetKeyRotationStatus",
+              "kms:ListResourceTags",
+              "kms:ScheduleKeyDeletion",
+              "kms:CancelKeyDeletion"
+            ],
+            "Resource": "arn:aws:kms:ap-northeast-1:255378883650:key/*",
+            "Condition": {
+              "StringEquals": {
+                "aws:ResourceTag/Project": "revest-health-repair"
+              }
+            }
+          }
+        ]
+      }
+    }
+  }
+}
