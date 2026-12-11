@@ -6,6 +6,7 @@ import { PrismaClient } from '@prisma/client'
 import bcrypt from 'bcryptjs'
 import { randomBytes, createHash } from 'node:crypto'
 import { todayJst, addUtcDays } from '../lib/date.js'
+import { config } from '../lib/config.js'
 import { processCaptureRecomputations } from '../services/captureRecomputeService.js'
 import { answerChat } from '../services/aiChat.js'
 import type { MessagesClient } from '../services/externalSignals/agent/collect.js'
@@ -143,6 +144,11 @@ suite('毎日の予約取得: 履歴・最新値・計算・UIの施設分離 (T
     const path = '/api/v1/integrations/imports/site-controller-rates'
     const body = { runId: 'tl-first', source: 'TL_LINCOLN', capturedAt: new Date(Date.now() - 1000).toISOString(), rateGroupCode: 'BASE', roomTypeCode: '', stayFrom: iso(stay), stayTo: iso(stay), complete: true, rows: [{ date: iso(stay), rankCode: 'TL-A1', price1P: 12000 }] }
     expect((await post(path, { ...body, hotelId: B })).status).toBe(403)
+    const trial = await post(path, { ...body, dryRun: true, complete: false })
+    expect(trial.status).toBe(200)
+    expect(trial.body.data).toEqual({ dryRun: true, duplicate: false, rows: 1, runId: body.runId })
+    expect((await post(path, { ...body, complete: false })).status).toBe(400)
+    expect(await db.siteControllerCapture.count({ where: { hotelId: A } })).toBe(0)
     const accepted = await post(path, body)
     expect(accepted.status).toBe(200)
     const { receiptId, receivedAt } = accepted.body.data
@@ -160,6 +166,9 @@ suite('毎日の予約取得: 履歴・最新値・計算・UIの施設分離 (T
     expect(all.status, JSON.stringify(all.body)).toBe(200)
     const observed = all.body.data.calendar.find((d: { date: string }) => d.date === iso(stay))
     expect(observed.currentScRankCode).toBe('TL-A1')
+    expect(observed.recommendedRank).toBeNull()
+    expect(observed.recommendationHold).toBe('料金ランク未登録')
+    expect((await post(path, { ...body, dryRun: true, complete: false })).body.data.duplicate).toBe(true)
     expect(observed.currentScReceiptId).toBe(receiptId)
     expect(observed.currentScReceivedAt).toBe(receivedAt)
     const history = await request(app).get('/api/v1/settings/integration-runs')
@@ -187,6 +196,28 @@ suite('毎日の予約取得: 履歴・最新値・計算・UIの施設分離 (T
     expect(prompts[0]).not.toContain('OTHER-CHAIN')
     expect(prompts[0]).not.toContain('OTHER-GROUP')
     expect(prompts[0]).not.toContain('TYPE-TWN')
+  })
+
+  it('TL専用の施設では別プラン・別グループ・PMSの送信を拒否する', async () => {
+    const path = '/api/v1/integrations/imports/site-controller-rates'
+    const binding = { tenantId: A, hotelId: A, apiBaseUrl: 'https://test.example.com', facilityId: 'example',
+      facilityName: A, netGroup: 'テスト', plans: ['朝食'], rateGroupCode: 'BASE', roomTypeCode: '' }
+    config.TL_OBSERVATION_BINDINGS.push(binding)
+    try {
+      const capturedAt = new Date().toISOString()
+      const digest = (plan: string) => createHash('sha256').update(JSON.stringify([
+        'TL-v1', binding.apiBaseUrl, A, binding.facilityId, A, binding.netGroup, [plan], 'BASE', '', capturedAt, [iso(stay) + ',BR'],
+      ])).digest('hex')
+      const data = { hotelId: A, runId: digest('朝食'), source: 'TL_LINCOLN', capturedAt, rateGroupCode: 'BASE',
+        roomTypeCode: '', stayFrom: iso(stay), stayTo: iso(stay), complete: false, dryRun: true, rows: [{ date: iso(stay), rankCode: 'BR' }] }
+      expect((await post(path, data)).status).toBe(200)
+      expect((await post(path, { ...data, runId: digest('夕食') })).status).toBe(403)
+      expect((await post(path, { ...data, rateGroupCode: 'OTHER' })).status).toBe(403)
+      expect((await post(path, { ...data, rows: [{ date: iso(stay), rankCode: 'BQ' }] })).status).toBe(403)
+      expect((await post(base, capture('pms-blocked'))).status).toBe(403)
+    } finally {
+      config.TL_OBSERVATION_BINDINGS.pop()
+    }
   })
 
   it('予約ゼロの完全な取得も保存し、当日のOTBをゼロにする', async () => {
@@ -222,5 +253,43 @@ suite('毎日の予約取得: 履歴・最新値・計算・UIの施設分離 (T
     await db.reservationCapture.updateMany({ where: { hotelId: A }, data: { capturedAt: new Date(Date.now() - 31 * 3600000) } })
     expect((await hold(A))(stay)).toBe('予約取得から30時間超')
     expect((await hold(B))(stay)).toBeNull()
+  })
+
+  it('同月の2日照会は部分更新と古い取得の遅着後も日別の最新ランクを返す', async () => {
+    const path = '/api/v1/integrations/imports/site-controller-rates'
+    const first = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() + 1, 16))
+    const second = addUtcDays(first, 1)
+    const rows = [{ date: iso(first), rankCode: 'AA' }, { date: iso(second), rankCode: 'BR' }]
+    const send = (runId: string, age: number, entries: typeof rows) => post(path, {
+      runId, source: 'TL_LINCOLN', capturedAt: new Date(Date.now() - age).toISOString(), rateGroupCode: 'BASE',
+      roomTypeCode: '', stayFrom: iso(first), stayTo: entries.length === 2 ? iso(second) : iso(first), complete: true, rows: entries,
+    })
+    expect((await send('two-days', 5000, [...rows].reverse())).status).toBe(200)
+    expect((await send('first-new', 1000, [{ date: iso(first), rankCode: 'BR' }])).status).toBe(200)
+    expect((await send('late-old', 10000, rows.map(row => ({ ...row, rankCode: 'BQ' })))).status).toBe(200)
+    const { dailyChat } = await import('../services/dailyChat.js')
+    const answer = await dailyChat(A, `${first.getUTCFullYear()}年${first.getUTCMonth()+1}月16日と17日の現在ランクは？`, today)
+    for (const date of [first, second]) expect(answer).toContain(iso(date) + '　TL現在ランク BR')
+    expect(answer).not.toContain('BQ')
+  })
+
+  it('90日超の予約も80段階の自施設料金表で計算し、画面とチャットで照合できる', async () => {
+    const far = addUtcDays(today, 120)
+    await db.priceRank.createMany({ data: Array.from({ length: 80 }, (_, index) => ({
+      tenantId: A, hotelId: A, rank: index + 1, label: 'TEST' + (index + 1), price1P: 10000 + index * 100, price2P: 20000 + index * 100,
+    })) })
+    const data = capture('four-months', [{ ...r(48), checkInDate: iso(far) }], { stayFrom: iso(today), stayTo: iso(far) })
+    expect((await post(base, data)).status).toBe(200)
+    expect((await commit('four-months')).body.data.status).toBe('APPLIED')
+    expect((await processCaptureRecomputations()).some(j => j.hotelId === A && j.ok)).toBe(true)
+    const rec = await db.aiPriceRecommendation.findFirstOrThrow({ where: { hotelId: A, date: far } })
+    expect(rec.recommendedRank).toBeGreaterThan(0)
+    expect(rec.recommendedRank).toBeLessThanOrEqual(80)
+    expect(rec.recommendedPrice).toBe(10000 + (rec.recommendedRank! - 1) * 100)
+    expect(rec.predictedOccupancy).toBeGreaterThanOrEqual(0.96)
+    const { dailyChat } = await import('../services/dailyChat.js')
+    const reply = await dailyChat(A, `${far.getUTCFullYear()}年${far.getUTCMonth()+1}月${far.getUTCDate()}日の予約と推奨ランクは？`, today)
+    expect(reply).toContain('予約 48室、残室 2室')
+    expect(reply).toContain('推奨ランク TEST' + rec.recommendedRank + '（')
   })
 })

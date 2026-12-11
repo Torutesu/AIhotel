@@ -348,6 +348,10 @@ describeIntegration('受信の記録と通知（#141・#144）', () => {
           hash: 'other', rows: [{ date: stayDate, rankCode: 'B' }],
         },
       })
+      await prisma.siteControllerCapture.create({
+        data: { tenantId: TENANT, hotelId: HOTEL_INGEST, runId: 'fresh-room', capturedAt: now, roomTypeCode: 'TWN',
+          rateGroupCode: 'BASE', stayFrom: new Date(stayDate), stayTo: new Date(stayDate), hash: 'twn', rows: capture.rows },
+      })
       const pms = await request(app).post('/api/v1/integrations/imports/otb')
         .set('Authorization', `Bearer ${keys[HOTEL_INGEST].key}`)
         .send({ capturedDate: '2026-11-01', rows: [{ stayDate, roomsBooked: 3 }] })

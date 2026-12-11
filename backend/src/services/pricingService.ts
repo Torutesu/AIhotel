@@ -86,7 +86,7 @@ export async function getPricingCalendarService(hotelId: string, year: number, m
   ])
 
   const [scDays, hold] = await Promise.all([
-    loadSiteControllerDays(hotelId, start, end, roomType?.code ?? ''),
+    loadSiteControllerDays(hotelId, start, addUtcDays(end, -1), roomType?.code ?? ''),
     loadRecommendationHold(hotelId, start, addUtcDays(end, -1), today),
   ])
   const totalRooms = hotel.totalRooms
@@ -109,8 +109,11 @@ export async function getPricingCalendarService(hotelId: string, year: number, m
   const calendar = context.days.map((day, index) => {
     const key = day.toISOString().slice(0, 10)
     const candidate = recommendationByDate.get(key)
-    const recommendationHold = hold(day, candidate?.computedAt)
-    const rec = recommendationHold ? undefined : candidate
+    const dataHold = hold(day, candidate?.computedAt)
+    const rec = dataHold ? undefined : candidate
+    const missingRank = rec?.recommendedRank != null && !rankByNumber.has(rec.recommendedRank)
+    const recommendationHold = dataHold ?? (day < today ? null :
+      priceRanks.length === 0 ? '料金ランク未登録' : missingRank ? '対象ランクが無効' : null)
     const actual = actualByDate.get(key)
     const rank = rec?.recommendedRank != null ? rankByNumber.get(rec.recommendedRank) : undefined
     const compPrices = competitorByDate.get(key)
@@ -157,8 +160,8 @@ export async function getPricingCalendarService(hotelId: string, year: number, m
       currentScStale: scDays.get(key)?.stale ?? false,
       currentScRateGroupCode: hotel.scRateGroupCode,
       demandLevel: rec?.demandLevel ?? null,
-      recommendedRank: rec?.recommendedRank ?? null,
-      recommendedPrice: rec?.recommendedPrice ?? null,
+      recommendedRank: recommendationHold ? null : rec?.recommendedRank ?? null,
+      recommendedPrice: recommendationHold ? null : rec?.recommendedPrice ?? null,
       rankLabel: rank?.label ?? null,
       price1P: rank?.price1P ?? null,
       price2P: rank?.price2P ?? null,
@@ -173,7 +176,7 @@ export async function getPricingCalendarService(hotelId: string, year: number, m
       competitorMaxPrice: maxOf(compPrices ?? []),
       confidence: rec?.confidence ?? null,
       // 推奨理由（#24 E4）。推奨の無い日と、この列を足す前に作った推奨は null
-      rationale: rec?.rationale ?? null,
+      rationale: recommendationHold ? null : rec?.rationale ?? null,
       // 日割り予算（月次予算を前年同曜日の販売室数の比で配ったもの）
       budgetRooms: budget.rooms,
       budgetOccupancy: budget.occupancy,

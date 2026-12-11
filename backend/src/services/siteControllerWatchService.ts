@@ -49,7 +49,7 @@ export async function checkSiteControllerWatchService(deps: RunServiceDeps = {})
     try {
       const rateGroupCode = hotel.scRateGroupCode
       const latest = rateGroupCode ? await prisma.siteControllerCapture.findFirst({
-        where: { tenantId, hotelId, source: 'TL_LINCOLN', rateGroupCode, capturedAt: { lte: now } },
+        where: { tenantId, hotelId, source: 'TL_LINCOLN', rateGroupCode, roomTypeCode: '', capturedAt: { lte: now } },
         orderBy: { capturedAt: 'desc' },
         select: { capturedAt: true },
       }) : null

@@ -231,6 +231,9 @@ describeIntegration('デモ画面の修正で足した API（2026-10）', () => 
         budgetOccupancy: null,
       })
 
+      const activeRank = await prisma.priceRank.create({
+        data: { hotelId: HOTEL_A, tenantId: TENANT_A, rank: 20, label: 'R20', price1P: 11000, price2P: 22000 },
+      })
       const nextRes = await get('/api/v1/pricing/calendar', tokens.operator, {
         hotelId: HOTEL_A,
         year: next.getUTCFullYear(),
@@ -238,6 +241,7 @@ describeIntegration('デモ画面の修正で足した API（2026-10）', () => 
         roomTypeId: ROOM_TYPE_A2,
       })
       const all = await get('/api/v1/pricing/calendar', tokens.operator, { hotelId: HOTEL_A, year: next.getUTCFullYear(), month: next.getUTCMonth() + 1 })
+      await prisma.priceRank.delete({ where: { id: activeRank.id } })
       expect(all.body.data.roomType).toBeNull()
       const day15 = nextRes.body.data.calendar[14]
       // 予測 70室 × 販売構成 20/60 = 23室 ÷ 40室、ADR は 11,000 × (14,000 ÷ 12,000)

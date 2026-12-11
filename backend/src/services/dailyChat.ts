@@ -1,13 +1,35 @@
 import { prisma } from '../lib/prisma.js'
 import { todayJst } from '../lib/date.js'
 import { getPricingCalendarService } from './pricingService.js'
+import { loadSiteControllerDays } from './siteControllerCaptureService.js'
 import { resolveChatFocus } from './aiComments/chatFacts.js'
 
 const localTime = (d: Date) => new Date(d.getTime() + 9 * 3600000).toISOString().slice(0, 16).replace('T', ' ')
 
+// Two explicitly named dates. Read both days together so the two answers share one DB snapshot.
+async function twoTlRanks(hotelId: string, q: string, today: Date) {
+  const pair = q.match(/^(?:TL(?:リンカーン)?の?)?((?:\d{4}年)?\d{1,2}月)(\d{1,2})日(?:と|・|、)(\d{1,2})日の(?:TL(?:リンカーン)?の?)?(?:現在の?)?(?:料金|販売)?ランク(?:は|を教えて)?[?。]?$/i)
+  if (!pair) return null
+  const dates = [pair[2], pair[3]].map(day => resolveChatFocus(pair[1] + day + '日', undefined, today))
+  if (dates.some(item => item.to.getTime() - item.from.getTime() !== 6 * 86400000)) return null
+  const [first, second] = dates.map(item => new Date(item.from.getTime() + 3 * 86400000))
+  if (first < today || second <= first) return null
+  const observed = await loadSiteControllerDays(hotelId, first, second)
+  return [first, second].map(date => {
+    const key = date.toISOString().slice(0, 10)
+    const row = observed.get(key)
+    if (!row) return key + '　TL現在ランク 未取得'
+    return key + '　TL現在ランク ' + (row.rankCode ?? '未設定') + '（' + row.rateGroupCode + '、' +
+      localTime(new Date(row.capturedAt)) + ' 日本時間取得）' + (row.stale ? '（取得が古い）' : '')
+  }).join('\n')
+}
+
 /** Explicit, single-day lookups only. Never synthesize a recommendation while the import is pending. */
 export async function dailyChat(hotelId: string, question: string, today = todayJst()) {
-  const q = question.normalize('NFKC')
+  const q = question.normalize('NFKC').trim()
+  const pair = await twoTlRanks(hotelId, q.replace(/\s+/g, ''), today)
+  if (pair) return pair
+  if (/(?:月|日)\s*(?:と|・|、|から|〜|~)\s*\d{1,2}日/.test(q)) return null
   const dates = q.match(/(?:\d{4}[年/])?\d{1,2}(?:月\d{1,2}日|\/\d{1,2})|明後日|今日|明日/g)
   if (dates?.length !== 1 || !/予約|残室|売上|ランク|稼働率|推奨|人数/.test(q) ||
       /変更して|送信して|比較|から.*まで|理由|なぜ|何故|前年|先週|キャンセル|取消|団体|部屋タイプ|[〜~]/.test(q)) return null

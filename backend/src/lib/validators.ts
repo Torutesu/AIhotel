@@ -1458,7 +1458,8 @@ export const siteControllerCaptureSchema = z.object({
   roomTypeCode: z.string().trim().max(50).default(''),
   stayFrom: importDateSchema,
   stayTo: importDateSchema,
-  complete: z.literal(true),
+  complete: z.boolean(),
+  dryRun: z.boolean().optional(),
   rows: z.array(z.object({
     date: importDateSchema,
     rankCode: z.string().trim().min(1).max(50).nullable(),
@@ -1466,5 +1467,6 @@ export const siteControllerCaptureSchema = z.object({
     price2P: z.number().int().min(0).max(10000000).nullable().optional(),
     price3P: z.number().int().min(0).max(10000000).nullable().optional(),
   }).strict()).min(1).max(401),
-}).refine((d) => d.stayFrom <= d.stayTo && (Date.parse(d.stayTo) - Date.parse(d.stayFrom)) / 86400000 <= 400, { path: ['stayTo'], message: '対象期間は400日以内です' })
+}).strict().refine(d => d.complete || d.dryRun === true, { path: ['complete'], message: '保存には全日分の確定が必要です' })
+  .refine((d) => d.stayFrom <= d.stayTo && (Date.parse(d.stayTo) - Date.parse(d.stayFrom)) / 86400000 <= 400, { path: ['stayTo'], message: '対象期間は400日以内です' })
 export type SiteControllerCaptureInput = z.infer<typeof siteControllerCaptureSchema>

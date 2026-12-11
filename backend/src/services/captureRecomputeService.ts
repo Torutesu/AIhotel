@@ -2,7 +2,7 @@ import { recordIntegrationRunService } from './integrationRunService.js'
 import { randomUUID } from 'node:crypto'
 import { prisma } from '../lib/prisma.js'
 import { config } from '../lib/config.js'
-import { todayJst } from '../lib/date.js'
+import { addUtcDays, todayJst } from '../lib/date.js'
 import { recomputeForecastService } from './forecast/forecastService.js'
 import { recomputeSimulationService } from './pricingService.js'
 import { createKpiSnapshotService } from './dashboardService.js'
@@ -33,7 +33,7 @@ export async function processCaptureRecomputations() {
     })
     if (!claimed) continue
     try {
-      await recomputeCapturedHotel(capture.hotelId)
+      await recomputeCapturedHotel(capture.hotelId, capture.stayTo)
       await recordIntegrationRunService({ tenantId: capture.tenantId, hotelId: capture.hotelId, integrationKeyId: null, kind: 'recompute', status: 'SUCCEEDED', message: '受信後の予測・着地・集計の再計算が完了しました' })
       await prisma.reservationCapture.updateMany({ where: { id: capture.id, recomputeLease: lease }, data: { recomputeStatus: 'SUCCEEDED', recomputeError: null } })
       results.push({ captureId: capture.id, hotelId: capture.hotelId, ok: true })
@@ -47,10 +47,12 @@ export async function processCaptureRecomputations() {
   return results
 }
 
-export async function recomputeCapturedHotel(hotelId: string) {
+export async function recomputeCapturedHotel(hotelId: string, stayTo?: Date) {
   const today = todayJst(), year = today.getUTCFullYear(), month = today.getUTCMonth() + 1
   await checkDataFreshnessService(hotelId, today)
-  await recomputeForecastService(hotelId)
+  // Cover the entire forward part of the snapshot, bounded by the import window.
+  const horizon = stayTo && stayTo > addUtcDays(today, 90) ? new Date(Math.min(stayTo.getTime(), addUtcDays(today, 400).getTime())) : undefined
+  await recomputeForecastService(hotelId, today, horizon)
   const months = Array.from({ length: config.DAILY_JOB_MONTHS_AHEAD + 1 }, (_, i) => {
     const date = new Date(Date.UTC(year, month - 1 + i, 1))
     return { year: date.getUTCFullYear(), month: date.getUTCMonth() + 1 }

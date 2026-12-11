@@ -169,6 +169,9 @@ describeIntegration('新しいテナントの立ち上げと、開業直後の�
     expect(res.status, JSON.stringify(res.body)).toBe(200)
     const rec = await prisma.aiPriceRecommendation.findFirstOrThrow({ where: { hotelId, date: stay, roomTypeId: null } })
     const cold = (rec.rationale as { adjustments: Array<{ key: string; input?: Record<string, unknown> }> }).adjustments.find((a) => a.key === 'coldStart')
+    expect(rec.recommendedRank).toBeNull()
+    expect(rec.recommendedPrice).toBeNull()
+    expect(rec.rationale).toMatchObject({ recommendedRank: null, factors: [] })
     expect(cold?.input?.method).toBe('extrapolated')
     // 宿泊特化の残14日の典型の割合 0.65 → 60 ÷ 0.65 ÷ 120 ≈ 77%。典型 78% と混ぜる
     expect(rec.predictedOccupancy).toBeGreaterThan(0.7)

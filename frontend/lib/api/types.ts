@@ -382,7 +382,7 @@ export interface CreatePriceBoundInput {
 export interface RecommendationRationale {
   version: 1
   modelVersion: string
-  recommendedRank: number
+  recommendedRank: number | null
   factors: Array<{
     key: "occupancy" | "adr" | "competitor"
     rank: number
