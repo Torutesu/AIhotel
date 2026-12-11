@@ -1,0 +1,64 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: CloudWatch health checks for the existing Revest staging load balancer and host.
+Metadata:
+  AWSToolsMetrics:
+    AWSAgentToolkit: aws-cloudformation
+  com.aws.cloudformation.Context:
+    ref: [infra/terraform/staging/README.md]
+    must:
+      - Use the dedicated staging load balancer and host.
+      - No alarm actions until an operations destination is provisioned.
+Parameters:
+  LoadBalancerFullName:
+    Type: String
+    AllowedPattern: 'app/[A-Za-z0-9-]+/[a-f0-9]+'
+  TargetGroupFullName:
+    Type: String
+    AllowedPattern: 'targetgroup/[A-Za-z0-9-]+/[a-f0-9]+'
+  MonitorInstanceId:
+    Type: String
+    AllowedPattern: 'i-[a-f0-9]{17}'
+Resources:
+  NoHealthyAlbTarget:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${AWS::StackName}-no-healthy-target'
+      AlarmDescription: No healthy target in the Revest staging target group.
+      Namespace: AWS/ApplicationELB
+      MetricName: HealthyHostCount
+      Dimensions:
+        - Name: LoadBalancer
+          Value: !Ref LoadBalancerFullName
+        - Name: TargetGroup
+          Value: !Ref TargetGroupFullName
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 3
+      DatapointsToAlarm: 2
+      Threshold: 1
+      ComparisonOperator: LessThanThreshold
+      TreatMissingData: breaching
+      ActionsEnabled: false
+  HostHealthCheckFailed:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${AWS::StackName}-host-health-failed'
+      AlarmDescription: Staging API, database or recalculation check failed or stopped reporting.
+      Namespace: Revest/Staging
+      MetricName: HostHealthy
+      Dimensions:
+        - Name: InstanceId
+          Value: !Ref MonitorInstanceId
+      Statistic: Minimum
+      Period: 60
+      EvaluationPeriods: 3
+      DatapointsToAlarm: 2
+      Threshold: 1
+      ComparisonOperator: LessThanThreshold
+      TreatMissingData: breaching
+      ActionsEnabled: false
+Outputs:
+  LoadBalancerAlarmName:
+    Value: !Ref NoHealthyAlbTarget
+  HostAlarmName:
+    Value: !Ref HostHealthCheckFailed

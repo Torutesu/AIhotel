@@ -1,0 +1,17 @@
+[Unit]
+Description=Publish Revest staging health to CloudWatch
+After=network-online.target revest-backend.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=postgres
+EnvironmentFile=/etc/revest-monitor
+Environment=AWS_CONFIG_FILE=/dev/null AWS_SHARED_CREDENTIALS_FILE=/dev/null
+ExecStart=/usr/bin/python3 /opt/revest-monitor/health.py --region ${MONITOR_AWS_REGION} --instance-id ${MONITOR_INSTANCE_ID}
+Environment="PGOPTIONS=-c default_transaction_read_only=on -c statement_timeout=5000"
+TimeoutStartSec=50s
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+PrivateTmp=yes

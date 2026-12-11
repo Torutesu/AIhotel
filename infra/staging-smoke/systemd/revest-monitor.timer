@@ -1,0 +1,10 @@
+[Unit]
+Description=Check Revest staging health once per minute
+
+[Timer]
+OnCalendar=*-*-* *:*:00
+AccuracySec=1s
+Unit=revest-monitor.service
+
+[Install]
+WantedBy=timers.target
