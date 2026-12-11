@@ -91,13 +91,13 @@ export async function runAgent(config, deps) {
     if (body.hotelId && body.hotelId !== config.expectedHotelId) throw new ApiError('再送データの施設IDが端末設定と違います', { retryable: false })
     return deps.api.post(path, { ...body, hotelId: config.expectedHotelId })
   } }
-  if (deps.serverDryRun && (config.reservationSnapshots || config.datasets.some((d) => d.kind === 'site-controller-rates'))) return { code: EXIT.CONFIG, message: '履歴送信は server-dry-run に対応していません。検証用施設で試してください' }
+  if (deps.serverDryRun && config.reservationSnapshots) return { code: EXIT.CONFIG, message: '履歴送信は server-dry-run に対応していません。検証用施設で試してください' }
   const now = deps.now ?? new Date()
   const startedAt = now.toISOString()
   const authWait = await readFile(join(config.stateDir, 'auth-required.json')).then(() => true, () => false)
   if (authWait) {
     const message = 'TL_LINCOLN AUTH_REQUIRED: 二段階認証待ちです。取得・最新値の更新を中断しました。認証後に再取得してください'
-    await sendReport({ ...deps, api, expectedHotelId: config.expectedHotelId }, { status: 'ABORTED', startedAt, finishedAt: new Date().toISOString(), message })
+    if (!deps.serverDryRun) await sendReport({ ...deps, api, expectedHotelId: config.expectedHotelId }, { status: 'ABORTED', startedAt, finishedAt: new Date().toISOString(), message })
     return { code: EXIT.ABORTED, message }
   }
 
@@ -113,7 +113,7 @@ export async function runAgent(config, deps) {
   for (const ds of config.datasets) {
     for (const file of await findFiles(config.workDir, ds.file)) {
       const info = await stat(file).catch(() => null)
-      if (info && now.getTime() - info.mtimeMs > maxAgeMs) {
+      if (!deps.serverDryRun && !deps.keepSource && info && now.getTime() - info.mtimeMs > maxAgeMs) {
         await rm(file, { force: true })
         logger.warn(`古い CSV を消しました（${config.maxSourceAgeHours}時間を過ぎたもの）`, { file })
       }
@@ -185,7 +185,7 @@ export async function runAgent(config, deps) {
     const bd = await checkBusinessDate(config.businessDate, { workDir: config.workDir, now, latestDailyDate })
     if (!bd.ok) {
       logger.warn(bd.message)
-      await sendReport({ ...deps, api, expectedHotelId: config.expectedHotelId }, { status: 'ABORTED', startedAt, finishedAt: new Date().toISOString(), message: bd.message })
+      if (!deps.serverDryRun) await sendReport({ ...deps, api, expectedHotelId: config.expectedHotelId }, { status: 'ABORTED', startedAt, finishedAt: new Date().toISOString(), message: bd.message })
       return { code: EXIT.ABORTED, message: bd.message }
     }
     logger.info(bd.message)
@@ -204,6 +204,7 @@ export async function runAgent(config, deps) {
       logger.error(message)
       return { code: EXIT.FAILED, message }
     }
+    if (deps.serverDryRun) return { code: EXIT.FAILED, message: '接続確認に失敗したため試行を中止しました' }
     offline = true
     logger.warn(`レブストに接続できません。今回の分は暗号化してためます（${error instanceof Error ? error.message : String(error)}）`)
   }
@@ -226,7 +227,8 @@ export async function runAgent(config, deps) {
         continue
       }
       try {
-        await api.post(entry.path, entry.body)
+        const result = await api.post(entry.path, entry.body)
+        logger.info('再送の受領確認', { result: summarizeResult(result) })
         await outbox.remove(file)
         sent.push(`再送 ${entry.kind === 'runs' ? '実行の報告' : describe(entry)}`)
       } catch (error) {
@@ -248,7 +250,10 @@ export async function runAgent(config, deps) {
     for (const payload of payloads) {
       const path = payload.path ?? def.path
       const pinnedBody = { ...payload.body, hotelId: config.expectedHotelId }
-      const body = deps.serverDryRun ? { ...pinnedBody, dryRun: true } : pinnedBody
+      // Older TL servers only accept complete=true. Fail closed on version mismatch.
+      const body = deps.serverDryRun
+        ? { ...pinnedBody, dryRun: true, ...(ds.kind === 'site-controller-rates' ? { complete: false } : {}) }
+        : pinnedBody
       if (offline && !deps.serverDryRun) {
         await outbox.put({ ...payload, body: pinnedBody, path, createdAt: new Date().toISOString() })
         queued++
@@ -310,7 +315,11 @@ function summarizeResult(result) {
   if (!result || typeof result !== 'object') return null
   /** @type {Record<string, unknown>} */
   const out = {}
-  for (const [k, v] of Object.entries(result)) if (typeof v === 'number' || typeof v === 'boolean') out[k] = v
+  for (const [k, v] of Object.entries(result)) {
+    if (typeof v === 'number' || typeof v === 'boolean') out[k] = v
+    if (k === 'receiptId' && typeof v === 'string' && /^c[a-z0-9]{24}$/.test(v)) out[k] = v
+    if (k === 'receivedAt' && typeof v === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(v)) out[k] = v
+  }
   return out
 }
 

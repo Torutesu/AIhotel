@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { loadConfig } from './config.mjs'
 import { readIntegrationKey } from './credential.mjs'
 import { createApi, ApiError } from './api.mjs'
+import { tapStructure } from './tap-inspect.mjs'
 import { createOutbox } from './outbox.mjs'
 import { acquireLock } from './lock.mjs'
 import { createLogger, pruneLogs } from './log.mjs'
@@ -19,6 +20,7 @@ const HELP = `レブスト 取得 PC の送信プログラム
 使い方: node revst-agent.mjs <コマンド> [--config config.json]
 
   status                 鍵と回線を確かめる（ホテル名とサーバーの時刻を出す）
+  tap-structure <CSV>    TAPの帳票構造と既知の項目名だけを端末内で確認する
   inspect <CSV>          CSV の見出し・行数・文字コードを出す（対応表を書くとき）。個人情報らしい列に印を付ける
                            --headerRow N   見出しの行（既定 1）  --encoding shift_jis|utf-8|auto
   convert                設定どおりに CSV を読んで変換し、結果を出す（送らない）
@@ -55,6 +57,16 @@ export async function main(argv) {
   if (command === 'help' || command === '--help') {
     console.log(HELP)
     return EXIT.OK
+  }
+
+  if (command === 'tap-structure') {
+    try {
+      console.log(JSON.stringify(tapStructure(await readFile(positionals[1])), null, 2))
+      return EXIT.OK
+    } catch {
+      console.error('TAPのCSVを確認できません。パス・文字コード・区切りを確認してください')
+      return EXIT.CONFIG
+    }
   }
 
   if (command === 'inspect') {

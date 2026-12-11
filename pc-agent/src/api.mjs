@@ -76,7 +76,8 @@ export function createApi(options) {
         if (res.ok && json?.success === true && json.data != null) {
           const payload = /** @type {Record<string, any>} */ (body)
           if (!path.endsWith('/site-controller-rates') ||
-              (json.data.runId === payload.runId && json.data.rows === payload.rows.length)) return json.data
+              (json.data.runId === payload.runId && json.data.rows === payload.rows.length &&
+                (payload.dryRun === true ? json.data.dryRun === true : json.data.dryRun !== true))) return json.data
         }
         if (res.ok || (res.status >= 300 && res.status < 400)) {
           throw new ApiError('レブストの受領確認ができません', { status: res.status, retryable: true })
