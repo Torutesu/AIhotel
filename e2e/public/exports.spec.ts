@@ -17,7 +17,7 @@ for (const theme of ['light','dark']) {
         const pending = page.waitForEvent('download')
         await card.getByRole('button',{name:button,exact:true}).click()
         const download = await pending
-        expect(download.suggestedFilename()).toContain('_サンプル.')
+        expect(download.suggestedFilename().normalize('NFC')).toContain('_サンプル.')
         const path = test.info().outputPath(`${theme}-${width}.${ext}`)
         await download.saveAs(path)
         const bytes = await readFile(path)
