@@ -1,4 +1,5 @@
-import type { Prisma } from '@prisma/client'
+import { randomUUID } from 'node:crypto'
+import { Prisma } from '@prisma/client'
 import { prisma } from '../lib/prisma.js'
 import { todayJst } from '../lib/date.js'
 import type { ImportBookingCurveInput, ImportOtbInput, ImportReservationsInput } from '../lib/validators.js'
@@ -73,14 +74,42 @@ export async function importOtbService(input: ImportOtbInput): Promise<ImportOtb
     dryRun: input.dryRun,
     dates: present.map((r) => r.stayDate),
     extra: { capturedDate, skippedNoData: input.rows.length - present.length },
-    existing: await prisma.bookingCurveData.count({
-      where: { hotelId: hotel.id, OR: keyed.map((k) => ({ stayDate: k.stayDate, daysBefore: k.daysBefore })) },
-    }),
+    existing: await countExistingCurvePoints(prisma, hotel.id, keyed),
     write: (tx) => upsertCurvePoints(tx, hotel, keyed, () => capturedAt),
   })
 }
 
 type CurvePoint = { stayDate: Date; daysBefore: number; roomsBooked: number }
+
+const CURVE_SQL_CHUNK_SIZE = 500
+
+function chunks<T>(items: T[], size: number): T[][] {
+  const out: T[][] = []
+  for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size))
+  return out
+}
+
+const curveStayDate = (date: Date) => date.toISOString().slice(0, 10)
+// timestamp without time zone には UTC の壁時計を入れる約束。raw SQL では JS の Date がDBのタイムゾーンでずれるため、
+// タイムゾーンを持たない UTC の文字列にしてから入れる
+const curveCapturedAt = (date: Date) => date.toISOString().slice(0, -1)
+
+// 予約明細から作ると1回に数万点になるため、1行ずつの upsert や巨大な OR 条件ではトランザクションの制限時間に間に合わない。
+// PostgreSQL の複合 IN / INSERT ... ON CONFLICT を500行ごとに使い、同じユニークキーで同じ結果を一括で書く。
+async function countExistingCurvePoints(db: Prisma.TransactionClient | typeof prisma, hotelId: string, points: CurvePoint[]): Promise<number> {
+  let count = 0
+  for (const part of chunks(points, CURVE_SQL_CHUNK_SIZE)) {
+    const keys = Prisma.join(part.map((p) => Prisma.sql`(${curveStayDate(p.stayDate)}::date, ${p.daysBefore})`))
+    const rows = await db.$queryRaw<{ count: number }[]>`
+      SELECT COUNT(*)::int AS count
+      FROM "BookingCurveData"
+      WHERE "hotelId" = ${hotelId}
+        AND ("stayDate", "daysBefore") IN (${keys})
+    `
+    count += rows[0]?.count ?? 0
+  }
+  return count
+}
 
 async function upsertCurvePoints(
   tx: Prisma.TransactionClient,
@@ -88,13 +117,17 @@ async function upsertCurvePoints(
   points: CurvePoint[],
   capturedAtOf: (p: CurvePoint) => Date
 ) {
-  for (const k of points) {
-    const capturedAt = capturedAtOf(k)
-    await tx.bookingCurveData.upsert({
-      where: { hotelId_stayDate_daysBefore: { hotelId: hotel.id, stayDate: k.stayDate, daysBefore: k.daysBefore } },
-      update: { roomsBooked: k.roomsBooked, capturedAt },
-      create: { tenantId: hotel.tenantId, hotelId: hotel.id, stayDate: k.stayDate, daysBefore: k.daysBefore, roomsBooked: k.roomsBooked, capturedAt },
-    })
+  for (const part of chunks(points, CURVE_SQL_CHUNK_SIZE)) {
+    const values = Prisma.join(part.map((p) => Prisma.sql`(
+      ${randomUUID()}, ${hotel.tenantId}, ${hotel.id}, ${curveStayDate(p.stayDate)}::date,
+      ${p.daysBefore}, ${p.roomsBooked}, ${curveCapturedAt(capturedAtOf(p))}::timestamp
+    )`))
+    await tx.$executeRaw`
+      INSERT INTO "BookingCurveData" ("id", "tenantId", "hotelId", "stayDate", "daysBefore", "roomsBooked", "capturedAt")
+      VALUES ${values}
+      ON CONFLICT ("hotelId", "stayDate", "daysBefore")
+      DO UPDATE SET "roomsBooked" = EXCLUDED."roomsBooked", "capturedAt" = EXCLUDED."capturedAt"
+    `
   }
 }
 
@@ -146,9 +179,7 @@ export async function importBookingCurveService(input: ImportBookingCurveInput):
     hotel,
     dryRun: input.dryRun,
     dates: input.rows.map((r) => r.stayDate),
-    existing: await prisma.bookingCurveData.count({
-      where: { hotelId: hotel.id, OR: points.map((p) => ({ stayDate: p.stayDate, daysBefore: p.daysBefore })) },
-    }),
+    existing: await countExistingCurvePoints(prisma, hotel.id, points),
     write: (tx) => upsertCurvePoints(tx, hotel, points, (p) => new Date(p.stayDate.getTime() - p.daysBefore * DAY_MS)),
   })
 }
@@ -255,9 +286,7 @@ export async function importReservationsService(input: ImportReservationsInput):
     dryRun: input.dryRun,
     dates: curve.map((p) => p.stayDate),
     extra: { reservations: inRange.length, outOfRange: input.rows.length - inRange.length, updatedReservations, unknownRoomTypeCodes },
-    existing: points.length === 0 ? 0 : await prisma.bookingCurveData.count({
-      where: { hotelId: hotel.id, OR: points.map((p) => ({ stayDate: p.stayDate, daysBefore: p.daysBefore })) },
-    }),
+    existing: points.length === 0 ? 0 : await countExistingCurvePoints(prisma, hotel.id, points),
     write: async (tx) => {
       await deleteFutureCurvePoints(tx, hotel, input.stayFrom, input.stayTo, today)
       await upsertCurvePoints(tx, hotel, points, (p) => new Date(p.stayDate.getTime() - p.daysBefore * DAY_MS))
