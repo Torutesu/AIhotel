@@ -87,6 +87,21 @@ export async function fetchCompetitorRatesForHotel(
           }
         }
       }
+      // Empty pages are not evidence of a sell-out. Reject malformed responses per property.
+      for (let i = rows.length - 1; i >= 0; i--) {
+        const { competitorId, rates } = rows[i]
+        const dates = new Set<string>()
+        const valid = rates.length > 0 && rates.every(r => {
+          if (!stayDates.includes(r.stayDate) || dates.has(r.stayDate)) return false
+          dates.add(r.stayDate)
+          const prices = [r.price1P, r.price2P, r.price3P].filter(p => p != null)
+          return r.soldOut || (prices.length > 0 && prices.every(p => Number.isSafeInteger(p) && p > 0))
+        })
+        if (!valid) {
+          failed.push((targets.find(t => t.competitorId === competitorId)?.competitorName ?? '競合') + 'の有効な料金・満室情報を確認できません')
+          rows.splice(i, 1)
+        }
+      }
       if (rows.length === 0) throw new Error(failed.join(' / ') || '取得できませんでした')
       const partialError = failed.length > 0 ? `一部の競合を取れませんでした（${failed.join(' / ')}）`.slice(0, 1000) : null
 

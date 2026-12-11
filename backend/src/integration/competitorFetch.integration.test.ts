@@ -179,6 +179,16 @@ describeIntegration('競合価格の定期取得（#9 段階B）', () => {
     await prisma.competitorFetchRun.deleteMany({ where: { source: 'official', hotelId: HOTEL } })
   })
 
+  it('空応答や対象外の日付を満室・成功として保存しない', async () => {
+    await prisma.competitor.update({ where: { id: competitorA }, data: { otaUrls: { official: 'https://example.com/a-o' } } })
+    const before = await prisma.competitorRateObservation.count({ where: { competitorId: competitorA } })
+    for (const rates of [[], [{ stayDate: '1900-01-01', price1P: 5000, price2P: null, price3P: null, soldOut: false }]]) {
+      const [result] = await fetchCompetitorRatesForHotel(HOTEL, [{ key: 'official', fetch: async () => rates }])
+      expect(result).toMatchObject({ status: 'failed', observations: 0 })
+    }
+    expect(await prisma.competitorRateObservation.count({ where: { competitorId: competitorA } })).toBe(before)
+  })
+
   // ジョブ全体（全ホテルが対象）は、他のテナントのデータに実行記録を作らないよう、取得元が空の場合だけを確かめる
   it('取得元が登録されていなければ何もしない', async () => {
     expect(await runCompetitorPricesJob([])).toEqual({ succeeded: 0, failed: 0 })

@@ -35,6 +35,10 @@ function health(row: CompetitorFetchSourceStatus, now: number): { label: string;
   if (row.consecutiveFailures >= 2) return { label: `${row.consecutiveFailures}回連続で失敗`, variant: "destructive" }
   if (row.lastRun?.status === "failed") return { label: "前回失敗", variant: "destructive" }
   if (!row.automated) return { label: "CSV で取り込み", variant: "outline" }
+  if (!row.competitorsWithUrl) return { label: "URL未登録", variant: "outline" }
+  if (row.lastRun?.status === "running") return { label: "取得中", variant: "secondary" }
+  if (row.lastRun?.status === "succeeded" && !row.lastRun.observations) return { label: "有効な観測なし", variant: "destructive" }
+  if (row.lastRun?.errorMessage) return { label: "一部取得失敗", variant: "destructive" }
   if (!row.lastSucceededAt) return { label: "未取得", variant: "secondary" }
   if (now - new Date(row.lastSucceededAt).getTime() > STALE_HOURS * 3_600_000) {
     return { label: `${STALE_HOURS}時間以上更新なし`, variant: "destructive" }
@@ -68,7 +72,7 @@ export function CompetitorFetchStatusSection() {
           <ErrorState message={error} onRetry={reload} />
         ) : rows.length === 0 ? (
           <p className="py-6 text-center text-sm text-muted-foreground">
-            取得の記録がありません。競合ホテルに OTA・公式サイトの URL を登録するか、競合価格を CSV で取り込んでください。
+            自動取得の設定や記録がありません。競合ホテルの掲載URLを登録し、運営に取得元の有効化を確認してください。CSVでも取り込めます。
           </p>
         ) : (
           <div className="overflow-x-auto">
@@ -102,7 +106,7 @@ export function CompetitorFetchStatusSection() {
                         <Badge variant={h.variant} className="text-[10px]">
                           {h.label}
                         </Badge>
-                        {row.lastRun?.status === "failed" && row.lastRun.errorMessage && (
+                        {row.lastRun?.errorMessage && (
                           <span className="mt-1 block max-w-[240px] break-words text-muted-foreground">
                             {row.lastRun.errorMessage}
                           </span>
