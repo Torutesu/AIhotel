@@ -19,6 +19,12 @@ const SECURITY_HEADERS = [
 const nextConfig = {
   // X-Powered-By: Next.js を出さない（#85）
   poweredByHeader: false,
+  // 本番イメージには必要な依存だけを載せる（devDependencies を含む全 node_modules を配らない）。
+  // standalone では `next start` が非対応なので、Docker イメージのビルドだけ NEXT_STANDALONE=true を付ける。
+  // pnpm monorepo では tracing 起点をリポジトリの根にしないと、必要な依存が standalone に入らない
+  ...(process.env.NEXT_STANDALONE === 'true'
+    ? { output: 'standalone', outputFileTracingRoot: path.resolve(__dirname, '..') }
+    : {}),
   async headers() {
     return [{ source: '/:path*', headers: SECURITY_HEADERS }]
   },
