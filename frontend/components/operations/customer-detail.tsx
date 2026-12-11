@@ -10,6 +10,9 @@ import {
   DialogDescription,
 } from "@/components/ui/dialog";
 import { ErrorState } from "@/components/error-state";
+import { UsageDailyChart } from "./usage-charts";
+import { UsageInsights } from "./usage-details";
+import { overviewInsights, usageOverview } from "@/lib/usage-insights";
 
 const formatTime = (value: string) =>
   new Date(value).toLocaleString("ja-JP", { timeZone: "Asia/Tokyo" });
@@ -27,6 +30,13 @@ export function CustomerDetail({
     "顧客詳細を取得できませんでした",
   );
   const data = state.data;
+  const model = data
+    ? usageOverview(
+        data.report,
+        30,
+        data.report.generatedAt ? Date.parse(data.report.generatedAt) : Date.now(),
+      )
+    : null;
   return (
     <Dialog
       open
@@ -34,16 +44,16 @@ export function CustomerDetail({
         if (!open) onClose();
       }}
     >
-      <DialogContent className="sm:max-w-3xl">
+      <DialogContent className="sm:max-w-4xl">
         <DialogHeader>
           <DialogTitle>{data?.customer.name ?? "顧客詳細"}</DialogTitle>
           <DialogDescription>
-            契約状況・関連トライアル・対応履歴
+            契約状況・関連トライアル・直近30日の活用状況・対応履歴
           </DialogDescription>
         </DialogHeader>
         {state.error ? (
           <ErrorState message={state.error} onRetry={state.reload} />
-        ) : !data ? (
+        ) : !data || !model ? (
           <p role="status">読み込んでいます…</p>
         ) : (
           <div className="space-y-6">
@@ -82,6 +92,13 @@ export function CustomerDetail({
                 </p>
               )}
             </section>
+            {data.trials.length > 0 && (
+              <section className="space-y-5 border-t pt-5">
+                <h3 className="font-medium">直近30日の活用状況</h3>
+                <UsageDailyChart days={model.daily} />
+                <UsageInsights items={overviewInsights(model, 30)} />
+              </section>
+            )}
             <section>
               <h3 className="font-medium">対応履歴</h3>
               <p className="mt-2 text-xs text-muted-foreground">

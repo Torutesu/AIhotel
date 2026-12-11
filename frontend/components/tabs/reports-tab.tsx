@@ -24,6 +24,7 @@ import { useApiQuery } from "@/hooks/use-api-query"
 import { ErrorState } from "@/components/error-state"
 import { formatYen, formatPercent } from "@/lib/format"
 import { monthLabel } from "@/lib/date"
+import { trackUsage } from "@/lib/api/usage"
 import { customRange, fiscalYearRange, quarterRange, rangeLabel, type ReportRange } from "@/lib/report-range"
 
 type ReportFormat = "pdf" | "excel" | "csv"
@@ -96,6 +97,7 @@ export function ReportsTab() {
         REPORT_FORMATS.find((f) => f.value === reportFormat)?.extension ?? reportFormat
       const fallbackName = `${selectedType.label}_${hotel?.name ?? "hotel"}_${periodText}.${extension}`
       saveBlob(blob, filename ?? fallbackName)
+      void trackUsage("report_exported", hotelId)
       toast.success("レポートをダウンロードしました", {
         description: `${periodText}の${selectedType.label}（${reportFormat === "pdf" ? "PDF" : reportFormat === "csv" ? "CSV" : "Excel"}）`,
       })
