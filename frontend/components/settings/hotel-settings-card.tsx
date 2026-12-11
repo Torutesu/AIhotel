@@ -291,7 +291,6 @@ export function HotelSettingsCard() {
           <ErrorState message={error} onRetry={load} />
         ) : (
           <form id="hotel-settings-form" onSubmit={handleSubmit(onSubmit)} noValidate className="space-y-4">
-
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
               <div className="space-y-2">
                 <Label htmlFor="hotelName">ホテル名</Label>
