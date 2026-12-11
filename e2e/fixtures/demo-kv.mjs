@@ -22,7 +22,21 @@ createServer(async (req, res) => {
     if (cmd === 'GET') result = strings.get(key) ?? null
     else if (cmd === 'SET') {
       if (!strings.has(key)) { strings.set(key, args[0]); result = 'OK' }
-    } else if (cmd === 'EVAL') { const target = args[1]; result = strings.get(target) === args[2] ? 1 : 0; if (result) strings.set(target, args[3]) }
+    } else if (cmd === 'EVAL') {
+      if (key.includes('HGET') && key.includes('HDEL')) {
+        const [redisKey, field, expected] = args.slice(1)
+        result = hashes.get(redisKey)?.get(field) === expected ? 1 : 0
+        if (result) hashes.get(redisKey).delete(field)
+      } else if (key.includes('HGET')) {
+        const [redisKey, field, expected, value] = args.slice(1)
+        result = hashes.get(redisKey)?.get(field) === expected ? 1 : 0
+        if (result) hashes.get(redisKey).set(field, value)
+      } else {
+        const target = args[1]
+        result = strings.get(target) === args[2] ? 1 : 0
+        if (result) strings.set(target, args[3])
+      }
+    }
     else if (cmd === 'HGETALL') result = Array.from(hashes.get(key) ?? []).flat()
     else if (cmd === 'HSET') {
       if (!hashes.has(key)) hashes.set(key, new Map())

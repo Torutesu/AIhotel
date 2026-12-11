@@ -73,11 +73,11 @@ async function resolveHotels(user: User & { hotel?: Hotel | null }): Promise<Hot
 }
 
 /**
- * 一時パスワードの変更待ちのユーザーは、バックエンドが /hotels を 403 にする（#89）。
- * ホテル一覧は取らずに空にしておき、パスワードを変えたあとで取り直す
+ * 代理店はホテル業務画面を持たない。一時パスワードの変更待ちのユーザーは、
+ * バックエンドが /hotels を 403 にするため（#89）、パスワードを変えたあとで取り直す
  */
 async function hotelsFor(user: User & { hotel?: Hotel | null }): Promise<Hotel[]> {
-  return user.mustChangePassword ? [] : resolveHotels(user)
+  return user.operationsAccess?.role === "AGENCY" || user.mustChangePassword ? [] : resolveHotels(user)
 }
 
 export function AuthProvider({ children, initialTrialAccess }: {

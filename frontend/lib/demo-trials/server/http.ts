@@ -12,7 +12,8 @@ import { NextResponse, type NextRequest } from "next/server"
 import { clientIpOptionsFromEnv, resolveClientIp } from "@/lib/client-ip"
 import { DemoTrialError } from "../core"
 import { DemoStorageError, kvConfigFromEnv, upstashKv, type DemoKv } from "./kv"
-import { verifyAdminSession } from "./service"
+import { operationsSession } from "./operations"
+import type { OperationsIdentity } from "@/lib/operations-types"
 
 export const ADMIN_COOKIE = "demo_admin"
 export const TRIAL_COOKIE = "demo_trial"
@@ -72,19 +73,31 @@ interface HandlerOptions {
 async function executeHandler(
   request: NextRequest,
   options: HandlerOptions,
-  run: (kv: DemoKv) => Promise<NextResponse>,
+  run: (kv: DemoKv, actor: OperationsIdentity) => Promise<NextResponse>,
 ): Promise<NextResponse> {
   if (!isDemoBuild()) return fail(404, "見つかりません")
   const kv = sharedKv()
   if (!kv) return fail(503, "デモの共有保存が設定されていません")
   try {
+    let actor: OperationsIdentity | null = null
     if (options.admin) {
       if (!isAdminConsole()) return fail(403, "この URL では運営の操作はできません")
-      if (!(await verifyAdminSession(kv, request.cookies.get(ADMIN_COOKIE)?.value))) {
+      actor = await operationsSession(kv, request.cookies.get(ADMIN_COOKIE)?.value)
+      if (!actor) {
         return fail(401, "運営としてログインし直してください")
       }
     }
-    return await run(kv)
+    const response = await run(kv, actor!)
+    if (actor && response.status < 400 && (request.method !== "GET" || /^\/api\/demo\/trials\/[^/]+$/.test(request.nextUrl.pathname))) {
+      await kv.hset("operations:audit", randomUUID(), JSON.stringify({
+        actorId: actor.id,
+        role: actor.role,
+        method: request.method,
+        path: request.nextUrl.pathname,
+        at: new Date().toISOString(),
+      })).catch(() => { console.error("[operations:audit] 保存済みの操作の監査記録に失敗しました") })
+    }
+    return response
   } catch (err) {
     if (err instanceof DemoTrialError) return fail(err.status, err.message)
     if (err instanceof DemoStorageError) return fail(503, "共有保存に接続できません。時間をおいてもう一度お試しください")
@@ -94,7 +107,7 @@ async function executeHandler(
 }
 
 /** requestIdはサーバー生成。利用者入力を診断ログへ流さない。 */
-export async function handle(request: NextRequest, options: HandlerOptions, run: (kv: DemoKv) => Promise<NextResponse>): Promise<NextResponse> {
+export async function handle(request: NextRequest, options: HandlerOptions, run: (kv: DemoKv, actor: OperationsIdentity) => Promise<NextResponse>): Promise<NextResponse> {
   const requestId = randomUUID()
   const response = await executeHandler(request, options, run)
   response.headers.set("X-Request-Id", requestId)
@@ -110,7 +123,7 @@ export async function handle(request: NextRequest, options: HandlerOptions, run:
         ? request.cookies.get(ADMIN_COOKIE)?.value ? "session_rejected" : "session_missing"
         : "credential_or_session_invalid"
     const reason = status < 400 ? "success" : status === 401 ? unauthorizedReason : status === 403 ? "forbidden" : status === 429 ? "rate_limited" : status === 503 ? "storage_unavailable" : status < 500 ? "invalid_request" : "internal_error"
-    authAudit({ requestId, operation, status, reason, method: request.method === "GET" || request.method === "POST" || request.method === "DELETE" ? request.method : "OTHER" })
+    authAudit({ requestId, operation, status, reason, method: request.method === "GET" || request.method === "POST" || request.method === "PUT" || request.method === "DELETE" ? request.method : "OTHER" })
   }
   return response
 }

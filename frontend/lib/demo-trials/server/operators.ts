@@ -3,6 +3,7 @@ import { authAudit } from "./audit"
 import { DemoTrialError } from "../core"
 import type { DemoKv } from "./kv"
 import { guardFailures, recordFailure, hashPassword, operatorId, operatorKey, type AdditionalAdminRecord } from "./service"
+import { agencyEmailExists } from "./operations"
 
 const INDEX = "demo:operators:index"
 const TTL = 60 * 60 * 1000
@@ -31,6 +32,7 @@ export async function listOperators(kv: DemoKv, cookie: string): Promise<Operato
 export async function manageOperator(kv: DemoKv, input: {email: string; action: OperatorAction}, cookie: string, now = Date.now()) {
   const email = input.email.trim().toLowerCase()
   if (email === primaryEmail()) throw new DemoTrialError(400, "既存の主要アカウントはこの画面から変更できません。個人別アカウントを追加してください")
+  if (input.action !== "disable" && await agencyEmailExists(kv, email)) throw new DemoTrialError(400, "代理店と同じメールアドレスは運営アカウントに使えません")
   const id = operatorId(email)
   const key = operatorKey(id)
   const raw = await kv.get(key)
@@ -70,6 +72,7 @@ export async function consumeOperatorLink(kv: DemoKv, id: string, token: string,
   const actual = createHash("sha256").update(token).digest()
   const expected = Buffer.from(pending.tokenHash, "hex")
   if (actual.length !== expected.length || !timingSafeEqual(actual, expected) || Date.parse(pending.expiresAt) <= now || !Number.isFinite(Date.parse(pending.expiresAt))) { await recordFailure(kv, `operator-activate:${id}`, ip); throw new DemoTrialError(401, "リンクが無効または期限切れです") }
+  if (await agencyEmailExists(kv, record.email)) throw new DemoTrialError(400, "代理店と同じメールアドレスは運営アカウントに使えません")
   const next: AdditionalAdminRecord = { ...record, passwordHash: await hashPassword(password), signingKey: randomBytes(32).toString("hex"), disabled: false, pending: undefined }
   if (!await kv.compareAndSet(key, raw, JSON.stringify(next))) throw new DemoTrialError(409, "このリンクは使用済み、または更新されています")
   authAudit({ requestId: randomUUID(), operation: "activate", action: pending.kind === "reset" ? "reset_completed" : "invite_completed", subjectId: id, status: 200, reason: "success" })

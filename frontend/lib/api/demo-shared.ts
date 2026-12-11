@@ -4,7 +4,8 @@
 // 配布用 URL や他の人の端末でも使える。未設定ならブラウザ内の保存（demo-admin.ts）に戻る。
 
 import type { ApproveRanksRequest, CreateTrialRequest, RankApprovalState, TrialCredentials, TrialLoginInfo, TrialSummary, UpdateTrialRequest } from "@shared/types"
-import { ApiClientError } from "./client"
+import type { AgencyAccount, OperationsCustomer, OperationsIdentity } from "@/lib/operations-types"
+import { ApiClientError, AUTH_EXPIRED_EVENT, clearTokens } from "./client"
 
 export interface DemoSharedStatus {
   shared: boolean
@@ -28,6 +29,10 @@ async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
   }
   const body = (await res.json().catch(() => null)) as Envelope<T> | null
   if (!res.ok || !body || !body.success) {
+    if (res.status === 401 && path !== "/api/demo/admin/session" && path !== "/api/demo/trial-session") {
+      clearTokens()
+      if (typeof window !== "undefined") window.dispatchEvent(new Event(AUTH_EXPIRED_EVENT))
+    }
     throw new ApiClientError(res.status, body && !body.success ? body.error : "処理に失敗しました")
   }
   return body.data
@@ -50,6 +55,8 @@ export function resetDemoSharedStatus() {
 }
 
 export interface OperatorSummary { email: string; active: boolean; configured: boolean; self: boolean; primary: boolean }
+export interface OperationsSession { loggedIn: boolean; email?: string; identity?: OperationsIdentity }
+type CustomerInput = Partial<OperationsCustomer> & { activity?: string }
 export const demoShared = {
   rankApprovals(hotelId: string, year: number, month: number): Promise<RankApprovalState> {
     return call(`/api/demo/rank-approvals?hotelId=${encodeURIComponent(hotelId)}&year=${year}&month=${month}`)
@@ -67,14 +74,35 @@ export const demoShared = {
   activateOperator(input: { id: string; token: string; password: string }): Promise<{ email: string }> {
     return call("/api/demo/admin/activate", { method: "POST", body: JSON.stringify(input) })
   },
-  adminSession(): Promise<{ loggedIn: boolean; email?: string }> {
+  adminSession(): Promise<OperationsSession> {
     return call("/api/demo/admin/session")
   },
-  adminLogin(email: string, password: string): Promise<{ loggedIn: boolean }> {
+  adminLogin(email: string, password: string): Promise<OperationsSession> {
     return call("/api/demo/admin/session", { method: "POST", body: JSON.stringify({ email, password }) })
   },
   async adminLogout(): Promise<void> {
     await call("/api/demo/admin/session", { method: "DELETE" })
+  },
+  agencies(): Promise<AgencyAccount[]> {
+    return call("/api/demo/operations/agencies")
+  },
+  createAgency(input: { name: string; email: string }): Promise<{ account: AgencyAccount; password: string }> {
+    return call("/api/demo/operations/agencies", { method: "POST", body: JSON.stringify(input) })
+  },
+  updateAgency(id: string, input: { active?: boolean; resetPassword?: boolean; name?: string }): Promise<{ account: AgencyAccount; password?: string }> {
+    return call(`/api/demo/operations/agencies/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify(input) })
+  },
+  customers(): Promise<OperationsCustomer[]> {
+    return call("/api/demo/operations/customers")
+  },
+  saveCustomer(input: CustomerInput, id?: string): Promise<OperationsCustomer> {
+    return call(id ? `/api/demo/operations/customers/${encodeURIComponent(id)}` : "/api/demo/operations/customers", { method: id ? "PUT" : "POST", body: JSON.stringify(input) })
+  },
+  customerDetail(id: string): Promise<{ customer: OperationsCustomer; trials: TrialSummary[] }> {
+    return call(`/api/demo/operations/customers/${encodeURIComponent(id)}`)
+  },
+  assignTrial(id: string, agencyId: string | null): Promise<TrialSummary> {
+    return call(`/api/demo/trials/${encodeURIComponent(id)}/assignment`, { method: "PUT", body: JSON.stringify({ agencyId }) })
   },
   trials(): Promise<TrialSummary[]> {
     return call("/api/demo/trials")
