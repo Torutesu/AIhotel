@@ -111,7 +111,21 @@ suite('毎日の予約取得: 履歴・最新値・計算・UIの施設分離 (T
     expect(prompts[0]).toContain('"remainingRooms":46')
     expect(prompts[0]).not.toContain(B)
     expect(prompts[0]).not.toContain('99999')
+    const ask = () => request(app).post('/api/v1/chat').set('Authorization', `Bearer ${token}`).send({
+      hotelId: A, messages: [{ role: 'user', content: `${stay.getUTCMonth() + 1}月${stay.getUTCDate()}日の残室と推奨ランクは？` }],
+    })
+    if (!process.env.ANTHROPIC_API_KEY) {
+      const pending = await ask()
+      expect(pending.body.data.reply).toContain('再計算中')
+      expect(pending.body.data.reply).toContain('残室 46室')
+      expect(pending.body.data.reply).not.toContain('99,999')
+    }
     const jobs = await processCaptureRecomputations()
+    if (!process.env.ANTHROPIC_API_KEY) {
+      const calculated = await ask()
+      expect(calculated.body.data.reply).not.toContain('再計算中')
+      expect(calculated.body.data.reply).toContain('予約売上 20,000円')
+    }
     expect(jobs.filter((j) => j.hotelId === A).every((j) => j.ok)).toBe(true)
     expect(await db.aiPriceRecommendation.count({ where: { hotelId: A } })).toBeGreaterThan(0)
     expect(await db.aiPriceRecommendation.count({ where: { hotelId: C } })).toBe(0)

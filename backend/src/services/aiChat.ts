@@ -124,9 +124,14 @@ export async function answerChat(client: MessagesClient, input: ChatInput, today
   return { reply, model: response.model }
 }
 
-/** ANTHROPIC_API_KEY が無ければ 503（チャットは使えない） */
+/** キー未設定時は単日の数値照会だけに対応する。 */
 export async function answerChatService(input: ChatInput, meta: ChatMeta = {}): Promise<ChatReply> {
   const client = createAgentClient({ maxRetries: 1, timeoutMs: CHAT_TIMEOUT_MS })
-  if (!client) throw new ApiError(503, 'AI チャットは使えません（運営が Claude API のキーを設定すると使えます）')
+  if (!client) {
+    const { dailyChat } = await import('./dailyChat.js')
+    const reply = await dailyChat(input.hotelId, input.messages[input.messages.length - 1].content)
+    if (reply) return { reply, model: 'database' }
+    throw new ApiError(503, 'AI チャットは使えません（Claude API のキーが未設定です）。「12月21日の残室と推奨ランク」のように本日以降の1日を指定すると、登録データを照会できます。')
+  }
   return answerChat(client, input, todayJst(), meta)
 }
