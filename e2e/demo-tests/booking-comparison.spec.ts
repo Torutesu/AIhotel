@@ -7,7 +7,7 @@ test("booking comparison and fiscal start month", async ({ page, browser }) => {
   await page.getByLabel("メールアドレス", { exact: true }).fill("owner@example.test")
   await page.getByLabel("パスワード", { exact: true }).fill("local-e2e-owner-pass")
   await page.getByRole("button", { name: "ログイン", exact: true }).click()
-  await expect(page.getByRole("button", { name: "ダッシュボード", exact: true }).first()).toBeVisible()
+  await expect(page.getByRole("heading", { name: "概要", exact: true })).toBeVisible()
 
   const response = await page.request.post("/api/demo/trials", {
     data: { name: "予約比較ホテル", kind: "PROSPECT_HOTEL", days: 30 },

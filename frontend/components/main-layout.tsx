@@ -1,6 +1,7 @@
 "use client"
 
 import { useEffect, useRef, useState } from "react"
+import { useRouter } from "next/navigation"
 import {
   LayoutDashboard,
   TrendingUp,
@@ -77,6 +78,12 @@ export function MainLayout() {
   // ログアウト確認ダイアログ（F-5）
   const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false)
   const { user, loading, logout, restoreError, retryRestore, canSwitchHotel, hotels } = useAuth()
+  const router = useRouter()
+  const operationsUser = (user?.operationsAccess || user?.role === "PLATFORM_ADMIN") && process.env.NEXT_PUBLIC_DEMO_ADMIN_CONSOLE === "true"
+
+  useEffect(() => {
+    if (operationsUser) router.replace("/operations")
+  }, [operationsUser, router])
 
   // 表示中のタブをブラウザのタブ名に反映する（F-8）
   useEffect(() => {
@@ -144,6 +151,8 @@ export function MainLayout() {
   if (!user) {
     return <LoginForm />
   }
+
+  if (operationsUser) return null
 
   // 一時パスワードでログインした直後は、パスワードを変えるまで他の画面を使えない（#89）
   if (user.mustChangePassword) {

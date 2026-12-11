@@ -10,6 +10,8 @@ test("個別URL・自動ID発行・再表示・別トライアルへの切替", 
   await page.getByRole("button", { name: "パスワードを隠す", exact: true }).click()
   await expect(page.getByLabel("パスワード", { exact: true })).toHaveAttribute("type", "password")
   await page.getByRole("button", { name: "ログイン", exact: true }).click()
+  await expect(page.getByRole("heading", { name: "概要", exact: true })).toBeVisible()
+  await page.getByRole("button", { name: "トライアル管理", exact: true }).click()
   await page.getByRole("button", { name: "トライアルを発行", exact: true }).click()
   const dialog = page.getByRole("dialog")
   await dialog.getByLabel("渡し先の名前").fill("E2Eお客様")

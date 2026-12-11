@@ -5,7 +5,7 @@ test("共有リンクだけでデモに入れ、運営権限はなく、停止�
   await page.getByLabel("メールアドレス", { exact: true }).fill("owner@example.test")
   await page.getByLabel("パスワード", { exact: true }).fill("local-e2e-owner-pass")
   await page.getByRole("button", { name: "ログイン", exact: true }).click()
-  await expect(page.getByRole("button", { name: "ダッシュボード", exact: true }).first()).toBeVisible()
+  await expect(page.getByRole("heading", { name: "概要", exact: true })).toBeVisible()
   const response = await page.request.post("/api/demo/trials", { data: { name: "入力不要リンク", kind: "PROSPECT_HOTEL", days: 30 } })
   expect(response.status()).toBe(201)
   const issued = (await response.json()).data
