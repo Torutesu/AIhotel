@@ -10,4 +10,3 @@ runuser -u postgres -- psql -qAt -d revest -c 'SELECT count(*) AS users, count(*
 runuser -u postgres -- psql -qAt -d revest -c 'SELECT count(*) FROM "_prisma_migrations" WHERE finished_at IS NOT NULL;'
 systemctl list-timers --all --no-pager | grep -E 'revest|backup' || true
 find /var/backups /opt/revest -maxdepth 3 -type f \( -name '*.dump' -o -name '*.sql.gz' -o -name '*backup*.sh' \) -printf '%p %s bytes\n'
-

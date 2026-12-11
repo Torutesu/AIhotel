@@ -219,4 +219,3 @@ Outputs:
     Value: !Ref HealthTopic
   VerificationQueueUrl:
     Value: !Ref VerificationQueue
-
