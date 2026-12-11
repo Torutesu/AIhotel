@@ -227,6 +227,23 @@ export interface ActualSummary {
   actualDays: number
 }
 
+export function computeBudgetBridge(
+  actual: Pick<ActualDayRecord, 'totalRevenue' | 'soldRooms'>[],
+  budget: { budgetRevenue: number | null; budgetRooms: number | null } | null,
+  daysInMonth: number
+) {
+  if (!budget?.budgetRevenue || !budget.budgetRooms || !actual.length || actual.length > daysInMonth ||
+      actual.some(d => d.soldRooms == null || d.totalRevenue == null || (!d.soldRooms && d.totalRevenue !== 0))) return null
+  const days = actual.length
+  const sold = actual.reduce((sum, d) => sum + (d.soldRooms ?? 0), 0)
+  const revenue = actual.reduce((sum, d) => sum + (d.totalRevenue ?? 0), 0)
+  const targetRevenue = Math.round(budget.budgetRevenue * days / daysInMonth)
+  const gap = Math.round(revenue) - targetRevenue
+  // 実績登録日だけの参考比較。予算単価で室数差を評価し、円未満の丸め差は単価要因に含める。
+  const roomEffect = Math.round(sold * budget.budgetRevenue / budget.budgetRooms) - targetRevenue
+  return { days, targetRevenue, gap, roomEffect, adrEffect: gap - roomEffect }
+}
+
 /**
  * 実績KPIの集計（F-DASH-01）。
  * DOR = 宿泊人数 / 販売室数（1室あたり平均利用人数。要件定義書「14. 用語集」準拠）
@@ -446,7 +463,7 @@ export async function getDashboardKpiService(hotelId: string, year: number, mont
     })
   }
 
-  return { hotelId, year, month, summary, comparison, dailyTrend, simulation }
+  return { hotelId, year, month, summary, comparison, dailyTrend, simulation, budgetBridge: computeBudgetBridge(actualDays, budget, daysInMonth) }
 }
 
 /**

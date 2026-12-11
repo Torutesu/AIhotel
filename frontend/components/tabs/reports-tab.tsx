@@ -201,7 +201,14 @@ export function ReportsTab() {
             <section><h3 className="mb-3 font-semibold">1. 実績と見通し</h3>
               <dl className="grid grid-cols-2 gap-4 lg:grid-cols-4">{[["室料売上", formatYen(preview.summary.roomRevenue)], ["ADR",formatYen(preview.summary.adr)], ["稼働率",formatPercent(preview.summary.occupancyRate)], ["着地予測売上",formatYen(preview.simulation?.projectedRevenue)]].map(([label,value]) => <div key={label} className="border-l pl-3"><dt className="text-xs text-muted-foreground">{label}</dt><dd className="mt-2 text-lg font-semibold tabular-nums">{label !== "着地予測売上" && preview.summary.actualDays === 0 ? "未登録" : value}</dd></div>)}</dl>
             </section>
-            <section className="border-t pt-4"><h3 className="font-semibold">2. 数値から分かること</h3><p className="mt-2 text-sm leading-relaxed">{preview.summary.actualDays > 0 ? `実績は${preview.summary.actualDays}日分です。` : "この月の実績はまだ登録されていません。"}{preview.summary.actualDays > 0 && preview.comparison?.cumulative.budgetRevenueRatio != null ? ` 月間の売上予算に対する到達率は${formatPercent(preview.comparison.cumulative.budgetRevenueRatio)}です。` : " 予算との比較は実績と予算が揃うと表示されます。"} 予約の入り方と残り日数を合わせて判断してください。</p><p className="mt-2 text-xs text-muted-foreground">集計値に基づく説明です。生成AIによる分析文章ではありません。</p></section>
+            <section className="border-t pt-4"><h3 className="font-semibold">2. 数値から分かること</h3><p className="mt-2 text-sm leading-relaxed">{preview.summary.actualDays > 0 ? `実績は${preview.summary.actualDays}日分です。` : "この月の実績はまだ登録されていません。"}{preview.summary.actualDays > 0 && preview.comparison?.cumulative.budgetRevenueRatio != null ? ` 月間の売上予算に対する到達率は${formatPercent(preview.comparison.cumulative.budgetRevenueRatio)}です。` : " 予算との比較は実績と予算が揃うと表示されます。"} 予約の入り方と残り日数を合わせて判断してください。</p>
+              {preview.budgetBridge ? <div className="mt-4 rounded-lg border p-4">
+                <h4 className="text-sm font-semibold">売上差の内訳</h4>
+                <p className="mt-1 text-xs text-muted-foreground">月予算を均等に日割りし、実績登録済みの{preview.budgetBridge.days}日分（{formatYen(preview.budgetBridge.targetRevenue)}）と比較しています。</p>
+                <dl className="mt-3 grid gap-2 sm:grid-cols-3">{([
+                  ["日割予算との差", preview.budgetBridge.gap], ["販売室数による差", preview.budgetBridge.roomEffect], ["単価による差", preview.budgetBridge.adrEffect],
+                ] as const).map(([label, amount]) => <div key={label}><dt className="text-xs text-muted-foreground">{label}</dt><dd className="font-semibold tabular-nums">{amount > 0 ? "+" : ""}{formatYen(amount)}</dd></div>)}</dl>
+              </div> : <p className="mt-2 text-sm">売上差の内訳には、月間の売上・販売室数予算と、同じ日の売上・販売室数実績が必要です。</p>}<p className="mt-2 text-xs text-muted-foreground">集計値に基づく説明です。生成AIによる分析文章ではありません。</p></section>
             <section className="border-t pt-4"><h3 className="font-semibold">3. 次月の対応事項</h3><p className="mt-2 text-sm text-muted-foreground">施設とのヒアリングで、価格対応・販促施策・担当者・期限の記載方法を確定します。</p></section>
           </>}
         </CardContent>

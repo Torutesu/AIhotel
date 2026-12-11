@@ -63,6 +63,7 @@ export interface ActualSummary {
 }
 
 export interface DashboardKpi {
+  budgetBridge?: { days: number; targetRevenue: number; gap: number; roomEffect: number; adrEffect: number } | null
   hotelId: string
   year: number
   month: number

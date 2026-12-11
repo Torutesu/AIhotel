@@ -1,6 +1,7 @@
 import { fileURLToPath } from 'url'
 import ExcelJS from 'exceljs'
 import { KPI_EMPTY, formatRatePercent, kpiRatio, roundRate, roundYen } from '@hotel-revenue-system/shared/pricing'
+import { computeBudgetBridge } from './dashboardService.js'
 import PDFDocument from 'pdfkit'
 import { prisma } from '../lib/prisma.js'
 import { storage } from '../lib/storage.js'
@@ -46,6 +47,7 @@ interface MonthlyReportData {
   totalRooms: number
   /** 実績のある日の販売可能室数の合計（稼働率・RevPAR の分母） */
   roomNights: number
+  budgetBridge: ReturnType<typeof computeBudgetBridge>
   summary: {
     roomRevenue: number
     soldRooms: number
@@ -123,6 +125,7 @@ export async function buildMonthlyReportData(hotelId: string, year: number, mont
     month,
     totalRooms: hotel.totalRooms,
     roomNights,
+    budgetBridge: computeBudgetBridge(actualDays, budget, daysInMonth),
     summary: {
       roomRevenue: Math.round(totalRevenue),
       soldRooms,
@@ -181,6 +184,15 @@ async function generateExcelReport(data: MonthlyReportData): Promise<Buffer> {
     { label: '実績日数', value: data.summary.daysWithActuals },
   ])
 
+  if (data.budgetBridge) {
+    const b = data.budgetBridge
+    summarySheet.addRows([
+      { label: '実績登録日の日割予算', value: b.targetRevenue },
+      { label: '日割予算との差', value: b.gap },
+      { label: 'うち販売室数要因', value: b.roomEffect },
+      { label: 'うち単価要因', value: b.adrEffect },
+    ])
+  }
   summarySheet.eachRow(row => {
     if (['稼働率', '予算比', '前年比'].includes(row.getCell(1).text)) row.getCell(2).numFmt = '0.0%'
   })
@@ -256,6 +268,12 @@ async function generatePdfReport(data: MonthlyReportData): Promise<Buffer> {
       doc.text(`${label}: ${value}`)
     }
 
+    if (data.budgetBridge) {
+      const b = data.budgetBridge
+      doc.moveDown(0.5).fontSize(10)
+      doc.text(`実績登録${b.days}日分の日割予算 ${b.targetRevenue.toLocaleString()} 円との差　${b.gap.toLocaleString()} 円`)
+      doc.text(`内訳　販売室数 ${b.roomEffect.toLocaleString()} 円　単価 ${b.adrEffect.toLocaleString()} 円`)
+    }
     doc.moveDown()
     doc.fontSize(14).text('日別明細')
     doc.moveDown(0.5)

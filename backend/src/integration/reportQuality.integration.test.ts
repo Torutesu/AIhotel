@@ -1,3 +1,4 @@
+import { getPricingCalendarService } from '../services/pricingService.js'
 import { it, expect } from 'vitest'
 import { PrismaClient } from '@prisma/client'
 import ExcelJS from 'exceljs'
@@ -15,7 +16,7 @@ it.skipIf(!process.env.DATABASE_URL)('実績なしと売上ゼロを分け、Exc
     await db.hotel.create({ data: { id, tenantId: id, name: '集計テスト', totalRooms: 10 } })
     const date = todayJst()
     const y = date.getUTCFullYear(), m = date.getUTCMonth() + 1
-    await db.monthlyBudget.create({ data: { ...scope, year: y, month: m, budgetRevenue: 50000, lastYearRevenue: 40000 } })
+    await db.monthlyBudget.create({ data: { ...scope, year: y, month: m, budgetRooms: 50, budgetRevenue: 50000, lastYearRevenue: 40000 } })
     const csv = async () => (await getMonthlyReportService(id, y, m, 'csv')).buffer.toString().split('\r\n')[2].split(',')
     expect((await csv()).slice(1)).toEqual(['','','','','','','50000','','40000','','0'])
     await db.dailyData.create({ data: { ...scope, date, soldRooms: 5, occupancy: 0.5, totalRevenue: 0, guests: 8 } })
@@ -23,6 +24,17 @@ it.skipIf(!process.env.DATABASE_URL)('実績なしと売上ゼロを分け、Exc
     const workbook = new ExcelJS.Workbook()
     await workbook.xlsx.load((await getMonthlyReportService(id,y,m,'excel')).buffer as unknown as ArrayBuffer)
     const sheet = workbook.worksheets[0]
+    expect(sheet.getCell('B19').value).toBe(-5000)
+    expect(Number(sheet.getCell('B18').value) - 5000).toBe(sheet.getCell('B17').value)
+    for (const [name, price2P, age] of [['A', 22000, 0], ['B', null, 0], ['C', 45000, 3], ['D', 33000, -1]] as const) {
+      const competitor = await db.competitor.create({ data: { ...scope, name } })
+      await db.competitorPriceData.create({ data: { tenantId: id, competitorId: competitor.id, date, price1P: 10000, price2P, dataSource: 'manual', observedAt: addUtcDays(new Date(), -age) } })
+    }
+    await db.hotel.update({ where: { id }, data: { hotelType: 'RESORT' } })
+    const target = async () => (await getPricingCalendarService(id, y, m)).calendar[date.getUTCDate()-1]
+    expect(await target()).toMatchObject({ competitorMedianPrice: 22000, competitorPeople: 2, competitorSampleCount: 1 })
+    await db.pricingStrategyConfig.create({ data: { ...scope, competitorOccupancy: 1 } })
+    expect(await target()).toMatchObject({ competitorMedianPrice: 10000, competitorPeople: 1, competitorSampleCount: 2 })
     expect(sheet.getCell('B8').value).toBe(0.5)
     expect(sheet.getCell('B8').numFmt).toBe('0.0%')
     expect(sheet.getCell('B12').value).toBe(0)
