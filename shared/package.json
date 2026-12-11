@@ -3,6 +3,13 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
+  "files": [
+    "dist",
+    "pricing",
+    "types",
+    "utils",
+    "validation"
+  ],
   "main": "./types/index.ts",
   "types": "./types/index.ts",
   "exports": {
