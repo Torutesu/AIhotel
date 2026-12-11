@@ -119,10 +119,79 @@ execution `19be72a8-ed05-4851-9a3d-e1eb359e21e8` / command `44c9b399-dd28-47d3-b
 
 | 項目 | 状態・次の作業 | 誰が進めるか |
 | --- | --- | --- |
-| AWS通知メール到達 | SNS購読は確認済み。ALARM/OK受信の利用者確認を待つ | 利用者の受信確認が必要 |
-| 公開URLのMFAブラウザE2E | 今回は稼働dist＋隔離DBのHTTP API試験。既存運営アカウントにMFAを設定していない | 開発側で隔離ブラウザ受入環境を用意して継続 |
+| AWS通知メール到達 | **合格**。利用者からALARM/OK両方のメール到達確認を受領 | 完了 |
+| 公開URLのMFAブラウザE2E | **合格**。下記追記の公開ステージングで9項目成功。既存運営アカウントのMFAは変更なし | 完了。スマートフォン実認証アプリは別検証 |
 | SMTPによる招待・アプリ内連携通知 | runtime MAIL_DRIVER=none。今回のCloudWatch→SNSとは別経路 | 送信ドメイン／SMTP方式確定後に設定・受信確認 |
-| オフサイト・ホスト全損復旧 | 同一ホストの論理復元のみ合格。定期バックアップ・保存先／保持・RPO/RTOは未確定 | 運用条件確定と別ホスト復元試験が必要 |
+| 別ホスト復旧 | **合格**。下記追記の新規EC2で48テーブルの内容一致、MFA API成功 | 完了 |
+| オフサイト・リージョン全損・定期バックアップ | 今回は同じリージョン・AZ。保存先／保持・RPO/RTO、DNS切替は未確定・未検証 | 運用条件確定後に別途受入 |
 | Excel実アプリ | 前記の接続timeoutから未再開 | 接続復旧後に開発側でCSV/XLSX表示確認 |
 
 障害の修復完了と、運用全体の全項目合格は区別する。AWSで確認できた対象はステージングであり、本番prodやVercel/Redisの既存ログイン資格情報の検証に置き換えない。
+
+## 追記: 公開画面MFA・別ホスト復旧（2026-12-11 JST）
+
+### 検証範囲と保護
+
+ユーザーから障害・復旧の通知メールが両方届いたとの確認を受領。公開画面は `https://staging.revenewstream.com` の実API接続を対象とし、既存運営アカウントではなく今回だけのランダムな検証アカウントを使用する。Vercelデモの認証や本番prod全体を検証したという意味ではない。
+
+復旧元は `i-06ba3ad5babadb971`、復旧先は新設の `i-0bb59f109625268ff`。既存サービスの停止・再起動、DBの上書き、ALBの切替は行わない。復旧先は同じ東京リージョン・AZの別EC2で、受信ポートなし、IMDSv2必須、ディスク暗号化。原本ディスクを直接接続せず、暗号化スナップショットから作ったコピーだけを読み取り専用で使用する。
+
+### バックアップ作成と権限の補正
+
+準備execution `85fb11f5-32ea-4308-9c8e-4008bd19c44b` はSuccess。PostgreSQLのexported snapshotを保持し、同じ整合点でpg_dumpと全テーブルの件数・行内容ダイジェストを作成。48テーブル、1132行（一時検証ユーザー1件を含む）、343150 bytes。SHA256 `b4e055bd282b7729bae5c9b5cf0fda0b430ea50e62518cff0c3ca71c97ffae56`。認証情報とMFA鍵はホスト内の0700ディレクトリ／0600ファイルだけで扱い、SSM出力・QA記録には載せない。
+
+スナップショット `snap-07c7707497c7b33fa` はcompleted / 100%。新しい復旧先のcloud-initとPostgreSQL起動はexecution `4e2e312d-cf96-424b-b522-727a7fd04164` でSuccess。
+
+検証用CloudFormationの初回作成では専用実行ロールに `ec2:DescribeAvailabilityZones` が不足しており、リソース作成前にROLLBACK_COMPLETE。読み取り権限を追加してv2スタックを作成した。バックアップコピーの初回追加では `ec2:CreateVolume` の許可対象に元スナップショットARNが不足しAccessDenied。今回のスナップショット1個に限定して追加した。いずれも復旧試験用の権限不足で、既存アプリの障害ではない。失敗履歴を残し、修正後の実行結果を別に記録する。
+
+### 別ホスト復旧の結果
+
+`attach-backup-v2` はBackupCopy/BackupAttachmentのみAddし、スタックUPDATE_COMPLETE。コピーは `vol-02072273d3983a0f4`。bootstrap初回はext4パーティションがrootとbootの2個あり、安全側の一意性チェックで停止した。全パーティションのラベル・mount状態を確認し、volumeシリアル＋`cloudimg-rootfs`＋未マウントを条件に補正。再実行 `35d018a7-9a2c-4b8a-94b6-a9a8e200e6e0` はSuccess。
+
+復旧execution `1499ed32-0dc0-4455-9910-a3b0e4b0c9c0` / command `1afd1cdf-8792-4678-b0e6-c31b174fbbe5`: **Success / exit 0**。
+
+- `backupSha256Verified=true`。
+- `matchedTables=48`, `matchedRows=1132`。件数と各テーブルの全行内容ダイジェストが同一snapshotのmanifestと一致。
+- 新規DB `revest_qa_restore_20261211_2` のpg_restore部分は2.47秒。EC2準備、snapshot作成、ブラウザ準備を含む総復旧時間ではなく、RTO保証ではない。
+- 復旧先の隔離APIでログイン、MFA登録、有効化後のパスワード単独拒否、TOTPログイン、TOTP再利用拒否、回復コードログイン、回復コード再利用拒否、refresh→認証付き読み取りの8項目合格。
+- 元のOSサービス・timerを新ホストで起動していない。検証APIは127.0.0.1の一時ポートだけで、メール送信は無効。
+
+### 公開画面MFAの結果
+
+公開HTTPSをChromiumから操作したexecution `f46f31e0-c737-4320-b471-5f32a6fe1af9` / command `b7c170df-13ae-4649-af7c-18e1b802bb91`: **Success / exit 0**。モック・route interceptionなし、稼働フロントエンドと実APIで9項目合格。
+
+1. 一時アカウントのパスワードログイン。
+2. 設定画面からQR表示、TOTP入力、MFA有効化、回復コード10個の発行。
+3. パスワードだけでは401、MFA確認画面を表示し、mainを開かない。
+4. 実際の次の30秒ステップのTOTPでログイン。
+5. TOTPログイン後、再読込してmainを維持。`/auth/me` は200。
+6. 回復コードでログイン。
+7. 回復コードログイン後、再読込してmainを維持。
+8. 同じ回復コードの再使用は401。mainを開かない。
+9. 別の回復コードでログイン、残数8を表示、検証ユーザーだけMFA無効化してログアウト。
+
+先行のブラウザ起動ではe2e/node_modulesが配布物に存在せずMODULE_NOT_FOUND。配布物内のpnpm storeにある固定版Playwright 1.64.1へ参照を修正した。次の試行はログインAPI以前、page.gotoの20秒timeout。ALBの443が既存3つの/32に制限され、新設ホストのIPが含まれていなかった。CloudFormationのPublicMfaAccessだけを追加して新設ホスト1個の/32・443を一時許可した後、上記全試験が成功した。0.0.0.0/0への開放や既存許可リストの置換は行っていない。このネットワーク条件は今回の新設検証ホストの原因であり、過去の利用者ログイン不一致の原因と断定しない。
+
+### 後片付け・既存環境の最終確認
+
+削除execution `a56f286c-c933-4a7d-b90a-1ef0d1dd7c30` / command `533dfee0-b0a2-4fc5-8767-04bb9bdfb4b6`: **Success / exit 0**。`temporaryPublicAccountRemoved=true`, `originalUserRecordsUnchanged=true`。パスワード・MFA列を含む元User全行の検証前後一致を確認。一時ファイル6個と作業ディレクトリを削除し、監査履歴は残した。backend/frontend/PostgreSQLはすべてactive。
+
+コピーのunmount execution `ba2a92d4-f457-40cc-841f-465f4a71b0ef` はSuccess。その後、今回のv2 QAスタックとリソース未作成の初回失敗スタックはともにDELETE_COMPLETE。
+
+- 復旧先 `i-0bb59f109625268ff`: terminated。元ホスト `i-06ba3ad5babadb971`: running。
+- 今回のroot `vol-095ab86d581fb58f2` とbackup copy `vol-02072273d3983a0f4` を正確なIDでDescribeVolumes: `Volumes=[]`。
+- 今回のsnapshot `snap-07c7707497c7b33fa` を正確なIDでDescribeSnapshots: `Snapshots=[]`。
+- 一時ALB ingress `sgr-02ac0ad30a991ab62` はスタックとともに削除。ALBの443は検証前の3つの/32と一致。
+- 今回だけの `revest-stg-restore-cfn` とinline policyを削除。既存QA Automationロールから新ホストARNだけを削除し、元ホストとAWS-RunShellScriptの対象指定へ戻した。
+- 元ALB targetは `State=healthy`, `AdministrativeOverride.State=no_override`。対象監視スタックのアラーム3件はすべて `StateValue=OK`, `ActionsEnabled=true`。
+
+### 今回の検証とmain反映範囲
+
+新しいCloudFormation定義・専用IAM policy・bootstrap/復元/公開MFA/後片付けスクリプト・運用手順・本QA記録を追加。アプリソース／依存関係／既存デプロイは変更していない。
+
+- Python構文、Node構文、IAM JSON、git diff --check: pass。
+- cfn-lint 1.40.4、cfn-guard 3.2.1: pass。新ホストの暗号化・IMDSv2・受信禁止、追加ALB許可の443・単一/32を検査。許可範囲を0.0.0.0/0へ広げる負例は拒否。
+- CloudFormation変更セット・実作成・実削除、公開ブラウザ9項目、別ホストMFA API8項目、48テーブルの復元照合を実行済み。
+- アプリのtype/lint/build/unitは上記82d9709時点と同じソースの既存結果を参照し、今回再実行したとは扱わない。
+
+残る範囲は、スマートフォン実認証アプリ、SMTPの招待／連携通知、定期バックアップの運用要件とオフサイト／リージョン障害・DNS切替、Excel実アプリの接続復旧後の確認。今回の公開ステージングMFA、別EC2への復元、AWS障害／復旧メール到達は完了。

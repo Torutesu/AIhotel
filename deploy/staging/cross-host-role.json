@@ -1,0 +1,156 @@
+{
+  "trust": {
+    "Version": "2012-10-17",
+    "Statement": [
+      {
+        "Effect": "Allow",
+        "Principal": {
+          "Service": "cloudformation.amazonaws.com"
+        },
+        "Action": "sts:AssumeRole"
+      }
+    ]
+  },
+  "policy": {
+    "Version": "2012-10-17",
+    "Statement": [
+      {
+        "Effect": "Allow",
+        "Action": [
+          "ec2:DescribeInstances",
+          "ec2:DescribeInstanceStatus",
+          "ec2:DescribeVolumes",
+          "ec2:DescribeSecurityGroups",
+          "ec2:DescribeSubnets",
+          "ec2:DescribeVpcs",
+          "ec2:DescribeImages",
+          "ec2:DescribeSnapshots",
+          "ec2:DescribeNetworkInterfaces",
+          "ec2:DescribeAvailabilityZones",
+          "ec2:DescribeSecurityGroupRules"
+        ],
+        "Resource": "*"
+      },
+      {
+        "Effect": "Allow",
+        "Action": "ec2:RunInstances",
+        "Resource": [
+          "arn:aws:ec2:ap-northeast-1::image/ami-0ed4eacae488fda29",
+          "arn:aws:ec2:ap-northeast-1:255378883650:subnet/subnet-04e000c19ea34af28",
+          "arn:aws:ec2:ap-northeast-1:255378883650:security-group/*",
+          "arn:aws:ec2:ap-northeast-1:255378883650:network-interface/*",
+          "arn:aws:ec2:ap-northeast-1:255378883650:instance/*",
+          "arn:aws:ec2:ap-northeast-1:255378883650:volume/*"
+        ]
+      },
+      {
+        "Effect": "Allow",
+        "Action": [
+          "ec2:CreateSecurityGroup"
+        ],
+        "Resource": [
+          "arn:aws:ec2:ap-northeast-1:255378883650:vpc/vpc-086682311e929e11c",
+          "arn:aws:ec2:ap-northeast-1:255378883650:security-group/*"
+        ]
+      },
+      {
+        "Effect": "Allow",
+        "Action": [
+          "ec2:CreateVolume"
+        ],
+        "Resource": "arn:aws:ec2:ap-northeast-1:255378883650:volume/*",
+        "Condition": {
+          "StringEquals": {
+            "aws:RequestTag/Project": "revest-cross-host-qa"
+          }
+        }
+      },
+      {
+        "Effect": "Allow",
+        "Action": [
+          "ec2:DeleteSecurityGroup",
+          "ec2:AuthorizeSecurityGroupEgress",
+          "ec2:RevokeSecurityGroupEgress",
+          "ec2:TerminateInstances",
+          "ec2:DeleteVolume",
+          "ec2:AttachVolume",
+          "ec2:DetachVolume",
+          "ec2:ModifyInstanceAttribute"
+        ],
+        "Resource": [
+          "arn:aws:ec2:ap-northeast-1:255378883650:security-group/*",
+          "arn:aws:ec2:ap-northeast-1:255378883650:instance/*",
+          "arn:aws:ec2:ap-northeast-1:255378883650:volume/*"
+        ],
+        "Condition": {
+          "StringEquals": {
+            "ec2:ResourceTag/Project": "revest-cross-host-qa"
+          }
+        }
+      },
+      {
+        "Effect": "Allow",
+        "Action": "ec2:CreateTags",
+        "Resource": [
+          "arn:aws:ec2:ap-northeast-1:255378883650:security-group/*",
+          "arn:aws:ec2:ap-northeast-1:255378883650:instance/*",
+          "arn:aws:ec2:ap-northeast-1:255378883650:volume/*"
+        ],
+        "Condition": {
+          "StringEquals": {
+            "ec2:CreateAction": [
+              "RunInstances",
+              "CreateVolume",
+              "CreateSecurityGroup"
+            ]
+          }
+        }
+      },
+      {
+        "Effect": "Allow",
+        "Action": "iam:PassRole",
+        "Resource": "arn:aws:iam::255378883650:role/revest-stg-ssm",
+        "Condition": {
+          "StringEquals": {
+            "iam:PassedToService": "ec2.amazonaws.com"
+          }
+        }
+      },
+      {
+        "Effect": "Allow",
+        "Action": [
+          "kms:Decrypt",
+          "kms:DescribeKey",
+          "kms:GenerateDataKeyWithoutPlaintext",
+          "kms:ReEncrypt*"
+        ],
+        "Resource": "arn:aws:kms:ap-northeast-1:255378883650:key/452b39c4-ddc8-4797-96b5-9e660b2b6fa4"
+      },
+      {
+        "Effect": "Allow",
+        "Action": [
+          "kms:CreateGrant"
+        ],
+        "Resource": "arn:aws:kms:ap-northeast-1:255378883650:key/452b39c4-ddc8-4797-96b5-9e660b2b6fa4",
+        "Condition": {
+          "Bool": {
+            "kms:GrantIsForAWSResource": "true"
+          }
+        }
+      },
+      {
+        "Effect": "Allow",
+        "Action": "ec2:CreateVolume",
+        "Resource": "arn:aws:ec2:ap-northeast-1::snapshot/snap-07c7707497c7b33fa"
+      },
+      {
+        "Effect": "Allow",
+        "Action": [
+          "ec2:AuthorizeSecurityGroupIngress",
+          "ec2:RevokeSecurityGroupIngress"
+        ],
+        "Resource": "arn:aws:ec2:ap-northeast-1:255378883650:security-group/sg-0d5b6e5d9e7d6eee8"
+      }
+    ]
+  }
+}
