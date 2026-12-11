@@ -105,7 +105,9 @@ export function weekendDaysLabel(weekendDays: number[]): string {
  * API が過去の日を受け付けないかどうかを画面で先に判定するときはこちらを使う（ブラウザの時間帯に左右されない）
  */
 export function todayJstStr(now: Date = new Date()): string {
-  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Tokyo", year: "numeric", month: "2-digit", day: "2-digit" }).format(now)
+  const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Tokyo", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(now)
+  const values = Object.fromEntries(parts.filter((part) => part.type !== "literal").map((part) => [part.type, part.value]))
+  return `${values.year}-${values.month}-${values.day}`
 }
 
 /** 今日の 0 時（ローカルタイム） */

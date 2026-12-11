@@ -220,6 +220,9 @@ export const eventsQuerySchema = z.object({
   { ...ifFieldsValid, message: `期間は${MAX_QUERY_RANGE_DAYS}日以内で指定してください` }
 )
 
+/** 予約明細で扱える最大泊数。予約残高の復元で読む開始日の下限にも使う */
+export const MAX_RESERVATION_NIGHTS = 60
+
 // ======================================
 // Hotel Settings Validators（F-SET-01）
 // ======================================
@@ -698,7 +701,7 @@ export const importReservationsSchema = z
         z.object({
           bookedDate: importDateSchema,
           checkInDate: importDateSchema,
-          nights: z.number().int('泊数は整数で入力してください').min(1, '泊数は1以上で入力してください').max(60, '泊数は60泊までです'),
+          nights: z.number().int('泊数は整数で入力してください').min(1, '泊数は1以上で入力してください').max(MAX_RESERVATION_NIGHTS, `泊数は${MAX_RESERVATION_NIGHTS}泊までです`),
           rooms: z.number().int('室数は整数で入力してください').min(1, '室数は1以上で入力してください'),
           cancelledDate: importDateSchema.nullable().optional(),
           // 任意の項目（予約動向・利用人数別の集計に使う — D-13）
@@ -1424,4 +1427,9 @@ export const approveRanksSchema = monthQuerySchema.extend({
   changes: z.array(z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), roomTypeId: entityIdSchema, rank: z.number().int().min(1).max(MAX_PRICE_RANKS), keep: z.boolean().optional() }).strict()).min(1).max(1000),
 }).strict()
 
-export const bookingComparisonQuerySchema = monthQuerySchema.extend({ baseDate: dateOnlyInputSchema.refine(d => d <= todayJst() && d.getTime() >= todayJst().getTime() - 365 * 86400000, "比較日は過去365日以内を指定してください") })
+export const bookingComparisonQuerySchema = monthQuerySchema.extend({
+  baseDate: dateOnlyInputSchema.refine(
+    (date) => date <= todayJst() && date.getTime() >= todayJst().getTime() - 365 * 86400000,
+    '比較日は過去365日以内を指定してください'
+  ),
+})
