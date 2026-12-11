@@ -388,9 +388,12 @@ export function PriceCalendarSection({
                         <td className="text-right py-2 px-2 bg-muted/40 tabular-nums">{pct(day.budgetOccupancy)}</td>
                         <td className={`text-right py-2 px-2 tabular-nums ${isActualDay ? "font-medium" : ""}`}>{pct(day.currentOccupancy)}</td>
                         <td className="text-right py-2 px-2 tabular-nums">{pct(day.predictedOccupancy)}</td>
-                        {/* サイトコントローラー連携が未実装のため、現在ランクは取得元が無い（U-7） */}
+                        {/* TL料金変更画面の観測値。推奨や承認ランクとは別に表示する。 */}
                         <td className="text-center py-2 px-2">
-                          <span className="text-muted-foreground text-[10px]">未連携</span>
+                          {day.currentScCapturedAt ? <span title={`TLリンカーン / ${day.currentScRateGroupCode ?? ""} / 取得 ${new Date(day.currentScCapturedAt).toLocaleString("ja-JP", { timeZone: "Asia/Tokyo" })}`}>
+                            <span className="font-semibold">{day.currentScRankCode ?? "未設定"}</span>
+                            {day.currentScStale && <span className="block text-[10px] text-amber-700 dark:text-amber-400">取得が古い</span>}
+                          </span> : <span className="text-muted-foreground text-[10px]">未取得</span>}
                         </td>
                         <td className="text-center py-2 px-2">
                           {day.rankLabel ? (

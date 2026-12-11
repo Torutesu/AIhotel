@@ -52,7 +52,8 @@ test('設定: コメントを書け、足りない項目はまとめて知らせ
     (error) => error instanceof Error && /https/.test(error.message) && /kind/.test(error.message)
   )
   const ok = validateConfig(
-    { apiBaseUrl: 'https://stg.example.com', datasets: [{ kind: 'reservations', file: 'r*.csv', columns: {} }, { kind: 'daily-data', file: 'd.csv', columns: {} }] },
+    { apiBaseUrl: 'https://stg.example.com',
+      expectedHotelId: 'haimurubushi-test', datasets: [{ kind: 'reservations', file: 'r*.csv', columns: {} }, { kind: 'daily-data', file: 'd.csv', columns: {} }] },
     '/srv/agent/config.json'
   )
   assert.equal(ok.workDir, '/srv/agent/work')

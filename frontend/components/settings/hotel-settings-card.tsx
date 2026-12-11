@@ -85,6 +85,7 @@ const hotelFormSchema = z.object({
       message: "開業日は YYYY-MM-DD 形式で入力してください",
     }),
   // 年度の起算月・客室売上の定義・COMP の扱い（はいむるぶし導入計画 P1-12・P1-2、A-01）
+  scRateGroupCode: z.string().trim().max(100),
   fiscalYearStartMonth: z.string(),
   revenueBasis: z.string(),
   compCountsAsSold: z.boolean(),
@@ -121,6 +122,7 @@ function toFormValues(hotel: Hotel): HotelFormValues {
     saleOpenDaysBefore: hotel.saleOpenDaysBefore == null ? "" : String(hotel.saleOpenDaysBefore),
     openedOn: toDateInput(hotel.openedOn),
     weatherAreaCode: hotel.weatherAreaCode ?? "",
+    scRateGroupCode: hotel.scRateGroupCode ?? "",
     fiscalYearStartMonth: String(hotel.fiscalYearStartMonth ?? 4),
     revenueBasis: hotel.revenueBasis ?? "ROOM_GROSS",
     compCountsAsSold: hotel.compCountsAsSold ?? true,
@@ -155,6 +157,7 @@ export function HotelSettingsCard() {
       saleOpenDaysBefore: "",
       openedOn: "",
       weatherAreaCode: "",
+      scRateGroupCode: "",
       fiscalYearStartMonth: "4",
       revenueBasis: "ROOM_GROSS",
       compCountsAsSold: true,
@@ -218,6 +221,7 @@ export function HotelSettingsCard() {
         saleOpenDaysBefore: values.saleOpenDaysBefore === "" ? null : Number(values.saleOpenDaysBefore),
         openedOn: values.openedOn.trim() || null,
         weatherAreaCode: values.weatherAreaCode.trim() || null,
+        scRateGroupCode: values.scRateGroupCode || null,
         fiscalYearStartMonth: Number(values.fiscalYearStartMonth),
         revenueBasis: values.revenueBasis as RevenueBasis,
         compCountsAsSold: values.compCountsAsSold,
@@ -343,6 +347,11 @@ export function HotelSettingsCard() {
                   開業1年未満のホテルは、初期設定で求める実績の日数と需要予測を開業からの日数に合わせます（空欄は未設定）
                 </p>
                 <FormFieldError message={errors.openedOn?.message} />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="scRateGroupCode">TLリンカーンの表示対象料金グループ</Label>
+                <Input id="scRateGroupCode" disabled={!canManage} {...register("scRateGroupCode")} placeholder="料金変更画面で確認したグループコード" />
+                <p className="text-xs text-muted-foreground">このグループで取得した現在ランクを表示します。空欄の場合は表示対象を推測しません。</p>
               </div>
               <div className="space-y-2">
                 <Label htmlFor="fiscalYearStartMonth">年度の起算月</Label>

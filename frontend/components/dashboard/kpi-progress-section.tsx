@@ -126,6 +126,8 @@ export function KpiProgressSection({
     if (value == null) return "未取得"
     if (key === "occupancyRate") return formatPercent(value)
     if (key === "soldRooms") return `${value.toLocaleString()}室`
+    if (key === "guests") return `${value.toLocaleString()}人`
+    if (key === "dor") return formatDor(value)
     return formatYen(value)
   }
   const onHandRatio = (key: string, previous = false) => {
@@ -353,6 +355,8 @@ export function KpiProgressSection({
         if (value == null) return "未取得"
         if (key === "occupancyRate") return formatPercent(value)
         if (key === "soldRooms") return `${value.toLocaleString()}室`
+    if (key === "guests") return `${value.toLocaleString()}人`
+    if (key === "dor") return formatDor(value)
         return formatYen(value)
       }),
     }))

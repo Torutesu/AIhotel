@@ -7,7 +7,7 @@ import { PageHeading } from "@/components/page-heading"
 // 実データ: GET /pricing/calendar・GET/PUT /pricing/strategy・GET /pricing/simulation・
 //           POST /pricing/recompute・GET /events（登録・取り込みは外部需要動向 — 2026-10）
 // AI価格最適化の提案は日次バッチが Claude API で作る（D-13。ANTHROPIC_API_KEY が無いときは出さない）。
-// サンプル表示: 現在の料金ランク（SC）・販売価格の履歴（HR）— サイトコントローラー連携の後
+// 現在ランク（SC）はTL料金画面の取得値。販売価格の履歴（HR）は別途取得が必要。
 
 import { useEffect, useMemo, useState } from "react"
 import { Button } from "@/components/ui/button"

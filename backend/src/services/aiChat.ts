@@ -34,6 +34,7 @@ export const CHAT_SYSTEM = `あなたはホテルのレベニューマネージ�
 - ホテルの運営と収益管理に関係のない依頼には、収益管理の相談に使ってほしいと短く伝える。お客様の個人情報は扱わない
 
 用語（事実の JSON の項目）:
+- siteController: TLリンカーン料金変更画面で取得した現在の販売ランク。ai.recommendedRankは提案で、現在の販売設定とは別。stale=trueなら取得が古いと必ず伝える。ランクのコードを数字に推測変換しない。変更操作はまだできない。
 - onBooksRooms: 今の予約室数（OTB）。remainingRooms: 残室（販売可能室数 − 予約室数）。sellableRooms: 販売可能室数（客室数 − 販売停止）
 - pickup7Days: 直近7日で増えた予約室数（マイナスは取り消しが多い）。lastYear.onBooksSameLead: 前年同曜日の、同じ残日数の時点の予約室数
 - ADR: 1室あたりの平均室料。RevPAR: 販売可能1室あたりの室料売上。稼働率 = 販売室数 ÷ 販売可能室数

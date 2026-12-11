@@ -17,6 +17,9 @@ import { api, type IntegrationRunStatus, type IntegrationRunsView } from "@/lib/
 
 const KIND_LABELS: Record<IntegrationRunsView["runs"][number]["kind"], string> = {
   reservations: "予約明細",
+  "site-controller-rates": "TLリンカーン料金ランク",
+  "reservation-stage": "予約履歴の分割受信・確定",
+  recompute: "受信後の再計算",
   otb: "予約数（OTB）",
   "daily-data": "日次実績",
   "room-closures": "販売停止（故障部屋）",

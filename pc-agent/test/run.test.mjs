@@ -19,6 +19,7 @@ async function setup() {
   const config = validateConfig(
     {
       apiBaseUrl: 'https://stg.example.com',
+      expectedHotelId: 'haimurubushi-test',
       credential: { type: 'env', name: 'X' },
       businessDate: { type: 'daily-data' },
       datasets: [
@@ -52,7 +53,7 @@ function fakeServer(respond) {
     calls.push({ path, body })
     const r = respond?.(path, body) ?? { status: 200 }
     if (r === 'network') throw new TypeError('fetch failed')
-    const json = r.json ?? { success: r.status < 400, data: path.endsWith('/status') ? { hotelName: 'はいむるぶし', otaRefreshRequests: [] } : { imported: 1 } }
+    const json = r.json ?? { success: r.status < 400, data: path.endsWith('/status') ? { hotelId: 'haimurubushi-test', hotelName: 'はいむるぶし', otaRefreshRequests: [] } : { imported: 1 } }
     return new Response(JSON.stringify(json), { status: r.status, headers: { 'Content-Type': 'application/json' } })
   }
   const api = createApi({ baseUrl: 'https://stg.example.com', key: 'rsk_test', fetchImpl, sleepImpl: async () => {} })
@@ -183,5 +184,71 @@ test('同じ時刻にためたものも、ためた順に並ぶ', async () => {
   const kinds = []
   for (const file of await outbox.list()) kinds.push((await outbox.read(file)).kind)
   assert.deepEqual(kinds, Array.from({ length: 20 }, (_, i) => `k${i}`))
+  await rm(root, { recursive: true, force: true })
+})
+
+
+test('別施設の有効な鍵でも、端末の施設IDと違えばCSVも再送も送らない', async () => {
+  const { root, config } = await setup()
+  const outbox = createOutbox(join(config.stateDir, 'outbox'), 'rsk_test')
+  const { api, calls } = fakeServer(() => ({ status: 200, json: { success: true, data: { hotelId: 'wrong-hotel', hotelName: '別施設' } } }))
+  const result = await runAgent(config, { api, outbox, logger: createLogger(join(root, 'logs'), { quiet: true }), now: NOW })
+  assert.equal(result.code, EXIT.FAILED)
+  assert.match(result.message, /施設ID/)
+  assert.deepEqual(calls.map(c => c.path), ['/api/v1/integrations/status'])
+  assert.equal((await readdir(config.workDir)).length, 2)
+  await rm(root, { recursive: true, force: true })
+})
+
+test('履歴モードは全分割を送ってから確定し、各送信に施設IDを固定する', async () => {
+  const { root, config } = await setup()
+  const { api, calls } = fakeServer()
+  const outbox = createOutbox(join(config.stateDir, 'outbox'), 'rsk_test')
+  const result = await runAgent({ ...config, reservationSnapshots: true }, { api, outbox, logger: createLogger(join(root, 'logs'), { quiet: true }), now: NOW })
+  assert.equal(result.code, EXIT.OK, result.message)
+  const chunk = calls.find(c => c.path.endsWith('/reservation-snapshots'))
+  const commit = calls.find(c => c.path.endsWith('/reservation-snapshots/commit'))
+  assert.ok(chunk)
+  assert.ok(commit)
+  assert.equal(chunk.body.hotelId, config.expectedHotelId)
+  assert.equal(commit.body.hotelId, config.expectedHotelId)
+  assert.equal(commit.body.runId, chunk.body.runId)
+  assert.equal(commit.body.expectedRows, 2)
+  assert.equal(commit.body.complete, true)
+  assert.ok(calls.indexOf(commit) > calls.indexOf(chunk))
+  await rm(root, { recursive: true, force: true })
+})
+
+
+test('TLが認証待ちならCSVと最新値を触らず、中断を施設ID付きで報告する', async () => {
+  const { root, config } = await setup()
+  await import('node:fs/promises').then(fs => fs.mkdir(config.stateDir, { recursive: true }))
+  await writeFile(join(config.stateDir, 'auth-required.json'), '{}')
+  const { api, calls } = fakeServer()
+  const outbox = createOutbox(join(config.stateDir, 'outbox'), 'rsk_test')
+  const result = await runAgent(config, { api, outbox, logger: createLogger(join(root, 'logs'), { quiet: true }), now: NOW })
+  assert.equal(result.code, EXIT.ABORTED)
+  assert.deepEqual(calls.map(c => c.path), ['/api/v1/integrations/runs'])
+  assert.equal(calls[0].body.hotelId, config.expectedHotelId)
+  assert.equal(calls[0].body.status, 'ABORTED')
+  assert.match(calls[0].body.message, /AUTH_REQUIRED/)
+  assert.equal((await readdir(config.workDir)).length, 2)
+  await rm(root, { recursive: true, force: true })
+})
+
+test('TL料金画面はランクコードを変換せず、料金グループと施設IDを固定して送る', async () => {
+  const { root, config } = await setup()
+  await writeFile(join(config.workDir, 'tl-rates.csv'), '宿泊日,料金ランク\n2026/12/24,A-17\n2026/12/25,B-03\n')
+  const tl = { ...config, businessDate: /** @type {const} */ ({ type: 'none' }), datasets: [{ kind: 'site-controller-rates', file: 'tl-rates.csv', rateGroupCode: 'BASE', roomTypeCode: 'TWN', columns: { date: '宿泊日', rankCode: '料金ランク' } }] }
+  const { api, calls } = fakeServer()
+  const result = await runAgent(tl, { api, outbox: createOutbox(join(config.stateDir, 'outbox'), 'rsk_test'), logger: createLogger(join(root, 'logs'), { quiet: true }), now: NOW })
+  assert.equal(result.code, EXIT.OK, result.message)
+  const post = calls.find(c => c.path.endsWith('/site-controller-rates'))
+  assert.ok(post)
+  assert.equal(post.body.hotelId, config.expectedHotelId)
+  assert.equal(post.body.rateGroupCode, 'BASE')
+  assert.equal(post.body.roomTypeCode, 'TWN')
+  assert.equal(post.body.source, 'TL_LINCOLN')
+  assert.deepEqual(post.body.rows, [{ date: '2026-12-24', rankCode: 'A-17' }, { date: '2026-12-25', rankCode: 'B-03' }])
   await rm(root, { recursive: true, force: true })
 })

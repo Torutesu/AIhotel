@@ -7,6 +7,8 @@ import { DATASETS } from './datasets.mjs'
 /**
  * @typedef {{
  *   kind: string,
+ *   rateGroupCode?: string,
+ *   roomTypeCode?: string,
  *   file: string,
  *   encoding?: import('./csv.mjs').CsvEncoding,
  *   delimiter?: string,
@@ -20,6 +22,8 @@ import { DATASETS } from './datasets.mjs'
  *
  * @typedef {{
  *   apiBaseUrl: string,
+ *   expectedHotelId: string,
+ *   reservationSnapshots: boolean,
  *   credential: import('./credential.mjs').CredentialSpec,
  *   workDir: string,
  *   stateDir: string,
@@ -81,6 +85,7 @@ export function validateConfig(raw, configPath) {
   else if (c.apiBaseUrl.startsWith('http://') && !/^http:\/\/(localhost|127\.0\.0\.1)/.test(c.apiBaseUrl)) {
     problems.push('apiBaseUrl は https にしてください（http は手元の試験だけ）')
   }
+  if (typeof c.expectedHotelId !== 'string' || !c.expectedHotelId.trim()) problems.push('expectedHotelId（送信先の施設ID）を必ず指定してください')
   const cred = c.credential ?? { type: 'windows', target: 'revst-integration' }
   if (!((cred.type === 'windows' && typeof cred.target === 'string') || (cred.type === 'env' && typeof cred.name === 'string'))) {
     problems.push('credential は { "type": "windows", "target": "revst-integration" } か { "type": "env", "name": "REVST_INTEGRATION_KEY" } にしてください')
@@ -94,6 +99,7 @@ export function validateConfig(raw, configPath) {
   for (const [i, d] of (Array.isArray(c.datasets) ? c.datasets : []).entries()) {
     const where = `datasets[${i}]`
     if (!DATASETS[d?.kind]) problems.push(`${where}.kind は ${Object.keys(DATASETS).join('・')} のどれかにしてください`)
+    if (d?.kind === 'site-controller-rates' && (typeof d.rateGroupCode !== 'string' || !d.rateGroupCode.trim())) problems.push(`${where}.rateGroupCode（TLの料金グループ）を指定してください`)
     if (seen.has(d?.kind)) problems.push(`${where}: ${d?.kind} が2回あります`)
     seen.add(d?.kind)
     if (typeof d?.file !== 'string' || d.file === '') problems.push(`${where}.file（CSV のファイル名。* が使えます）を書いてください`)
@@ -105,6 +111,8 @@ export function validateConfig(raw, configPath) {
 
   return {
     apiBaseUrl: c.apiBaseUrl,
+    expectedHotelId: c.expectedHotelId.trim(),
+    reservationSnapshots: c.reservationSnapshots === true,
     credential: cred,
     workDir: abs(c.workDir ?? './work'),
     stateDir: abs(c.stateDir ?? './state'),

@@ -1,3 +1,4 @@
+import { loadSiteControllerDays, type SiteControllerDay } from '../siteControllerCaptureService.js'
 import { prisma } from '../../lib/prisma.js'
 import { addUtcDays, monthRange } from '../../lib/date.js'
 import { roomsAsOf } from '../monthPace.js'
@@ -137,6 +138,7 @@ function focusFromText(question: string, today: Date): ChatFocus | null {
 }
 
 export interface ChatDayFact {
+  siteController: SiteControllerDay | null
   date: string
   weekday: string
   sellableRooms: number
@@ -233,6 +235,7 @@ export async function buildChatFocusFacts(hotelId: string, totalRooms: number, f
     for (const r of rows) map.set(r.stayDate.getTime(), [...(map.get(r.stayDate.getTime()) ?? []), r])
     return map
   }
+  const scDays = await loadSiteControllerDays(hotelId, from, to)
   const actualMap = byDate(actuals)
   const lyMap = byDate(lyActuals)
   const recMap = byDate(recs)
@@ -257,6 +260,7 @@ export async function buildChatFocusFacts(hotelId: string, totalRooms: number, f
     const r = recMap.get(t)
     days.push({
       date: iso(d),
+      siteController: scDays.get(iso(d)) ?? null,
       weekday: WEEKDAYS[d.getUTCDay()],
       sellableRooms: sellable,
       closedRooms: closed > 0 ? closed : null,

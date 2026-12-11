@@ -7,12 +7,15 @@ export function monthlyOnHand(calendar: PricingCalendar | null) {
   const { year, month, totalRooms, calendar: days } = calendar
   const count = new Date(year, month, 0).getDate()
   const complete = days.length === count && new Set(days.map(d => d.date)).size === count && days.every(d => d.date.startsWith(`${year}-${String(month).padStart(2,"0")}-`))
-  const total = (key: "currentRevenue" | "onHandRooms") => complete && days.every(d => d[key] != null) ? days.reduce((sum, d) => sum + d[key]!, 0) : null
+  const total = (key: "currentRevenue" | "onHandRooms" | "onHandGuests") => complete && days.every(d => d[key] != null) ? days.reduce((sum, d) => sum + d[key]!, 0) : null
   const revenue = total("currentRevenue")
   const rooms = total("onHandRooms")
+  const guests = total("onHandGuests")
   // 分母は販売可能室数（故障・休館を除く — A-01）。API が返さない日は客室数
   const capacity = totalRooms && totalRooms > 0 ? days.reduce((sum, d) => sum + (d.availableRooms ?? totalRooms), 0) + Math.max(0, count - days.length) * totalRooms : null
-  return { ...empty, roomRevenue: revenue, soldRooms: rooms,
+  return { ...empty, roomRevenue: revenue, soldRooms: rooms, guests,
+    dor: guests != null && rooms != null && rooms > 0 ? guests / rooms : null,
+    guestUnitPrice: guests != null && guests > 0 && revenue != null ? revenue / guests : null,
     adr: revenue != null && rooms != null && rooms > 0 ? revenue / rooms : null,
     occupancyRate: rooms != null && capacity ? rooms / capacity : null,
     revPar: revenue != null && capacity ? revenue / capacity : null }

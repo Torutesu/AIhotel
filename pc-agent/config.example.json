@@ -3,6 +3,8 @@
 // 項目の意味: docs/はいむるぶし_TAPのCSV項目.md
 {
   // レブストの URL（検証環境）。末尾の / は不要
+  "expectedHotelId": "REPLACE_WITH_ASSIGNED_HOTEL_ID",
+  "reservationSnapshots": true,
   "apiBaseUrl": "https://【検証環境のホスト】",
 
   // 連携キーの置き場所。Windows の資格情報マネージャー（windows\set-credential.ps1 で登録）

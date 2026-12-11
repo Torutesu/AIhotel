@@ -40,6 +40,13 @@ const RESERVATION_FIELDS = {
 
 /** @type {Record<string, DatasetKind>} */
 export const DATASETS = {
+  'site-controller-rates': {
+    label: 'TLリンカーン料金ランク', path: '/api/v1/integrations/imports/site-controller-rates', order: 6, maxRows: 401,
+    fields: {
+      date: { type: 'date', required: true }, rankCode: { type: 'string', required: true, nullable: true, maxLength: 50 },
+      price1P: { type: 'int', min: 0, nullable: true }, price2P: { type: 'int', min: 0, nullable: true }, price3P: { type: 'int', min: 0, nullable: true },
+    },
+  },
   'room-closures': {
     label: '故障部屋・販売停止',
     path: '/api/v1/integrations/imports/room-closures',
@@ -139,7 +146,7 @@ export const DATASETS = {
 export const RESERVATION_RANGE_DAYS = 61
 
 /**
- * @typedef {{ kind: string, body: Record<string, unknown>, rowCount: number, note: string }} Payload
+ * @typedef {{ kind: string, body: Record<string, unknown>, rowCount: number, path?: string, note: string }} Payload
  */
 
 /** @param {unknown[]} list @param {number} size */

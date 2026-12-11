@@ -15,6 +15,6 @@ describe('onHandRevenueByDate', () => {
       d('2027-02-01')
     )
     expect(map.has(d('2026-12-31').getTime())).toBe(false)
-    expect(map.get(d('2027-01-01').getTime())).toEqual({ rooms: 4, roomsWithRevenue: 3, revenue: 55000, adr: 18333 })
+    expect(map.get(d('2027-01-01').getTime())).toEqual({ rooms: 4, roomsWithRevenue: 3, revenue: 55000, adr: 18333, guests: null })
   })
 })

@@ -100,6 +100,13 @@ describe("toOnHandRows", () => {
 })
 
 describe("PriceCalendarSection", () => {
+  it("TLの現在ランクと推奨ランクを区別し、古い取得には注意を出す", () => {
+    render(<PriceCalendarSection monthData={{ year: 2026, month: 12, calendar: [day("2026-12-01", { currentScRankCode: "TL-A1", currentScCapturedAt: "2026-11-30T01:00:00Z", currentScRateGroupCode: "BASE", currentScStale: true })] }} totalRooms={100} highlightedDate={null} onSelectRowForAnalysis={vi.fn()} />)
+    expect(screen.getByText("TL-A1")).toBeTruthy()
+    expect(screen.getByText("R28")).toBeTruthy()
+    expect(screen.getByText("取得が古い")).toBeTruthy()
+  })
+
   it("DP02 の列（日のタイプ・予算・現在・想定）を並べ、結果・差異の列は出さない", () => {
     render(
       <PriceCalendarSection

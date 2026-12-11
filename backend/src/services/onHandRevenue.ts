@@ -15,6 +15,7 @@ export interface OnHandRevenueDay {
   revenue: number
   /** 室料のある泊の ADR。無ければ null */
   adr: number | null
+  guests: number | null
 }
 
 export interface ReservationNight {
@@ -22,6 +23,7 @@ export interface ReservationNight {
   nights: number
   rooms: number
   revenue: number | null
+  guests?: number | null
 }
 
 /** 宿泊日ごとの予約の室数・売上（純関数）。from〜to（to を含まない）の泊だけ */
@@ -32,8 +34,9 @@ export function onHandRevenueByDate(rows: ReservationNight[], from: Date, to: Da
     for (let n = 0; n < r.nights; n++) {
       const t = r.checkInDate.getTime() + n * DAY_MS
       if (t < from.getTime() || t >= to.getTime()) continue
-      const day = byDate.get(t) ?? { rooms: 0, roomsWithRevenue: 0, revenue: 0, adr: null }
+      const day = byDate.get(t) ?? { rooms: 0, roomsWithRevenue: 0, revenue: 0, adr: null, guests: 0 }
       day.rooms += r.rooms
+      day.guests = day.guests == null || r.guests == null ? null : day.guests + r.guests
       if (perNight != null) {
         day.roomsWithRevenue += r.rooms
         day.revenue += perNight
@@ -68,7 +71,7 @@ export async function loadOnHandRevenue(
       cancelledDate: null,
       checkInDate: { gte: new Date(from.getTime() - 60 * DAY_MS), lt: to },
     },
-    select: { checkInDate: true, nights: true, rooms: true, revenue: true },
+    select: { checkInDate: true, nights: true, rooms: true, revenue: true, guests: true },
   })
   return onHandRevenueByDate(rows, from, to)
 }

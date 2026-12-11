@@ -1,3 +1,4 @@
+import { loadSiteControllerDays } from './siteControllerCaptureService.js'
 import { prisma } from '../lib/prisma.js'
 import { ApiError, NotFoundError } from '../middlewares/errorHandler.js'
 import { addUtcDays, monthRange, todayJst } from '../lib/date.js'
@@ -83,6 +84,7 @@ export async function getPricingCalendarService(hotelId: string, year: number, m
     loadDayClassOverrides(hotelId, start, end),
   ])
 
+  const scDays = await loadSiteControllerDays(hotelId, start, end, roomType?.code ?? '')
   const totalRooms = hotel.totalRooms
   const rankByNumber = new Map(priceRanks.map((r) => [r.rank, r]))
   const actualByDate = new Map(dailyData.map((d) => [d.date.toISOString().slice(0, 10), d]))
@@ -141,6 +143,10 @@ export async function getPricingCalendarService(hotelId: string, year: number, m
 
     return {
       date: key,
+      currentScRankCode: scDays.get(key)?.rankCode ?? null,
+      currentScCapturedAt: scDays.get(key)?.capturedAt ?? null,
+      currentScStale: scDays.get(key)?.stale ?? false,
+      currentScRateGroupCode: hotel.scRateGroupCode,
       demandLevel: rec?.demandLevel ?? null,
       recommendedRank: rec?.recommendedRank ?? null,
       recommendedPrice: rec?.recommendedPrice ?? null,
@@ -167,10 +173,11 @@ export async function getPricingCalendarService(hotelId: string, year: number, m
       /** 日の予算の出どころ（D-13）: imported = 日別の予算を登録、ai = AI の予測の比、lastYear = 前年同曜日の比 */
       budgetSource: context.budgetSources[index],
       onHandRooms,
+      onHandGuests: actual?.guests ?? (onHandRooms === 0 ? 0 : reserved?.guests ?? null),
       currentOccupancy,
       // 予約（オンハンド）の単価・売上: 結果の出た日は実績、先の日は予約明細から（はいむるぶし導入計画 P2-6）
       onHandAdr: actual?.adr ?? reserved?.adr ?? null,
-      currentRevenue: actual?.totalRevenue ?? (reserved && reserved.roomsWithRevenue > 0 ? reserved.revenue : null),
+      currentRevenue: actual?.totalRevenue ?? (onHandRooms === 0 ? 0 : reserved && reserved.roomsWithRevenue === reserved.rooms ? reserved.revenue : null),
       availableRooms: sellable,
       expectedRevenue,
       dayType: dayType.current?.name ?? null,
@@ -206,11 +213,11 @@ export async function getPricingCalendarService(hotelId: string, year: number, m
   const typeActualByDate = new Map(typeActuals.map((a) => [a.dailyData.date.toISOString().slice(0, 10), a]))
   // 結果の出ていない日のタイプ別の予約（予約明細から）。その日にホテル全体の予約明細があれば、このタイプの予約が無い日は 0 室
   const typeOnHand = await loadOnHandRevenue(hotelId, start > today ? start : today, end, hotel.compCountsAsSold, roomType.id)
-  const typeOnHandOf = (date: string) => {
+  const typeOnHandOf = (date: string, knownZero: boolean) => {
     const t = new Date(`${date}T00:00:00Z`).getTime()
-    if (t < today.getTime() || !onHandRevenue.has(t)) return null
+    if (t < today.getTime() || (!knownZero && !onHandRevenue.has(t))) return null
     const r = typeOnHand.get(t)
-    return { rooms: r?.rooms ?? 0, revenue: r?.revenue ?? 0, revenueRooms: r?.roomsWithRevenue ?? 0 }
+    return { rooms: r?.rooms ?? 0, revenue: r?.revenue ?? 0, revenueRooms: r?.roomsWithRevenue ?? 0, guests: r ? r.guests : 0 }
   }
 
   return {
@@ -227,7 +234,7 @@ export async function getPricingCalendarService(hotelId: string, year: number, m
         hotelRooms: totalRooms,
         mix,
         actual: typeActualByDate.get(day.date) ?? null,
-        onHand: typeActualByDate.has(day.date) ? null : typeOnHandOf(day.date),
+        onHand: typeActualByDate.has(day.date) ? null : typeOnHandOf(day.date, day.onHandRooms === 0),
       })
     ),
   }

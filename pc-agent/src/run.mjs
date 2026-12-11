@@ -1,6 +1,8 @@
 // @ts-check
 // 1回の実行: CSV を読む → 変換 → 業務日付の確認 → ためたデータを送り直す → 今回の分を送る → 報告。
 // 数字は CSV から変換するだけで、AI に作らせない（導入計画 §2.1）
+import { randomUUID } from 'node:crypto'
+import { addDays, todayJst } from './dates.mjs'
 import { readdir, readFile, rm, stat, writeFile, mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { decodeBytes, parseCsv, toTable } from './csv.mjs'
@@ -81,9 +83,21 @@ const describe = (p) => `${DATASETS[p.kind]?.label ?? p.kind}${p.note ? `（${p.
  * @returns {Promise<{ code: number, message: string }>}
  */
 export async function runAgent(config, deps) {
-  const { api, outbox, logger } = deps
+  const { outbox, logger } = deps
+  const api = { ...deps.api, post: (/** @type {string} */ path, /** @type {Record<string, unknown>} */ body) => {
+    if (body.hotelId && body.hotelId !== config.expectedHotelId) throw new ApiError('再送データの施設IDが端末設定と違います', { retryable: false })
+    return deps.api.post(path, { ...body, hotelId: config.expectedHotelId })
+  } }
+  if (deps.serverDryRun && (config.reservationSnapshots || config.datasets.some((d) => d.kind === 'site-controller-rates'))) return { code: EXIT.CONFIG, message: '履歴送信は server-dry-run に対応していません。検証用施設で試してください' }
   const now = deps.now ?? new Date()
   const startedAt = now.toISOString()
+  const authWait = await readFile(join(config.stateDir, 'auth-required.json')).then(() => true, () => false)
+  if (authWait) {
+    const message = 'TL_LINCOLN AUTH_REQUIRED: 二段階認証待ちです。取得・最新値の更新を中断しました。認証後に再取得してください'
+    await sendReport({ ...deps, api, expectedHotelId: config.expectedHotelId }, { status: 'ABORTED', startedAt, finishedAt: new Date().toISOString(), message })
+    return { code: EXIT.ABORTED, message }
+  }
+
   /** @type {string[]} */
   const failures = []
   /** @type {string[]} */
@@ -131,6 +145,28 @@ export async function runAgent(config, deps) {
         latestDailyDate = loaded.rows.map((r) => /** @type {string} */ (r.date)).sort().at(-1) ?? null
       }
       const built = buildPayloads(loaded.rows, { kind: ds.kind, mode: ds.mode, window: ds.window }, now)
+      if (ds.kind === 'reservations' && config.reservationSnapshots) {
+        const pastFrom = addDays(todayJst(now), -(ds.window?.pastDays ?? 7))
+        const monthStart = todayJst(now).slice(0, 8) + '01'
+        const stayFrom = pastFrom < monthStart ? pastFrom : monthStart
+        const stayTo = addDays(todayJst(now), ds.window?.futureDays ?? 365)
+        const rows = loaded.rows.filter((r) => String(r.checkInDate) <= stayTo && addDays(String(r.checkInDate), Number(r.nights) - 1) >= stayFrom)
+        const runId = randomUUID(), expectedChunks = Math.max(1, Math.ceil(rows.length / 10000))
+        built.payloads = Array.from({ length: expectedChunks }, (_, chunkIndex) => ({
+          kind: 'reservations', rowCount: Math.min(10000, Math.max(0, rows.length - chunkIndex * 10000)), note: '履歴の分割送信',
+          path: '/api/v1/integrations/imports/reservation-snapshots',
+          body: { runId, capturedAt: now.toISOString(), stayFrom, stayTo, expectedChunks, chunkIndex, rows: rows.slice(chunkIndex * 10000, (chunkIndex + 1) * 10000) },
+        }))
+        built.payloads.push({ kind: 'reservations', rowCount: 0, note: '全件の確定', path: '/api/v1/integrations/imports/reservation-snapshots/commit', body: { runId, expectedRows: rows.length, complete: true } })
+      }
+      if (ds.kind === 'site-controller-rates') {
+        if (loaded.rows.length === 0 || loaded.rows.length > 401) throw new Error('TL料金データは1〜401日を1回で送ってください')
+        const dates = loaded.rows.map((r) => String(r.date)).sort()
+        built.payloads = [{ kind: ds.kind, rowCount: loaded.rows.length, note: '料金変更画面の取得値', body: {
+          runId: randomUUID(), source: 'TL_LINCOLN', capturedAt: now.toISOString(), rateGroupCode: ds.rateGroupCode,
+          roomTypeCode: ds.roomTypeCode ?? '', stayFrom: dates[0], stayTo: dates.at(-1), complete: true, rows: loaded.rows,
+        } }]
+      }
       for (const w of built.warnings) logger.warn(`${label}: ${w}`)
       logger.info(`${label}: ${loaded.rows.length}行を読みました（飛ばした行 ${loaded.skipped}、文字コード ${loaded.encodings.join('・')}）`)
       prepared.push({ ds, files, payloads: built.payloads })
@@ -144,7 +180,7 @@ export async function runAgent(config, deps) {
     const bd = await checkBusinessDate(config.businessDate, { workDir: config.workDir, now, latestDailyDate })
     if (!bd.ok) {
       logger.warn(bd.message)
-      await sendReport(deps, { status: 'ABORTED', startedAt, finishedAt: new Date().toISOString(), message: bd.message })
+      await sendReport({ ...deps, api, expectedHotelId: config.expectedHotelId }, { status: 'ABORTED', startedAt, finishedAt: new Date().toISOString(), message: bd.message })
       return { code: EXIT.ABORTED, message: bd.message }
     }
     logger.info(bd.message)
@@ -153,6 +189,7 @@ export async function runAgent(config, deps) {
   // 4. 回線と鍵の確認。画面から取り直しを頼まれた OTA は、Codex が読めるようにファイルに書く
   try {
     const status = await api.status()
+    if (status.hotelId !== config.expectedHotelId) throw new ApiError('接続先の施設IDが端末設定と一致しません。送信を停止しました', { retryable: false })
     logger.info(`レブストに接続しました（${status.hotelName}）`)
     await mkdir(config.stateDir, { recursive: true })
     await writeFile(join(config.stateDir, 'ota-refresh-requests.json'), JSON.stringify(status.otaRefreshRequests ?? [], null, 2))
@@ -206,14 +243,16 @@ export async function runAgent(config, deps) {
     const def = DATASETS[ds.kind]
     let datasetOk = true
     for (const payload of payloads) {
-      const body = deps.serverDryRun ? { ...payload.body, dryRun: true } : payload.body
+      const path = payload.path ?? def.path
+      const pinnedBody = { ...payload.body, hotelId: config.expectedHotelId }
+      const body = deps.serverDryRun ? { ...pinnedBody, dryRun: true } : pinnedBody
       if (offline && !deps.serverDryRun) {
-        await outbox.put({ ...payload, path: def.path, createdAt: new Date().toISOString() })
+        await outbox.put({ ...payload, body: pinnedBody, path, createdAt: new Date().toISOString() })
         queued++
         continue
       }
       try {
-        const result = await api.post(def.path, body)
+        const result = await api.post(path, body)
         sent.push(describe(payload))
         logger.info(`送りました: ${describe(payload)}`, { result: summarizeResult(result) })
       } catch (error) {
@@ -230,7 +269,7 @@ export async function runAgent(config, deps) {
           continue
         }
         offline = true
-        await outbox.put({ ...payload, path: def.path, createdAt: new Date().toISOString() })
+        await outbox.put({ ...payload, body: pinnedBody, path, createdAt: new Date().toISOString() })
         queued++
         logger.warn(`送れなかったのでためました: ${describe(payload)}`)
       }
@@ -255,7 +294,7 @@ export async function runAgent(config, deps) {
   if (parts.length === 0) parts.push('送るデータがありませんでした')
   const message = parts.join(' / ')
   const status = failures.length > 0 ? 'FAILED' : 'SUCCEEDED'
-  if (!deps.serverDryRun) await sendReport({ ...deps, offlineHint: offline }, { status, startedAt, finishedAt: new Date().toISOString(), message })
+  if (!deps.serverDryRun) await sendReport({ ...deps, api, expectedHotelId: config.expectedHotelId, offlineHint: offline }, { status, startedAt, finishedAt: new Date().toISOString(), message })
   if (failures.length > 0) logger.error(message)
   else logger.info(message)
   return { code: failures.length > 0 ? EXIT.FAILED : EXIT.OK, message }
@@ -272,14 +311,14 @@ function summarizeResult(result) {
 
 /**
  * 実行の報告。送れなければためて、次に回線が戻ったときに送る
- * @param {{ api: Api, outbox: Outbox, logger: Logger, offlineHint?: boolean }} deps
+ * @param {{ api: Api, outbox: Outbox, logger: Logger, expectedHotelId: string, offlineHint?: boolean }} deps
  * @param {{ status: 'SUCCEEDED' | 'FAILED' | 'ABORTED', startedAt: string, finishedAt: string, message: string }} report
  */
 async function sendReport(deps, report) {
-  const body = { ...report, message: report.message.slice(0, 500) }
+  const body = { ...report, hotelId: deps.expectedHotelId, message: report.message.slice(0, 500) }
   if (!deps.offlineHint) {
     try {
-      await deps.api.report(body)
+      await deps.api.post('/api/v1/integrations/runs', body)
       return
     } catch (error) {
       if (error instanceof ApiError && !error.retryable) {

@@ -158,6 +158,10 @@ export interface AiSummary {
 }
 
 export interface PricingCalendarDay {
+  currentScRankCode?: string | null
+  currentScCapturedAt?: string | null
+  currentScStale?: boolean
+  currentScRateGroupCode?: string | null
   date: string
   demandLevel: "A" | "B" | "C" | "D" | "E" | null
   recommendedRank: number | null
@@ -191,6 +195,7 @@ export interface PricingCalendarDay {
    */
   budgetSource?: "imported" | "ai" | "lastYear" | null
   /** オンハンド（今の予約室数）。結果の出た日は販売室数 */
+  onHandGuests?: number | null
   onHandRooms: number | null
   /** 現在稼働率（結果の出た日は実績、先の日はオンハンド ÷ 客室数） */
   currentOccupancy: number | null
@@ -728,6 +733,7 @@ export interface CreatePriceRankInput {
 }
 
 export interface UpdateHotelSettingsInput {
+  scRateGroupCode?: string | null
   name?: string
   address?: string
   phone?: string
@@ -968,7 +974,7 @@ export interface IntegrationRunsView {
   hasActiveKey: boolean
   runs: Array<{
     id: string
-    kind: IntegrationIngestKind | "room-closures" | "groups" | "ota-promotions" | "competitor-prices" | "booking-curve" | "agent-report"
+    kind: IntegrationIngestKind | "site-controller-rates" | "reservation-stage" | "recompute" | "room-closures" | "groups" | "ota-promotions" | "competitor-prices" | "booking-curve" | "agent-report"
     status: IntegrationRunStatus
     dryRun: boolean
     rowCount: number | null
