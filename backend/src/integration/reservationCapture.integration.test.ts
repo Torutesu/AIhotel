@@ -291,5 +291,15 @@ suite('毎日の予約取得: 履歴・最新値・計算・UIの施設分離 (T
     const reply = await dailyChat(A, `${far.getUTCFullYear()}年${far.getUTCMonth()+1}月${far.getUTCDate()}日の予約と推奨ランクは？`, today)
     expect(reply).toContain('予約 48室、残室 2室')
     expect(reply).toContain('推奨ランク TEST' + rec.recommendedRank + '（')
+    const { ruleBasedForecaster } = await import('../services/forecast/ruleBasedForecaster.js')
+    for (const [rooms, reason] of [[3, '予約が販売可能室数を超過'], [50, '販売可能室数なし']] as const) {
+      const closure = await db.roomClosure.create({ data: { tenantId: A, hotelId: A, startDate: far, endDate: far, rooms } })
+      try {
+        const [result] = await ruleBasedForecaster.forecast({ hotelId: A, startDate: far, endDate: far })
+        expect(result).toMatchObject({ recommendedRank: null, recommendedPrice: null })
+        const held = await dailyChat(A, iso(far).replace('-', '年').replace('-', '月') + '日の推奨ランクは？', today)
+        expect(held).toContain('保留（' + reason + '）')
+      } finally { await db.roomClosure.delete({ where: { id: closure.id } }) }
+    }
   })
 })

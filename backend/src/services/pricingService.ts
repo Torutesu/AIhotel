@@ -109,22 +109,21 @@ export async function getPricingCalendarService(hotelId: string, year: number, m
   const calendar = context.days.map((day, index) => {
     const key = day.toISOString().slice(0, 10)
     const candidate = recommendationByDate.get(key)
-    const dataHold = hold(day, candidate?.computedAt)
+    const actual = actualByDate.get(key)
+    const points = context.curves.get(day.getTime()) ?? []
+    const lead = leadDaysBetween(today, day)
+    const onHandRooms = actual?.soldRooms ?? (lead >= 0 ? otbAtLead(points, lead) : null)
+    const sellable = sellableOf(day)
+    const capacityHold = day < today ? null : sellable <= 0 ? '販売可能室数なし' :
+      onHandRooms != null && onHandRooms > sellable ? '予約が販売可能室数を超過' : null
+    const dataHold = capacityHold ?? hold(day, candidate?.computedAt)
     const rec = dataHold ? undefined : candidate
     const missingRank = rec?.recommendedRank != null && !rankByNumber.has(rec.recommendedRank)
     const recommendationHold = dataHold ?? (day < today ? null :
       priceRanks.length === 0 ? '料金ランク未登録' : missingRank ? '対象ランクが無効' : null)
-    const actual = actualByDate.get(key)
     const rank = rec?.recommendedRank != null ? rankByNumber.get(rec.recommendedRank) : undefined
     const compPrices = competitorByDate.get(key)
     const budget = context.budgets[index]
-    const points = context.curves.get(day.getTime()) ?? []
-
-    // オンハンド: 結果が出た日は販売室数、先の日は今の予約室数（直近3日以内の予約積上）
-    const lead = leadDaysBetween(today, day)
-    const onHandRooms = actual?.soldRooms ?? (lead >= 0 ? otbAtLead(points, lead) : null)
-    // 先の日の稼働率は販売可能室数（故障・休館を除く — P1-3）で割る
-    const sellable = sellableOf(day)
     const currentOccupancy =
       actual?.occupancy ?? (onHandRooms != null && sellable > 0 ? Math.round((onHandRooms / sellable) * 1000) / 1000 : null)
     // 先の日の予約の単価・売上は、取り込んだ予約明細から（明細の無い日は null）

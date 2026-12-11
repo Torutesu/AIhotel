@@ -588,11 +588,12 @@ function computeForecasts(ctx: ForecastContext, modelOverride?: ForecastInput['m
 
     // Keep the demand forecast even when the active price table has no matching step.
     // A missing step cannot be priced or approved.
-    const hasRank = priceByRank.has(guarded.rank)
+    const hasRank = sellableOf(date) > 0 && (pace?.otbRooms ?? 0) <= sellableOf(date) &&
+      (priceByRank.get(guarded.rank) ?? 0) > 0
     results.push({
       ...core,
       recommendedRank: hasRank ? guarded.rank : null,
-      recommendedPrice: priceByRank.get(guarded.rank) ?? null,
+      recommendedPrice: hasRank ? priceByRank.get(guarded.rank) ?? null : null,
       // 予測ADRは着地シミュレーション（F-DP-04）とダッシュボードの予測ADR系列の元になる。
       // 書き込まないと再計算のたびに消え、着地が1名料金ベースで過小になっていた（#77）
       predictedAdr: hasRank ? computePredictedAdr({ baseAdr, recommendedRank: guarded.rank, ranks: rankPrices }) : baseAdr,
