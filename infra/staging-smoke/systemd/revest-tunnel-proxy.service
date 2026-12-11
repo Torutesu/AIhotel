@@ -1,0 +1,19 @@
+[Unit]
+Description=Loopback proxy with source restrictions for the staging tunnel
+After=revest-frontend.service
+
+[Service]
+Type=exec
+RuntimeDirectory=revest-tunnel-proxy
+CacheDirectory=revest-tunnel-proxy
+ExecStartPre=/usr/sbin/nginx -t -c /etc/revest-tunnel/nginx.conf
+ExecStart=/usr/sbin/nginx -c /etc/revest-tunnel/nginx.conf -g "daemon off;"
+ExecReload=/usr/sbin/nginx -c /etc/revest-tunnel/nginx.conf -s reload
+Restart=on-failure
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

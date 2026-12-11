@@ -1,6 +1,7 @@
 """Report staging host health without including application or customer data."""
 
 import argparse
+import os
 import subprocess
 import sys
 import time
@@ -42,14 +43,20 @@ SELECT NOT EXISTS (
     return result.stdout.strip() == "t"
 
 
-def dependency_failures(ready_url):
-    failures = []
+def http_ready(url):
     try:
-        with urlopen(ready_url, timeout=5) as response:
-            if response.status != 200:
-                failures.append("api_database")
+        with urlopen(url, timeout=5) as response:
+            return response.status == 200
     except (URLError, TimeoutError):
+        return False
+
+
+def dependency_failures(ready_url, monitor_tunnel=False):
+    failures = []
+    if not http_ready(ready_url):
         failures.append("api_database")
+    if monitor_tunnel and not http_ready("http://127.0.0.1:20241/ready"):
+        failures.append("cloudflare_tunnel")
 
     try:
         timer_active = subprocess.run(
@@ -74,7 +81,10 @@ def main():
     parser.add_argument("--region", required=True)
     parser.add_argument("--instance-id", required=True)
     args = parser.parse_args()
-    failures = dependency_failures("http://127.0.0.1:3001/readyz")
+    failures = dependency_failures(
+        "http://127.0.0.1:3001/readyz",
+        monitor_tunnel=os.environ.get("MONITOR_CLOUDFLARE_TUNNEL") == "1",
+    )
     print("Unhealthy checks: " + ", ".join(failures) if failures else "All checks passed", flush=True)
     client = boto3.client(
         "cloudwatch", region_name=args.region,

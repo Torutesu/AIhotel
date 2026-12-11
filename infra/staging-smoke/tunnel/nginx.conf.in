@@ -1,0 +1,45 @@
+user www-data;
+worker_processes 1;
+pid /run/revest-tunnel-proxy/nginx.pid;
+error_log stderr warn;
+
+events {
+    worker_connections 256;
+}
+
+http {
+    access_log off;
+    client_body_temp_path /var/cache/revest-tunnel-proxy/client;
+    proxy_temp_path /var/cache/revest-tunnel-proxy/upstream;
+
+    server {
+        listen 127.0.0.1:3010;
+        server_name staging.revenewstream.com;
+        set_real_ip_from 127.0.0.1;
+        real_ip_header CF-Connecting-IP;
+
+        # Render the exact HTTPS allowlist of the existing staging load balancer.
+        @STAGING_IP_ALLOWLIST@
+        deny all;
+
+        if ($http_host != "staging.revenewstream.com") {
+            return 421;
+        }
+
+        client_max_body_size 11m;
+        proxy_read_timeout 60s;
+
+        location / {
+            proxy_http_version 1.1;
+            proxy_set_header Connection "";
+            proxy_set_header Host staging.revenewstream.com;
+            proxy_set_header X-Forwarded-Host staging.revenewstream.com;
+            proxy_set_header X-Forwarded-Proto https;
+            proxy_set_header X-Forwarded-Port 443;
+            proxy_set_header X-Forwarded-For $remote_addr;
+            proxy_set_header X-Real-IP $remote_addr;
+            proxy_buffering off;
+            proxy_pass http://127.0.0.1:3000;
+        }
+    }
+}
