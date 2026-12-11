@@ -14,6 +14,7 @@ import { NotFoundError } from '../middlewares/errorHandler.js'
 export async function getHotelsService(scope: {
   role: UserRole
   tenantId: string | null | undefined
+  hotelId?: string | null
 }): Promise<Hotel[]> {
   const isPlatformAdmin = scope.role === 'PLATFORM_ADMIN'
 
@@ -25,6 +26,7 @@ export async function getHotelsService(scope: {
     where: {
       isActive: true,
       ...(!isPlatformAdmin && { tenantId: scope.tenantId as string }),
+      ...(!isPlatformAdmin && scope.hotelId && { id: scope.hotelId }),
     },
     orderBy: { name: 'asc' },
   })
