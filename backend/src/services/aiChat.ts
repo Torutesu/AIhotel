@@ -34,6 +34,7 @@ export const CHAT_SYSTEM = `あなたはホテルのレベニューマネージ�
 - ホテルの運営と収益管理に関係のない依頼には、収益管理の相談に使ってほしいと短く伝える。お客様の個人情報は扱わない
 
 用語（事実の JSON の項目）:
+- recommendationHold がある日の推奨料金・ランクは保留。理由を伝え、過去の回答や他の資料から補わない。
 - siteController: TLリンカーン料金変更画面で取得した現在の販売ランク。ai.recommendedRankは提案で、現在の販売設定とは別。stale=trueなら取得が古いと必ず伝える。ランクのコードを数字に推測変換しない。変更操作はまだできない。
 - onBooksRooms: 今の予約室数（OTB）。remainingRooms: 残室（販売可能室数 − 予約室数）。sellableRooms: 販売可能室数（客室数 − 販売停止）
 - pickup7Days: 直近7日で増えた予約室数（マイナスは取り消しが多い）。lastYear.onBooksSameLead: 前年同曜日の、同じ残日数の時点の予約室数
@@ -71,7 +72,7 @@ export async function answerChat(client: MessagesClient, input: ChatInput, today
   const month = today.getUTCMonth() + 1
   const questions = input.messages.filter((m) => m.role === 'user').map((m) => m.content)
   const focus = resolveChatFocus(questions, input.context, today)
-  const [hotel, analysis] = await Promise.all([buildHotelFacts(input.hotelId, today), buildAnalysisFacts(input.hotelId, year, month, today)])
+  const [hotel, analysis] = await Promise.all([buildHotelFacts(input.hotelId, today, true), buildAnalysisFacts(input.hotelId, year, month, today)])
   const focusFacts = await buildChatFocusFacts(input.hotelId, hotel.totalRooms, focus, today)
   const screen = input.context?.tab ? `\n利用者がいま開いている画面: ${input.context.tab}${input.context.year && input.context.month ? `（${input.context.year}年${input.context.month}月）` : ''}` : ''
 

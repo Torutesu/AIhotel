@@ -31,8 +31,7 @@ export async function dailyChat(hotelId: string, question: string, today = today
   if (capture?.id !== check?.id || capture?.recomputeStatus !== check?.recomputeStatus) return 'データの更新中です。少し待ってからもう一度確認してください。'
   const value = (n: number | null, unit: string) => n == null ? '未取得' : n.toLocaleString('ja-JP') + unit
   const remaining = day.onHandRooms == null ? null : Math.max(0, day.availableRooms - day.onHandRooms)
-  const pending = capture && capture.recomputeStatus !== 'SUCCEEDED'
-  const proposal = pending ? (capture.recomputeStatus === 'FAILED' ? '再計算の再試行待ち' : '再計算中') :
+  const proposal = day.recommendationHold ? '保留（' + day.recommendationHold + '）' :
     rank && rank.recommendedRank != null && rank.recommendedRank === day.recommendedRank ?
       (day.rankLabel ?? String(rank.recommendedRank)) + '（' + value(day.recommendedPrice, '円') + '、' + localTime(rank.computedAt) + ' 計算）' : '未計算'
   return [

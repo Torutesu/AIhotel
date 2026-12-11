@@ -161,6 +161,7 @@ export interface PricingCalendarDay {
   currentScRankCode?: string | null
   currentScCapturedAt?: string | null
   currentScStale?: boolean
+  recommendationHold?: string | null
   currentScRateGroupCode?: string | null
   date: string
   demandLevel: "A" | "B" | "C" | "D" | "E" | null

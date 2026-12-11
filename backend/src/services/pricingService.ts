@@ -1,3 +1,4 @@
+import { loadRecommendationHold } from './recommendationHold.js'
 import { loadSiteControllerDays } from './siteControllerCaptureService.js'
 import { prisma } from '../lib/prisma.js'
 import { ApiError, NotFoundError } from '../middlewares/errorHandler.js'
@@ -84,7 +85,10 @@ export async function getPricingCalendarService(hotelId: string, year: number, m
     loadDayClassOverrides(hotelId, start, end),
   ])
 
-  const scDays = await loadSiteControllerDays(hotelId, start, end, roomType?.code ?? '')
+  const [scDays, hold] = await Promise.all([
+    loadSiteControllerDays(hotelId, start, end, roomType?.code ?? ''),
+    loadRecommendationHold(hotelId, start, addUtcDays(end, -1), today),
+  ])
   const totalRooms = hotel.totalRooms
   const rankByNumber = new Map(priceRanks.map((r) => [r.rank, r]))
   const actualByDate = new Map(dailyData.map((d) => [d.date.toISOString().slice(0, 10), d]))
@@ -104,7 +108,9 @@ export async function getPricingCalendarService(hotelId: string, year: number, m
   // 暦日を軸に推奨・実績・競合を外部結合する。推奨の無い日も実績と競合価格を出す（#90）
   const calendar = context.days.map((day, index) => {
     const key = day.toISOString().slice(0, 10)
-    const rec = recommendationByDate.get(key)
+    const candidate = recommendationByDate.get(key)
+    const recommendationHold = hold(day, candidate?.computedAt)
+    const rec = recommendationHold ? undefined : candidate
     const actual = actualByDate.get(key)
     const rank = rec?.recommendedRank != null ? rankByNumber.get(rec.recommendedRank) : undefined
     const compPrices = competitorByDate.get(key)
@@ -143,6 +149,7 @@ export async function getPricingCalendarService(hotelId: string, year: number, m
 
     return {
       date: key,
+      recommendationHold,
       currentScRankCode: scDays.get(key)?.rankCode ?? null,
       currentScCapturedAt: scDays.get(key)?.capturedAt ?? null,
       currentScStale: scDays.get(key)?.stale ?? false,

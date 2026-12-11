@@ -396,7 +396,9 @@ export function PriceCalendarSection({
                           </span> : <span className="text-muted-foreground text-[10px]">未取得</span>}
                         </td>
                         <td className="text-center py-2 px-2">
-                          {day.rankLabel ? (
+                          {day.recommendationHold ? (
+                            <span className="text-xs text-amber-800 dark:text-amber-300">保留（{day.recommendationHold}）</span>
+                          ) : day.rankLabel ? (
                             <Badge className={`${getRankBadgeColor(day.recommendedRank ?? 0, monthData.maxRank)} text-xs font-bold px-2`}>
                               {day.rankLabel}
                             </Badge>

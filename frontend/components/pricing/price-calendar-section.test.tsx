@@ -100,6 +100,12 @@ describe("toOnHandRows", () => {
 })
 
 describe("PriceCalendarSection", () => {
+  it("再計算中は前の推奨ランクを表示しない", () => {
+    render(<PriceCalendarSection monthData={{ year: 2026, month: 12, calendar: [day("2026-12-01", { recommendationHold: "再計算中" })] }} totalRooms={100} highlightedDate={null} onSelectRowForAnalysis={vi.fn()} />)
+    expect(screen.getByText("保留（再計算中）")).toBeTruthy()
+    expect(screen.queryByText("R28")).toBeNull()
+  })
+
   it("TLの現在ランクと推奨ランクを区別し、古い取得には注意を出す", () => {
     render(<PriceCalendarSection monthData={{ year: 2026, month: 12, calendar: [day("2026-12-01", { currentScRankCode: "TL-A1", currentScCapturedAt: "2026-11-30T01:00:00Z", currentScRateGroupCode: "BASE", currentScStale: true })] }} totalRooms={100} highlightedDate={null} onSelectRowForAnalysis={vi.fn()} />)
     expect(screen.getByText("TL-A1")).toBeTruthy()

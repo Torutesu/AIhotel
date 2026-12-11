@@ -183,9 +183,27 @@ suite('毎日の予約取得: 履歴・最新値・計算・UIの施設分離 (T
       const result = await request(app).get('/api/v1/pricing/calendar').query({ hotelId: A, year: stay.getUTCFullYear(), month: stay.getUTCMonth() + 1, ...extra }).set('Authorization', `Bearer ${token}`)
       expect(result.status).toBe(200)
       const day = result.body.data.calendar.find((d: { date: string }) => d.date === iso(stay))
+      expect(day.recommendationHold).toBe('再計算中')
+      expect(day.recommendedRank).toBeNull()
+      expect(day.predictedOccupancy).toBeNull()
       expect(day.onHandRooms).toBe(0)
       expect(day.onHandGuests).toBe(0)
       expect(day.currentRevenue).toBe(0)
     }
+  })
+
+  it('同一契約の別施設や他社の取得に左右されず、古い予約・失敗・計算日時の逆転を区別する', async () => {
+    const { loadRecommendationHold } = await import('../services/recommendationHold.js')
+    const where = { hotelId_runId: { hotelId: A, runId: 'zero' } }
+    const hold = async (id: string) => loadRecommendationHold(id, stay, stay, today)
+    expect((await hold(C))(stay)).toBeNull()
+    await db.reservationCapture.update({ where, data: { recomputeStatus: 'FAILED' } })
+    expect((await hold(A))(stay)).toBe('再計算の再試行待ち')
+    await db.reservationCapture.update({ where, data: { recomputeStatus: 'SUCCEEDED' } })
+    expect((await hold(A))(stay, new Date(0))).toBe('最新予約が未反映')
+    expect((await hold(A))(stay, new Date())).toBeNull()
+    await db.reservationCapture.updateMany({ where: { hotelId: A }, data: { capturedAt: new Date(Date.now() - 31 * 3600000) } })
+    expect((await hold(A))(stay)).toBe('予約取得から30時間超')
+    expect((await hold(B))(stay)).toBeNull()
   })
 })

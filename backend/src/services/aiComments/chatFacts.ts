@@ -1,3 +1,4 @@
+import { loadRecommendationHold } from '../recommendationHold.js'
 import { loadSiteControllerDays, type SiteControllerDay } from '../siteControllerCaptureService.js'
 import { prisma } from '../../lib/prisma.js'
 import { addUtcDays, monthRange } from '../../lib/date.js'
@@ -138,6 +139,7 @@ function focusFromText(question: string, today: Date): ChatFocus | null {
 }
 
 export interface ChatDayFact {
+  recommendationHold: string | null
   siteController: SiteControllerDay | null
   date: string
   weekday: string
@@ -235,7 +237,10 @@ export async function buildChatFocusFacts(hotelId: string, totalRooms: number, f
     for (const r of rows) map.set(r.stayDate.getTime(), [...(map.get(r.stayDate.getTime()) ?? []), r])
     return map
   }
-  const scDays = await loadSiteControllerDays(hotelId, from, to)
+  const [scDays, hold] = await Promise.all([
+    loadSiteControllerDays(hotelId, from, to),
+    loadRecommendationHold(hotelId, from, to, today),
+  ])
   const actualMap = byDate(actuals)
   const lyMap = byDate(lyActuals)
   const recMap = byDate(recs)
@@ -257,9 +262,12 @@ export async function buildChatFocusFacts(hotelId: string, totalRooms: number, f
     const lyDate = addUtcDays(d, -LAST_YEAR_OFFSET_DAYS)
     const ly = lyMap.get(lyDate.getTime())
     const lyOnBooks = future ? roomsAsOf(lyCurveMap.get(lyDate.getTime()) ?? [], lead, null) : null
-    const r = recMap.get(t)
+    const candidate = recMap.get(t)
+    const recommendationHold = hold(d, candidate?.computedAt)
+    const r = recommendationHold ? undefined : candidate
     days.push({
       date: iso(d),
+      recommendationHold,
       siteController: scDays.get(iso(d)) ?? null,
       weekday: WEEKDAYS[d.getUTCDay()],
       sellableRooms: sellable,
@@ -302,7 +310,7 @@ export async function buildChatFocusFacts(hotelId: string, totalRooms: number, f
     }
   }
 
-  const computed = recs.reduce<Date | null>((max, r) => (!max || r.computedAt > max ? r.computedAt : max), null)
+  const computed = recs.filter(r => !hold(r.date, r.computedAt)).reduce<Date | null>((max, r) => (!max || r.computedAt > max ? r.computedAt : max), null)
   return {
     period: `${iso(from)}〜${iso(to)}`,
     reason: focus.reason,
