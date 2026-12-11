@@ -18,6 +18,7 @@ import {
   resetTrialPassword,
   updateTrial,
 } from '../controllers/trialsController.js'
+import { getUsage } from '../controllers/usageController.js'
 
 // 運営（PLATFORM_ADMIN）専用のエンドポイント（#81）。
 // requireRole('PLATFORM_ADMIN') は運営以外（ADMIN を含む）をすべて 403 にする。
@@ -68,3 +69,6 @@ platformRouter.post('/trials/:id/reset-password', validate(idParamSchema, 'param
 
 // DELETE /api/v1/platform/trials/:id
 platformRouter.delete('/trials/:id', validate(idParamSchema, 'params'), deleteTrial)
+
+// GET /api/v1/platform/usage — 全体管理者向けの顧客利用状況（閲覧のみ）
+platformRouter.get('/usage', getUsage)

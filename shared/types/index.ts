@@ -866,6 +866,13 @@ export interface UsageAccount {
   status?: TrialStatus
 }
 
+export interface ProductionUsageTenant {
+  id: string
+  name: string
+  isActive: boolean
+  agencyId?: string | null
+}
+
 export interface UsageReport {
   generatedAt?: string
   startedAt: string | null

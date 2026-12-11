@@ -26,6 +26,8 @@ import { integrationsRouter } from './routes/integrations.js'
 import { auditLogsRouter } from './routes/auditLogs.js'
 import { externalSignalsRouter } from './routes/externalSignals.js'
 import { chatRouter } from './routes/chat.js'
+import { usageRouter } from './routes/usage.js'
+import { operationsUsageRouter } from './routes/operationsUsage.js'
 
 // Import middlewares
 import { errorHandler } from './middlewares/errorHandler.js'
@@ -201,6 +203,8 @@ app.use('/api/v1/integrations', integrationsRouter)
 app.use('/api/v1/audit-logs', auditLogsRouter)
 app.use('/api/v1/external-signals', externalSignalsRouter)
 app.use('/api/v1/chat', chatRouter)
+app.use('/api/v1/usage', usageRouter)
+app.use('/api/v1/operations-usage', operationsUsageRouter)
 
 // ======================================
 // Error Handling

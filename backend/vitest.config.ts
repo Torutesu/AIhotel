@@ -50,6 +50,7 @@ export default defineConfig({
       LOG_LEVEL: 'fatal',
       // 招待・一時パスワードのメール（#89）はプロセス内に貯め、統合テストが中身を確かめる
       MAIL_DRIVER: 'memory',
+      OPERATIONS_USAGE_KEY: 'test-operations-usage-key-0123456789abcdef',
     },
     include: ['src/**/*.test.ts'],
   },
