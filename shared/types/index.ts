@@ -39,6 +39,8 @@ export function canManage(role: UserRole | null | undefined): boolean {
 }
 
 export interface User {
+  /** 運営コンソール専用の identity。ホテルテナントの API 権限は与えない */
+  operationsAccess?: { id: string; role: "PLATFORM_ADMIN" | "AGENCY"; name: string; email: string }
   id: string
   tenantId: string | null
   email: string
@@ -677,6 +679,8 @@ export type TrialStatus = 'ACTIVE' | 'EXPIRED' | 'SUSPENDED'
 
 /** GET /api/v1/platform/trials の1行 */
 export interface TrialSummary {
+  /** 運営コンソール上の担当。未割当は全体管理者だけが操作できる */
+  agencyId?: string | null
   id: string
   name: string
   kind: TrialKind

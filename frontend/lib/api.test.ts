@@ -381,7 +381,7 @@ describe("共有保存のログイン", () => {
     vi.stubEnv("NEXT_PUBLIC_DEMO_ADMIN_CONSOLE", "true")
     const fetcher = vi.fn(async (url: string) => {
       if (url === "/api/demo/status") return ok({ shared: true })
-      if (url === "/api/demo/admin/session") return ok({ loggedIn: true })
+      if (url === "/api/demo/admin/session") return ok({ loggedIn: true, email: "owner@example.test", identity: { id: "platform", role: "PLATFORM_ADMIN", name: "全体管理者", email: "owner@example.test" } })
       return proxyUnreachable()
     })
     vi.stubGlobal("fetch", fetcher)
@@ -415,7 +415,7 @@ describe("運営セッションの復元", () => {
     vi.stubEnv("NEXT_PUBLIC_DEMO_ADMIN_CONSOLE", "true")
     vi.stubGlobal("fetch", vi.fn(async (url: string) => {
       if (url === "/api/demo/status") return ok({ shared: true })
-      if (url === "/api/demo/admin/session") return ok({ loggedIn: true })
+      if (url === "/api/demo/admin/session") return ok({ loggedIn: true, email: "owner@example.test", identity: { id: "platform", role: "PLATFORM_ADMIN", name: "全体管理者", email: "owner@example.test" } })
       return proxyUnreachable()
     }))
     await api.login("owner@example.test", "test-only-password")
@@ -423,5 +423,40 @@ describe("運営セッションの復元", () => {
     await expect(api.me()).rejects.toMatchObject({ status })
     expect(getAccessToken() !== null).toBe(status === 503)
     expect(localStorage.getItem("hrms.mockUser") !== null).toBe(status === 503)
+  })
+})
+
+describe("運営コンソールの identity", () => {
+  beforeEach(async () => {
+    clearTokens()
+    vi.stubEnv("NEXT_PUBLIC_DEMO_MODE", "true")
+    vi.stubEnv("NEXT_PUBLIC_DEMO_ADMIN_CONSOLE", "true")
+    ;(await import("./api/demo-shared")).resetDemoSharedStatus()
+  })
+
+  it("代理店をテナント側の管理権限やホテル権限に昇格させない", async () => {
+    const identity = { id: "agency-a", role: "AGENCY" as const, name: "Agency A", email: "a@example.test" }
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      if (url === "/api/demo/status") return ok({ shared: true })
+      if (url === "/api/demo/admin/session") return ok({ loggedIn: true, email: identity.email, identity })
+      return proxyUnreachable()
+    }))
+    const result = await api.login(identity.email, "test-only-password")
+    expect(result.user.role).toBe("OPERATOR")
+    expect(result.user.operationsAccess).toEqual(identity)
+    expect(result.user.hotelId).toBeNull()
+    expect(result.user.tenantId).toBeNull()
+  })
+
+  it("保護された運営APIの401でローカルのログイン状態を失効させる", async () => {
+    const { demoShared } = await import("./api/demo-shared")
+    storeTokens("old", "old")
+    const listener = vi.fn()
+    window.addEventListener(AUTH_EXPIRED_EVENT, listener)
+    vi.stubGlobal("fetch", vi.fn(async () => fail(401)))
+    await expect(demoShared.trials()).rejects.toMatchObject({ status: 401 })
+    expect(listener).toHaveBeenCalledOnce()
+    expect(getAccessToken()).toBeNull()
+    window.removeEventListener(AUTH_EXPIRED_EVENT, listener)
   })
 })

@@ -45,6 +45,7 @@ import { demoAdmin } from "./demo-admin"
 import { mockChatReply } from "./demo-chat"
 import { demoShared, demoSharedStatus } from "./demo-shared"
 import { currentTrialId } from "@/lib/demo-trials/link"
+import type { OperationsIdentity } from "@/lib/operations-types"
 import { todayJstStr } from "@/lib/date"
 import { analysisEndpoints } from "./analysis"
 import { mockInventory, mockChannelGrowth } from "./demo-inventory"
@@ -85,6 +86,16 @@ function demoTrialResult(email: string, trial: { name: string; expiresAt: string
   }
 }
 
+/** 運営コンソールの identity。AGENCY をテナント側の管理ロールへ昇格させない */
+function demoOperationsResult(identity: OperationsIdentity): LoginResult {
+  const role = identity.role === "PLATFORM_ADMIN" ? "PLATFORM_ADMIN" : "OPERATOR"
+  const base = mockLoginAs(identity.email, { name: identity.name, role })
+  return {
+    ...base,
+    user: { ...base.user, id: identity.id, email: identity.email, hotelId: null, tenantId: null, operationsAccess: identity },
+  }
+}
+
 /**
  * デモモードのログイン（バックエンド未接続のとき）。
  * 共有保存が設定されていれば、運営（運営用 URL だけ）とトライアルの ID はサーバーで確認する。
@@ -96,7 +107,7 @@ async function demoLogin(email: string, password: string): Promise<LoginResult> 
   if ((await demoSharedStatus()).shared) {
     if (isDemoAdminConsole() && !trialId) {
       const result = await demoShared.adminLogin(loginEmail, password)
-      if (result.loggedIn) return mockLoginAs(loginEmail, { name: "運営", role: "PLATFORM_ADMIN" })
+      if (result.loggedIn && result.identity) return demoOperationsResult(result.identity)
     }
     const trial = await demoShared.trialLogin(loginEmail, password, trialId ?? undefined)
     if (trial) return demoTrialResult(trial.email, trial)
@@ -118,13 +129,23 @@ async function restoreDemoUser(user: User): Promise<User & { hotel?: Hotel | nul
     clearTokens()
     throw new ApiClientError(401, "このトライアルのパスワードでログインしてください")
   }
-  if (user.role === "PLATFORM_ADMIN") {
+  if (user.operationsAccess || user.role === "PLATFORM_ADMIN") {
     try {
       const session = isDemoAdminConsole() ? await demoShared.adminSession() : null
-      if (!session?.loggedIn) {
+      if (!session?.loggedIn || !session.identity) {
         throw new ApiClientError(401, "運営としてログインし直してください")
       }
-      if (session.email) user = { ...user, email: session.email, id: `mock-${session.email}` }
+      const identity = session.identity
+      user = {
+        ...user,
+        id: identity.id,
+        name: identity.name,
+        email: identity.email,
+        role: identity.role === "PLATFORM_ADMIN" ? "PLATFORM_ADMIN" : "OPERATOR",
+        operationsAccess: identity,
+        hotelId: null,
+        tenantId: null,
+      }
     } catch (err) {
       if (err instanceof ApiClientError && (err.status === 401 || err.status === 403)) clearTokens()
       throw err
@@ -166,8 +187,8 @@ export const api = {
     if (!isDemoModeEnabled() || !isDemoAdminConsole()) return null
     try {
       const session = await demoShared.adminSession()
-      if (!session.loggedIn || !session.email) return null
-      const result = mockLoginAs(session.email, { name: "運営", role: "PLATFORM_ADMIN" })
+      if (!session.loggedIn || !session.identity) return null
+      const result = demoOperationsResult(session.identity)
       markDemoDataInUse()
       storeTokens(result.tokens.accessToken, result.tokens.refreshToken)
       storeMockUser(result.user)

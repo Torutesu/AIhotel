@@ -10,6 +10,7 @@ import { createHash, createHmac, randomUUID, randomBytes, scrypt as scryptCallba
 import { promisify } from "node:util"
 
 import type { CreateTrialRequest, TrialCredentials, TrialLoginInfo, TrialSummary, UpdateTrialRequest } from "@shared/types"
+import type { OperationsIdentity } from "@/lib/operations-types"
 import {
   DemoTrialError, LOGIN_FAILED_MESSAGE, applyTrialUpdate, assertCanLogin, newTrialRecord, randomPassword, sortTrials,
   summarize, type DemoTrialRecord,
@@ -71,18 +72,32 @@ async function readAdmin(kv: DemoKv): Promise<AdminRecord | null> {
   return raw ? (JSON.parse(raw) as AdminRecord) : null
 }
 
+async function readTrialEntries(kv: DemoKv): Promise<{ raw: string; record: DemoTrialRecord }[]> {
+  return Object.values(await kv.hgetall(KEY_TRIALS)).map((raw) => ({ raw, record: JSON.parse(raw) as DemoTrialRecord }))
+}
+
 async function readTrials(kv: DemoKv): Promise<DemoTrialRecord[]> {
-  return Object.values(await kv.hgetall(KEY_TRIALS)).map((raw) => JSON.parse(raw) as DemoTrialRecord)
+  return (await readTrialEntries(kv)).map(({ record }) => record)
 }
 
 async function writeTrial(kv: DemoKv, record: DemoTrialRecord) {
   await kv.hset(KEY_TRIALS, record.id, JSON.stringify(record))
 }
 
-async function findTrial(kv: DemoKv, id: string): Promise<DemoTrialRecord> {
-  const trial = (await readTrials(kv)).find((t) => t.id === id)
-  if (!trial) throw new DemoTrialError(404, "トライアルが見つかりません")
-  return trial
+async function readTrialEntry(kv: DemoKv, id: string, actor?: OperationsIdentity): Promise<{ raw: string; record: DemoTrialRecord }> {
+  const entry = (await readTrialEntries(kv)).find(({ record }) => record.id === id)
+  if (!entry || (actor?.role === "AGENCY" && entry.record.agencyId !== actor.id)) throw new DemoTrialError(404, "トライアルが見つかりません")
+  return entry
+}
+
+async function findTrial(kv: DemoKv, id: string, actor?: OperationsIdentity): Promise<DemoTrialRecord> {
+  return (await readTrialEntry(kv, id, actor)).record
+}
+
+async function writeTrialCas(kv: DemoKv, raw: string, record: DemoTrialRecord) {
+  if (!(await kv.hashCompareAndSet(KEY_TRIALS, record.id, raw, JSON.stringify(record)))) {
+    throw new DemoTrialError(409, "トライアルが更新されました。最新の状態を確認してから再操作してください")
+  }
 }
 
 export async function guardFailures(kv: DemoKv, scope: string, ip: string | null) {
@@ -185,38 +200,41 @@ export async function verifyAdminSession(kv: DemoKv, cookie: string | undefined,
 
 // ---- トライアルの管理（運営） ----
 
-export async function listTrials(kv: DemoKv, now = Date.now()): Promise<TrialSummary[]> {
-  return sortTrials((await readTrials(kv)).map((t) => summarize(t, now)))
+export async function listTrials(kv: DemoKv, now = Date.now(), actor?: OperationsIdentity): Promise<TrialSummary[]> {
+  return sortTrials((await readTrials(kv)).filter((t) => !actor || actor.role === "PLATFORM_ADMIN" || t.agencyId === actor.id).map((t) => summarize(t, now)))
 }
 
-export async function createTrial(kv: DemoKv, input: CreateTrialRequest, now = Date.now()): Promise<TrialCredentials> {
+export async function createTrial(kv: DemoKv, input: CreateTrialRequest, now = Date.now(), actor?: OperationsIdentity, agencyId?: string | null): Promise<TrialCredentials> {
   const password = randomPassword()
   const record = newTrialRecord(input, await readTrials(kv), await hashPassword(password), now)
   record.encryptedPassword = encryptTrialPassword(record.id, password)
+  record.agencyId = actor?.role === "AGENCY" ? actor.id : agencyId ?? null
   const loginUrl = trialLoginUrl(record.id)
   await writeTrial(kv, record)
   return { trial: summarize(record, now), password, loginUrl, shareUrl: trialShareUrl(record), redisplayable: true }
 }
 
-export async function updateTrial(kv: DemoKv, id: string, input: UpdateTrialRequest, now = Date.now()): Promise<TrialSummary> {
-  const record = applyTrialUpdate(await findTrial(kv, id), input, now)
-  await writeTrial(kv, record)
+export async function updateTrial(kv: DemoKv, id: string, input: UpdateTrialRequest, now = Date.now(), actor?: OperationsIdentity): Promise<TrialSummary> {
+  const { raw, record: current } = await readTrialEntry(kv, id, actor)
+  const record = applyTrialUpdate(current, input, now)
+  await writeTrialCas(kv, raw, record)
   return summarize(record, now)
 }
 
 /** パスワードを作り直す。ログイン中の端末の Cookie も使えなくなる（署名に今のハッシュを含めているため） */
-export async function resetTrialPassword(kv: DemoKv, id: string, now = Date.now()): Promise<TrialCredentials> {
+export async function resetTrialPassword(kv: DemoKv, id: string, now = Date.now(), actor?: OperationsIdentity): Promise<TrialCredentials> {
   const password = randomPassword()
-  const record = { ...(await findTrial(kv, id)), secret: await hashPassword(password) }
+  const { raw, record: current } = await readTrialEntry(kv, id, actor)
+  const record = { ...current, secret: await hashPassword(password) }
   record.encryptedPassword = encryptTrialPassword(record.id, password)
   const loginUrl = trialLoginUrl(record.id)
-  await writeTrial(kv, record)
+  await writeTrialCas(kv, raw, record)
   return { trial: summarize(record, now), password, loginUrl, shareUrl: trialShareUrl(record), redisplayable: true }
 }
 
 /** 呼び出し側で運営セッション必須。旧レコードはパスワードを変えずに null を返す */
-export async function trialLoginInfo(kv: DemoKv, id: string, now = Date.now()): Promise<TrialLoginInfo> {
-  const record = await findTrial(kv, id)
+export async function trialLoginInfo(kv: DemoKv, id: string, now = Date.now(), actor?: OperationsIdentity): Promise<TrialLoginInfo> {
+  const record = await findTrial(kv, id, actor)
   return {
     trial: summarize(record, now),
     password: record.encryptedPassword ? decryptTrialPassword(record.id, record.encryptedPassword) : null,
@@ -226,12 +244,22 @@ export async function trialLoginInfo(kv: DemoKv, id: string, now = Date.now()): 
   }
 }
 
-export async function deleteTrial(kv: DemoKv, id: string): Promise<void> {
-  await findTrial(kv, id)
+export async function deleteTrial(kv: DemoKv, id: string, actor?: OperationsIdentity): Promise<void> {
+  const { raw } = await readTrialEntry(kv, id, actor)
+  if (!(await kv.hashCompareAndDelete(KEY_TRIALS, id, raw))) {
+    throw new DemoTrialError(409, "トライアルが更新されました。最新の状態を確認してから再操作してください")
+  }
   const approvalKeys = Object.values(await kv.hgetall(rankApprovalIndexKey(id)))
   await Promise.all(approvalKeys.map(key => kv.del(key)))
   await kv.del(rankApprovalIndexKey(id))
-  await kv.hdel(KEY_TRIALS, id)
+}
+
+/** 全体管理者だけが担当を変更する。呼び出し側で代理店の有効性を確認する */
+export async function assignTrial(kv: DemoKv, id: string, agencyId: string | null): Promise<TrialSummary> {
+  const { raw, record: current } = await readTrialEntry(kv, id)
+  const record = { ...current, agencyId }
+  await writeTrialCas(kv, raw, record)
+  return summarize(record)
 }
 
 /** 署名付きの専用URL。再発行で失効し、IDだけでは認証できない。 */
@@ -248,8 +276,9 @@ export async function trialLinkLogin(kv: DemoKv, id: string, token: string, ip: 
   await guardFailures(kv, "trial-link", ip)
   const [version, expRaw, signature, extra] = token.split(".")
   const exp = Number(expRaw)
-  const record = (await readTrials(kv)).find((item) => item.id === id)
-  if (!record || version !== "v1" || extra !== undefined || !signature || !Number.isSafeInteger(exp)
+  const entry = (await readTrialEntries(kv)).find((item) => item.record.id === id)
+  const record = entry?.record
+  if (!entry || !record || version !== "v1" || extra !== undefined || !signature || !Number.isSafeInteger(exp)
     || exp * 1000 <= now || !sameSignature(signature, sign(record.secret, `trial-access:${id}:${exp}`))) {
     await recordFailure(kv, "trial-link", ip)
     throw new DemoTrialError(401, "このデモリンクは無効または期限切れです。担当者に新しいリンクをご確認ください")
@@ -259,7 +288,7 @@ export async function trialLinkLogin(kv: DemoKv, id: string, token: string, ip: 
   const admin = await readAdmin(kv)
   if (!admin) throw new DemoTrialError(401, LOGIN_FAILED_MESSAGE)
   const sessionExp = Math.min(exp, Math.floor(now / 1000) + TRIAL_SESSION_SECONDS)
-  await writeTrial(kv, { ...record, lastLoginAt: new Date(now).toISOString() })
+  await writeTrialCas(kv, entry.raw, { ...record, lastLoginAt: new Date(now).toISOString() })
   return { email: record.loginEmail!, name: record.name, expiresAt: record.expiresAt,
     cookie: `${id}.${sessionExp}.${trialSignature(admin, record, sessionExp)}` }
 }
@@ -281,8 +310,9 @@ export async function trialLogin(
 ): Promise<{ name: string; expiresAt: string; cookie: string; email: string } | null> {
   const loginEmail = email.trim().toLowerCase()
   await guardFailures(kv, "trial", ip)
-  const record = (await readTrials(kv)).find((t) => trialId ? t.id === trialId : t.loginEmail === loginEmail)
-  if (!record) {
+  const entry = (await readTrialEntries(kv)).find(({ record: t }) => trialId ? t.id === trialId : t.loginEmail === loginEmail)
+  const record = entry?.record
+  if (!entry || !record) {
     await recordFailure(kv, "trial", ip)
     return null
   }
@@ -293,7 +323,7 @@ export async function trialLogin(
   assertCanLogin(record, now)
   const admin = await readAdmin(kv)
   if (!admin) throw new DemoTrialError(401, LOGIN_FAILED_MESSAGE)
-  await writeTrial(kv, { ...record, lastLoginAt: new Date(now).toISOString() })
+  await writeTrialCas(kv, entry.raw, { ...record, lastLoginAt: new Date(now).toISOString() })
   const exp = Math.floor(now / 1000) + TRIAL_SESSION_SECONDS
   return { email: record.loginEmail!, name: record.name, expiresAt: record.expiresAt, cookie: `${record.id}.${exp}.${trialSignature(admin, record, exp)}` }
 }
@@ -347,8 +377,11 @@ export async function activateAdditionalAdmin(kv: DemoKv, id: string, token: str
     await recordFailure(kv, "operator-activate", ip)
     throw new DemoTrialError(401, "招待リンクが無効または期限切れです")
   }
+  const email = invite.email.trim().toLowerCase()
+  // 代理店と同じメールのアカウントは、どちらの認証へ進むか分からないため作らない。
+  if (await kv.get(`operations:email:${email}`)) throw new DemoTrialError(400, "代理店と同じメールアドレスは運営アカウントに使えません")
   const record: AdditionalAdminRecord = {
-    email: invite.email.trim().toLowerCase(), passwordHash: await hashPassword(password), signingKey: randomBytes(32).toString("hex"),
+    email, passwordHash: await hashPassword(password), signingKey: randomBytes(32).toString("hex"),
   }
   if (!(await kv.setIfAbsent(operatorKey(id), JSON.stringify(record)))) {
     throw new DemoTrialError(409, "この運営アカウントは設定済みです。ログイン画面からログインしてください")

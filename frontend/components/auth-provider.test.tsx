@@ -168,6 +168,30 @@ describe("AuthProvider", () => {
     expect(screen.getByTestId("can-switch")).toHaveTextContent("true")
   })
 
+  it("全体管理者の運営identityでは既存どおりホテル一覧を使い、代理店だけホテルを持たない", async () => {
+    mocks.accessToken.current = "valid-token"
+    const platformOperations = { id: "platform", role: "PLATFORM_ADMIN" as const, name: "全体管理者", email: "owner@example.test" }
+    mockApi.me.mockResolvedValue({ ...USER, role: "PLATFORM_ADMIN", hotelId: null, tenantId: null, operationsAccess: platformOperations })
+    mockApi.hotels.mockResolvedValue([HOTEL_A, HOTEL_B])
+
+    renderAuth()
+
+    await waitFor(() => expect(screen.getByTestId("hotels")).toHaveTextContent("2"))
+    expect(mockApi.hotels).toHaveBeenCalled()
+  })
+
+  it("代理店の運営identityはホテル一覧を取得しない", async () => {
+    mocks.accessToken.current = "valid-token"
+    const agencyOperations = { id: "agency-a", role: "AGENCY" as const, name: "代理店", email: "a@example.test" }
+    mockApi.me.mockResolvedValue({ ...USER, role: "OPERATOR", hotelId: null, tenantId: null, operationsAccess: agencyOperations })
+
+    renderAuth()
+
+    await waitFor(() => expect(screen.getByTestId("loading")).toHaveTextContent("false"))
+    expect(screen.getByTestId("hotels")).toHaveTextContent("0")
+    expect(mockApi.hotels).not.toHaveBeenCalled()
+  })
+
   it("ホテル一覧が取れなくても /auth/me のホテルだけで動作する（値を捏造しない）", async () => {
     mocks.accessToken.current = "valid-token"
     mockApi.me.mockResolvedValue({ ...USER, hotel: HOTEL_A })
