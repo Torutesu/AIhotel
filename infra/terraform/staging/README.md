@@ -10,7 +10,7 @@ CloudFront 用 us-east-1 の CloudFormation CreateStack は組織ポリシー p-
 
 ## 東京単独の実機検証（2026-12-11）
 
-上記のCloudFront経由の構成とは別に https://staging.revenewstream.com/ を開通した。Cloudflare DNSのみ → 東京のALB revest-stg-web（HTTPS 443、TLS 1.2以上）→ EC2上のNext.js（3000）→ 同一ホスト内のExpress・PostgreSQL 16。ALBのリスナーはスタック revest-stg-listener で管理。ALB本体・ターゲットグループ・セキュリティグループ・EC2はTerraformの管理外。AWS側の Project タグは revest-stg-web。アクセスは検証時の送信元IPv4 3件の /32 に限定し、EC2への着信はALBからの3000のみ。送信元回線が変わった場合は許可範囲を確認する。
+上記のCloudFront構成とは別に、[staging.revenewstream.com](https://staging.revenewstream.com/) を東京で運用する。Cloudflareのプロキシ付きCNAMEから `revest-staging-tyo` のCloudflare Tunnelへ接続し、EC2のループバックプロキシ → Next.js → 同一ホストのExpress・PostgreSQL 16へ転送する。旧ALBで使っていた送信元IPv4 3件の制限を、Cloudflareのホスト名限定ルールとEC2側で維持する。EC2セキュリティグループの着信はゼロ。旧ALB・HTTPSリスナーは削除済み。[Tunnelの手順と検証](../../staging-smoke/tunnel/README.md)
 
 アプリの初回配備はコミット 6d45bda。検証専用のテナントと50室の施設を作成し、デモモード無効をビルド後に確認。専用キーは作成後7日で失効。合成データだけを使う。EC2は t3.micro（CPUクレジット Standard、1 GiB RAM）、暗号化された24 GiBのルートボリューム上にDBを保存する。インスタンスを終了するとボリュームは削除される。常時課金がある。RDS・多重化・バックアップは未構成。本番利用不可。
 
@@ -27,23 +27,15 @@ CloudFront 用 us-east-1 の CloudFormation CreateStack は組織ポリシー p-
 
 ### CloudWatch監視とコスト
 
-CloudFormationスタック `revest-stg-observability` で、東京のステージングに次の2件を管理する。
+CloudWatchは、APIとDBの準備状態、再計算タイマーと適用済み未処理予約、Cloudflare Tunnelの接続状態を1分ごとに監視する。旧ALB専用のアラームは、`revest-stg-observability` と `revest-stg-health-repair` の各スタックから除去した。既存のホストアラーム、SNS通知、通知確認用の資産は保持した。
 
-| アラーム | 判定 |
-| --- | --- |
-| `revest-stg-observability-no-healthy-target` | ALB対象グループの正常ホスト数が0か、メトリクスが欠落 |
-| `revest-stg-observability-host-health-failed` | APIとDBの準備状態、再計算タイマー・最近の実行、30分超の適用済み未処理予約を1分ごとに確認。異常または報告が途切れた場合に検知 |
+再配備では [監視定義](../../staging-smoke/monitoring) の `stack.yaml` にEC2 IDを渡す。既存専用ロールには `instance-policy.json` を使い、CloudFormationの専用ロールは `cloudformation-role-*.json` で限定する。ホスト監視は1と0だけを発行し、施設・予約情報をメトリクスに含めない。
 
-判定は各アラームとも1分間隔の直近3点中2点。監視はCloudWatchコンソールに表示される。外部配信と自動停止は設定していない。
+EC2上の `/opt/revest-monitor/health.py` と `/etc/revest-monitor` を使用する。Tunnelに切り替えた環境は `MONITOR_CLOUDFLARE_TUNNEL=1` で、ループバックのTunnel準備状態を確認する。
 
-再配備時は [監視定義](../../staging-smoke/monitoring) の `stack.yaml` を使用し、ALBと対象グループのARN末尾およびEC2 IDを渡す。EC2の既存専用ロールには `instance-policy.json` を付ける。CloudFormationの専用ロールは `cloudformation-role-*.json` の信頼・権限定義を使う。アラーム操作対象はこのスタックの2件に限る。レポーターには施設名、件数、予約内容を送らせず、成功を1、異常を0で発行する。
+2026-12-11の東京の公開従量単価で、月730時間稼働時はEC2 $9.93、公開IPv4 1件 $3.65、gp3 24 GiB $2.30。ホストのカスタムメトリクス1件 $0.30と基本アラーム1件 $0.10を含め、基本固定相当額は約$16.28/月。保持した通知用のKMSキーと追加アラーム2件を含むと約$17.48/月。SNS・SQS・メトリクスの従量課金、転送、税、他のリソースの利用料は別。旧ALBの削除後、旧ALB用ネットワークインターフェースが0件になったことをAWS APIで確認した。
 
-EC2には `health.py` を `/opt/revest-monitor/health.py` に置き、`/etc/revest-monitor` に `MONITOR_AWS_REGION`、`MONITOR_INSTANCE_ID` を設定する。[systemdユニット](../../staging-smoke/systemd) の `revest-monitor.timer` と `revest-monitor.service` を配置し、タイマーを有効化する。Python 3とAWS SDKが必要。
-
-2026-12-11の公開従量単価で、月730時間稼働時はEC2 $9.93、ALB $17.74、パブリックIPv4 3件 $10.95、gp3 24 GiB $2.30、CloudWatchの標準アラーム2件とカスタムメトリクス1件 $0.50、固定相当額は月約$41.42。ALBのLCU、転送、無料枠を超えたAPI利用、税、他のリソースは別。AWS Budgetsの `hotel-revenue-stg-monthly` は月$150で、このAWSアカウント全体が対象。実績80%・100%、予測100%でメール通知する。強制停止は行わないため、通知後の累積額も確認する。
-
-変更後にこの端末から再度合成CSVをHTTPS送信し、別施設IDは403、検証施設の再計算は `SUCCEEDED` を確認した。新しい計算時刻で予約48室と推奨R01をチャットから取得できた。CloudWatchでは、報告開始直後のサンプル不足によるホストアラームと、正常な報告が揃ったあとの `OK` への復帰を確認した。ALBアラームも `OK`。
-
+AWS Budgetsの `hotel-revenue-stg-monthly` は月$150で、このAWSアカウント全体が対象。実績80%・100%、予測100%でメール通知し、強制停止は行わない。
 
 #### ステージング最小構成の動作確認
 
@@ -51,4 +43,4 @@ EC2には `health.py` を `/opt/revest-monitor/health.py` に置き、`/etc/reve
 
 再起動直後にALBの応答タイムアウトとホスト監視の単発エラーを確認した。復帰後のHTTPS確認5回はすべて200、ALBとCloudWatchアラーム2件は正常だった。1 GiB構成で予約751行とTL料金1行のHTTPS送信、施設違いの403、予約の解析とチャットからの照会を確認した。実データの長期・同時負荷は未検証。メモリ不足や継続的な応答遅延が出た場合はt3.smallへ戻せる。
 
-固定費をさらに削る場合、大きい項目はALB本体とALBの公開IPv4 2件（計月約$25.04）。Cloudflare Tunnelに置き換えて既存の接続元制限を実装・検証できれば、EC2側IPv4 1件を残してAWS固定相当額は月約$16.28。切り替えにはCloudflareの管理接続が必要。現行DNS・アクセス制限・ALBアラームはそのまま稼働中。
+Cloudflare Tunnel切り替えと旧ALBの撤去後にも、合成予約751行とTL料金1行を従来のURLへ送信し、取り込みを確認した。
