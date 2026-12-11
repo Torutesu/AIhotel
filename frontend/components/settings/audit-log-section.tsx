@@ -41,6 +41,7 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   MFA_RECOVERY_CODES_REGENERATED: "回復コードの再発行",
   // 運営（サービス提供側）がこのホテルのデータを開いた（1時間・画面の領域ごとに1回 — 要件書 I-5）
   VIEW: "運営の閲覧",
+  USAGE: "利用状況の計測",
 }
 
 /** 注意を向けるべき操作 */
@@ -103,7 +104,7 @@ export function AuditLogSection() {
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value={ALL_ACTIONS}>すべて</SelectItem>
+                <SelectItem value={ALL_ACTIONS}>すべて（利用計測を除く）</SelectItem>
                 {Object.entries(AUDIT_ACTION_LABELS).map(([value, label]) => (
                   <SelectItem key={value} value={value}>
                     {label}
