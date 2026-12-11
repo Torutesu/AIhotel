@@ -107,7 +107,9 @@ describe("PriceCalendarSection", () => {
   })
 
   it("TLの現在ランクと推奨ランクを区別し、古い取得には注意を出す", () => {
-    render(<PriceCalendarSection monthData={{ year: 2026, month: 12, calendar: [day("2026-12-01", { currentScRankCode: "TL-A1", currentScCapturedAt: "2026-11-30T01:00:00Z", currentScRateGroupCode: "BASE", currentScStale: true })] }} totalRooms={100} highlightedDate={null} onSelectRowForAnalysis={vi.fn()} />)
+    render(<PriceCalendarSection monthData={{ year: 2026, month: 12, calendar: [day("2026-12-01", { currentScReceiptId: "receipt-1", currentScReceivedAt: "2026-11-30T01:00:10Z", currentScRankCode: "TL-A1", currentScCapturedAt: "2026-11-30T01:00:00Z", currentScRateGroupCode: "BASE", currentScStale: true })] }} totalRooms={100} highlightedDate={null} onSelectRowForAnalysis={vi.fn()} />)
+    expect(screen.getByText("receipt-1")).toBeTruthy()
+    expect(screen.getByText(/受信 .*10:00:10/)).toBeTruthy()
     expect(screen.getByText("TL-A1")).toBeTruthy()
     expect(screen.getByText("BASE")).toBeTruthy()
     expect(screen.getByText("11/30 10:00")).toBeTruthy()

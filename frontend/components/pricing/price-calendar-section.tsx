@@ -187,6 +187,7 @@ export function PriceCalendarSection({
   )
   const tlGroup = days.find(d => d.currentScRateGroupCode)?.currentScRateGroupCode
   const filteredDays = days.filter((day) => demandFilter === "all" || day.demandLevel === demandFilter)
+  const receipts = filteredDays.filter(day => day.currentScReceiptId && day.currentScReceivedAt && day.currentScCapturedAt)
   const tableRooms = selectedType ? (typeData?.totalRooms ?? null) : totalRooms
   const summary = useMemo(() => summarizeCalendar(days, tableRooms), [days, tableRooms])
   const hasPending = days.some((d) => d.onHandAdr == null && d.actualAdr == null)
@@ -213,6 +214,21 @@ export function PriceCalendarSection({
               <strong className="break-all">{tlGroup}</strong>
               <span className="text-muted-foreground">各日の取得日時は日本時間です。推奨ランクはレブストの提案です。</span>
             </div>
+          )}
+          {receipts.length > 0 && (
+            <details className="rounded-md border px-3 py-2 text-xs">
+              <summary className="cursor-pointer font-medium">TL受信記録を確認（表示中の{receipts.length}日分）</summary>
+              <ul className="mt-2 divide-y">
+                {receipts.map(day => (
+                  <li key={day.date} className="flex flex-wrap gap-x-4 gap-y-1 py-2 tabular-nums">
+                    <strong>{day.date}　{day.currentScRankCode ?? "未設定"}</strong>
+                    <span>取得 {new Date(day.currentScCapturedAt!).toLocaleString("ja-JP", { timeZone: "Asia/Tokyo" })}</span>
+                    <span>受信 {new Date(day.currentScReceivedAt!).toLocaleString("ja-JP", { timeZone: "Asia/Tokyo" })}（日本時間）</span>
+                    <span>受信ID <code className="break-all">{day.currentScReceiptId}</code></span>
+                  </li>
+                ))}
+              </ul>
+            </details>
           )}
           <SaleOpenNote year={monthData.year} month={monthData.month} daysBefore={saleOpenDaysBefore} />
           <div className="flex flex-wrap items-end gap-4">

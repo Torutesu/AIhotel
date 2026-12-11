@@ -187,6 +187,7 @@ export async function recordIntegrationRunService(
 }
 
 export interface IntegrationRunsView {
+  latestTl: { receiptId: string; capturedAt: Date; receivedAt: Date; rateGroupCode: string; stayFrom: string; stayTo: string } | null
   /** 最後に取り込みが届いた日時（試行を除く） */
   lastReceivedAt: Date | null
   lastReceivedByKind: Record<IngestKind, Date | null>
@@ -241,7 +242,8 @@ export async function getIntegrationRunsService(
   limit: number,
   now: Date = new Date()
 ): Promise<IntegrationRunsView> {
-  const [runs, lastReceivedAt, byKind, lastReport, firstKey] = await Promise.all([
+  const hotel = await prisma.hotel.findUniqueOrThrow({ where: { id: hotelId }, select: { tenantId: true, scRateGroupCode: true } })
+  const [runs, lastReceivedAt, byKind, lastReport, firstKey, tl] = await Promise.all([
     prisma.integrationRun.findMany({
       where: { hotelId },
       orderBy: { createdAt: 'desc' },
@@ -273,10 +275,18 @@ export async function getIntegrationRunsService(
       orderBy: { createdAt: 'asc' },
       select: { createdAt: true },
     }),
+    // Use the same group and aggregate room scope as the ALL calendar. A retry is not a new observation.
+    hotel.scRateGroupCode ? prisma.siteControllerCapture.findFirst({
+      where: { tenantId: hotel.tenantId, hotelId, source: 'TL_LINCOLN', roomTypeCode: '', rateGroupCode: hotel.scRateGroupCode },
+      orderBy: [{ capturedAt: 'desc' }, { id: 'desc' }],
+      select: { id: true, createdAt: true, capturedAt: true, rateGroupCode: true, stayFrom: true, stayTo: true },
+    }) : null,
   ])
 
   const staleHours = config.INTEGRATION_STALE_HOURS
   return {
+    latestTl: tl ? { receiptId: tl.id, capturedAt: tl.capturedAt, receivedAt: tl.createdAt, rateGroupCode: tl.rateGroupCode,
+      stayFrom: tl.stayFrom.toISOString().slice(0, 10), stayTo: tl.stayTo.toISOString().slice(0, 10) } : null,
     lastReceivedAt,
     lastReceivedByKind: Object.fromEntries(INGEST_KINDS.map((kind, i) => [kind, byKind[i]])) as Record<IngestKind, Date | null>,
     lastReport: lastReport ? { status: lastReport.status, at: lastReport.createdAt, message: lastReport.message } : null,

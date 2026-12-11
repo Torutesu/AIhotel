@@ -140,7 +140,7 @@ function focusFromText(question: string, today: Date): ChatFocus | null {
 
 export interface ChatDayFact {
   recommendationHold: string | null
-  siteController: SiteControllerDay | null
+  siteController: Omit<SiteControllerDay, 'receiptId' | 'receivedAt'> | null
   date: string
   weekday: string
   sellableRooms: number
@@ -265,10 +265,11 @@ export async function buildChatFocusFacts(hotelId: string, totalRooms: number, f
     const candidate = recMap.get(t)
     const recommendationHold = hold(d, candidate?.computedAt)
     const r = recommendationHold ? undefined : candidate
+    const sc = scDays.get(iso(d))
     days.push({
       date: iso(d),
       recommendationHold,
-      siteController: scDays.get(iso(d)) ?? null,
+      siteController: sc ? { rankCode: sc.rankCode, capturedAt: sc.capturedAt, rateGroupCode: sc.rateGroupCode, stale: sc.stale, price1P: sc.price1P } : null,
       weekday: WEEKDAYS[d.getUTCDay()],
       sellableRooms: sellable,
       closedRooms: closed > 0 ? closed : null,

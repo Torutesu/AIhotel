@@ -159,6 +159,8 @@ export interface AiSummary {
 
 export interface PricingCalendarDay {
   currentScRankCode?: string | null
+  currentScReceiptId?: string | null
+  currentScReceivedAt?: string | null
   currentScCapturedAt?: string | null
   currentScStale?: boolean
   recommendationHold?: string | null
@@ -967,6 +969,7 @@ export type IntegrationIngestKind = "reservations" | "otb" | "daily-data"
 
 /** 受信の記録（#141・#144）。最後に届いた日時と、新しい順の記録 */
 export interface IntegrationRunsView {
+  latestTl?: { receiptId: string; receivedAt: string; capturedAt: string; rateGroupCode: string; stayFrom: string; stayTo: string } | null
   lastReceivedAt: string | null
   lastReceivedByKind: Record<IntegrationIngestKind, string | null>
   lastReport: { status: IntegrationRunStatus; at: string; message: string | null } | null

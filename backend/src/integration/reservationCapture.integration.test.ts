@@ -143,8 +143,13 @@ suite('毎日の予約取得: 履歴・最新値・計算・UIの施設分離 (T
     const path = '/api/v1/integrations/imports/site-controller-rates'
     const body = { runId: 'tl-first', source: 'TL_LINCOLN', capturedAt: new Date(Date.now() - 1000).toISOString(), rateGroupCode: 'BASE', roomTypeCode: '', stayFrom: iso(stay), stayTo: iso(stay), complete: true, rows: [{ date: iso(stay), rankCode: 'TL-A1', price1P: 12000 }] }
     expect((await post(path, { ...body, hotelId: B })).status).toBe(403)
-    expect((await post(path, body)).status).toBe(200)
-    expect((await post(path, body)).body.data.duplicate).toBe(true)
+    const accepted = await post(path, body)
+    expect(accepted.status).toBe(200)
+    const { receiptId, receivedAt } = accepted.body.data
+    expect(receiptId).toBeTruthy()
+    expect(receivedAt).toBeTruthy()
+    expect((await post(path, body)).body.data).toMatchObject({ duplicate: true, receiptId, receivedAt })
+    expect((await post(path, { ...body, runId: 'different-id', rows: [{ date: iso(stay), rankCode: 'WRONG' }] })).status).toBe(409)
     expect((await post(path, { ...body, rows: [{ date: iso(stay), rankCode: 'CHANGED' }] })).status).toBe(409)
     expect((await post(path, { ...body, runId: 'tl-other-chain', rows: [{ date: iso(stay), rankCode: 'OTHER-CHAIN' }] }, keyB)).status).toBe(200)
     expect((await post(path, { ...body, runId: 'tl-other-group', rateGroupCode: 'OTHER', rows: [{ date: iso(stay), rankCode: 'OTHER-GROUP' }] })).status).toBe(200)
@@ -155,6 +160,13 @@ suite('毎日の予約取得: 履歴・最新値・計算・UIの施設分離 (T
     expect(all.status, JSON.stringify(all.body)).toBe(200)
     const observed = all.body.data.calendar.find((d: { date: string }) => d.date === iso(stay))
     expect(observed.currentScRankCode).toBe('TL-A1')
+    expect(observed.currentScReceiptId).toBe(receiptId)
+    expect(observed.currentScReceivedAt).toBe(receivedAt)
+    const history = await request(app).get('/api/v1/settings/integration-runs')
+      .query({ hotelId: A, limit: 50 }).set('Authorization', `Bearer ${token}`)
+    expect(history.status).toBe(200)
+    expect(history.body.data.latestTl).toMatchObject({ receiptId, receivedAt, capturedAt: body.capturedAt, rateGroupCode: 'BASE' })
+    expect(history.body.data.runs.filter((r: {message: string | null}) => r.message?.includes(receiptId))).toHaveLength(2)
     const { dailyChat } = await import('../services/dailyChat.js')
     const answer = await dailyChat(A, `${stay.getUTCFullYear()}年${stay.getUTCMonth()+1}月${stay.getUTCDate()}日の現在ランクは？`, today)
     expect(answer).toContain('TL現在ランク TL-A1（BASE、')
@@ -171,6 +183,7 @@ suite('毎日の予約取得: 履歴・最新値・計算・UIの施設分離 (T
     }) as unknown as MessagesClient['create'] }
     await answerChat(client, { hotelId: A, messages: [{ role: 'user', content: `${stay.getUTCMonth() + 1}/${stay.getUTCDate()}の現在ランクは？` }] }, today)
     expect(prompts[0]).toContain('TL-A1')
+    expect(prompts[0]).not.toContain(receiptId)
     expect(prompts[0]).not.toContain('OTHER-CHAIN')
     expect(prompts[0]).not.toContain('OTHER-GROUP')
     expect(prompts[0]).not.toContain('TYPE-TWN')

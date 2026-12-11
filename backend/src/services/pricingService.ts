@@ -150,6 +150,8 @@ export async function getPricingCalendarService(hotelId: string, year: number, m
     return {
       date: key,
       recommendationHold,
+      currentScReceiptId: scDays.get(key)?.receiptId ?? null,
+      currentScReceivedAt: scDays.get(key)?.receivedAt ?? null,
       currentScRankCode: scDays.get(key)?.rankCode ?? null,
       currentScCapturedAt: scDays.get(key)?.capturedAt ?? null,
       currentScStale: scDays.get(key)?.stale ?? false,
