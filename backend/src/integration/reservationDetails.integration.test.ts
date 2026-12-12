@@ -143,6 +143,37 @@ describeIntegration('予約明細の項目と予約番号での更新', () => {
     expect(await prisma.reservation.count({ where: { hotelId: HOTEL, reservationCode: 'R8' } })).toBe(0)
   })
 
+  it('内容の同じ予約は更新せず、変わった予約だけ更新する', async () => {
+    const rows = [1, 2].map((n) => ({
+      reservationCode: `UNCHANGED-${n}`,
+      bookedDate: '2026-12-01',
+      checkInDate: '2027-01-10',
+      nights: 1,
+      rooms: 1,
+      channel: '公式',
+    }))
+    const body = { mode: 'upsert', stayFrom: '2027-01-01', stayTo: '2027-01-31', rows }
+    const saved = async () => await prisma.reservation.findMany({
+      where: { hotelId: HOTEL, reservationCode: { in: rows.map((r) => r.reservationCode) } },
+      orderBy: { reservationCode: 'asc' },
+    })
+
+    expect((await importReservations(body)).status).toBe(200)
+    const first = await saved()
+    expect(first).toHaveLength(2)
+
+    expect((await importReservations(body)).status).toBe(200)
+    const second = await saved()
+    // 1行だけ取り込みの心拍として触れ、もう1行は更新しない（全行を書き直さない）
+    expect(second.filter((r, i) => r.updatedAt.getTime() > first[i].updatedAt.getTime())).toHaveLength(1)
+
+    expect((await importReservations({ ...body, rows: [{ ...rows[0], channel: 'OTA' }, rows[1]] })).status).toBe(200)
+    const third = await saved()
+    expect(third[0].channel).toBe('OTA')
+    expect(third[0].updatedAt.getTime()).toBeGreaterThan(second[0].updatedAt.getTime())
+    expect(third[1].updatedAt.getTime()).toBe(second[1].updatedAt.getTime())
+  })
+
   it('予約番号で更新するときは、全行に重ならない予約番号が要る', async () => {
     const res = await importReservations({
       mode: 'upsert',
