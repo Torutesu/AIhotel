@@ -12,7 +12,7 @@ import { IMPORT_TX_TIMEOUT_MS, loadImportHotel, toDate } from './imports/importK
 const KIND = 'reservations'
 // PC の outbox の既定保持（14日）に合わせる。それより前に消すと、回線復帰後の再送が未完のままになる
 const STALE_BATCH_DAYS = 14
-// 外側の transaction は batch の行をロックしたまま、既存の取り込み transaction の終わりを待つ
+// batch の行のロック・chunk の確定・予約の取り込みを同じ transaction に乗せ、完了記録だけ残る状態を作らない
 const BATCH_TX_TIMEOUT_MS = IMPORT_TX_TIMEOUT_MS + 10_000
 
 type BatchInput = NonNullable<IntegrationImportReservationsInput['batch']>
@@ -209,7 +209,7 @@ export async function importReservationsIntegrationService(input: IntegrationImp
       stayFrom: batchInput.stayFrom,
       stayTo: batchInput.stayTo,
       rows: mergedRows,
-    })
+    }, tx)
 
     await tx.integrationImportChunk.deleteMany({ where: { batchId: batch.id, tenantId: hotel.tenantId } })
     await tx.integrationImportBatch.update({
