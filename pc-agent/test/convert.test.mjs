@@ -80,7 +80,7 @@ test('予約明細は62日以内の範囲に分け、境をまたぐ予約は両
   // 2/7 から3泊（2/7〜2/9）は2つ目の範囲（2/3〜4/4）だけ
   assert.equal(payloads.filter((p) => /** @type {unknown[]} */ (p.body.rows).includes(rows[1])).length, 1)
   // 範囲の境（2/2→2/3）をまたぐ予約
-  const crossing = r('2027-02-01', 4)
+  const crossing = { ...r('2027-02-01', 4), reservationCode: 'CROSS-1' }
   const split = splitReservations([crossing], { from: '2026-12-03', to: '2027-06-30', mode: 'upsert' })
   assert.equal(split.payloads.length, 2)
 })
@@ -114,6 +114,21 @@ test('予約明細: 本文が10MBを超えるときは宿泊範囲を分ける',
     assert.ok(p.rowCount <= DATASETS.reservations.maxRows)
     assert.ok(Buffer.byteLength(JSON.stringify(p.body), 'utf8') <= MAX_PAYLOAD_BYTES)
   }
+})
+
+test('予約明細: upsert では予約番号の抜けと重複を送る前に止める', () => {
+  assert.throws(
+    () => splitReservations([r('2026-12-10')], { from: '2026-12-10', to: '2026-12-10', mode: 'upsert' }),
+    /全行に予約番号が要ります/
+  )
+  const rows = [
+    { ...r('2026-12-10'), reservationCode: 'R-1' },
+    { ...r('2026-12-11'), reservationCode: 'R-1' },
+  ]
+  assert.throws(
+    () => splitReservations(rows, { from: '2026-12-10', to: '2026-12-11', mode: 'upsert' }),
+    /重複しています/
+  )
 })
 
 test('受付日が今日より後なら送らない', () => {

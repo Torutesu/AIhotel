@@ -173,6 +173,15 @@ function overlaps(row, from, to) {
  * @returns {{ payloads: Payload[], outside: number }}
  */
 export function splitReservations(rows, opts) {
+  if (opts.mode === 'upsert') {
+    const codes = new Set()
+    for (const row of rows) {
+      const code = row.reservationCode
+      if (typeof code !== 'string' || code.length === 0) throw new Error('予約番号で更新する取り込みでは、全行に予約番号が要ります')
+      if (codes.has(code)) throw new Error(`予約番号 ${code} が重複しています。予約番号で更新する取り込みでは同じ番号は1行だけです`)
+      codes.add(code)
+    }
+  }
   const inWindow = rows.filter((r) => overlaps(r, opts.from, opts.to))
   /** @type {Payload[]} */
   const payloads = []
