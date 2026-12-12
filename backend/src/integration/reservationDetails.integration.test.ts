@@ -20,6 +20,8 @@ const PASSWORD = 'Test123456'
 const TENANT = `${PREFIX}-tenant`
 const HOTEL = `${PREFIX}-hotel`
 const HOTEL_NO_COMP = `${PREFIX}-hotel-nocomp`
+const HOTEL_BATCH = `${PREFIX}-hotel-batch`
+const HOTEL_BATCH_EMPTY = `${PREFIX}-hotel-batch-empty`
 const ADMIN = `${PREFIX}-admin@example.com`
 
 describeIntegration('予約明細の項目と予約番号での更新', () => {
@@ -55,6 +57,8 @@ describeIntegration('予約明細の項目と予約番号での更新', () => {
       data: [
         { id: HOTEL, tenantId: TENANT, name: 'ホテル', totalRooms: 50 },
         { id: HOTEL_NO_COMP, tenantId: TENANT, name: 'COMPを数えないホテル', totalRooms: 50, compCountsAsSold: false },
+        { id: HOTEL_BATCH, tenantId: TENANT, name: '分割取り込みホテル', totalRooms: 1 },
+        { id: HOTEL_BATCH_EMPTY, tenantId: TENANT, name: '分割取り込みの空範囲ホテル', totalRooms: 10 },
       ],
     })
     await prisma.roomType.create({ data: { tenantId: TENANT, hotelId: HOTEL, name: 'スタンダード', code: 'STD', capacity: 2, count: 30 } })
@@ -173,6 +177,98 @@ describeIntegration('予約明細の項目と予約番号での更新', () => {
     )
     expect(res.status, JSON.stringify(res.body)).toBe(200)
     expect(await curveAt(HOTEL_NO_COMP, '2026-11-10', 0)).toBe(2)
+  })
+
+  it('分割して送った upsert は全部そろってから1回の論理取り込みとして検証・反映する', async () => {
+    const issued = await request(app)
+      .post('/api/v1/settings/integration-keys')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ hotelId: HOTEL_BATCH, name: '取得PC（分割）' })
+    expect(issued.status, JSON.stringify(issued.body)).toBe(201)
+    const key = issued.body.data.key
+    const post = (body: Record<string, unknown>) =>
+      request(app).post('/api/v1/integrations/imports/reservations').set('Authorization', `Bearer ${key}`).send(body)
+
+    const a = (checkInDate: string) => ({ reservationCode: 'MOVE-A', bookedDate: '2026-10-01', checkInDate, nights: 1, rooms: 1 })
+    const b = (checkInDate: string) => ({ reservationCode: 'MOVE-B', bookedDate: '2026-10-01', checkInDate, nights: 1, rooms: 1 })
+    const initial = await post({ mode: 'upsert', stayFrom: '2026-11-10', stayTo: '2026-11-11', rows: [a('2026-11-10'), b('2026-11-11')] })
+    expect(initial.status, JSON.stringify(initial.body)).toBe(200)
+
+    const logical = { stayFrom: '2026-11-10', stayTo: '2026-11-11' }
+    const batchId = 'swap-batch-0001'
+    const first = await post({
+      mode: 'upsert',
+      stayFrom: '2026-11-11',
+      stayTo: '2026-11-11',
+      rows: [a('2026-11-11')],
+      batch: { id: batchId, chunkIndex: 0, chunkCount: 2, ...logical },
+    })
+    expect(first.status, JSON.stringify(first.body)).toBe(202)
+    // 1件だけでは満室の 11/11 へ A を動かせない。全部そろうまで反映しない
+    expect((await prisma.reservation.findFirstOrThrow({ where: { hotelId: HOTEL_BATCH, reservationCode: 'MOVE-A' } })).checkInDate.toISOString().slice(0, 10)).toBe('2026-11-10')
+
+    const secondBody = {
+      mode: 'upsert',
+      stayFrom: '2026-11-10',
+      stayTo: '2026-11-10',
+      rows: [b('2026-11-10')],
+      batch: { id: batchId, chunkIndex: 1, chunkCount: 2, ...logical },
+    }
+    const second = await post(secondBody)
+    expect(second.status, JSON.stringify(second.body)).toBe(200)
+    expect((await prisma.reservation.findFirstOrThrow({ where: { hotelId: HOTEL_BATCH, reservationCode: 'MOVE-A' } })).checkInDate.toISOString().slice(0, 10)).toBe('2026-11-11')
+    expect((await prisma.reservation.findFirstOrThrow({ where: { hotelId: HOTEL_BATCH, reservationCode: 'MOVE-B' } })).checkInDate.toISOString().slice(0, 10)).toBe('2026-11-10')
+    expect(await curveAt(HOTEL_BATCH, '2026-11-10', 0)).toBe(1)
+    expect(await curveAt(HOTEL_BATCH, '2026-11-11', 0)).toBe(1)
+
+    const retry = await post(secondBody)
+    expect(retry.status, JSON.stringify(retry.body)).toBe(200)
+    expect(retry.body.data.deduplicated).toBe(true)
+    expect(await prisma.reservation.count({ where: { hotelId: HOTEL_BATCH } })).toBe(2)
+    expect(await prisma.integrationImportChunk.count({ where: { tenantId: TENANT } })).toBe(0)
+  })
+
+  it('分割取り込みでは論理範囲全体の推移を作り直し、予約が抜けた日を0にする', async () => {
+    const issued = await request(app)
+      .post('/api/v1/settings/integration-keys')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ hotelId: HOTEL_BATCH_EMPTY, name: '取得PC（空範囲）' })
+    expect(issued.status, JSON.stringify(issued.body)).toBe(201)
+    const key = issued.body.data.key
+    const post = (body: Record<string, unknown>) =>
+      request(app).post('/api/v1/integrations/imports/reservations').set('Authorization', `Bearer ${key}`).send(body)
+
+    const initial = await post({
+      mode: 'upsert',
+      stayFrom: '2026-11-01',
+      stayTo: '2026-11-30',
+      rows: [{ reservationCode: 'MOVED', bookedDate: '2026-10-01', checkInDate: '2026-11-10', nights: 1, rooms: 1 }],
+    })
+    expect(initial.status, JSON.stringify(initial.body)).toBe(200)
+    expect(await curveAt(HOTEL_BATCH_EMPTY, '2026-11-10', 0)).toBe(1)
+
+    const batchId = 'empty-range-0001'
+    const logical = { stayFrom: '2026-11-01', stayTo: '2026-11-30' }
+    const first = await post({
+      mode: 'upsert',
+      stayFrom: '2026-11-16',
+      stayTo: '2026-11-30',
+      rows: [{ reservationCode: 'MOVED', bookedDate: '2026-10-01', checkInDate: '2026-11-20', nights: 1, rooms: 1 }],
+      batch: { id: batchId, chunkIndex: 0, chunkCount: 2, ...logical },
+    })
+    expect(first.status, JSON.stringify(first.body)).toBe(202)
+    const second = await post({
+      mode: 'upsert',
+      stayFrom: '2026-11-16',
+      stayTo: '2026-11-30',
+      rows: [{ reservationCode: 'NEW', bookedDate: '2026-10-02', checkInDate: '2026-11-21', nights: 1, rooms: 1 }],
+      batch: { id: batchId, chunkIndex: 1, chunkCount: 2, ...logical },
+    })
+    expect(second.status, JSON.stringify(second.body)).toBe(200)
+    // chunk の範囲（11/16〜）だけでなく、論理範囲（11/1〜30）全体を作り直す
+    expect(await curveAt(HOTEL_BATCH_EMPTY, '2026-11-10', 0)).toBe(0)
+    expect(await curveAt(HOTEL_BATCH_EMPTY, '2026-11-20', 0)).toBe(1)
+    expect(await curveAt(HOTEL_BATCH_EMPTY, '2026-11-21', 0)).toBe(1)
   })
 
   it('連携キーの受け口は 1MB を超える本文を受け、人の取り込みは 1MB で止める', async () => {

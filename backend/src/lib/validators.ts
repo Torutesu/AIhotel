@@ -685,48 +685,102 @@ export type ImportBookingCurveInput = z.infer<typeof importBookingCurveSchema>
  * （月ごとに分けて送れるよう、範囲は62日まで）。明細から宿泊日 × 残日数の予約室数を作って予約積上に入れる
  */
 export const MAX_RESERVATION_IMPORT_ROWS = 10000
-export const importReservationsSchema = z
-  .object({
-    hotelId: entityIdSchema,
-    dryRun: z.boolean().optional(),
-    // replace（既定）: 範囲にかかる明細を全部入れ替える。upsert: 予約番号で更新・追加し、送らなかった明細は残す（P1-6）
-    mode: z.enum(['replace', 'upsert']).optional(),
-    stayFrom: importDateSchema,
-    stayTo: importDateSchema,
+export const MAX_RESERVATION_IMPORT_BATCH_COUNT = 8
+export const MAX_RESERVATION_IMPORT_BATCH_RANGE_DAYS = 400
+
+const reservationImportRowSchema = z.object({
+  bookedDate: importDateSchema,
+  checkInDate: importDateSchema,
+  nights: z.number().int('泊数は整数で入力してください').min(1, '泊数は1以上で入力してください').max(60, '泊数は60泊までです'),
+  rooms: z.number().int('室数は整数で入力してください').min(1, '室数は1以上で入力してください'),
+  cancelledDate: importDateSchema.nullable().optional(),
+  // 任意の項目（予約動向・利用人数別の集計に使う — D-13）
+  reservationCode: z.string().trim().max(100).nullable().optional(),
+  guests: z.number().int('宿泊人数は整数で入力してください').min(0, '宿泊人数は0以上で入力してください').nullable().optional(),
+  revenue: z.number().min(0, '室料は0以上で入力してください').nullable().optional(),
+  channel: z.string().trim().max(100).nullable().optional(),
+  // 部屋タイプ・個人/団体・COMP/ハウスユース・ノーショー・集計コード（はいむるぶし導入計画 P1-1・4・5・8・11）
+  roomTypeCode: z.string().trim().max(50).nullable().optional(),
+  segment: z.enum(['INDIVIDUAL', 'GROUP']).optional(),
+  groupType: z.string().trim().max(50).nullable().optional(),
+  groupCode: z.string().trim().max(100).nullable().optional(),
+  usage: z.enum(['SALE', 'COMP', 'HOUSE_USE']).optional(),
+  noShow: z.boolean().optional(),
+  market: z.string().trim().max(50).nullable().optional(),
+  source: z.string().trim().max(50).nullable().optional(),
+  region: z.string().trim().max(50).nullable().optional(),
+})
+
+const reservationImportObjectSchema = z.object({
+  hotelId: entityIdSchema,
+  dryRun: z.boolean().optional(),
+  // replace（既定）: 範囲にかかる明細を全部入れ替える。upsert: 予約番号で更新・追加し、送らなかった明細は残す（P1-6）
+  mode: z.enum(['replace', 'upsert']).optional(),
+  stayFrom: importDateSchema,
+  stayTo: importDateSchema,
+  rows: z.array(reservationImportRowSchema).max(MAX_RESERVATION_IMPORT_ROWS, `1回に取り込めるのは${MAX_RESERVATION_IMPORT_ROWS}行までです`),
+})
+
+const reservationImportRangeValid = (d: { stayFrom: string; stayTo: string }) =>
+  d.stayFrom <= d.stayTo && (Date.parse(d.stayTo) - Date.parse(d.stayFrom)) / 86_400_000 <= 62
+
+export const importReservationsSchema = reservationImportObjectSchema
+  .extend({
     rows: z
-      .array(
-        z.object({
-          bookedDate: importDateSchema,
-          checkInDate: importDateSchema,
-          nights: z.number().int('泊数は整数で入力してください').min(1, '泊数は1以上で入力してください').max(60, '泊数は60泊までです'),
-          rooms: z.number().int('室数は整数で入力してください').min(1, '室数は1以上で入力してください'),
-          cancelledDate: importDateSchema.nullable().optional(),
-          // 任意の項目（予約動向・利用人数別の集計に使う — D-13）
-          reservationCode: z.string().trim().max(100).nullable().optional(),
-          guests: z.number().int('宿泊人数は整数で入力してください').min(0, '宿泊人数は0以上で入力してください').nullable().optional(),
-          revenue: z.number().min(0, '室料は0以上で入力してください').nullable().optional(),
-          channel: z.string().trim().max(100).nullable().optional(),
-          // 部屋タイプ・個人/団体・COMP/ハウスユース・ノーショー・集計コード（はいむるぶし導入計画 P1-1・4・5・8・11）
-          roomTypeCode: z.string().trim().max(50).nullable().optional(),
-          segment: z.enum(['INDIVIDUAL', 'GROUP']).optional(),
-          groupType: z.string().trim().max(50).nullable().optional(),
-          groupCode: z.string().trim().max(100).nullable().optional(),
-          usage: z.enum(['SALE', 'COMP', 'HOUSE_USE']).optional(),
-          noShow: z.boolean().optional(),
-          market: z.string().trim().max(50).nullable().optional(),
-          source: z.string().trim().max(50).nullable().optional(),
-          region: z.string().trim().max(50).nullable().optional(),
-        })
-      )
+      .array(reservationImportRowSchema)
       .min(1, '取り込む行がありません')
       .max(MAX_RESERVATION_IMPORT_ROWS, `1回に取り込めるのは${MAX_RESERVATION_IMPORT_ROWS}行までです`),
   })
-  .refine((d) => d.stayFrom <= d.stayTo && (Date.parse(d.stayTo) - Date.parse(d.stayFrom)) / 86_400_000 <= 62, {
+  .refine(reservationImportRangeValid, {
     ...ifFieldsValid,
     path: ['stayTo'],
     message: '宿泊日の範囲は62日以内で、開始が終了より前になるように指定してください',
   })
 export type ImportReservationsInput = z.infer<typeof importReservationsSchema>
+
+/** 分割して送る予約明細の印。全部そろってから1回の論理取り込みとして扱う（transactional import — P0-5） */
+const reservationImportBatchSchema = z.object({
+  id: z.string().trim().min(8).max(100).regex(/^[A-Za-z0-9_-]+$/, '分割取り込みのIDの形式が不正です'),
+  chunkIndex: z.number().int().min(0),
+  chunkCount: z.number().int().min(2).max(MAX_RESERVATION_IMPORT_BATCH_COUNT),
+  // 分割前の論理取り込みの範囲。空の日をまたいで予約の推移を作り直すために、各chunkで同じ値を送る
+  stayFrom: importDateSchema,
+  stayTo: importDateSchema,
+})
+
+export const integrationImportReservationsSchema = reservationImportObjectSchema
+  .extend({
+    rows: z
+      .array(reservationImportRowSchema)
+      .min(1, '取り込む行がありません')
+      .max(MAX_RESERVATION_IMPORT_ROWS, `1回に取り込めるのは${MAX_RESERVATION_IMPORT_ROWS}行までです`),
+    batch: reservationImportBatchSchema.optional(),
+  })
+  .refine(reservationImportRangeValid, {
+    ...ifFieldsValid,
+    path: ['stayTo'],
+    message: '分割するときも1回の範囲は62日以内で、開始が終了より前になるように指定してください',
+  })
+  .superRefine((d, ctx) => {
+    if (!d.batch) return
+    if (d.batch.chunkIndex >= d.batch.chunkCount) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['batch', 'chunkIndex'], message: 'chunkIndex は chunkCount より小さくしてください' })
+    }
+    if (
+      d.batch.stayFrom > d.batch.stayTo
+      || (Date.parse(d.batch.stayTo) - Date.parse(d.batch.stayFrom)) / 86_400_000 > MAX_RESERVATION_IMPORT_BATCH_RANGE_DAYS
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['batch', 'stayTo'],
+        message: `分割前の範囲は${MAX_RESERVATION_IMPORT_BATCH_RANGE_DAYS}日以内で、開始が終了より前になるように指定してください`,
+      })
+    }
+    if (d.stayFrom < d.batch.stayFrom || d.stayTo > d.batch.stayTo) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['stayTo'], message: '分割した範囲は、分割前の範囲の中にしてください' })
+    }
+  })
+export type IntegrationImportReservationsInput = z.infer<typeof integrationImportReservationsSchema>
 
 // イベントの取り込み（外部需要動向の規定フォーム — 2026-10）。同じホテル・同じ名前・同じ開始日のイベントは上書きする
 export const MAX_EVENT_IMPORT_ROWS = 500
