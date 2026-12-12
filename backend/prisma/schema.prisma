@@ -61,6 +61,8 @@ model Tenant {
   hotelIntegrations        HotelIntegration[]
   integrationKeys          IntegrationKey[]
   integrationRuns          IntegrationRun[]
+  integrationImportBatches IntegrationImportBatch[]
+  integrationImportChunks  IntegrationImportChunk[]
   competitorObservations   CompetitorRateObservation[]
   competitorFetchRuns      CompetitorFetchRun[]
   weatherForecasts         WeatherForecast[]
@@ -258,6 +260,7 @@ model Hotel {
   hotelIntegrations        HotelIntegration[]
   integrationKeys          IntegrationKey[]
   integrationRuns          IntegrationRun[]
+  integrationImportBatches IntegrationImportBatch[]
   aiPriceRecommendations   AiPriceRecommendation[]
   monthlyLandingSimulation MonthlyLandingSimulation[]
   alerts                   Alert[]
@@ -424,6 +427,52 @@ model IntegrationRun {
   @@index([tenantId])
   @@index([hotelId, createdAt])
   @@index([integrationKeyId])
+}
+
+// 分割して送る予約明細を、全部そろうまで一時的に置く箱（transactional import — P0-5）。
+// 完了したら明細の本文（chunks）は消し、結果の要約だけを残して同じ batchKey の再送に同じ結果を返す。
+model IntegrationImportBatch {
+  id          String                       @id @default(cuid())
+  tenantId    String
+  tenant      Tenant                       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  hotelId     String
+  hotel       Hotel                        @relation(fields: [hotelId], references: [id], onDelete: Cascade)
+  kind        String
+  batchKey    String
+  mode        String
+  dryRun      Boolean                      @default(false)
+  chunkCount  Int
+  stayFrom    DateTime                     @db.Date
+  stayTo      DateTime                     @db.Date
+  status      IntegrationImportBatchStatus @default(RECEIVING)
+  result      Json?
+  completedAt DateTime?
+  createdAt   DateTime                     @default(now())
+  updatedAt   DateTime                     @updatedAt
+  chunks      IntegrationImportChunk[]
+
+  @@unique([tenantId, hotelId, kind, batchKey])
+  @@index([tenantId])
+  @@index([hotelId, createdAt])
+}
+
+model IntegrationImportChunk {
+  id         String                  @id @default(cuid())
+  tenantId   String
+  tenant     Tenant                  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  batchId    String
+  batch      IntegrationImportBatch  @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  chunkIndex Int
+  payload    Json
+  createdAt  DateTime                @default(now())
+
+  @@unique([batchId, chunkIndex])
+  @@index([tenantId])
+}
+
+enum IntegrationImportBatchStatus {
+  RECEIVING
+  COMPLETED
 }
 
 enum IntegrationRunStatus {

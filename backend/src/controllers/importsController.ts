@@ -6,7 +6,8 @@ import { importDailyDataService, importDailyRoomDataService, importOtaChannelDat
 import { importCompetitorPricesService } from '../services/competitorPriceImportService.js'
 import { importOtbService, importBookingCurveService, importReservationsService } from '../services/otbImportService.js'
 import { importReviewScoresService } from '../services/reviewScoreImportService.js'
-import type { ImportReservationsInput, ImportBookingCurveInput, ImportCompetitorPricesInput, ImportDailyDataInput, ImportDailyRoomDataInput, ImportOtaChannelDataInput, ImportOtbInput, ImportReviewScoresInput } from '../lib/validators.js'
+import { importReservationsIntegrationService } from '../services/reservationImportBatchService.js'
+import type { ImportReservationsInput, ImportBookingCurveInput, ImportCompetitorPricesInput, ImportDailyDataInput, ImportDailyRoomDataInput, ImportOtaChannelDataInput, ImportOtbInput, ImportReviewScoresInput, IntegrationImportReservationsInput } from '../lib/validators.js'
 
 /**
  * 日次実績の取り込み（MANAGER 以上・監査対象 — #82）
@@ -176,4 +177,36 @@ export const importReviewScores = asyncHandler(async (req: Request, res: Respons
 
   const verb = result.dryRun ? '確認しました' : '取り込みました'
   sendSuccess(res, result, 200, `口コミ評価点 ${result.total}行を${verb}（新規 ${result.created} / 更新 ${result.updated}）`)
+})
+
+/**
+ * 連携キー経由の予約明細の取り込み（transactional import — P0-5）。
+ * batch つきなら全部そろうまで 202 を返し、最後の分で1回の論理取り込みとして検証・保存する
+ * POST /api/v1/integrations/imports/reservations
+ */
+export const importReservationsIntegration = asyncHandler(async (req: Request, res: Response) => {
+  const input = req.body as IntegrationImportReservationsInput
+  const outcome = await importReservationsIntegrationService(input)
+
+  if (outcome.status === 'PENDING') {
+    sendSuccess(
+      res,
+      { batch: outcome.batch, receivedChunks: outcome.receivedChunks },
+      202,
+      `分割取り込み ${outcome.receivedChunks}/${outcome.batch.chunkCount} を受け付けました`
+    )
+    return
+  }
+
+  const { tenantId, status: _status, batch, deduplicated, ...result } = outcome
+  if (!deduplicated) await auditImport(req, tenantId, 'BookingCurveData', 'reservations', result)
+  const verb = result.dryRun ? '確認しました' : '取り込みました'
+  const stayFrom = input.batch?.stayFrom ?? input.stayFrom
+  const stayTo = input.batch?.stayTo ?? input.stayTo
+  sendSuccess(
+    res,
+    { ...result, batch, deduplicated },
+    200,
+    `予約明細 ${result.reservations}件から、宿泊日 ${stayFrom}〜${stayTo} の予約の推移 ${result.total}点を${verb}（新規 ${result.created} / 更新 ${result.updated}）`
+  )
 })
