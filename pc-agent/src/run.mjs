@@ -205,11 +205,23 @@ export async function runAgent(config, deps) {
   for (const { ds, files, payloads } of prepared) {
     const def = DATASETS[ds.kind]
     let datasetOk = true
-    for (const payload of payloads) {
+    /** @param {Payload} payload */
+    const queuePayload = async (payload) => {
+      await outbox.put({ ...payload, path: def.path, createdAt: new Date().toISOString() })
+      queued++
+    }
+    /** @param {Payload} payload */
+    const batchIdOf = (payload) => {
+      const batch = payload.body.batch
+      return batch && typeof batch === 'object' && typeof /** @type {Record<string, unknown>} */ (batch).id === 'string'
+        ? /** @type {string} */ (/** @type {Record<string, unknown>} */ (batch).id)
+        : null
+    }
+    const recoveredBatches = new Set()
+    for (const [payloadIndex, payload] of payloads.entries()) {
       const body = deps.serverDryRun ? { ...payload.body, dryRun: true } : payload.body
       if (offline && !deps.serverDryRun) {
-        await outbox.put({ ...payload, path: def.path, createdAt: new Date().toISOString() })
-        queued++
+        await queuePayload(payload)
         continue
       }
       try {
@@ -230,8 +242,16 @@ export async function runAgent(config, deps) {
           continue
         }
         offline = true
-        await outbox.put({ ...payload, path: def.path, createdAt: new Date().toISOString() })
-        queued++
+        await queuePayload(payload)
+        // 分割取り込みの途中で切れたときは、送り終わった前の chunk も一緒にためる。
+        // サーバー側の一時保存が消えていても、再送で同じ論理取り込みを全部そろえられるようにするため
+        const batchId = batchIdOf(payload)
+        if (batchId && !recoveredBatches.has(batchId)) {
+          recoveredBatches.add(batchId)
+          for (const earlier of payloads.slice(0, payloadIndex)) {
+            if (batchIdOf(earlier) === batchId) await queuePayload(earlier)
+          }
+        }
         logger.warn(`送れなかったのでためました: ${describe(payload)}`)
       }
     }

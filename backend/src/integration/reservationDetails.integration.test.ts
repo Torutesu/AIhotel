@@ -249,20 +249,15 @@ describeIntegration('予約明細の項目と予約番号での更新', () => {
 
     const batchId = 'empty-range-0001'
     const logical = { stayFrom: '2026-11-01', stayTo: '2026-11-30' }
-    const first = await post({
-      mode: 'upsert',
-      stayFrom: '2026-11-16',
-      stayTo: '2026-11-30',
-      rows: [{ reservationCode: 'MOVED', bookedDate: '2026-10-01', checkInDate: '2026-11-20', nights: 1, rooms: 1 }],
-      batch: { id: batchId, chunkIndex: 0, chunkCount: 2, ...logical },
-    })
-    expect(first.status, JSON.stringify(first.body)).toBe(202)
     const second = await post({
       mode: 'upsert',
       stayFrom: '2026-11-16',
       stayTo: '2026-11-30',
-      rows: [{ reservationCode: 'NEW', bookedDate: '2026-10-02', checkInDate: '2026-11-21', nights: 1, rooms: 1 }],
-      batch: { id: batchId, chunkIndex: 1, chunkCount: 2, ...logical },
+      rows: [
+        { reservationCode: 'MOVED', bookedDate: '2026-10-01', checkInDate: '2026-11-20', nights: 1, rooms: 1 },
+        { reservationCode: 'NEW', bookedDate: '2026-10-02', checkInDate: '2026-11-21', nights: 1, rooms: 1 },
+      ],
+      batch: { id: batchId, chunkIndex: 0, chunkCount: 1, ...logical },
     })
     expect(second.status, JSON.stringify(second.body)).toBe(200)
     // chunk の範囲（11/16〜）だけでなく、論理範囲（11/1〜30）全体を作り直す

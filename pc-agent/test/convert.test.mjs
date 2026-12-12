@@ -155,6 +155,17 @@ test('予約明細: 分かれた送信には同じ分割取り込みの印を付
   assert.ok(batches.every((b) => b.chunkCount === payloads.length && b.stayFrom === '2026-12-02' && b.stayTo === '2027-12-09'))
 })
 
+test('予約明細: 境をまたぐ予約は分割取り込みで1回だけ送り、論理範囲を付ける', () => {
+  const rows = [{ ...r('2027-01-30', 4), reservationCode: 'CROSS-ONCE' }]
+  const { payloads } = buildPayloads(rows, { kind: 'reservations' }, new Date('2026-12-09T00:00:00Z'))
+  assert.equal(payloads.reduce((sum, p) => sum + p.rowCount, 0), 1)
+  assert.equal(payloads.length, 1)
+  const batch = /** @type {Record<string, unknown>} */ (payloads[0].body.batch)
+  assert.equal(batch.chunkCount, 1)
+  assert.equal(batch.stayFrom, '2026-12-02')
+  assert.equal(batch.stayTo, '2027-12-09')
+})
+
 test('受付日が今日より後なら送らない', () => {
   assert.throws(
     () => buildPayloads([{ ...r('2026-12-20'), bookedDate: '2026-12-11' }], { kind: 'reservations' }, new Date('2026-12-09T00:00:00Z')),

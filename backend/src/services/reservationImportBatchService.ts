@@ -6,7 +6,7 @@ import { importReservationsService } from './otbImportService.js'
 import { IMPORT_TX_TIMEOUT_MS, loadImportHotel, toDate } from './imports/importKit.js'
 
 // 分割して送った予約明細を、全部そろってから1回の論理取り込みとして扱う（transactional import — P0-5）。
-// chunk ごとにコミットすると、満室の泊同士の予約移動や、範囲の境をまたぐ明細の重複で正しく検証できない。
+// chunk ごとにコミットすると、満室の泊同士の予約移動や、取得範囲全体の推移の作り直しを正しく検証できない。
 // ここでは chunk の本文をいったん DB に置き、最後の chunk で行を結合して、既存の1トランザクションの取り込みに渡す。
 
 const KIND = 'reservations'
@@ -30,12 +30,6 @@ export type ReservationIntegrationImportResult =
       batch: { id: string; chunkCount: number } | null
       deduplicated: boolean
     })
-
-/** 行の項目順に左右されない重複の印。範囲の境をまたぐ明細は両方の chunk に入るため、まったく同じ行は1回だけにする */
-function stableRowKey(row: IntegrationImportReservationsInput['rows'][number]): string {
-  const record = row as Record<string, unknown>
-  return JSON.stringify(Object.keys(record).sort().map((key) => [key, record[key]]))
-}
 
 function normalizedMode(mode: IntegrationImportReservationsInput['mode']): string {
   return mode ?? 'replace'
@@ -76,19 +70,8 @@ function assertStoredPayloads(payloads: IntegrationImportReservationsInput[], ba
 }
 
 function mergeRows(payloads: IntegrationImportReservationsInput[]): IntegrationImportReservationsInput['rows'] {
-  const rows: IntegrationImportReservationsInput['rows'] = []
-  const seen = new Set<string>()
-  for (const payload of payloads) {
-    for (const row of payload.rows) {
-      const key = stableRowKey(row)
-      if (seen.has(key)) continue
-      seen.add(key)
-      rows.push(row)
-    }
-  }
-  return rows
+  return payloads.flatMap((payload) => payload.rows)
 }
-
 
 /** 途中で止まった分割取り込みを消す（integration-watch から呼ぶ）。完了済みは明細本文を持たないので残す */
 export async function purgeStaleReservationImportBatchesService(now = new Date()): Promise<{ deleted: number; olderThanDays: number }> {
