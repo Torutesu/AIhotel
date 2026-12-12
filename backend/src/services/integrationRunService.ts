@@ -159,12 +159,17 @@ export async function recordIntegrationRunService(
 
   const hotel = { id: input.hotelId, tenantId: input.tenantId }
   if (input.status === 'SUCCEEDED') {
-    const staleResolved = (INGEST_KINDS as readonly string[]).includes(input.kind)
+    // 分割取り込みの 202 は本文を預かっただけで、予約・推移はまだ確定していない。
+    // 「届いた」・「失敗が直った」に数えるのは最後の chunk が確定したとき（200）だけにする
+    const completed = input.httpStatus !== 202
+    const staleResolved = completed && (INGEST_KINDS as readonly string[]).includes(input.kind)
       ? await resolveIntegrationAlerts(input.hotelId, RULE_INTEGRATION_STALE)
       : 0
-    const failedResolved = await resolveIntegrationAlerts(input.hotelId, {
-      startsWith: `${RULE_INTEGRATION_FAILED_PREFIX}${input.kind}:`,
-    })
+    const failedResolved = completed
+      ? await resolveIntegrationAlerts(input.hotelId, {
+          startsWith: `${RULE_INTEGRATION_FAILED_PREFIX}${input.kind}:`,
+        })
+      : 0
     return { id: run.id, alertCreated: false, staleResolved, failedResolved }
   }
 
@@ -217,7 +222,7 @@ const activeKeyWhere = (now: Date) => ({
 
 async function lastSuccessAt(hotelId: string, kinds: readonly string[]): Promise<Date | null> {
   const run = await prisma.integrationRun.findFirst({
-    where: { hotelId, status: 'SUCCEEDED', dryRun: false, kind: { in: [...kinds] } },
+    where: { hotelId, status: 'SUCCEEDED', dryRun: false, kind: { in: [...kinds] }, NOT: { kind: 'reservations', httpStatus: 202 } },
     orderBy: { createdAt: 'desc' },
     select: { createdAt: true },
   })
