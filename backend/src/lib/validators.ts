@@ -748,7 +748,8 @@ export const importReviewScoresSchema = z.object({
  * （月ごとに分けて送れるよう、範囲は62日まで）。明細から宿泊日 × 残日数の予約室数を作って予約積上に入れる
  */
 export const MAX_RESERVATION_IMPORT_ROWS = 10000
-export const MAX_RESERVATION_IMPORT_BATCH_COUNT = 8
+export const MAX_RESERVATION_IMPORT_BATCH_COUNT = 32
+export const MAX_RESERVATION_IMPORT_BATCH_ROWS = 70000
 export const MAX_RESERVATION_IMPORT_BATCH_RANGE_DAYS = 400
 
 const reservationImportRowSchema = z.object({

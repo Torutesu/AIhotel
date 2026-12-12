@@ -463,6 +463,7 @@ model IntegrationImportChunk {
   batchId    String
   batch      IntegrationImportBatch  @relation(fields: [batchId], references: [id], onDelete: Cascade)
   chunkIndex Int
+  rowCount   Int
   payload    Json
   createdAt  DateTime                @default(now())
 

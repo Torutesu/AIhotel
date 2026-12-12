@@ -1,6 +1,7 @@
 import { logger } from '../utils/logger.js'
 import { disconnectDatabase } from '../services/healthService.js'
 import { checkStaleIntegrationsService } from '../services/integrationRunService.js'
+import { purgeStaleReservationImportBatchesService } from '../services/reservationImportBatchService.js'
 import { config } from '../lib/config.js'
 
 // 受信の監視（#141・#144）。開発時は `pnpm --filter backend job:integration-watch`、
@@ -13,8 +14,9 @@ import { config } from '../lib/config.js'
 export async function runIntegrationWatchJob() {
   const startedAt = Date.now()
   const result = await checkStaleIntegrationsService()
+  const purgedBatches = await purgeStaleReservationImportBatchesService()
   logger.info(
-    { ...result, staleHours: config.INTEGRATION_STALE_HOURS, durationMs: Date.now() - startedAt },
+    { ...result, purgedBatches, staleHours: config.INTEGRATION_STALE_HOURS, durationMs: Date.now() - startedAt },
     `受信の監視が完了しました（対象 ${result.checked} / 届いていない ${result.stale} / 通知 ${result.notified} / 解決 ${result.resolved}）`
   )
   return result

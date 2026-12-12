@@ -1,6 +1,6 @@
 import type { Prisma } from '@prisma/client'
 import { prisma } from '../lib/prisma.js'
-import type { IntegrationImportReservationsInput } from '../lib/validators.js'
+import { MAX_RESERVATION_IMPORT_BATCH_ROWS, type IntegrationImportReservationsInput } from '../lib/validators.js'
 import { BadRequestError } from '../middlewares/errorHandler.js'
 import { importReservationsService } from './otbImportService.js'
 import { IMPORT_TX_TIMEOUT_MS, loadImportHotel, toDate } from './imports/importKit.js'
@@ -10,7 +10,8 @@ import { IMPORT_TX_TIMEOUT_MS, loadImportHotel, toDate } from './imports/importK
 // ここでは chunk の本文をいったん DB に置き、最後の chunk で行を結合して、既存の1トランザクションの取り込みに渡す。
 
 const KIND = 'reservations'
-const STALE_BATCH_DAYS = 7
+// PC の outbox の既定保持（14日）に合わせる。それより前に消すと、回線復帰後の再送が未完のままになる
+const STALE_BATCH_DAYS = 14
 // 外側の transaction は batch の行をロックしたまま、既存の取り込み transaction の終わりを待つ
 const BATCH_TX_TIMEOUT_MS = IMPORT_TX_TIMEOUT_MS + 10_000
 
@@ -88,6 +89,19 @@ function mergeRows(payloads: IntegrationImportReservationsInput[]): IntegrationI
   return rows
 }
 
+
+/** 途中で止まった分割取り込みを消す（integration-watch から呼ぶ）。完了済みは明細本文を持たないので残す */
+export async function purgeStaleReservationImportBatchesService(now = new Date()): Promise<{ deleted: number; olderThanDays: number }> {
+  const result = await prisma.integrationImportBatch.deleteMany({
+    where: {
+      kind: KIND,
+      status: 'RECEIVING',
+      createdAt: { lt: new Date(now.getTime() - STALE_BATCH_DAYS * 86_400_000) },
+    },
+  })
+  return { deleted: result.count, olderThanDays: STALE_BATCH_DAYS }
+}
+
 /**
  * 連携キー経由の予約明細の取り込み。batch が無ければ従来どおり即時に処理し、
  * batch があれば全部そろうまで本文を保持して、最後に1回の論理取り込みとして処理する
@@ -156,14 +170,28 @@ export async function importReservationsIntegrationService(input: IntegrationImp
 
     assertBatchMeta(batch, input, batchInput)
 
+    const existingChunk = await tx.integrationImportChunk.findUnique({
+      where: { batchId_chunkIndex: { batchId: batch.id, chunkIndex: batchInput.chunkIndex } },
+      select: { rowCount: true },
+    })
+    const storedRows = await tx.integrationImportChunk.aggregate({
+      where: { batchId: batch.id },
+      _sum: { rowCount: true },
+    })
+    const totalRows = (storedRows._sum.rowCount ?? 0) - (existingChunk?.rowCount ?? 0) + input.rows.length
+    if (totalRows > MAX_RESERVATION_IMPORT_BATCH_ROWS) {
+      throw new BadRequestError(`分割前の予約明細は${MAX_RESERVATION_IMPORT_BATCH_ROWS}行までです`)
+    }
+
     const payload = input as unknown as Prisma.InputJsonValue
     await tx.integrationImportChunk.upsert({
       where: { batchId_chunkIndex: { batchId: batch.id, chunkIndex: batchInput.chunkIndex } },
-      update: { payload },
+      update: { payload, rowCount: input.rows.length },
       create: {
         tenantId: hotel.tenantId,
         batchId: batch.id,
         chunkIndex: batchInput.chunkIndex,
+        rowCount: input.rows.length,
         payload,
       },
     })
