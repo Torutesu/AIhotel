@@ -122,6 +122,40 @@ test('分割取り込みの途中で切れたら送り終わった chunk もた�
   const batches = reservations.map((e) => /** @type {{ id: string, chunkIndex: number }} */ (e.body.batch))
   assert.equal(batches[0].id, batches[1].id)
   assert.deepEqual(batches.map((b) => b.chunkIndex).sort(), [0, 1])
+
+  // 途中の chunk は 202 でも確定まで手元に残し、回線が続かなくても全部そろえられるようにする
+  let replayCalls = 0
+  const failingReplay = fakeServer((path) => {
+    if (path.endsWith('/reservations')) {
+      replayCalls++
+      return replayCalls === 1
+        ? { status: 202, json: { success: true, data: { receivedChunks: 1, batch: {} } } }
+        : 'network'
+    }
+    return { status: 200 }
+  })
+  const replay = await runAgent({ ...config, datasets: [], businessDate: { type: 'none' } }, { api: failingReplay.api, outbox, logger: createLogger(join(root, 'logs'), { quiet: true }), now: NOW })
+  assert.equal(replay.code, EXIT.OK, replay.message)
+  const remaining = []
+  for (const file of await outbox.list()) remaining.push(await outbox.read(file))
+  assert.equal(remaining.filter((e) => e.kind === 'reservations').length, 2)
+
+  // 確定したら同じ分割取り込みの残りも消える
+  let completionCalls = 0
+  const completingReplay = fakeServer((path, body) => {
+    if (path.endsWith('/reservations')) {
+      completionCalls++
+      return completionCalls === 1
+        ? { status: 202, json: { success: true, data: { receivedChunks: 1, batch: body.batch } } }
+        : { status: 200, json: { success: true, data: { batch: body.batch, deduplicated: false } } }
+    }
+    return { status: 200 }
+  })
+  const completed = await runAgent({ ...config, datasets: [], businessDate: { type: 'none' } }, { api: completingReplay.api, outbox, logger: createLogger(join(root, 'logs'), { quiet: true }), now: NOW })
+  assert.equal(completed.code, EXIT.OK, completed.message)
+  const afterCompletion = []
+  for (const file of await outbox.list()) afterCompletion.push(await outbox.read(file))
+  assert.equal(afterCompletion.filter((e) => e.kind === 'reservations').length, 0)
   await rm(root, { recursive: true, force: true })
 })
 
