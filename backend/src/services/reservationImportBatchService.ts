@@ -135,7 +135,7 @@ export async function importReservationsIntegrationService(input: IntegrationImp
     const lockedRows = await tx.$queryRaw<Array<{ id: string; status: string; result: Prisma.JsonValue }>>`
       SELECT "id", "status", "result"
       FROM "IntegrationImportBatch"
-      WHERE "id" = ${batch.id}
+      WHERE "id" = ${batch.id} AND "tenantId" = ${hotel.tenantId} AND "hotelId" = ${hotel.id}
       FOR UPDATE
     `
     const locked = lockedRows[0]
@@ -154,11 +154,11 @@ export async function importReservationsIntegrationService(input: IntegrationImp
     assertBatchMeta(batch, input, batchInput)
 
     const existingChunk = await tx.integrationImportChunk.findUnique({
-      where: { batchId_chunkIndex: { batchId: batch.id, chunkIndex: batchInput.chunkIndex } },
+      where: { batchId_chunkIndex: { batchId: batch.id, chunkIndex: batchInput.chunkIndex }, tenantId: hotel.tenantId },
       select: { rowCount: true },
     })
     const storedRows = await tx.integrationImportChunk.aggregate({
-      where: { batchId: batch.id },
+      where: { batchId: batch.id, tenantId: hotel.tenantId },
       _sum: { rowCount: true },
     })
     const totalRows = (storedRows._sum.rowCount ?? 0) - (existingChunk?.rowCount ?? 0) + input.rows.length
@@ -168,7 +168,7 @@ export async function importReservationsIntegrationService(input: IntegrationImp
 
     const payload = input as unknown as Prisma.InputJsonValue
     await tx.integrationImportChunk.upsert({
-      where: { batchId_chunkIndex: { batchId: batch.id, chunkIndex: batchInput.chunkIndex } },
+      where: { batchId_chunkIndex: { batchId: batch.id, chunkIndex: batchInput.chunkIndex }, tenantId: hotel.tenantId },
       update: { payload, rowCount: input.rows.length },
       create: {
         tenantId: hotel.tenantId,
@@ -179,7 +179,7 @@ export async function importReservationsIntegrationService(input: IntegrationImp
       },
     })
 
-    const receivedChunks = await tx.integrationImportChunk.count({ where: { batchId: batch.id } })
+    const receivedChunks = await tx.integrationImportChunk.count({ where: { batchId: batch.id, tenantId: hotel.tenantId } })
     if (receivedChunks < batchInput.chunkCount) {
       return {
         status: 'PENDING',
@@ -190,7 +190,7 @@ export async function importReservationsIntegrationService(input: IntegrationImp
     }
 
     const stored = await tx.integrationImportChunk.findMany({
-      where: { batchId: batch.id },
+      where: { batchId: batch.id, tenantId: hotel.tenantId },
       orderBy: { chunkIndex: 'asc' },
       select: { chunkIndex: true, payload: true },
     })
@@ -211,9 +211,9 @@ export async function importReservationsIntegrationService(input: IntegrationImp
       rows: mergedRows,
     })
 
-    await tx.integrationImportChunk.deleteMany({ where: { batchId: batch.id } })
+    await tx.integrationImportChunk.deleteMany({ where: { batchId: batch.id, tenantId: hotel.tenantId } })
     await tx.integrationImportBatch.update({
-      where: { id: batch.id },
+      where: { id: batch.id, tenantId: hotel.tenantId, hotelId: hotel.id },
       data: {
         status: 'COMPLETED',
         result: result as unknown as Prisma.InputJsonValue,
