@@ -178,6 +178,31 @@ describeIntegration('受信の記録と通知（#141・#144）', () => {
       expect(await openAlerts(HOTEL_INGEST, 'INTEGRATION_FAILED:otb:')).toHaveLength(1)
     })
 
+    it('分割取り込みの途中（202）は「届いた」に数えず、アラートを解決しない', async () => {
+      const { openIntegrationAlert, RULE_INTEGRATION_STALE } = await import('../services/integrationRunService.js')
+      await openIntegrationAlert({ id: HOTEL_INGEST, tenantId: TENANT }, RULE_INTEGRATION_STALE, 'RED', '届いていない', 'テスト')
+      const { key } = keys[HOTEL_INGEST]
+      const res = await request(app)
+        .post('/api/v1/integrations/imports/reservations')
+        .set('Authorization', `Bearer ${key}`)
+        .send({
+          mode: 'upsert',
+          stayFrom: '2026-12-01',
+          stayTo: '2026-12-31',
+          rows: [{ reservationCode: 'PENDING-1', bookedDate: '2026-11-01', checkInDate: '2026-12-10', nights: 1, rooms: 1 }],
+          batch: { id: 'pending-count-1', chunkIndex: 0, chunkCount: 2, stayFrom: '2026-12-01', stayTo: '2026-12-31' },
+        })
+      expect(res.status, JSON.stringify(res.body)).toBe(202)
+      expect(await openAlerts(HOTEL_INGEST, RULE_INTEGRATION_STALE)).toHaveLength(1)
+
+      const view = await request(app)
+        .get('/api/v1/settings/integration-runs')
+        .query({ hotelId: HOTEL_INGEST })
+        .set('Authorization', `Bearer ${tokens.manager}`)
+      expect(view.body.data.lastReceivedByKind.reservations).toBeNull()
+      await prisma.alert.deleteMany({ where: { hotelId: HOTEL_INGEST, ruleKey: RULE_INTEGRATION_STALE } })
+    })
+
     it('一覧は MANAGER まで見られて、OPERATOR は見られない', async () => {
       const res = await request(app)
         .get('/api/v1/settings/integration-runs')
