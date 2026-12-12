@@ -308,7 +308,7 @@ export async function importReservationsService(input: ImportReservationsInput):
         await replaceReservations(tx, hotel, input, inRange.map(data))
         return
       }
-      await upsertReservations(tx, input.rows, inRange, sameCode, data)
+      await upsertReservations(tx, hotel, input.rows, inRange, sameCode, data)
     },
   })
 }
@@ -347,6 +347,7 @@ function reservationChanged(existing: ExistingReservation, next: ReservationData
  */
 async function upsertReservations(
   tx: Prisma.TransactionClient,
+  hotel: ImportHotel,
   rows: ReservationInputRow[],
   inRange: ReservationInputRow[],
   sameCode: ExistingReservation[],
@@ -359,7 +360,7 @@ async function upsertReservations(
     if (firstByCode.has(code)) duplicateIds.push(r.id)
     else firstByCode.set(code, r)
   }
-  if (duplicateIds.length > 0) await tx.reservation.deleteMany({ where: { id: { in: duplicateIds } } })
+  if (duplicateIds.length > 0) await tx.reservation.deleteMany({ where: { id: { in: duplicateIds }, hotelId: hotel.id, tenantId: hotel.tenantId } })
 
   const inRangeRows = new Set(inRange)
   const creates: ReservationData[] = []
@@ -374,14 +375,14 @@ async function upsertReservations(
       creates.push(next)
     }
   }
-  for (const update of updates) await tx.reservation.update({ where: { id: update.id }, data: update.data })
+  for (const update of updates) await tx.reservation.update({ where: { id: update.id, hotelId: hotel.id, tenantId: hotel.tenantId }, data: update.data })
   for (const part of chunks(creates, SQL_CHUNK_SIZE)) await tx.reservation.createMany({ data: part })
 
   // データが止まっていないかの判定は Reservation.updatedAt の最新値も見ている（dataFreshnessService）。
   // 変わった行・新しい行が無い日も、1行だけ触って「今日の取り込みが届いた」を残す。全行を書き直さないための心拍。
   if (updates.length === 0 && creates.length === 0) {
     const heartbeat = rows.map((row) => firstByCode.get(row.reservationCode as string)).find((r) => r != null)
-    if (heartbeat) await tx.reservation.update({ where: { id: heartbeat.id }, data: { reservationCode: heartbeat.reservationCode } })
+    if (heartbeat) await tx.reservation.update({ where: { id: heartbeat.id, hotelId: hotel.id, tenantId: hotel.tenantId }, data: { reservationCode: heartbeat.reservationCode } })
   }
 }
 
