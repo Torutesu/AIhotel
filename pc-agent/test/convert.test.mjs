@@ -142,6 +142,19 @@ test('予約明細: upsert では予約番号の抜けと重複を送る前に�
   )
 })
 
+test('予約明細: 分かれた送信には同じ分割取り込みの印を付ける', () => {
+  const rows = [
+    { ...r('2026-12-09'), reservationCode: 'BATCH-A' },
+    { ...r('2027-12-08'), reservationCode: 'BATCH-B' },
+  ]
+  const { payloads } = buildPayloads(rows, { kind: 'reservations' }, new Date('2026-12-09T00:00:00Z'))
+  assert.ok(payloads.length > 1)
+  const batches = payloads.map((p) => /** @type {Record<string, unknown>} */ (p.body.batch))
+  assert.ok(batches.every((b) => b.id === batches[0].id))
+  assert.deepEqual(batches.map((b) => b.chunkIndex), payloads.map((_, i) => i))
+  assert.ok(batches.every((b) => b.chunkCount === payloads.length && b.stayFrom === '2026-12-02' && b.stayTo === '2027-12-09'))
+})
+
 test('受付日が今日より後なら送らない', () => {
   assert.throws(
     () => buildPayloads([{ ...r('2026-12-20'), bookedDate: '2026-12-11' }], { kind: 'reservations' }, new Date('2026-12-09T00:00:00Z')),

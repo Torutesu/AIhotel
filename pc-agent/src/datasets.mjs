@@ -1,6 +1,7 @@
 // @ts-check
 // 送るデータの種類ごとの項目と、受け口への分け方。項目は backend/src/lib/validators.ts の取り込みのスキーマの写し
 // （docs/はいむるぶし_TAPのCSV項目.md）。サーバーでも同じ検証をするので、ここは「送る前に気づく」ためのもの
+import { randomUUID } from 'node:crypto'
 import { addDays, diffDays, todayJst } from './dates.mjs'
 
 /** @typedef {import('./convert.mjs').FieldDef} FieldDef */
@@ -247,6 +248,13 @@ export function buildPayloads(rows, opts, now = new Date()) {
     const future = rows.filter((r) => /** @type {string} */ (r.bookedDate) > today || (r.cancelledDate && /** @type {string} */ (r.cancelledDate) > today))
     if (future.length > 0) throw new Error(`受付日・取消日が今日（${today}）より後の予約が ${future.length} 件あります。PC の日付か CSV の列を確かめてください`)
     const { payloads, outside } = splitReservations(rows, { from, to, mode: opts.mode ?? 'upsert' })
+    if (payloads.length > 1) {
+      // 分かれた予約明細を、サーバーで1回の論理取り込みとして検証・反映するための印（transactional import — P0-5）
+      const batch = { id: randomUUID(), chunkCount: payloads.length, stayFrom: from, stayTo: to }
+      payloads.forEach((payload, index) => {
+        payload.body.batch = { ...batch, chunkIndex: index }
+      })
+    }
     if (outside > 0) warnings.push(`範囲（${from}〜${to}）の外の予約 ${outside} 件は送りません`)
     return { payloads, warnings }
   }
