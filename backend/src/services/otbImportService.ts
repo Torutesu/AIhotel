@@ -1,4 +1,5 @@
-import type { Prisma } from '@prisma/client'
+import { randomUUID } from 'node:crypto'
+import { Prisma } from '@prisma/client'
 import { prisma } from '../lib/prisma.js'
 import { todayJst } from '../lib/date.js'
 import type { ImportBookingCurveInput, ImportOtbInput, ImportReservationsInput } from '../lib/validators.js'
@@ -73,14 +74,42 @@ export async function importOtbService(input: ImportOtbInput): Promise<ImportOtb
     dryRun: input.dryRun,
     dates: present.map((r) => r.stayDate),
     extra: { capturedDate, skippedNoData: input.rows.length - present.length },
-    existing: await prisma.bookingCurveData.count({
-      where: { hotelId: hotel.id, OR: keyed.map((k) => ({ stayDate: k.stayDate, daysBefore: k.daysBefore })) },
-    }),
+    existing: await countExistingCurvePoints(prisma, hotel.id, keyed),
     write: (tx) => upsertCurvePoints(tx, hotel, keyed, () => capturedAt),
   })
 }
 
 type CurvePoint = { stayDate: Date; daysBefore: number; roomsBooked: number }
+
+const SQL_CHUNK_SIZE = 500
+
+function chunks<T>(items: T[], size: number): T[][] {
+  const out: T[][] = []
+  for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size))
+  return out
+}
+
+const curveStayDate = (date: Date) => date.toISOString().slice(0, 10)
+// timestamp without time zone には UTC の壁時計を入れる約束。raw SQL では JS の Date がDBのタイムゾーンでずれるため、
+// タイムゾーンを持たない UTC の文字列にしてから入れる
+const curveCapturedAt = (date: Date) => date.toISOString().slice(0, -1)
+
+// 予約明細から作ると1回に数万点になるため、1行ずつの upsert や巨大な OR 条件ではトランザクションの制限時間に間に合わない。
+// PostgreSQL の複合 IN / INSERT ... ON CONFLICT を500行ごとに使い、同じユニークキーで同じ結果を一括で書く。
+async function countExistingCurvePoints(db: Prisma.TransactionClient | typeof prisma, hotelId: string, points: CurvePoint[]): Promise<number> {
+  let count = 0
+  for (const part of chunks(points, SQL_CHUNK_SIZE)) {
+    const keys = Prisma.join(part.map((p) => Prisma.sql`(${curveStayDate(p.stayDate)}::date, ${p.daysBefore})`))
+    const rows = await db.$queryRaw<{ count: number }[]>`
+      SELECT COUNT(*)::int AS count
+      FROM "BookingCurveData"
+      WHERE "hotelId" = ${hotelId}
+        AND ("stayDate", "daysBefore") IN (${keys})
+    `
+    count += rows[0]?.count ?? 0
+  }
+  return count
+}
 
 async function upsertCurvePoints(
   tx: Prisma.TransactionClient,
@@ -88,13 +117,17 @@ async function upsertCurvePoints(
   points: CurvePoint[],
   capturedAtOf: (p: CurvePoint) => Date
 ) {
-  for (const k of points) {
-    const capturedAt = capturedAtOf(k)
-    await tx.bookingCurveData.upsert({
-      where: { hotelId_stayDate_daysBefore: { hotelId: hotel.id, stayDate: k.stayDate, daysBefore: k.daysBefore } },
-      update: { roomsBooked: k.roomsBooked, capturedAt },
-      create: { tenantId: hotel.tenantId, hotelId: hotel.id, stayDate: k.stayDate, daysBefore: k.daysBefore, roomsBooked: k.roomsBooked, capturedAt },
-    })
+  for (const part of chunks(points, SQL_CHUNK_SIZE)) {
+    const values = Prisma.join(part.map((p) => Prisma.sql`(
+      ${randomUUID()}, ${hotel.tenantId}, ${hotel.id}, ${curveStayDate(p.stayDate)}::date,
+      ${p.daysBefore}, ${p.roomsBooked}, ${curveCapturedAt(capturedAtOf(p))}::timestamp
+    )`))
+    await tx.$executeRaw`
+      INSERT INTO "BookingCurveData" ("id", "tenantId", "hotelId", "stayDate", "daysBefore", "roomsBooked", "capturedAt")
+      VALUES ${values}
+      ON CONFLICT ("hotelId", "stayDate", "daysBefore")
+      DO UPDATE SET "roomsBooked" = EXCLUDED."roomsBooked", "capturedAt" = EXCLUDED."capturedAt"
+    `
   }
 }
 
@@ -146,9 +179,7 @@ export async function importBookingCurveService(input: ImportBookingCurveInput):
     hotel,
     dryRun: input.dryRun,
     dates: input.rows.map((r) => r.stayDate),
-    existing: await prisma.bookingCurveData.count({
-      where: { hotelId: hotel.id, OR: points.map((p) => ({ stayDate: p.stayDate, daysBefore: p.daysBefore })) },
-    }),
+    existing: await countExistingCurvePoints(prisma, hotel.id, points),
     write: (tx) => upsertCurvePoints(tx, hotel, points, (p) => new Date(p.stayDate.getTime() - p.daysBefore * DAY_MS)),
   })
 }
@@ -192,8 +223,20 @@ const RESERVATION_SELECT = {
   checkInDate: true,
   nights: true,
   rooms: true,
+  guests: true,
+  revenue: true,
+  channel: true,
   cancelledDate: true,
+  roomTypeCode: true,
+  roomTypeId: true,
+  segment: true,
+  groupType: true,
+  groupCode: true,
   usage: true,
+  noShow: true,
+  market: true,
+  source: true,
+  region: true,
 } as const
 
 const iso = (d: Date) => d.toISOString().slice(0, 10)
@@ -219,8 +262,9 @@ export async function importReservationsService(input: ImportReservationsInput):
   const sameCode = codes.length > 0
     ? await prisma.reservation.findMany({ where: { hotelId: hotel.id, reservationCode: { in: codes } }, select: RESERVATION_SELECT })
     : []
+  const codeSet = new Set(codes)
   const kept = upsert ? (await findOverlappingReservations(prisma, hotel.id, input.stayFrom, input.stayTo)).filter(
-    (r) => !r.reservationCode || !codes.includes(r.reservationCode)
+    (r) => !r.reservationCode || !codeSet.has(r.reservationCode)
   ) : []
   const curveRows = [
     ...kept.map((r) => ({
@@ -255,9 +299,7 @@ export async function importReservationsService(input: ImportReservationsInput):
     dryRun: input.dryRun,
     dates: curve.map((p) => p.stayDate),
     extra: { reservations: inRange.length, outOfRange: input.rows.length - inRange.length, updatedReservations, unknownRoomTypeCodes },
-    existing: points.length === 0 ? 0 : await prisma.bookingCurveData.count({
-      where: { hotelId: hotel.id, OR: points.map((p) => ({ stayDate: p.stayDate, daysBefore: p.daysBefore })) },
-    }),
+    existing: points.length === 0 ? 0 : await countExistingCurvePoints(prisma, hotel.id, points),
     write: async (tx) => {
       await deleteFutureCurvePoints(tx, hotel, input.stayFrom, input.stayTo, today)
       await upsertCurvePoints(tx, hotel, points, (p) => new Date(p.stayDate.getTime() - p.daysBefore * DAY_MS))
@@ -266,18 +308,107 @@ export async function importReservationsService(input: ImportReservationsInput):
         await replaceReservations(tx, hotel, input, inRange.map(data))
         return
       }
-      const idsByCode = new Map<string, string[]>()
-      for (const r of sameCode) idsByCode.set(r.reservationCode as string, [...(idsByCode.get(r.reservationCode as string) ?? []), r.id])
-      const inRangeRows = new Set(inRange)
-      for (const row of input.rows) {
-        const [first, ...dupes] = idsByCode.get(row.reservationCode as string) ?? []
-        if (dupes.length > 0) await tx.reservation.deleteMany({ where: { id: { in: dupes } } })
-        if (first) await tx.reservation.update({ where: { id: first }, data: data(row) })
-        // 範囲の外の新しい予約は作らない（その範囲を送ったときに入る）
-        else if (inRangeRows.has(row)) await tx.reservation.create({ data: data(row) })
-      }
+      await upsertReservations(tx, hotel, input.rows, inRange, sameCode, data)
     },
   })
+}
+
+
+type ExistingReservation = Prisma.ReservationGetPayload<{ select: typeof RESERVATION_SELECT }>
+type ReservationData = ReturnType<typeof reservationData>
+
+const sameDate = (a: Date | null, b: Date | null) => (a == null && b == null) || (a != null && b != null && a.getTime() === b.getTime())
+
+/** 毎日の upsert では大半の明細が変わらないため、変わった行だけ更新する */
+function reservationChanged(existing: ExistingReservation, next: ReservationData): boolean {
+  return !sameDate(existing.bookedDate, next.bookedDate)
+    || !sameDate(existing.checkInDate, next.checkInDate)
+    || !sameDate(existing.cancelledDate, next.cancelledDate)
+    || existing.nights !== next.nights
+    || existing.rooms !== next.rooms
+    || existing.guests !== next.guests
+    || existing.revenue !== next.revenue
+    || existing.channel !== next.channel
+    || existing.roomTypeCode !== next.roomTypeCode
+    || existing.roomTypeId !== next.roomTypeId
+    || existing.segment !== next.segment
+    || existing.groupType !== next.groupType
+    || existing.groupCode !== next.groupCode
+    || existing.usage !== next.usage
+    || existing.noShow !== next.noShow
+    || existing.market !== next.market
+    || existing.source !== next.source
+    || existing.region !== next.region
+}
+
+
+/**
+ * 既存行をトランザクション内でロックして読み直す。
+ * 取り込み開始時に読んだ行が、そのあと別の取り込みで変わっていても、最新の内容と送られた行を比べるため。
+ */
+async function lockExistingReservations(tx: Prisma.TransactionClient, hotel: ImportHotel, ids: string[]): Promise<ExistingReservation[]> {
+  const sortedIds = [...new Set(ids)].sort()
+  if (sortedIds.length === 0) return []
+  for (const part of chunks(sortedIds, SQL_CHUNK_SIZE)) {
+    await tx.$queryRaw`
+      SELECT "id"
+      FROM "Reservation"
+      WHERE "tenantId" = ${hotel.tenantId}
+        AND "hotelId" = ${hotel.id}
+        AND "id" IN (${Prisma.join(part)})
+      FOR UPDATE
+    `
+  }
+  return tx.reservation.findMany({
+    where: { id: { in: sortedIds }, tenantId: hotel.tenantId, hotelId: hotel.id },
+    select: RESERVATION_SELECT,
+  })
+}
+
+/**
+ * 予約番号の upsert をまとめる。
+ * 新規は createMany、既存は内容が変わった行だけ更新し、重複して残っている行の削除は1回にまとめる。
+ */
+async function upsertReservations(
+  tx: Prisma.TransactionClient,
+  hotel: ImportHotel,
+  rows: ReservationInputRow[],
+  inRange: ReservationInputRow[],
+  sameCode: ExistingReservation[],
+  data: (r: ReservationInputRow) => ReservationData
+) {
+  const lockedRows = await lockExistingReservations(tx, hotel, sameCode.map((r) => r.id))
+  const firstByCode = new Map<string, ExistingReservation>()
+  const duplicateIds: string[] = []
+  for (const r of lockedRows) {
+    const code = r.reservationCode as string
+    if (firstByCode.has(code)) duplicateIds.push(r.id)
+    else firstByCode.set(code, r)
+  }
+  if (duplicateIds.length > 0) await tx.reservation.deleteMany({ where: { id: { in: duplicateIds }, hotelId: hotel.id, tenantId: hotel.tenantId } })
+
+  const inRangeRows = new Set(inRange)
+  const creates: ReservationData[] = []
+  const updates: { id: string; data: ReservationData }[] = []
+  for (const row of rows) {
+    const next = data(row)
+    const existing = firstByCode.get(row.reservationCode as string)
+    if (existing) {
+      if (reservationChanged(existing, next)) updates.push({ id: existing.id, data: next })
+    } else if (inRangeRows.has(row)) {
+      // 範囲の外の新しい予約は作らない（その範囲を送ったときに入る）
+      creates.push(next)
+    }
+  }
+  for (const update of updates) await tx.reservation.update({ where: { id: update.id, hotelId: hotel.id, tenantId: hotel.tenantId }, data: update.data })
+  for (const part of chunks(creates, SQL_CHUNK_SIZE)) await tx.reservation.createMany({ data: part })
+
+  // データが止まっていないかの判定は Reservation.updatedAt の最新値も見ている（dataFreshnessService）。
+  // 変わった行・新しい行が無い日も、1行だけ触って「今日の取り込みが届いた」を残す。全行を書き直さないための心拍。
+  if (updates.length === 0 && creates.length === 0) {
+    const heartbeat = rows.map((row) => firstByCode.get(row.reservationCode as string)).find((r) => r != null)
+    if (heartbeat) await tx.reservation.update({ where: { id: heartbeat.id, hotelId: hotel.id, tenantId: hotel.tenantId }, data: { reservationCode: heartbeat.reservationCode } })
+  }
 }
 
 function reservationData(hotel: ImportHotel, r: ReservationInputRow, roomTypeIdOf: Map<string, string>) {

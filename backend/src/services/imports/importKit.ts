@@ -8,7 +8,7 @@ import { BadRequestError, NotFoundError } from '../../middlewares/errorHandler.j
 //   2. 行を検証する。エラーの field は validate() と同じ "rows.<行の添字>.<項目>"。重複は「n 行目と重複」
 //   3. エラーが1件でもあれば何も書かずに 400（一部だけ取り込まれた状態を作らない）
 //   4. 既存の件数から作成・上書きの件数と期間をまとめる。dryRun ならここで返す
-//   5. 1トランザクションで書く（数千行の upsert は既定の5秒を超えるので IMPORT_TX_TIMEOUT_MS）
+//   5. 1トランザクションで書く（大量行の取り込みは既定の5秒を超えるので IMPORT_TX_TIMEOUT_MS）
 // 新しい取り込みを足すときはこの部品で書く（取り込み経路ごとに少しずつ違う実装を増やさない）。
 
 export const IMPORT_TX_TIMEOUT_MS = 60_000

@@ -190,5 +190,22 @@ describeIntegration('競合価格と OTB の取り込み（#9 / #24）', () => {
       expect(saved).toHaveLength(1)
       expect(saved[0].capturedAt.toISOString()).toBe(past.toISOString())
     })
+
+    it('上限の1000行もまとめて取り込める（取得PCの最大payloadと同じ量）', async () => {
+      const rows = Array.from({ length: 1000 }, (_, i) => ({
+        stayDate: iso(addUtcDays(today, i + 100)),
+        roomsBooked: i % 50,
+      }))
+      const res = await post('/api/v1/imports/otb', 'manager', { hotelId: HOTEL, rows })
+      expect(res.status, JSON.stringify(res.body)).toBe(200)
+      expect(res.body.data).toMatchObject({ total: 1000, created: 1000, updated: 0 })
+
+      const savedCount = await prisma.bookingCurveData.count({
+        where: { hotelId: HOTEL, stayDate: { gte: addUtcDays(today, 100), lte: addUtcDays(today, 1099) } },
+      })
+      expect(savedCount).toBe(1000)
+      const first = await prisma.bookingCurveData.findFirstOrThrow({ where: { hotelId: HOTEL, stayDate: addUtcDays(today, 100) } })
+      expect(first).toMatchObject({ daysBefore: 100, roomsBooked: 0 })
+    })
   })
 })
