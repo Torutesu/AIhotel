@@ -176,33 +176,12 @@ export function splitReservations(rows, opts) {
   const inWindow = rows.filter((r) => overlaps(r, opts.from, opts.to))
   /** @type {Payload[]} */
   const payloads = []
-  /**
-   * upsert は行を消さないので、同じ宿泊範囲でも行を分けられる。
-   * replace は先に範囲の行を消すため、同じ範囲を行で分けると先の分が消える。こちらは宿泊範囲を分ける
-   * @param {Record<string, unknown>[]} part @param {string} from @param {string} to
-   */
-  const addRowChunks = (part, from, to) => {
-    if (part.length === 0) return
-    const body = { mode: opts.mode, stayFrom: from, stayTo: to, rows: part }
-    if (part.length <= DATASETS.reservations.maxRows && utf8JsonBytes(body) <= MAX_PAYLOAD_BYTES) {
-      payloads.push({ kind: 'reservations', body, rowCount: part.length, note: `${from}〜${to}` })
-      return
-    }
-    if (part.length === 1) throw new Error(`${from} の泊にかかる予約1行が、サーバーの本文の上限を超えています`)
-    const mid = Math.floor(part.length / 2)
-    addRowChunks(part.slice(0, mid), from, to)
-    addRowChunks(part.slice(mid), from, to)
-  }
 
   /** @param {string} from @param {string} to */
   const add = (from, to) => {
     const part = inWindow.filter((r) => overlaps(r, from, to))
     // 受け口は0行を受け付けない。取消済みの予約も取消日つきで送るので、0件の範囲は本当に予約が無い
     if (part.length === 0) return
-    if (opts.mode === 'upsert') {
-      addRowChunks(part, from, to)
-      return
-    }
     const overRows = part.length > DATASETS.reservations.maxRows
     const overBytes = utf8JsonBytes({ mode: opts.mode, stayFrom: from, stayTo: to, rows: part }) > MAX_PAYLOAD_BYTES
     if (overRows || overBytes) {
