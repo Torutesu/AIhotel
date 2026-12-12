@@ -341,6 +341,30 @@ function reservationChanged(existing: ExistingReservation, next: ReservationData
     || existing.region !== next.region
 }
 
+
+/**
+ * 既存行をトランザクション内でロックして読み直す。
+ * 取り込み開始時に読んだ行が、そのあと別の取り込みで変わっていても、最新の内容と送られた行を比べるため。
+ */
+async function lockExistingReservations(tx: Prisma.TransactionClient, hotel: ImportHotel, ids: string[]): Promise<ExistingReservation[]> {
+  const sortedIds = [...new Set(ids)].sort()
+  if (sortedIds.length === 0) return []
+  for (const part of chunks(sortedIds, SQL_CHUNK_SIZE)) {
+    await tx.$queryRaw`
+      SELECT "id"
+      FROM "Reservation"
+      WHERE "tenantId" = ${hotel.tenantId}
+        AND "hotelId" = ${hotel.id}
+        AND "id" IN (${Prisma.join(part)})
+      FOR UPDATE
+    `
+  }
+  return tx.reservation.findMany({
+    where: { id: { in: sortedIds }, tenantId: hotel.tenantId, hotelId: hotel.id },
+    select: RESERVATION_SELECT,
+  })
+}
+
 /**
  * 予約番号の upsert をまとめる。
  * 新規は createMany、既存は内容が変わった行だけ更新し、重複して残っている行の削除は1回にまとめる。
@@ -353,9 +377,10 @@ async function upsertReservations(
   sameCode: ExistingReservation[],
   data: (r: ReservationInputRow) => ReservationData
 ) {
+  const lockedRows = await lockExistingReservations(tx, hotel, sameCode.map((r) => r.id))
   const firstByCode = new Map<string, ExistingReservation>()
   const duplicateIds: string[] = []
-  for (const r of sameCode) {
+  for (const r of lockedRows) {
     const code = r.reservationCode as string
     if (firstByCode.has(code)) duplicateIds.push(r.id)
     else firstByCode.set(code, r)
