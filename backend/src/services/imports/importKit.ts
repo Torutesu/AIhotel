@@ -84,6 +84,8 @@ export async function commitImport<E extends object>(params: {
   existing: number
   extra?: E
   write: (tx: Prisma.TransactionClient) => Promise<void>
+  /** 呼び出し側の transaction に乗せるとき。無ければ取り込みだけの transaction を開く */
+  tx?: Prisma.TransactionClient
 }): Promise<ImportSummary & E> {
   const sorted = [...params.dates].sort()
   const summary = {
@@ -96,7 +98,10 @@ export async function commitImport<E extends object>(params: {
     endDate: sorted[sorted.length - 1],
     tenantId: params.hotel.tenantId,
   }
-  if (!params.dryRun) await prisma.$transaction(params.write, { timeout: IMPORT_TX_TIMEOUT_MS })
+  if (!params.dryRun) {
+    if (params.tx) await params.write(params.tx)
+    else await prisma.$transaction(params.write, { timeout: IMPORT_TX_TIMEOUT_MS })
+  }
   return summary
 }
 

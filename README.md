@@ -723,7 +723,7 @@ seed を流し直すと、seed のアカウントの期限は数え直す。
 人のログインではなく、設定タブで発行した連携キー（1ホテル・取り込みだけ — #141）で呼ぶ。本文は 10MB まで。1回ごとに受信の記録に残る。
 
 - `GET /api/v1/integrations/status` - 鍵と回線の確認。画面で取り直しを頼まれた OTA（`otaRefreshRequests`）も返す
-- `POST /api/v1/integrations/imports/reservations` - 予約明細（予約番号で更新。部屋タイプ・個人/団体・団体コード・COMP/ハウスユース・ノーショー・地域）
+- `POST /api/v1/integrations/imports/reservations` - 予約明細（予約番号で更新。部屋タイプ・個人/団体・団体コード・COMP/ハウスユース・ノーショー・地域。`batch` を付けた分割送信は全部そろってから1回の取り込みとして確定）
 - `POST /api/v1/integrations/imports/otb` - その時点の予約室数（`roomsBooked: null` は「データ無し」として書かない — P2-3）
 - `POST /api/v1/integrations/imports/daily-data` - 日次実績
 - `POST /api/v1/integrations/imports/room-closures` - PMS の故障部屋（`replaceFrom`〜`replaceTo` で送らなかった PMS 由来の登録は消す）

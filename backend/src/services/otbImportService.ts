@@ -198,10 +198,12 @@ const RESERVATION_SELECT = {
 
 const iso = (d: Date) => d.toISOString().slice(0, 10)
 
-export async function importReservationsService(input: ImportReservationsInput): Promise<
-  ImportSummary & { reservations: number; outOfRange: number; updatedReservations: number; unknownRoomTypeCodes: string[] }
-> {
+export async function importReservationsService(
+  input: ImportReservationsInput,
+  tx?: Prisma.TransactionClient
+): Promise<ImportSummary & { reservations: number; outOfRange: number; updatedReservations: number; unknownRoomTypeCodes: string[] }> {
   const hotel = await loadImportHotel(input.hotelId)
+  const db = tx ?? prisma
   const today = todayJst().toISOString().slice(0, 10)
   const upsert = input.mode === 'upsert'
   rejectRows([
@@ -217,9 +219,9 @@ export async function importReservationsService(input: ImportReservationsInput):
   // 範囲の外へ泊が動いた予約（送った行は範囲外）も番号で照合し、範囲内に残った古い明細を新しい内容で置き換える
   const codes = upsert ? input.rows.map((r) => r.reservationCode as string) : []
   const sameCode = codes.length > 0
-    ? await prisma.reservation.findMany({ where: { hotelId: hotel.id, reservationCode: { in: codes } }, select: RESERVATION_SELECT })
+    ? await db.reservation.findMany({ where: { hotelId: hotel.id, reservationCode: { in: codes } }, select: RESERVATION_SELECT })
     : []
-  const kept = upsert ? (await findOverlappingReservations(prisma, hotel.id, input.stayFrom, input.stayTo)).filter(
+  const kept = upsert ? (await findOverlappingReservations(db, hotel.id, input.stayFrom, input.stayTo)).filter(
     (r) => !r.reservationCode || !codes.includes(r.reservationCode)
   ) : []
   const curveRows = [
@@ -242,7 +244,7 @@ export async function importReservationsService(input: ImportReservationsInput):
   }
 
   // 部屋タイプのコードを部屋タイプに結びつける。登録の無いコードはコードだけ残し、結果で知らせる
-  const roomTypes = await prisma.roomType.findMany({ where: { hotelId: hotel.id }, select: { id: true, code: true } })
+  const roomTypes = await db.roomType.findMany({ where: { hotelId: hotel.id }, select: { id: true, code: true } })
   const roomTypeIdOf = new Map(roomTypes.map((t) => [t.code.toUpperCase(), t.id]))
   const unknownRoomTypeCodes = [
     ...new Set(inRange.map((r) => r.roomTypeCode?.toUpperCase()).filter((c): c is string => !!c && !roomTypeIdOf.has(c))),
@@ -255,15 +257,15 @@ export async function importReservationsService(input: ImportReservationsInput):
     dryRun: input.dryRun,
     dates: curve.map((p) => p.stayDate),
     extra: { reservations: inRange.length, outOfRange: input.rows.length - inRange.length, updatedReservations, unknownRoomTypeCodes },
-    existing: points.length === 0 ? 0 : await prisma.bookingCurveData.count({
+    existing: points.length === 0 ? 0 : await db.bookingCurveData.count({
       where: { hotelId: hotel.id, OR: points.map((p) => ({ stayDate: p.stayDate, daysBefore: p.daysBefore })) },
     }),
-    write: async (tx) => {
-      await deleteFutureCurvePoints(tx, hotel, input.stayFrom, input.stayTo, today)
-      await upsertCurvePoints(tx, hotel, points, (p) => new Date(p.stayDate.getTime() - p.daysBefore * DAY_MS))
+    write: async (writeTx) => {
+      await deleteFutureCurvePoints(writeTx, hotel, input.stayFrom, input.stayTo, today)
+      await upsertCurvePoints(writeTx, hotel, points, (p) => new Date(p.stayDate.getTime() - p.daysBefore * DAY_MS))
       const data = (r: ReservationInputRow) => reservationData(hotel, r, roomTypeIdOf)
       if (!upsert) {
-        await replaceReservations(tx, hotel, input, inRange.map(data))
+        await replaceReservations(writeTx, hotel, input, inRange.map(data))
         return
       }
       const idsByCode = new Map<string, string[]>()
@@ -271,12 +273,13 @@ export async function importReservationsService(input: ImportReservationsInput):
       const inRangeRows = new Set(inRange)
       for (const row of input.rows) {
         const [first, ...dupes] = idsByCode.get(row.reservationCode as string) ?? []
-        if (dupes.length > 0) await tx.reservation.deleteMany({ where: { id: { in: dupes } } })
-        if (first) await tx.reservation.update({ where: { id: first }, data: data(row) })
+        if (dupes.length > 0) await writeTx.reservation.deleteMany({ where: { id: { in: dupes } } })
+        if (first) await writeTx.reservation.update({ where: { id: first }, data: data(row) })
         // 範囲の外の新しい予約は作らない（その範囲を送ったときに入る）
-        else if (inRangeRows.has(row)) await tx.reservation.create({ data: data(row) })
+        else if (inRangeRows.has(row)) await writeTx.reservation.create({ data: data(row) })
       }
     },
+    tx,
   })
 }
 

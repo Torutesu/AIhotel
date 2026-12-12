@@ -1,6 +1,7 @@
 // @ts-check
 // 送るデータの種類ごとの項目と、受け口への分け方。項目は backend/src/lib/validators.ts の取り込みのスキーマの写し
 // （docs/はいむるぶし_TAPのCSV項目.md）。サーバーでも同じ検証をするので、ここは「送る前に気づく」ためのもの
+import { randomUUID } from 'node:crypto'
 import { addDays, diffDays, todayJst } from './dates.mjs'
 
 /** @typedef {import('./convert.mjs').FieldDef} FieldDef */
@@ -141,6 +142,10 @@ export const RESERVATION_RANGE_DAYS = 61
 /** サーバーの10MB未満に収めるための送信本文の目安（ envelope とサーバー側の解釈差の余裕を残す） */
 export const MAX_PAYLOAD_BYTES = 9 * 1024 * 1024
 
+/** 分割取り込みの最大数・行数（backend/src/lib/validators.ts と同じ） */
+export const MAX_RESERVATION_BATCH_COUNT = 32
+export const MAX_RESERVATION_BATCH_ROWS = 70000
+
 /** @param {unknown} value */
 const utf8JsonBytes = (value) => Buffer.byteLength(JSON.stringify(value), 'utf8')
 
@@ -227,6 +232,25 @@ export function splitReservations(rows, opts) {
  * }} PayloadOptions
  */
 
+
+/**
+ * 範囲の境をまたぐ予約は splitReservations の時点では両方に入る。
+ * batch つきでサーバーが結合して確定するときは1回でよいので、同じ行オブジェクトは先のpayloadだけに残す
+ * @param {Payload[]} payloads
+ * @returns {Payload[]}
+ */
+function rowsOnlyOnce(payloads) {
+  const sent = new Set()
+  return payloads.map((payload) => {
+    const rows = /** @type {Record<string, unknown>[]} */ (payload.body.rows).filter((row) => {
+      if (sent.has(row)) return false
+      sent.add(row)
+      return true
+    })
+    return { ...payload, body: { ...payload.body, rows }, rowCount: rows.length }
+  }).filter((payload) => payload.rowCount > 0)
+}
+
 /**
  * 変換した行を受け口へ送る単位に分ける
  * @param {Record<string, unknown>[]} rows
@@ -246,7 +270,22 @@ export function buildPayloads(rows, opts, now = new Date()) {
     const to = addDays(today, opts.window?.futureDays ?? 365)
     const future = rows.filter((r) => /** @type {string} */ (r.bookedDate) > today || (r.cancelledDate && /** @type {string} */ (r.cancelledDate) > today))
     if (future.length > 0) throw new Error(`受付日・取消日が今日（${today}）より後の予約が ${future.length} 件あります。PC の日付か CSV の列を確かめてください`)
-    const { payloads, outside } = splitReservations(rows, { from, to, mode: opts.mode ?? 'upsert' })
+    const { payloads: splitPayloads, outside } = splitReservations(rows, { from, to, mode: opts.mode ?? 'upsert' })
+    const payloads = rowsOnlyOnce(splitPayloads)
+    const batchRows = payloads.reduce((sum, payload) => sum + payload.rowCount, 0)
+    if (batchRows > MAX_RESERVATION_BATCH_ROWS) {
+      throw new Error(`予約明細が ${batchRows} 行あります。サーバーで1回に確定できるのは ${MAX_RESERVATION_BATCH_ROWS} 行までです。送る期間を分けてください`)
+    }
+    if (payloads.length > MAX_RESERVATION_BATCH_COUNT) {
+      throw new Error(`予約明細が ${payloads.length} 件に分かれました。サーバーで1回に確定できるのは ${MAX_RESERVATION_BATCH_COUNT} 件までです。送る期間を分けてください`)
+    }
+    if (payloads.length > 0) {
+      // 予約明細は常に、分割前の取得範囲全体を1回の論理取り込みとして確定する（transactional import — P0-5）
+      const batch = { id: randomUUID(), chunkCount: payloads.length, stayFrom: from, stayTo: to }
+      payloads.forEach((payload, index) => {
+        payload.body.batch = { ...batch, chunkIndex: index }
+      })
+    }
     if (outside > 0) warnings.push(`範囲（${from}〜${to}）の外の予約 ${outside} 件は送りません`)
     return { payloads, warnings }
   }
