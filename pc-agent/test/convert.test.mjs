@@ -116,6 +116,17 @@ test('予約明細: 本文が10MBを超えるときは宿泊範囲を分ける',
   }
 })
 
+test('予約明細: upsert の予約番号検査は送る範囲の行だけにする', () => {
+  const rows = [
+    { ...r('2026-12-10'), reservationCode: 'R-1' },
+    r('2025-01-01'),
+    { ...r('2025-01-02'), reservationCode: 'R-1' },
+  ]
+  const { payloads, outside } = splitReservations(rows, { from: '2026-12-10', to: '2026-12-10', mode: 'upsert' })
+  assert.equal(outside, 2)
+  assert.equal(payloads.length, 1)
+})
+
 test('予約明細: upsert では予約番号の抜けと重複を送る前に止める', () => {
   assert.throws(
     () => splitReservations([r('2026-12-10')], { from: '2026-12-10', to: '2026-12-10', mode: 'upsert' }),
