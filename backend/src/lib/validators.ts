@@ -743,7 +743,7 @@ export type ImportReservationsInput = z.infer<typeof importReservationsSchema>
 const reservationImportBatchSchema = z.object({
   id: z.string().trim().min(8).max(100).regex(/^[A-Za-z0-9_-]+$/, '分割取り込みのIDの形式が不正です'),
   chunkIndex: z.number().int().min(0),
-  chunkCount: z.number().int().min(2).max(MAX_RESERVATION_IMPORT_BATCH_COUNT),
+  chunkCount: z.number().int().min(1).max(MAX_RESERVATION_IMPORT_BATCH_COUNT),
   // 分割前の論理取り込みの範囲。空の日をまたいで予約の推移を作り直すために、各chunkで同じ値を送る
   stayFrom: importDateSchema,
   stayTo: importDateSchema,

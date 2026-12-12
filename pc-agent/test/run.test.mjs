@@ -98,6 +98,33 @@ test('回線が切れていたら暗号化してため、次の実行で古い�
   await rm(root, { recursive: true, force: true })
 })
 
+test('分割取り込みの途中で切れたら送り終わった chunk もためる', async () => {
+  const { root, config } = await setup()
+  await writeFile(
+    join(config.workDir, 'rsv_1210.csv'),
+    '予約番号,受付日,到着日,泊数,室数\nA1,2026/11/01,2026/12/24,2,1\nA2,2026/12/09,2027/01/03,1,3\nA3,2026/12/09,2027/03/10,1,1\n'
+  )
+  let reservationCalls = 0
+  const offline = fakeServer((path) => {
+    if (path.endsWith('/reservations')) {
+      reservationCalls++
+      if (reservationCalls >= 2) return 'network'
+    }
+    return { status: 200 }
+  })
+  const outbox = createOutbox(join(config.stateDir, 'outbox'), 'rsk_test')
+  const result = await runAgent(config, { api: offline.api, outbox, logger: createLogger(join(root, 'logs'), { quiet: true }), now: NOW })
+  assert.equal(result.code, EXIT.OK, result.message)
+  const entries = []
+  for (const file of await outbox.list()) entries.push(await outbox.read(file))
+  const reservations = entries.filter((e) => e.kind === 'reservations')
+  assert.equal(reservations.length, 2)
+  const batches = reservations.map((e) => /** @type {{ id: string, chunkIndex: number }} */ (e.body.batch))
+  assert.equal(batches[0].id, batches[1].id)
+  assert.deepEqual(batches.map((b) => b.chunkIndex).sort(), [0, 1])
+  await rm(root, { recursive: true, force: true })
+})
+
 test('データの誤り（400）はためずに失敗として報告し、CSV は残す', async () => {
   const { root, config } = await setup()
   const outbox = createOutbox(join(config.stateDir, 'outbox'), 'rsk_test')
