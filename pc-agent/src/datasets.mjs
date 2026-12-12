@@ -138,6 +138,12 @@ export const DATASETS = {
 /** 予約明細の1回の範囲（stayTo − stayFrom の日数。サーバーは62日まで） */
 export const RESERVATION_RANGE_DAYS = 61
 
+/** サーバーの10MB未満に収めるための送信本文の目安（ envelope とサーバー側の解釈差の余裕を残す） */
+export const MAX_PAYLOAD_BYTES = 9 * 1024 * 1024
+
+/** @param {unknown} value */
+const utf8JsonBytes = (value) => Buffer.byteLength(JSON.stringify(value), 'utf8')
+
 /**
  * @typedef {{ kind: string, body: Record<string, unknown>, rowCount: number, note: string }} Payload
  */
@@ -160,7 +166,7 @@ function overlaps(row, from, to) {
 }
 
 /**
- * 予約明細を、62日以内・10,000行以内の範囲ごとに分ける。
+ * 予約明細を、62日以内・10,000行以内・本文9MiB以内の範囲ごとに分ける。
  * replace のときは範囲にかかる予約をすべて含める必要があるので、範囲の境をまたぐ予約は両方に入れる
  * @param {Record<string, unknown>[]} rows
  * @param {{ from: string, to: string, mode: 'replace' | 'upsert' }} opts
@@ -170,19 +176,46 @@ export function splitReservations(rows, opts) {
   const inWindow = rows.filter((r) => overlaps(r, opts.from, opts.to))
   /** @type {Payload[]} */
   const payloads = []
+  /**
+   * upsert は行を消さないので、同じ宿泊範囲でも行を分けられる。
+   * replace は先に範囲の行を消すため、同じ範囲を行で分けると先の分が消える。こちらは宿泊範囲を分ける
+   * @param {Record<string, unknown>[]} part @param {string} from @param {string} to
+   */
+  const addRowChunks = (part, from, to) => {
+    if (part.length === 0) return
+    const body = { mode: opts.mode, stayFrom: from, stayTo: to, rows: part }
+    if (part.length <= DATASETS.reservations.maxRows && utf8JsonBytes(body) <= MAX_PAYLOAD_BYTES) {
+      payloads.push({ kind: 'reservations', body, rowCount: part.length, note: `${from}〜${to}` })
+      return
+    }
+    if (part.length === 1) throw new Error(`${from} の泊にかかる予約1行が、サーバーの本文の上限を超えています`)
+    const mid = Math.floor(part.length / 2)
+    addRowChunks(part.slice(0, mid), from, to)
+    addRowChunks(part.slice(mid), from, to)
+  }
+
   /** @param {string} from @param {string} to */
   const add = (from, to) => {
     const part = inWindow.filter((r) => overlaps(r, from, to))
-    if (part.length > DATASETS.reservations.maxRows) {
+    // 受け口は0行を受け付けない。取消済みの予約も取消日つきで送るので、0件の範囲は本当に予約が無い
+    if (part.length === 0) return
+    if (opts.mode === 'upsert') {
+      addRowChunks(part, from, to)
+      return
+    }
+    const overRows = part.length > DATASETS.reservations.maxRows
+    const overBytes = utf8JsonBytes({ mode: opts.mode, stayFrom: from, stayTo: to, rows: part }) > MAX_PAYLOAD_BYTES
+    if (overRows || overBytes) {
       const span = diffDays(from, to)
-      if (span === 0) throw new Error(`${from} の泊にかかる予約が ${DATASETS.reservations.maxRows} 件を超えています`)
+      if (span === 0) {
+        if (overRows) throw new Error(`${from} の泊にかかる予約が ${DATASETS.reservations.maxRows} 件を超えています`)
+        throw new Error(`${from} の泊にかかる予約の本文が大きすぎます。サーバーの上限を超えるため、送る期間を分けてください`)
+      }
       const mid = addDays(from, Math.floor(span / 2))
       add(from, mid)
       add(addDays(mid, 1), to)
       return
     }
-    // 受け口は0行を受け付けない。取消済みの予約も取消日つきで送るので、0件の範囲は本当に予約が無い
-    if (part.length === 0) return
     payloads.push({
       kind: 'reservations',
       body: { mode: opts.mode, stayFrom: from, stayTo: to, rows: part },
