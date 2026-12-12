@@ -2,7 +2,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { checkMapping, convertRows } from '../src/convert.mjs'
-import { DATASETS, buildPayloads, splitReservations } from '../src/datasets.mjs'
+import { DATASETS, buildPayloads, splitReservations, MAX_PAYLOAD_BYTES } from '../src/datasets.mjs'
 import { parseCsv, toTable } from '../src/csv.mjs'
 
 const fields = DATASETS.reservations.fields
@@ -80,16 +80,66 @@ test('予約明細は62日以内の範囲に分け、境をまたぐ予約は両
   // 2/7 から3泊（2/7〜2/9）は2つ目の範囲（2/3〜4/4）だけ
   assert.equal(payloads.filter((p) => /** @type {unknown[]} */ (p.body.rows).includes(rows[1])).length, 1)
   // 範囲の境（2/2→2/3）をまたぐ予約
-  const crossing = r('2027-02-01', 4)
+  const crossing = { ...r('2027-02-01', 4), reservationCode: 'CROSS-1' }
   const split = splitReservations([crossing], { from: '2026-12-03', to: '2027-06-30', mode: 'upsert' })
   assert.equal(split.payloads.length, 2)
 })
 
-test('予約明細: 1範囲が10,000行を超えたら範囲を半分にする', () => {
+test('予約明細: replace で1範囲が10,000行を超えたら範囲を半分にする', () => {
   const rows = Array.from({ length: 12000 }, (_, i) => r(i % 2 === 0 ? '2026-12-10' : '2027-01-20'))
-  const { payloads } = splitReservations(rows, { from: '2026-12-03', to: '2027-02-02', mode: 'upsert' })
+  const { payloads } = splitReservations(rows, { from: '2026-12-03', to: '2027-02-02', mode: 'replace' })
   assert.equal(payloads.length, 2)
   assert.ok(payloads.every((p) => p.rowCount <= 10000))
+})
+
+test('予約明細: 本文が10MBを超えるときは宿泊範囲を分ける', () => {
+  const rows = Array.from({ length: 10000 }, (_, i) => {
+    const date = new Date(Date.parse('2026-12-03T00:00:00Z') + (i % 60) * 86_400_000).toISOString().slice(0, 10)
+    return {
+      ...r(date),
+      reservationCode: `R${i}-${'あ'.repeat(90)}`,
+      channel: 'あ'.repeat(100),
+      roomTypeCode: 'あ'.repeat(50),
+      groupType: 'あ'.repeat(50),
+      groupCode: 'あ'.repeat(100),
+      market: 'あ'.repeat(50),
+      source: 'あ'.repeat(50),
+      region: 'あ'.repeat(50),
+    }
+  })
+  const { payloads } = splitReservations(rows, { from: '2026-12-03', to: '2027-02-02', mode: 'upsert' })
+  assert.ok(payloads.length > 1)
+  assert.equal(payloads.reduce((sum, p) => sum + p.rowCount, 0), rows.length)
+  for (const p of payloads) {
+    assert.ok(p.rowCount <= DATASETS.reservations.maxRows)
+    assert.ok(Buffer.byteLength(JSON.stringify(p.body), 'utf8') <= MAX_PAYLOAD_BYTES)
+  }
+})
+
+test('予約明細: upsert の予約番号検査は送る範囲の行だけにする', () => {
+  const rows = [
+    { ...r('2026-12-10'), reservationCode: 'R-1' },
+    r('2025-01-01'),
+    { ...r('2025-01-02'), reservationCode: 'R-1' },
+  ]
+  const { payloads, outside } = splitReservations(rows, { from: '2026-12-10', to: '2026-12-10', mode: 'upsert' })
+  assert.equal(outside, 2)
+  assert.equal(payloads.length, 1)
+})
+
+test('予約明細: upsert では予約番号の抜けと重複を送る前に止める', () => {
+  assert.throws(
+    () => splitReservations([r('2026-12-10')], { from: '2026-12-10', to: '2026-12-10', mode: 'upsert' }),
+    /全行に予約番号が要ります/
+  )
+  const rows = [
+    { ...r('2026-12-10'), reservationCode: 'R-1' },
+    { ...r('2026-12-11'), reservationCode: 'R-1' },
+  ]
+  assert.throws(
+    () => splitReservations(rows, { from: '2026-12-10', to: '2026-12-11', mode: 'upsert' }),
+    /重複しています/
+  )
 })
 
 test('受付日が今日より後なら送らない', () => {
