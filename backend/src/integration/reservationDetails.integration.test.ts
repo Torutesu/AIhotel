@@ -304,6 +304,11 @@ describeIntegration('予約明細の項目と予約番号での更新', () => {
     expect(await prisma.reservation.count({ where: { hotelId: HOTEL_BATCH_ZERO } })).toBe(1)
     expect(await curveAt(HOTEL_BATCH_ZERO, '2026-11-10', 0)).toBe(1)
 
+    // 以前の取り込みで標準以外の残日数に保存された点も、0件の replace では残さない
+    await prisma.bookingCurveData.create({
+      data: { tenantId: TENANT, hotelId: HOTEL_BATCH_ZERO, stayDate: new Date('2026-11-10T00:00:00Z'), daysBefore: 2, roomsBooked: 7 },
+    })
+
     // replace は範囲全体の完全な明細なので、明示された0件で予約と推移を空にする
     const emptyReplace = await post({
       mode: 'replace',
@@ -317,6 +322,7 @@ describeIntegration('予約明細の項目と予約番号での更新', () => {
     expect(emptyReplace.body.data.total).toBeGreaterThan(0)
     expect(await prisma.reservation.count({ where: { hotelId: HOTEL_BATCH_ZERO } })).toBe(0)
     expect(await curveAt(HOTEL_BATCH_ZERO, '2026-11-10', 0)).toBe(0)
+    expect(await curveAt(HOTEL_BATCH_ZERO, '2026-11-10', 2)).toBeUndefined()
   })
 
   it('連携キーの受け口は 1MB を超える本文を受け、人の取り込みは 1MB で止める', async () => {

@@ -302,7 +302,10 @@ async function importReservationsWithTx(
       where: { hotelId: hotel.id, OR: points.map((p) => ({ stayDate: p.stayDate, daysBefore: p.daysBefore })) },
     }),
     write: async (writeTx) => {
-      await deleteFutureCurvePoints(writeTx, hotel, input.stayFrom, input.stayTo, today)
+      // 0件の replace は「この範囲に予約が無い」完全な明細。任意の残日数で残っている古い点も消し、
+      // 標準の残日数の0室だけにする（upsert では既存の予約を残すので消えない）
+      if (!upsert && input.rows.length === 0) await deleteCurvePointsInStayRange(writeTx, hotel, input.stayFrom, input.stayTo)
+      else await deleteFutureCurvePoints(writeTx, hotel, input.stayFrom, input.stayTo, today)
       await upsertCurvePoints(writeTx, hotel, points, (p) => new Date(p.stayDate.getTime() - p.daysBefore * DAY_MS))
       const data = (r: ReservationInputRow) => reservationData(hotel, r, roomTypeIdOf)
       if (!upsert) {
@@ -378,6 +381,13 @@ async function deleteFutureCurvePoints(tx: Prisma.TransactionClient, hotel: Impo
   })
   const future = rows.filter((r) => r.stayDate.getTime() - r.daysBefore * DAY_MS > limit).map((r) => r.id)
   if (future.length > 0) await tx.bookingCurveData.deleteMany({ where: { id: { in: future } } })
+}
+
+/** 宿泊日の範囲の予約の推移を全部消す（0件の replace で古い任意残日数の点を残さない） */
+async function deleteCurvePointsInStayRange(tx: Prisma.TransactionClient, hotel: ImportHotel, stayFrom: string, stayTo: string) {
+  await tx.bookingCurveData.deleteMany({
+    where: { hotelId: hotel.id, stayDate: { gte: toDate(stayFrom), lte: toDate(stayTo) } },
+  })
 }
 
 /**
