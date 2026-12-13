@@ -275,7 +275,9 @@ async function importReservationsWithTx(
     ...inRange,
   ].filter((r) => countsAsSold(r, hotel.compCountsAsSold))
 
-  const curve = curveRows.length === 0 ? [] : reservationsToCurve(curveRows, input.stayFrom, input.stayTo, today)
+  // batch で「対象期間に予約が無い」ことを明示したときは、0室の推移を書いて古い点を消せるようにする。
+  // 行があるのに範囲外・集計対象外で1点も作れない入力は、従来どおり誤りとして止める
+  const curve = curveRows.length > 0 || input.rows.length === 0 ? reservationsToCurve(curveRows, input.stayFrom, input.stayTo, today) : []
   if (curve.length === 0) rejectRows([{ field: 'stayFrom', message: '指定した宿泊日の範囲に、作れる予約の推移がありません（予約日が宿泊日より後の明細しかない）' }])
   const over = curve.find((p) => p.roomsBooked > hotel.totalRooms)
   if (over) {
@@ -390,5 +392,5 @@ async function replaceReservations(
 ) {
   const overlapping = (await findOverlappingReservations(tx, hotel.id, input.stayFrom, input.stayTo)).map((r) => r.id)
   if (overlapping.length > 0) await tx.reservation.deleteMany({ where: { id: { in: overlapping } } })
-  await tx.reservation.createMany({ data })
+  if (data.length > 0) await tx.reservation.createMany({ data })
 }

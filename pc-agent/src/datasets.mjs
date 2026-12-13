@@ -264,7 +264,7 @@ export function splitReservations(rows, opts) {
   /** @param {string} from @param {string} to */
   const add = (from, to) => {
     const part = inWindow.filter((r) => overlaps(r, from, to))
-    // 受け口は0行を受け付けない。取消済みの予約も取消日つきで送るので、0件の範囲は本当に予約が無い
+    // 取消済みの予約も取消日つきで送るので、0件の範囲は本当に予約が無い（全体が0件のときは buildPayloads で1件の空batchを作る）
     if (part.length === 0) return
     const overRows = part.length > DATASETS.reservations.maxRows
     const overBytes = utf8JsonBytes({ mode: opts.mode, stayFrom: from, stayTo: to, rows: part }) > MAX_PAYLOAD_BYTES
@@ -341,7 +341,13 @@ export function buildPayloads(rows, opts, now = new Date()) {
     const future = rows.filter((r) => /** @type {string} */ (r.bookedDate) > today || (r.cancelledDate && /** @type {string} */ (r.cancelledDate) > today))
     if (future.length > 0) throw new Error(`受付日・取消日が今日（${today}）より後の予約が ${future.length} 件あります。PC の日付か CSV の列を確かめてください`)
     const { payloads: splitPayloads, outside } = splitReservations(rows, { from, to, mode: opts.mode ?? 'upsert' })
-    const payloads = rowsOnlyOnce(splitPayloads)
+    let payloads = rowsOnlyOnce(splitPayloads)
+    if (payloads.length === 0) {
+      // 「この取得範囲に予約が無い」ことも結果として送る。送らないと、予約が無い正常な日と送信漏れを区別できない
+      const firstEnd = addDays(from, RESERVATION_RANGE_DAYS)
+      const stayTo = firstEnd < to ? firstEnd : to
+      payloads = [{ kind: 'reservations', body: { mode: opts.mode ?? 'upsert', stayFrom: from, stayTo, rows: [] }, rowCount: 0, note: `${from}〜${stayTo}` }]
+    }
     const batchRows = payloads.reduce((sum, payload) => sum + payload.rowCount, 0)
     if (batchRows > MAX_RESERVATION_BATCH_ROWS) {
       throw new Error(`予約明細が ${batchRows} 行あります。サーバーで1回に確定できるのは ${MAX_RESERVATION_BATCH_ROWS} 行までです。送る期間を分けてください`)

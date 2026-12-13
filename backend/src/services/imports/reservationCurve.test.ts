@@ -55,4 +55,10 @@ describe('overlapsStayRange', () => {
     expect(overlapsStayRange({ checkInDate: '2026-11-29', nights: 2 }, '2026-12-01', '2026-12-31')).toBe(false)
     expect(overlapsStayRange({ checkInDate: '2027-01-01', nights: 1 }, '2026-12-01', '2026-12-31')).toBe(false)
   })
+  it('明細が0件なら、範囲内を0室の推移として作る', () => {
+    const curve = reservationsToCurve([], '2026-12-01', '2026-12-02', '2026-12-08', [0, 1])
+    expect(curve).toHaveLength(4)
+    expect(curve.every((p) => p.roomsBooked === 0)).toBe(true)
+  })
+
 })
