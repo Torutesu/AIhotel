@@ -342,7 +342,7 @@ export function buildPayloads(rows, opts, now = new Date()) {
     if (future.length > 0) throw new Error(`受付日・取消日が今日（${today}）より後の予約が ${future.length} 件あります。PC の日付か CSV の列を確かめてください`)
     const { payloads: splitPayloads, outside } = splitReservations(rows, { from, to, mode: opts.mode ?? 'upsert' })
     let payloads = rowsOnlyOnce(splitPayloads)
-    if (payloads.length === 0) {
+    if (payloads.length === 0 && rows.length === 0) {
       // 「この取得範囲に予約が無い」ことも結果として送る。送らないと、予約が無い正常な日と送信漏れを区別できない
       const firstEnd = addDays(from, RESERVATION_RANGE_DAYS)
       const stayTo = firstEnd < to ? firstEnd : to
