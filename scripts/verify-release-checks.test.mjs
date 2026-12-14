@@ -73,8 +73,14 @@ test('check run に id だけあるときは check suite を引いて main の r
     ok: true,
     status: 200,
     json: async () => {
-      if (url.includes('/check-suites/10')) return { id: 10, head_branch: 'main' }
-      if (url.includes('/check-suites/20')) return { id: 20, head_branch: 'release-topic' }
+      if (url.includes('/check-suites?')) {
+        return {
+          check_suites: [
+            { id: 10, head_branch: 'main', status: 'completed' },
+            { id: 20, head_branch: 'release-topic', status: 'completed' },
+          ],
+        }
+      }
       return { check_runs: [...mainRuns, ...failedTopicRuns] }
     },
     text: async () => '',
@@ -83,4 +89,18 @@ test('check run に id だけあるときは check suite を引いて main の r
   const runs = await fetchMainBranchCheckRuns({ repo: 'owner/repo', sha: 'sha', token: 'token', fetchImpl })
   assert.deepEqual(runs, mainRuns)
   assert.equal(evaluateCheckRuns(runs).status, 'success')
+})
+
+test('再実行中の check suite では古い成功を使わない', () => {
+  const runs = passingRuns().map((run) => ({ ...run, check_suite: { id: 10 } }))
+  const checkSuites = new Map([[10, { id: 10, status: 'in_progress' }]])
+  assert.equal(evaluateCheckRuns(runs, { checkSuites }).status, 'pending')
+})
+
+test('再実行中の check suite では古い失敗や skip を確定しない', () => {
+  for (const conclusion of ['failure', 'skipped']) {
+    const run = { id: 1, name: 'job', status: 'completed', conclusion, check_suite: { id: 10 } }
+    const checkSuites = new Map([[10, { id: 10, status: 'queued' }]])
+    assert.equal(evaluateCheckRuns([run], { requiredChecks: ['job'], optionalChecks: [], checkSuites }).status, 'pending')
+  }
 })

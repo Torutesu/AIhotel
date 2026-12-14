@@ -55,11 +55,20 @@ function stateOf(run) {
  * pending: 失敗は無いが、不足・実行中がある
  * failed: 完了した対象ジョブに success 以外がある
  */
-export function evaluateCheckRuns(checkRuns, { requiredChecks = REQUIRED_CHECKS, optionalChecks = OPTIONAL_CHECKS } = {}) {
+export function evaluateCheckRuns(checkRuns, { requiredChecks = REQUIRED_CHECKS, optionalChecks = OPTIONAL_CHECKS, checkSuites = null } = {}) {
   const latest = latestCheckRunsByName(checkRuns)
   const rows = []
   const failures = []
   let pending = false
+
+  // GitHub Actions の再実行では、置き換わる前の check run がしばらく残る。
+  // その check suite が完了扱いでない間は、古い成功・失敗・skip を結果に使わない
+  const suiteIsIncomplete = (run) => {
+    const id = run?.check_suite?.id
+    if (!checkSuites || !Number.isInteger(id)) return false
+    const suite = checkSuites.get(id)
+    return !suite || suite.status !== 'completed'
+  }
 
   const examine = (name, required) => {
     const run = latest.get(name)
@@ -69,7 +78,7 @@ export function evaluateCheckRuns(checkRuns, { requiredChecks = REQUIRED_CHECKS,
       if (required) pending = true
       return
     }
-    if (run.status !== 'completed') {
+    if (suiteIsIncomplete(run) || run.status !== 'completed') {
       pending = true
       return
     }
@@ -117,30 +126,50 @@ export async function fetchAllCheckRuns({ repo, sha, token, fetchImpl = fetch })
   }
 }
 
-async function fetchCheckSuite({ repo, id, token, fetchImpl }) {
-  const response = await fetchImpl(`https://api.github.com/repos/${repo}/check-suites/${id}`, {
-    headers: {
-      accept: 'application/vnd.github+json',
-      authorization: `Bearer ${token}`,
-      'x-github-api-version': '2022-11-28',
+async function fetchCheckSuitesPage({ repo, sha, token, page, fetchImpl }) {
+  const response = await fetchImpl(
+    `https://api.github.com/repos/${repo}/commits/${sha}/check-suites?per_page=${PAGE_SIZE}&page=${page}`,
+    {
+      headers: {
+        accept: 'application/vnd.github+json',
+        authorization: `Bearer ${token}`,
+        'x-github-api-version': '2022-11-28',
+      },
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     },
-    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-  })
+  )
   if (!response.ok) {
     const body = (await response.text()).slice(0, 500)
-    throw new Error(`check suite ${id} の取得に失敗しました（HTTP ${response.status}）: ${body}`)
+    throw new Error(`check suites の取得に失敗しました（HTTP ${response.status}）: ${body}`)
   }
-  return response.json()
+  const body = await response.json()
+  return Array.isArray(body.check_suites) ? body.check_suites : []
 }
 
-/** check runs 本体には check_suite の id だけが載ることがあるため、suite を引いて main の run だけに絞る */
-export async function fetchMainBranchCheckRuns({ repo, sha, token, fetchImpl = fetch, checkSuiteCache = new Map() }) {
-  const runs = await fetchAllCheckRuns({ repo, sha, token, fetchImpl })
-  const suiteIds = [...new Set(runs.map((run) => run.check_suite?.id).filter((id) => Number.isInteger(id)))]
-  await Promise.all(suiteIds.filter((id) => !checkSuiteCache.has(id)).map(async (id) => {
-    checkSuiteCache.set(id, await fetchCheckSuite({ repo, id, token, fetchImpl }))
-  }))
-  return checkRunsForMainBranch(runs, checkSuiteCache)
+export async function fetchAllCheckSuites({ repo, sha, token, fetchImpl = fetch }) {
+  const suites = []
+  for (let page = 1; ; page += 1) {
+    const current = await fetchCheckSuitesPage({ repo, sha, token, page, fetchImpl })
+    suites.push(...current)
+    if (current.length < PAGE_SIZE) return suites
+  }
+}
+
+/**
+ * check runs 本体には check_suite の id だけが載ることがあるため、suite も引いて
+ * main の run だけに絞る。suite の status は再実行で変わるため、呼び出しごとに取り直す
+ */
+export async function fetchMainBranchCheckData({ repo, sha, token, fetchImpl = fetch }) {
+  const [runs, suites] = await Promise.all([
+    fetchAllCheckRuns({ repo, sha, token, fetchImpl }),
+    fetchAllCheckSuites({ repo, sha, token, fetchImpl }),
+  ])
+  const checkSuites = new Map(suites.filter((suite) => Number.isInteger(suite?.id)).map((suite) => [suite.id, suite]))
+  return { runs: checkRunsForMainBranch(runs, checkSuites), checkSuites }
+}
+
+export async function fetchMainBranchCheckRuns({ repo, sha, token, fetchImpl = fetch }) {
+  return (await fetchMainBranchCheckData({ repo, sha, token, fetchImpl })).runs
 }
 
 function formatRows(rows) {
@@ -165,10 +194,9 @@ export async function waitForReleaseChecks({
   sleepImpl = sleep,
 }) {
   const deadline = now() + timeoutMs
-  const checkSuiteCache = new Map()
   for (;;) {
-    const runs = await fetchMainBranchCheckRuns({ repo, sha, token, fetchImpl, checkSuiteCache })
-    const result = evaluateCheckRuns(runs)
+    const { runs, checkSuites } = await fetchMainBranchCheckData({ repo, sha, token, fetchImpl })
+    const result = evaluateCheckRuns(runs, { checkSuites })
     if (result.status === 'success') {
       log(`リリース対象のCIは成功しています:\n${formatRows(result.rows)}`)
       return result
