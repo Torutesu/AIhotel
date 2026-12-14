@@ -145,6 +145,23 @@ describeIntegration('部屋タイプ別の日次実績の取り込み（R-4-4）
     expect(clear.status, JSON.stringify(clear.body)).toBe(200)
     std = (await roomRowsInDb()).find((row) => row.roomType.code === 'STD')
     expect(std).toMatchObject({ priceRank: null, price1P: 20_000 })
+
+    const rateOnlyCorrection = await post(tokens.manager, {
+      hotelId: HOTEL_A,
+      rows: [{ date: '2026-08-01', roomTypeCode: 'STD', priceRank: 13 }],
+    })
+    expect(rateOnlyCorrection.status, JSON.stringify(rateOnlyCorrection.body)).toBe(200)
+    std = (await roomRowsInDb()).find((row) => row.roomType.code === 'STD')
+    expect(std).toMatchObject({ priceRank: 13, soldRooms: 31, revenue: 600_000 })
+
+    const clearOutcomes = await post(tokens.manager, {
+      hotelId: HOTEL_A,
+      rows: [{ date: '2026-08-01', roomTypeCode: 'STD', soldRooms: null, revenue: null }],
+    })
+    expect(clearOutcomes.status).toBe(400)
+    expect(clearOutcomes.body.errors).toEqual(
+      expect.arrayContaining([{ field: 'rows.0.soldRooms', message: '販売室数・室料売上のどちらかは入力してください' }])
+    )
   })
 
   it('保存済みの値と合わせると矛盾する修正は止める', async () => {
@@ -186,7 +203,6 @@ describeIntegration('部屋タイプ別の日次実績の取り込み（R-4-4）
         { date: '2026-08-02', roomTypeCode: 'std', soldRooms: 10 },
         { date: '2026-08-02', roomTypeCode: 'UNKNOWN', soldRooms: 1 },
         { date: '2026-08-02', roomTypeCode: 'TWIN', soldRooms: 41 },
-        { date: '2026-08-02', roomTypeCode: 'TWIN', priceRank: 5 },
         { date: '2026-08-02', roomTypeCode: 'TWIN', soldRooms: 0, revenue: 1 },
       ],
     })
@@ -196,11 +212,22 @@ describeIntegration('部屋タイプ別の日次実績の取り込み（R-4-4）
         { field: 'rows.1.roomTypeCode', message: '日付 2026-08-02・部屋タイプ std が 1 行目と重複しています' },
         { field: 'rows.2.roomTypeCode', message: '部屋タイプのコード UNKNOWN は登録されていません' },
         { field: 'rows.3.soldRooms', message: '販売室数 41 が部屋タイプ TWIN の室数 40 を超えています' },
-        { field: 'rows.4.soldRooms', message: '販売室数・室料売上のどちらかは入力してください' },
-        { field: 'rows.5.revenue', message: '販売室数が0なのに室料売上があります' },
+        { field: 'rows.4.revenue', message: '販売室数が0なのに室料売上があります' },
       ])
     )
     expect(await prisma.dailyData.count({ where: { hotelId: HOTEL_A, date: new Date('2026-08-02T00:00:00Z') } })).toBe(0)
+  })
+
+  it('料金だけの新規行は作らない', async () => {
+    const res = await post(tokens.manager, {
+      hotelId: HOTEL_A,
+      rows: [{ date: '2026-08-06', roomTypeCode: 'TWIN', priceRank: 5 }],
+    })
+    expect(res.status).toBe(400)
+    expect(res.body.errors).toEqual(
+      expect.arrayContaining([{ field: 'rows.0.soldRooms', message: '販売室数・室料売上のどちらかは入力してください' }])
+    )
+    expect(await prisma.dailyData.count({ where: { hotelId: HOTEL_A, date: new Date('2026-08-06T00:00:00Z') } })).toBe(0)
   })
 
   it('日付ごとの販売室数の合計がホテルの客室数を超える行は止める', async () => {

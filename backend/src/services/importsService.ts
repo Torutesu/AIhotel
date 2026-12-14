@@ -83,12 +83,7 @@ export async function importDailyDataService(input: ImportDailyDataInput): Promi
   })
 }
 
-type DailyRoomImportRow = ImportDailyRoomDataInput['rows'][number]
 type RoomTypeForImport = { id: string; code: string; count: number }
-
-function hasDailyRoomOutcome(row: DailyRoomImportRow): boolean {
-  return row.soldRooms != null || row.revenue != null
-}
 
 /**
  * 部屋タイプ別日次実績の検証。部屋タイプの存在と室数は DB の値で見るため、サービスから呼ぶ
@@ -110,9 +105,6 @@ export function findDailyRoomImportRowErrors(
       errors.add(index, 'roomTypeCode', `部屋タイプのコード ${row.roomTypeCode} は登録されていません`)
     } else if (row.soldRooms != null && row.soldRooms > roomType.count) {
       errors.add(index, 'soldRooms', `販売室数 ${row.soldRooms} が部屋タイプ ${roomType.code} の室数 ${roomType.count} を超えています`)
-    }
-    if (!hasDailyRoomOutcome(row)) {
-      errors.add(index, 'soldRooms', '販売室数・室料売上のどちらかは入力してください')
     }
     if (row.soldRooms === 0 && row.revenue != null && row.revenue > 0) {
       errors.add(index, 'revenue', '販売室数が0なのに室料売上があります')
@@ -172,6 +164,9 @@ export async function importDailyRoomDataService(input: ImportDailyRoomDataInput
     const existing = existingByKey.get(`${row.date}:${roomTypeId}`)
     const soldRooms = row.soldRooms !== undefined ? row.soldRooms : existing?.soldRooms
     const revenue = row.revenue !== undefined ? row.revenue : existing?.revenue
+    if (soldRooms == null && revenue == null) {
+      mergedErrors.add(index, 'soldRooms', '販売室数・室料売上のどちらかは入力してください')
+    }
     if (soldRooms === 0 && revenue != null && revenue > 0) {
       mergedErrors.add(index, 'revenue', '販売室数が0なのに室料売上があります')
     }

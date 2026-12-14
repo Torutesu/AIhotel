@@ -121,9 +121,9 @@ test('部屋タイプ別の実績は1,000行ずつ送り、空の任意項目は
   assert.equal(payloads[0].kind, 'daily-room-data')
 })
 
-test('部屋タイプ別の実績は販売室数・室料売上が無い行を送らない', () => {
+test('部屋タイプ別の実績は実績項目が1つも無い行を送らない', () => {
   assert.throws(
     () => buildPayloads([{ date: '2026-12-01', roomTypeCode: 'STD', soldRooms: null }], { kind: 'daily-room-data' }, new Date('2026-12-09T00:00:00Z')),
-    /どちらも無い行が 1 件/
+    /どれも無い行が 1 件/
   )
 })

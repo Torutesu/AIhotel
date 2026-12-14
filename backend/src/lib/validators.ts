@@ -419,7 +419,7 @@ export const importDailyDataSchema = z.object({
 })
 
 // 部屋タイプ別の日次実績（DailyRoomData — R-4-4）。1行は「宿泊日 × 部屋タイプ」。
-// 販売室数・室料売上のどちらかは入っていること（料金だけの行は実績の集計を壊さないようにしない）。
+// 新規の行は販売室数・室料売上のどちらかが入っていること（既存の実績がある行は料金だけの修正も可）。
 // optional の項目は、送らなければ既存の値を残し、null を送れば消す
 const nullableImportInt = z.number().int('整数で入力してください').min(0, '0以上で入力してください').nullable().optional()
 export const importDailyRoomDataSchema = z.object({

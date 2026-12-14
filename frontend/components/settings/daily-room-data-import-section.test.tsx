@@ -68,7 +68,7 @@ describe("DailyRoomDataImportSection（R-4-4）", () => {
   it("形式の誤りはサーバーに送らずに表示する", async () => {
     render(<DailyRoomDataImportSection />)
     selectFile("日付,部屋タイプコード,料金ランク\n2026-09-01,STD,\n")
-    await waitFor(() => expect(screen.getByText(/2行目: 販売室数・室料売上/)).toBeTruthy())
+    await waitFor(() => expect(screen.getByText(/2行目: 料金ランク・人数別料金/)).toBeTruthy())
     expect(mocks.importDailyRoomData).not.toHaveBeenCalled()
   })
 

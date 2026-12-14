@@ -24,7 +24,7 @@ describe("parseDailyRoomDataCsv（R-4-4）", () => {
     const parsed = parseDailyRoomDataCsv("日付,部屋タイプコード,料金ランク,販売室数\n2026-09-01,STD,,\n9月1日,STD,12,10\n")
     expect(parsed.rows).toEqual([])
     expect(parsed.errors).toEqual([
-      { line: 2, message: "販売室数・室料売上のどちらかは入力してください" },
+      { line: 2, message: "料金ランク・人数別料金・販売室数・室料売上のどれか1つは入力してください" },
       { line: 3, message: "日付は YYYY-MM-DD または YYYY/M/D 形式で入力してください" },
     ])
   })
