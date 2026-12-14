@@ -528,12 +528,13 @@ docker build -f docker/frontend.Dockerfile -t hotel-revenue-frontend .
    - Vercel ダッシュボードで環境変数を設定：
      ```
      BACKEND_URL=<your-backend-url>        # /api/* の中継先（サーバー側のみ。app/api/[...path]/route.ts が毎リクエスト読む）
+     BACKEND_PROXY_SECRET=<backendと同じ乱数>  # backendを直接公開する構成では必須（R-2-3）
      NEXT_PUBLIC_DEMO_MODE=true           # クライアント向けデモ環境のときだけ。実運用では設定しない
      ```
    - `NEXT_PUBLIC_` で始まる変数はブラウザに公開される値なので、Type は **Config** にする（Secret 型ではビルドに渡らない）。
-     ビルド時に埋め込まれるため、変更後は Redeploy が必要
-   - Vercel で設定が要るのは上の2つだけ（`TRUSTED_PROXY_HOPS` は Vercel 以外で動かすときに使う）。`DATABASE_URL` や `JWT_SECRET` など
-     バックエンドの変数はフロントエンドが読まないので、Vercel のプロジェクトに置かない
+     ビルド時に埋め込まれるため、変更後は Redeploy が必要。`BACKEND_PROXY_SECRET` は `NEXT_PUBLIC_` を付けず、サーバー側だけの値にする
+   - `TRUSTED_PROXY_HOPS` は Vercel 以外で動かすときに使う。`DATABASE_URL` や `JWT_SECRET` など
+     バックエンドだけが使う変数はフロントエンドが読まないので、Vercel のプロジェクトに置かない
 
 4. **デプロイ**
    - Git にプッシュすると自動デプロイされます
@@ -574,6 +575,8 @@ JWT_SECRET="<openssl rand -base64 64 で生成した値>"
 # ブラウザからの API は frontend（Next.js）の /api/* 中継を必ず通る。
 # 中継はクライアント IP を1つに解決して X-Forwarded-For に入れるので、backend は Next.js の1段だけを信頼する
 TRUST_PROXY=1
+# backend を直接公開する場合は、frontend と同じ 32文字以上の乱数を設定する（R-2-3）
+BACKEND_PROXY_SECRET="<openssl rand -base64 48 で生成した値>"
 ```
 
 #### クライアント IP の扱い（ログインのレート制限・監査ログ — #85）
@@ -587,6 +590,7 @@ TRUST_PROXY=1
 - Next.js をリバースプロキシなしで直接インターネットに公開しないでください。クライアントが送った `X-Forwarded-For` と区別できず、IP を偽装できます
 - 前段のプロキシは `X-Forwarded-For` に接続元を**追記**（nginx なら `$proxy_add_x_forwarded_for`）または**上書き**してください
 - backend を API 中継を通さずに直接公開する場合は、その前段の段数を `TRUST_PROXY` に指定します
+- backend がインターネットから直接叩ける構成では、frontend/backend に同じ `BACKEND_PROXY_SECRET` を設定してください。人の API は中継の秘密ヘッダーが無いと 404 になり、直接の呼び出し側が `X-Forwarded-For` を偽装してログイン制限や監査ログを歪めるのを抑えられます。連携キー受け口 `/api/v1/integrations/*` は取得 PC が直接呼ぶため対象外です
 - AWS（#139）: ALB は CloudFront からの通信だけを受けるようにしてください（CloudFront を飛ばして ALB に直接来ると、段数が足りず IP は記録されません）。
   backend の前の Service Connect（Envoy）が `X-Forwarded-For` に frontend の IP を足す場合は、backend の `req.ip` が frontend の IP になります。
   stg でログインし、監査ログの IP が自分の IP になっているかを確かめ、frontend の IP になっていたら `TRUST_PROXY=2` にします

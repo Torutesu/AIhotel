@@ -30,6 +30,7 @@ import { chatRouter } from './routes/chat.js'
 // Import middlewares
 import { errorHandler } from './middlewares/errorHandler.js'
 import { notFoundHandler } from './middlewares/notFoundHandler.js'
+import { requireProxySecret } from './middlewares/proxySecret.js'
 
 // Import utilities
 import { requestId, requestLogger } from './utils/logger.js'
@@ -98,6 +99,11 @@ const limiter = rateLimit({
 app.use(helmet({
   contentSecurityPolicy: NODE_ENV === 'production',
 }))
+
+// 人の API は、設定時は Next.js の中継だけから受ける（R-2-3）。
+// CORS・レートリミットより前に置き、直接呼び出し側に公開ルートを推測させず、
+// X-Forwarded-For の偽装で制限を避けられないようにする
+app.use('/api/v1', requireProxySecret())
 
 // CORS configuration
 // FRONTEND_URL はカンマ区切りで複数指定できる（S-10）。開発時のみ localhost を暗黙で追加する。

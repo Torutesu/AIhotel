@@ -88,6 +88,10 @@ const envSchema = z.object({
       return v
     }),
 
+  // Next.js の API 中継と backend だけが持つ共有秘密（R-2-3）。frontend と同じ値を設定したときだけ有効。
+  // 直接 backend を公開する本番では必ず設定し、シークレットマネージャーから渡す。フォールバック値は持たない
+  BACKEND_PROXY_SECRET: z.string().min(32, 'BACKEND_PROXY_SECRET は32文字以上である必要があります').optional(),
+
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),
   LOG_FORMAT: z.enum(['json', 'pretty']).default('json'),
 

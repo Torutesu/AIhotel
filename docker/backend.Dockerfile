@@ -10,7 +10,8 @@
 #
 # Runtime environment variables (all read via backend/src/lib/config.ts):
 #   DATABASE_URL, JWT_SECRET (>= 32 chars), FRONTEND_URL (comma separated),
-#   TRUST_PROXY (e.g. 1 behind a single load balancer), PORT (default 3001)
+#   TRUST_PROXY (e.g. 1 behind a single load balancer), PORT (default 3001),
+#   BACKEND_PROXY_SECRET (optional shared secret with the Next.js proxy — R-2-3)
 #   MIGRATE_ON_START=true  -> run `prisma migrate deploy` before starting.
 #                             Leave unset when migrations are applied by a
 #                             separate job (recommended with multiple replicas).

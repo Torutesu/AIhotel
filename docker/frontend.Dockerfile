@@ -16,6 +16,8 @@
 #   TRUSTED_PROXY_HOPS    (runtime, optional) number of trusted proxies in front of
 #                         Next.js, used to resolve the client IP sent to the backend
 #                         (default 1). See README "クライアント IP の扱い".
+#   BACKEND_PROXY_SECRET  (runtime, optional) shared secret sent only by this proxy
+#                         to backend /api/v1 (must match backend — R-2-3).
 #   NEXT_PUBLIC_DEMO_MODE (build-time, optional) "true" enables the demo fallback
 #                         that shows sample data when the backend is unreachable.
 #                         Leave unset for real deployments.
