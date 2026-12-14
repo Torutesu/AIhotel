@@ -147,6 +147,37 @@ describeIntegration('部屋タイプ別の日次実績の取り込み（R-4-4）
     expect(std).toMatchObject({ priceRank: null, price1P: 20_000 })
   })
 
+  it('保存済みの値と合わせると矛盾する修正は止める', async () => {
+    const first = await post(tokens.manager, {
+      hotelId: HOTEL_A,
+      rows: [{ date: '2026-08-05', roomTypeCode: 'STD', soldRooms: 10, revenue: 100_000 }],
+    })
+    expect(first.status, JSON.stringify(first.body)).toBe(200)
+
+    const contradictory = await post(tokens.manager, {
+      hotelId: HOTEL_A,
+      rows: [{ date: '2026-08-05', roomTypeCode: 'STD', soldRooms: 0 }],
+    })
+    expect(contradictory.status).toBe(400)
+    expect(contradictory.body.errors).toEqual(
+      expect.arrayContaining([{ field: 'rows.0.revenue', message: '販売室数が0なのに室料売上があります' }])
+    )
+    let row = await prisma.dailyRoomData.findFirstOrThrow({
+      where: { tenantId: TENANT_A, roomType: { code: 'STD' }, dailyData: { hotelId: HOTEL_A, date: new Date('2026-08-05T00:00:00Z') } },
+    })
+    expect(row).toMatchObject({ soldRooms: 10, revenue: 100_000 })
+
+    const consistent = await post(tokens.manager, {
+      hotelId: HOTEL_A,
+      rows: [{ date: '2026-08-05', roomTypeCode: 'STD', soldRooms: 0, revenue: 0 }],
+    })
+    expect(consistent.status, JSON.stringify(consistent.body)).toBe(200)
+    row = await prisma.dailyRoomData.findFirstOrThrow({
+      where: { tenantId: TENANT_A, roomType: { code: 'STD' }, dailyData: { hotelId: HOTEL_A, date: new Date('2026-08-05T00:00:00Z') } },
+    })
+    expect(row).toMatchObject({ soldRooms: 0, revenue: 0 })
+  })
+
   it('不正な行を含むファイルは1行も書き込まず、行番号つきのエラーを返す', async () => {
     const res = await post(tokens.manager, {
       hotelId: HOTEL_A,

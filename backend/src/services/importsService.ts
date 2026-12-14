@@ -148,22 +148,42 @@ export async function importDailyRoomDataService(input: ImportDailyRoomDataInput
   rejectRows(findDailyRoomImportRowErrors(input.rows, hotel.totalRooms, roomTypes))
 
   const roomTypeByCode = new Map(roomTypes.map((roomType) => [roomType.code.toUpperCase(), roomType]))
-  const rows = input.rows.map((row) => ({
+  const rows = input.rows.map((row, index) => ({
     row,
+    index,
     date: toDate(row.date),
     roomTypeId: roomTypeByCode.get(row.roomTypeCode.toUpperCase())?.id as string,
   }))
+  const existingRows = await prisma.dailyRoomData.findMany({
+    where: {
+      tenantId: hotel.tenantId,
+      OR: rows.map(({ date, roomTypeId }) => ({ roomTypeId, dailyData: { hotelId: hotel.id, date } })),
+    },
+    select: { roomTypeId: true, soldRooms: true, revenue: true, dailyData: { select: { date: true } } },
+  })
+
+  // optional 項目は「送らなければ残す」ため、送った値だけでなく保存後の組合せでも矛盾を見る。
+  // 例: 既存が soldRooms=10/revenue=100000 のとき soldRooms=0 だけを直すと、0室なのに売上が残る
+  const existingByKey = new Map(
+    existingRows.map((existing) => [`${existing.dailyData.date.toISOString().slice(0, 10)}:${existing.roomTypeId}`, existing])
+  )
+  const mergedErrors = new RowErrors()
+  for (const { row, index, roomTypeId } of rows) {
+    const existing = existingByKey.get(`${row.date}:${roomTypeId}`)
+    const soldRooms = row.soldRooms !== undefined ? row.soldRooms : existing?.soldRooms
+    const revenue = row.revenue !== undefined ? row.revenue : existing?.revenue
+    if (soldRooms === 0 && revenue != null && revenue > 0) {
+      mergedErrors.add(index, 'revenue', '販売室数が0なのに室料売上があります')
+    }
+  }
+  rejectRows(mergedErrors.list)
+
   return commitImport({
     hotel,
     dryRun: input.dryRun,
     dates: input.rows.map((row) => row.date),
     extra: { roomTypes: new Set(input.rows.map((row) => row.roomTypeCode.toUpperCase())).size },
-    existing: await prisma.dailyRoomData.count({
-      where: {
-        tenantId: hotel.tenantId,
-        OR: rows.map(({ date, roomTypeId }) => ({ roomTypeId, dailyData: { hotelId: hotel.id, date } })),
-      },
-    }),
+    existing: existingRows.length,
     write: async (tx) => {
       for (const { row, date, roomTypeId } of rows) {
         const dailyData = await tx.dailyData.upsert({
