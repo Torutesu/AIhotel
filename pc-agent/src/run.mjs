@@ -119,9 +119,11 @@ export async function runAgent(config, deps) {
     const expiry = now.getTime() - config.outboxMaxDays * 86_400_000
     for (const file of await outbox.list()) {
       const created = createdAtOf(file)
-      if (created && created.getTime() < expiry) {
+      if (!created || created.getTime() < expiry) {
         await outbox.remove(file)
-        const message = `${config.outboxMaxDays}日を過ぎて送れなかったデータを消しました（${file}）`
+        const message = created
+          ? `${config.outboxMaxDays}日を過ぎて送れなかったデータを消しました（${file}）`
+          : `期限を確認できない未送信データを消しました（${file}）`
         failures.push(message)
         logger.warn(message)
       } else {
@@ -170,9 +172,11 @@ export async function runAgent(config, deps) {
   if (!deps.skipBusinessDate) {
     const bd = await checkBusinessDate(config.businessDate, { workDir: config.workDir, now, latestDailyDate })
     if (!bd.ok) {
-      logger.warn(bd.message)
-      await sendReport(deps, { status: 'ABORTED', startedAt, finishedAt: new Date().toISOString(), message: bd.message })
-      return { code: EXIT.ABORTED, message: bd.message }
+      // 中断そのものとは別に、期限切れの未送信データを消した場合は報告へ残す
+      const message = failures.length > 0 ? `${bd.message} / ${failures.join('、')}` : bd.message
+      logger.warn(message)
+      await sendReport(deps, { status: 'ABORTED', startedAt, finishedAt: new Date().toISOString(), message })
+      return { code: EXIT.ABORTED, message }
     }
     logger.info(bd.message)
   }
