@@ -79,13 +79,16 @@ export interface ImportSummary {
 export async function commitImport<E extends object>(params: {
   hotel: ImportHotel
   dryRun?: boolean
-  /** 期間に使う日付（YYYY-MM-DD） */
+  /** 期間に使う開始日（YYYY-MM-DD） */
   dates: string[]
+  /** 期間に使う終了日（YYYY-MM-DD。省くと dates と同じ。イベントのように行が期間を持つ取り込みで使う） */
+  endDates?: string[]
   existing: number
   extra?: E
   write: (tx: Prisma.TransactionClient) => Promise<void>
 }): Promise<ImportSummary & E> {
   const sorted = [...params.dates].sort()
+  const sortedEnds = [...(params.endDates ?? params.dates)].sort()
   const summary = {
     dryRun: Boolean(params.dryRun),
     ...(params.extra ?? ({} as E)),
@@ -93,7 +96,7 @@ export async function commitImport<E extends object>(params: {
     created: params.dates.length - params.existing,
     updated: params.existing,
     startDate: sorted[0],
-    endDate: sorted[sorted.length - 1],
+    endDate: sortedEnds[sortedEnds.length - 1],
     tenantId: params.hotel.tenantId,
   }
   if (!params.dryRun) await prisma.$transaction(params.write, { timeout: IMPORT_TX_TIMEOUT_MS })

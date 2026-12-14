@@ -1,6 +1,7 @@
 import { prisma } from '../lib/prisma.js'
 import { NotFoundError, BadRequestError } from '../middlewares/errorHandler.js'
 import type { CreateEventInput, ImportEventsInput, UpdateEventInput } from '../lib/validators.js'
+import { commitImport, loadImportHotel, rejectRows, RowErrors, toDate, type ImportSummary } from './imports/importKit.js'
 
 /** 期間を指定しないときに返す最大件数（#90）。期間を指定すれば 366 日以内で全件 */
 export const MAX_EVENTS_WITHOUT_RANGE = 500
@@ -90,67 +91,40 @@ export async function deleteEventService(id: string, hotelId: string) {
 
 /** 取り込む行の検証（純関数）: 開始日 ≦ 終了日、ファイル内で同じ名前・同じ開始日の行が重なっていないか */
 export function findEventImportRowErrors(rows: ImportEventsInput['rows']): Array<{ field: string; message: string }> {
-  const errors: Array<{ field: string; message: string }> = []
-  const seen = new Map<string, number>()
+  const errors = new RowErrors()
   rows.forEach((row, index) => {
     if (row.startDate > row.endDate) {
-      errors.push({ field: `rows.${index}.endDate`, message: `終了日 ${row.endDate} が開始日 ${row.startDate} より前です` })
+      errors.add(index, 'endDate', `終了日 ${row.endDate} が開始日 ${row.startDate} より前です`)
     }
-    const key = `${row.name}\u0000${row.startDate}`
-    const first = seen.get(key)
-    if (first !== undefined) {
-      errors.push({ field: `rows.${index}.name`, message: `「${row.name}」（${row.startDate}〜）が ${first + 2} 行目と重複しています` })
-    } else {
-      seen.set(key, index)
-    }
+    errors.duplicate(index, 'name', `${row.name}\u0000${row.startDate}`, `「${row.name}」（${row.startDate}〜）`, 'event')
   })
-  return errors
+  return errors.list
 }
 
-export interface ImportEventsResult {
-  dryRun: boolean
-  total: number
-  created: number
-  updated: number
-  startDate: string
-  endDate: string
-  tenantId: string
-}
+export type ImportEventsResult = ImportSummary
 
 /**
  * イベントをまとめて登録する。同じホテル・同じ名前・同じ開始日のイベントは上書きする（何度取り込んでも増えない）。
- * 全行を検証してから1トランザクションで書く（1行でも不正なら何も書かない — #82 と同じ方針）
+ * 全行を検証してから1トランザクションで書く（1行でも不正なら何も書かない — imports/importKit.ts の共通部品）
  */
 export async function importEventsService(input: ImportEventsInput, userId: string): Promise<ImportEventsResult> {
-  const hotel = await prisma.hotel.findFirst({ where: { id: input.hotelId, isActive: true }, select: { id: true, tenantId: true } })
-  if (!hotel) throw new NotFoundError('ホテル')
+  const hotel = await loadImportHotel(input.hotelId)
+  rejectRows(findEventImportRowErrors(input.rows))
 
-  const errors = findEventImportRowErrors(input.rows)
-  if (errors.length > 0) throw new BadRequestError('取り込めない行があります。1行も取り込んでいません', errors)
-
-  const toDate = (v: string) => new Date(`${v}T00:00:00Z`)
   const existing = await prisma.event.findMany({
     where: { hotelId: hotel.id, OR: input.rows.map((r) => ({ name: r.name, startDate: toDate(r.startDate) })) },
     select: { id: true, name: true, startDate: true },
   })
   const existingByKey = new Map(existing.map((e) => [`${e.name}\u0000${e.startDate.toISOString().slice(0, 10)}`, e.id]))
-  const starts = input.rows.map((r) => r.startDate).sort()
-  const ends = input.rows.map((r) => r.endDate).sort()
   const updated = input.rows.filter((r) => existingByKey.has(`${r.name}\u0000${r.startDate}`)).length
 
-  const summary: ImportEventsResult = {
-    dryRun: Boolean(input.dryRun),
-    total: input.rows.length,
-    created: input.rows.length - updated,
-    updated,
-    startDate: starts[0],
-    endDate: ends[ends.length - 1],
-    tenantId: hotel.tenantId,
-  }
-  if (input.dryRun) return summary
-
-  await prisma.$transaction(
-    async (tx) => {
+  return commitImport({
+    hotel,
+    dryRun: input.dryRun,
+    dates: input.rows.map((r) => r.startDate),
+    endDates: input.rows.map((r) => r.endDate),
+    existing: updated,
+    write: async (tx) => {
       // 確認のあとに別の取り込み・登録が入っていても上書きの対象を取り違えないよう、書く直前に照合し直す
       const current = await tx.event.findMany({
         where: { hotelId: hotel.id, OR: input.rows.map((r) => ({ name: r.name, startDate: toDate(r.startDate) })) },
@@ -176,7 +150,5 @@ export async function importEventsService(input: ImportEventsInput, userId: stri
         }
       }
     },
-    { timeout: 60_000 }
-  )
-  return summary
+  })
 }
