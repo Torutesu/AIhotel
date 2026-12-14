@@ -100,13 +100,17 @@ describeIntegration('競合価格と OTB の取り込み（#9 / #24）', () => {
         hotelId: HOTEL,
         rows: [{ competitorName: '競合A', date, price1P: 16000, source: 'rakuten', observedAt: '2026-12-01T03:00:00.000Z' }],
       }
-      expect((await post('/api/v1/imports/competitor-prices', 'manager', body)).status).toBe(200)
+      const first = await post('/api/v1/imports/competitor-prices', 'manager', body)
+      expect(first.status).toBe(200)
+      expect(first.body.data).toMatchObject({ created: 1, updated: 0 })
       const stayDate = new Date(`${date}T00:00:00Z`)
       const beforeRows = await prisma.competitorRateObservation.findMany({ where: { tenantId: TENANT, stayDate } })
       const before = await prisma.competitorPriceData.findFirstOrThrow({ where: { tenantId: TENANT, date: stayDate } })
       expect(beforeRows).toHaveLength(1)
 
-      expect((await post('/api/v1/imports/competitor-prices', 'manager', body)).status).toBe(200)
+      const second = await post('/api/v1/imports/competitor-prices', 'manager', body)
+      expect(second.status).toBe(200)
+      expect(second.body.data).toMatchObject({ created: 0, updated: 0 })
       expect(await prisma.competitorRateObservation.count({ where: { tenantId: TENANT, stayDate } })).toBe(1)
       const after = await prisma.competitorPriceData.findFirstOrThrow({ where: { tenantId: TENANT, date: stayDate } })
       expect(after.updatedAt.getTime()).toBe(before.updatedAt.getTime())

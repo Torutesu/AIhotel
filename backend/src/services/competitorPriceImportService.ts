@@ -134,7 +134,7 @@ export async function importCompetitorPricesService(
       o.soldOut,
     ])
 
-  const priceMoveAlerts = await prisma.$transaction(
+  const result = await prisma.$transaction(
     async (tx) => {
       // 再送と同時実行で同じ観測を二重に入れないよう、同じホテルの取り込みを直列にする
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${hotel.id}))`
@@ -160,11 +160,12 @@ export async function importCompetitorPricesService(
       const already = new Set(existing.map((o) => observationKey(o)))
       const fresh = observations.filter((o) => !already.has(observationKey(o)))
       if (fresh.length > 0) await tx.competitorRateObservation.createMany({ data: fresh })
-      const { changes } = await rebuildRepresentatives(tx, hotel.tenantId, keys)
+      const { changes, created, updated } = await rebuildRepresentatives(tx, hotel.tenantId, keys)
       // 取り込みで代表値が大きく動いたら、取得ジョブと同じくアラートにする（#9 段階C）
-      return raisePriceMoveAlerts(tx, { hotelId: input.hotelId, tenantId: hotel.tenantId, changes, now })
+      const priceMoveAlerts = await raisePriceMoveAlerts(tx, { hotelId: input.hotelId, tenantId: hotel.tenantId, changes, now })
+      return { priceMoveAlerts, created, updated }
     },
     { timeout: 60_000 }
   )
-  return { ...summary, priceMoveAlerts }
+  return { ...summary, created: result.created, updated: result.updated, priceMoveAlerts: result.priceMoveAlerts }
 }
