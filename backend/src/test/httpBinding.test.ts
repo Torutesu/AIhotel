@@ -2,17 +2,23 @@ import express from 'express'
 import request from 'supertest'
 import { expect, it } from 'vitest'
 import { createServer, type Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
 
 it('Supertestの待受と接続先のアドレスファミリーを揃える', async () => {
   const app = express()
   app.get('/probe', (_req, res) => res.json({ source: 'test-server' }))
   const probe = request(app).get('/probe')
   const server = (probe as unknown as { app: Server }).app
-  const address = server.address()
+  const listening = new Promise<AddressInfo>((resolve, reject) => {
+    server.once('error', reject)
+    server.once('listening', () => {
+      const address = server.address()
+      if (!address || typeof address === 'string') reject(new Error('TCPサーバーではありません'))
+      else resolve(address)
+    })
+  })
   // 応答まで受けてSupertestにサーバーを閉じさせてから検証する。
-  const response = await probe
-  expect(address).not.toBeNull()
-  if (!address || typeof address === 'string') throw new Error('TCPサーバーではありません')
+  const [response, address] = await Promise.all([probe, listening])
   expect(new URL(probe.url).hostname).toBe(address.family === 'IPv6' ? '[::1]' : '127.0.0.1')
   expect(response.status).toBe(200)
   expect(response.body).toEqual({ source: 'test-server' })
