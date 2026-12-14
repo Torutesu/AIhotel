@@ -129,4 +129,19 @@ describeIntegration('日次実績の取り込み（#82）', () => {
     expect(res.status).toBe(400)
     expect(res.body.errors[0]).toMatchObject({ field: 'rows.0.date', message: '存在しない日付です' })
   })
+
+  it('未来の日付の実績は1行も書き込まず弾く', async () => {
+    const res = await post(tokens.manager, {
+      hotelId: HOTEL_A,
+      rows: [
+        { date: '2026-08-03', soldRooms: 10, totalRevenue: 100_000 },
+        { date: '2099-01-01', soldRooms: 10, totalRevenue: 100_000 },
+      ],
+    })
+    expect(res.status).toBe(400)
+    expect(res.body.errors).toEqual([
+      { field: 'rows.1.date', message: expect.stringContaining('実績は今日まで') },
+    ])
+    expect(await prisma.dailyData.count({ where: { hotelId: HOTEL_A, date: new Date('2026-08-03T00:00:00Z') } })).toBe(0)
+  })
 })

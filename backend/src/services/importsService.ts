@@ -35,10 +35,11 @@ export function computeDailyMetrics(soldRooms: number, totalRevenue: number, ava
 /**
  * スキーマでは表せない行の検証（純関数）。field は "rows.<index>.<項目>"（validate() と同じ形）
  */
-export function findImportRowErrors(rows: ImportDailyDataInput['rows'], totalRooms: number): RowError[] {
+export function findImportRowErrors(rows: ImportDailyDataInput['rows'], totalRooms: number, today: string): RowError[] {
   const errors = new RowErrors()
   rows.forEach((row, index) => {
     errors.duplicate(index, 'date', row.date, `日付 ${row.date}`)
+    if (row.date > today) errors.add(index, 'date', `日付 ${row.date} は今日 ${today} より後です（実績は今日まで）`)
     if (row.soldRooms > totalRooms) {
       errors.add(index, 'soldRooms', `販売室数 ${row.soldRooms} がホテルの客室数 ${totalRooms} を超えています`)
     }
@@ -54,7 +55,8 @@ export type ImportDailyDataResult = ImportSummary
 
 export async function importDailyDataService(input: ImportDailyDataInput): Promise<ImportDailyDataResult> {
   const hotel = await loadImportHotel(input.hotelId)
-  rejectRows(findImportRowErrors(input.rows, hotel.totalRooms))
+  const today = todayJst().toISOString().slice(0, 10)
+  rejectRows(findImportRowErrors(input.rows, hotel.totalRooms, today))
 
   const dates = input.rows.map((row) => toDate(row.date))
   // 販売可能室数を送らなかった日は、販売停止の登録から決める
