@@ -18,7 +18,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { ErrorState } from "@/components/error-state"
 import { useAuth } from "@/components/auth-provider"
 import { useApiQuery } from "@/hooks/use-api-query"
-import { api, ApiClientError, type AuditLogItem } from "@/lib/api"
+import { api, ApiClientError, type AuditLogItem, type TenantSummary } from "@/lib/api"
 
 /** 操作の種類の表示名。未知の値はそのまま出す */
 export const AUDIT_ACTION_LABELS: Record<string, string> = {
@@ -48,8 +48,13 @@ const WARNING_ACTIONS = new Set(["LOGIN_FAILED", "ACCOUNT_LOCKED", "TOKEN_REUSE_
 
 const ALL_ACTIONS = "__all__"
 
+type AuditScope = "current" | "tenant" | "platform"
+
 export function AuditLogSection() {
-  const { hotelId } = useAuth()
+  const { hotelId, user } = useAuth()
+  const isPlatformAdmin = user?.role === "PLATFORM_ADMIN"
+  const [scope, setScope] = useState<AuditScope>("current")
+  const [tenantId, setTenantId] = useState("")
   const [action, setAction] = useState(ALL_ACTIONS)
   const [from, setFrom] = useState("")
   const [to, setTo] = useState("")
@@ -57,26 +62,41 @@ export function AuditLogSection() {
   const [cursor, setCursor] = useState<string | null>(null)
   const [loadingMore, setLoadingMore] = useState(false)
 
+  const tenantsQuery = useApiQuery<TenantSummary[]>(
+    isPlatformAdmin && scope === "tenant" ? () => api.tenants() : null,
+    [isPlatformAdmin, scope],
+    "テナントの取得に失敗しました",
+  )
+  const tenants = tenantsQuery.data ?? []
+
   const filters = { action: action === ALL_ACTIONS ? undefined : action, from: from || undefined, to: to || undefined }
+  const usesCurrentTenant = !isPlatformAdmin || scope === "current"
+  const needsTenantChoice = isPlatformAdmin && scope === "tenant"
+  const canQuery = usesCurrentTenant ? Boolean(hotelId) : needsTenantChoice ? Boolean(tenantId) : true
+
   const { data, loading, error, reload } = useApiQuery(
-    hotelId
+    canQuery
       ? async () => {
-          const page = await api.auditLogs({ hotelId, ...filters })
+          const page = usesCurrentTenant
+            ? await api.auditLogs({ hotelId: hotelId!, ...filters })
+            : await api.platformAuditLogs({ tenantId: needsTenantChoice ? tenantId : undefined, ...filters })
           setMore([])
           setCursor(page.nextCursor)
           return page.items
         }
       : null,
-    [hotelId, action, from, to],
+    [hotelId, action, from, to, scope, tenantId, isPlatformAdmin],
     "監査ログの取得に失敗しました",
   )
   const items = [...(data ?? []), ...more]
 
   const loadMore = async () => {
-    if (!hotelId || !cursor) return
+    if (!cursor || !canQuery) return
     setLoadingMore(true)
     try {
-      const page = await api.auditLogs({ hotelId, ...filters, cursor })
+      const page = usesCurrentTenant
+        ? await api.auditLogs({ hotelId: hotelId!, ...filters, cursor })
+        : await api.platformAuditLogs({ tenantId: needsTenantChoice ? tenantId : undefined, ...filters, cursor })
       setMore((prev) => [...prev, ...page.items])
       setCursor(page.nextCursor)
     } catch (err) {
@@ -92,10 +112,57 @@ export function AuditLogSection() {
         <CardTitle>監査ログ</CardTitle>
         <CardDescription>
           このテナントでの操作履歴です。ログイン失敗・アカウントのロック・トークンの再利用の検知も記録されます。
+          {isPlatformAdmin && "運営はテナントに属さない記録や、ホテルが無いテナントの記録も確認できます。"}
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
         <div className="flex flex-wrap items-end gap-3">
+          {isPlatformAdmin && (
+            <>
+              <div className="space-y-1">
+                <span className="text-xs font-medium">記録の範囲</span>
+                <div role="group" aria-label="記録の範囲" className="flex flex-wrap gap-1">
+                  {(
+                    [
+                      ["current", "このホテルのテナント"],
+                      ["tenant", "テナントを指定"],
+                      ["platform", "運営・テナント外"],
+                    ] as const
+                  ).map(([value, label]) => (
+                    <Button
+                      key={value}
+                      type="button"
+                      size="sm"
+                      variant={scope === value ? "default" : "outline"}
+                      className="h-8 px-2 text-xs"
+                      aria-pressed={scope === value}
+                      onClick={() => setScope(value)}
+                    >
+                      {label}
+                    </Button>
+                  ))}
+                </div>
+              </div>
+              {scope === "tenant" && (
+                <div className="space-y-1">
+                  <Label htmlFor="audit-tenant" className="text-xs">テナント</Label>
+                  <Select value={tenantId} onValueChange={setTenantId}>
+                    <SelectTrigger id="audit-tenant" className="h-8 w-56 text-xs">
+                      <SelectValue placeholder="テナントを選択" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {tenants.map((tenant) => (
+                        <SelectItem key={tenant.id} value={tenant.id}>
+                          {tenant.name}（{tenant.code}）
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  {tenantsQuery.error && <p className="text-xs text-destructive">{tenantsQuery.error}</p>}
+                </div>
+              )}
+            </>
+          )}
           <div className="space-y-1">
             <Label htmlFor="audit-action" className="text-xs">操作</Label>
             <Select value={action} onValueChange={setAction}>
@@ -126,6 +193,8 @@ export function AuditLogSection() {
           <Skeleton className="h-40 w-full" />
         ) : error ? (
           <ErrorState message={error} onRetry={reload} />
+        ) : needsTenantChoice && !tenantId ? (
+          <p className="py-6 text-center text-sm text-muted-foreground">テナントを選択してください。</p>
         ) : items.length === 0 ? (
           <p className="py-6 text-center text-sm text-muted-foreground">条件に合う記録はありません。</p>
         ) : (

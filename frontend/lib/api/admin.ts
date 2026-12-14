@@ -415,4 +415,20 @@ export const adminEndpoints = {
       () => mockAuditLogs(params.action)
     )
   },
+
+  /** 運営だけが見る監査ログ（R-3-10）。tenantId を省略するとテナントに属さない記録 */
+  platformAuditLogs(params: {
+    tenantId?: string
+    action?: string
+    from?: string
+    to?: string
+    cursor?: string
+  }): Promise<{ items: AuditLogItem[]; nextCursor: string | null }> {
+    const query = new URLSearchParams()
+    for (const [key, value] of Object.entries(params)) if (value) query.set(key, value)
+    return withDemoFallback(
+      () => rawRequest(`/api/v1/platform/audit-logs?${query.toString()}`),
+      () => ({ items: [], nextCursor: null })
+    )
+  },
 }

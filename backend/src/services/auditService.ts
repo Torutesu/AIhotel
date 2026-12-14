@@ -2,7 +2,7 @@ import type { Prisma } from "@prisma/client"
 import { prisma } from '../lib/prisma.js'
 import { logger } from '../utils/logger.js'
 import { NotFoundError } from '../middlewares/errorHandler.js'
-import type { AuditLogQuery } from '../lib/validators.js'
+import type { AuditLogQuery, PlatformAuditLogQuery } from '../lib/validators.js'
 
 export interface AuditLogEntry {
   tenantId?: string | null
@@ -79,6 +79,40 @@ export async function writeAuditLog(entry: AuditLogEntry, transaction?: Prisma.T
   }
 }
 
+type AuditLogListQuery = Pick<AuditLogQuery, 'from' | 'to' | 'action' | 'cursor' | 'limit'>
+
+function auditLogCreatedAtFilter(query: Pick<AuditLogListQuery, 'from' | 'to'>): { gte?: Date; lt?: Date } {
+  const createdAt: { gte?: Date; lt?: Date } = {}
+  if (query.from) createdAt.gte = new Date(`${query.from}T00:00:00+09:00`)
+  if (query.to) {
+    const end = new Date(`${query.to}T00:00:00+09:00`)
+    end.setUTCDate(end.getUTCDate() + 1)
+    createdAt.lt = end
+  }
+  return createdAt
+}
+
+async function listAuditLogRows(where: Prisma.AuditLogWhereInput, query: AuditLogListQuery) {
+  const rows = await prisma.auditLog.findMany({
+    where,
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    take: query.limit + 1,
+    ...(query.cursor && { cursor: { id: query.cursor }, skip: 1 }),
+    include: { user: { select: { name: true, email: true } } },
+  })
+
+  const hasMore = rows.length > query.limit
+  const items = hasMore ? rows.slice(0, query.limit) : rows
+  return { items, nextCursor: hasMore ? items[items.length - 1].id : null }
+}
+
+function auditLogFilters(query: AuditLogListQuery): Prisma.AuditLogWhereInput {
+  return {
+    ...(query.action && { action: query.action }),
+    ...((query.from || query.to) && { createdAt: auditLogCreatedAtFilter(query) }),
+  }
+}
+
 /**
  * 監査ログの閲覧（#89）。指定したホテルが属するテナントのログだけを新しい順に返す。
  *
@@ -93,30 +127,20 @@ export async function listAuditLogsService(query: AuditLogQuery) {
     select: { tenantId: true },
   })
   if (!hotel) throw new NotFoundError('ホテル')
+  return listAuditLogRows({ tenantId: hotel.tenantId, ...auditLogFilters(query) }, query)
+}
 
-  const createdAt: { gte?: Date; lt?: Date } = {}
-  if (query.from) createdAt.gte = new Date(`${query.from}T00:00:00+09:00`)
-  if (query.to) {
-    const end = new Date(`${query.to}T00:00:00+09:00`)
-    end.setUTCDate(end.getUTCDate() + 1)
-    createdAt.lt = end
+/**
+ * 運営だけが見る監査ログ（R-3-10）。tenantId を省略するとテナントに属さない記録
+ * （運営のログイン、存在しないメールでのログイン失敗）、指定するとそのテナントの記録を返す。
+ * ホテルがまだ無いテナントもここで確認できる
+ */
+export async function listPlatformAuditLogsService(query: PlatformAuditLogQuery) {
+  if (query.tenantId) {
+    const tenant = await prisma.tenant.findUnique({ where: { id: query.tenantId }, select: { id: true } })
+    if (!tenant) throw new NotFoundError('テナント')
   }
-
-  const rows = await prisma.auditLog.findMany({
-    where: {
-      tenantId: hotel.tenantId,
-      ...(query.action && { action: query.action }),
-      ...((query.from || query.to) && { createdAt }),
-    },
-    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-    take: query.limit + 1,
-    ...(query.cursor && { cursor: { id: query.cursor }, skip: 1 }),
-    include: { user: { select: { name: true, email: true } } },
-  })
-
-  const hasMore = rows.length > query.limit
-  const items = hasMore ? rows.slice(0, query.limit) : rows
-  return { items, nextCursor: hasMore ? items[items.length - 1].id : null }
+  return listAuditLogRows({ tenantId: query.tenantId ?? null, ...auditLogFilters(query) }, query)
 }
 
 /**

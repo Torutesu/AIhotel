@@ -6,10 +6,12 @@ import {
   createTrialSchema,
   provisionTenantSchema,
   idParamSchema,
+  platformAuditLogQuerySchema,
   updateTenantSchema,
   updateTrialSchema,
 } from '../lib/validators.js'
 import { createTenant, getTenants, provisionTenant, updateTenant } from '../controllers/platformController.js'
+import { getPlatformAuditLogs } from '../controllers/auditLogsController.js'
 import { disableIpRestrictionByPlatform } from '../controllers/ipRestrictionController.js'
 import {
   createTrial,
@@ -25,6 +27,9 @@ import {
 export const platformRouter: ExpressRouter = Router()
 
 platformRouter.use(authenticate, requireRole('PLATFORM_ADMIN'))
+
+// GET /api/v1/platform/audit-logs — テナントに属さない記録・ホテルの無いテナントの記録（R-3-10）
+platformRouter.get('/audit-logs', validate(platformAuditLogQuerySchema, 'query'), getPlatformAuditLogs)
 
 // GET /api/v1/platform/tenants
 platformRouter.get('/tenants', getTenants)

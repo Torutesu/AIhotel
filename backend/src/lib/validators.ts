@@ -371,17 +371,26 @@ export const updateCompetitorSchema = createCompetitorSchema.omit({ hotelId: tru
 // Audit Log Validators（#89）
 // ======================================
 
-export const auditLogQuerySchema = z
-  .object({
-    hotelId: entityIdSchema,
-    from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, '開始日は YYYY-MM-DD 形式で指定してください').optional(),
-    to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, '終了日は YYYY-MM-DD 形式で指定してください').optional(),
-    action: z.string().regex(/^[A-Z_]{1,40}$/, '操作の種類が正しくありません').optional(),
-    // 前のページの最後の行の id（カーソル方式のページネーション）
-    cursor: entityIdSchema.optional(),
-    limit: z.coerce.number().int().min(1).max(100).default(50),
-  })
-  .refine((q) => !q.from || !q.to || q.from <= q.to, { ...ifFieldsValid, path: ['from'], message: '開始日は終了日以前にしてください' })
+const auditLogQueryBase = z.object({
+  from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, '開始日は YYYY-MM-DD 形式で指定してください').optional(),
+  to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, '終了日は YYYY-MM-DD 形式で指定してください').optional(),
+  action: z.string().regex(/^[A-Z_]{1,40}$/, '操作の種類が正しくありません').optional(),
+  // 前のページの最後の行の id（カーソル方式のページネーション）
+  cursor: entityIdSchema.optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(50),
+})
+
+const auditLogDateOrder = (q: { from?: string; to?: string }) => !q.from || !q.to || q.from <= q.to
+
+export const auditLogQuerySchema = auditLogQueryBase
+  .extend({ hotelId: entityIdSchema })
+  .refine(auditLogDateOrder, { ...ifFieldsValid, path: ['from'], message: '開始日は終了日以前にしてください' })
+
+// 運営だけが見る監査ログ（R-3-10）。tenantId を省略するとテナントに属さない記録（運営のログイン等）、
+// 指定するとそのテナントの記録（ホテルが無いテナントも含む）を返す
+export const platformAuditLogQuerySchema = auditLogQueryBase
+  .extend({ tenantId: entityIdSchema.optional() })
+  .refine(auditLogDateOrder, { ...ifFieldsValid, path: ['from'], message: '開始日は終了日以前にしてください' })
 
 // ======================================
 // Import Validators（#82）
@@ -1354,6 +1363,7 @@ export type CreateCompetitorInput = z.infer<typeof createCompetitorSchema>
 export type UpdateCompetitorInput = z.infer<typeof updateCompetitorSchema>
 export type ChangePasswordInput = z.infer<typeof changePasswordSchema>
 export type AuditLogQuery = z.infer<typeof auditLogQuerySchema>
+export type PlatformAuditLogQuery = z.infer<typeof platformAuditLogQuerySchema>
 export type ImportDailyDataInput = z.infer<typeof importDailyDataSchema>
 export type SetDayClassInput = z.infer<typeof setDayClassSchema>
 export type DayClassesQuery = z.infer<typeof dayClassesQuerySchema>
