@@ -8,6 +8,41 @@ const mocks = vi.hoisted(() => ({ roomTypeBreakdown: vi.fn(), segmentCurves: vi.
 vi.mock("@/lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api")>()
   return { ...actual, api: { roomTypeBreakdown: mocks.roomTypeBreakdown, segmentCurves: mocks.segmentCurves } }
+  it("予約が取消済みでも積み上がりがあれば空状態にしない", async () => {
+    mocks.roomTypeBreakdown.mockResolvedValue({
+      hotelId: "hotel-a",
+      year: 2026,
+      month: 8,
+      actualDays: 31,
+      source: "reservations",
+      roomTypes: [
+        {
+          roomTypeId: "t1",
+          name: "スタンダード",
+          code: "STD",
+          count: 10,
+          soldRooms: 0,
+          revenue: 0,
+          adr: null,
+          occupancy: 0,
+          revenueShare: 0,
+          roomsShare: 0,
+          lastYearSoldRooms: null,
+          lastYearRevenue: null,
+          revenueYoy: null,
+        },
+      ],
+    })
+    mocks.segmentCurves.mockResolvedValue({
+      by: "roomType",
+      reservations: 1,
+      segments: [{ key: "t1", roomNights: 0, revenue: 0, curve: [{ lead: 30, rooms: 2, lastYear: null }, { lead: 0, rooms: 0, lastYear: null }] }],
+    })
+    render(<RoomTypeAnalysisSection targetPeriod="2026-08" />)
+
+    expect(await screen.findByTestId("room-type-composition-table")).toBeTruthy()
+    expect(screen.queryByText(/部屋タイプ別の実績はまだありません/)).toBeNull()
+  })
 })
 vi.mock("@/components/auth-provider", () => ({ useAuth: () => ({ hotelId: "hotel-a" }) }))
 vi.mock("@/components/app-state-provider", () => ({
@@ -16,6 +51,41 @@ vi.mock("@/components/app-state-provider", () => ({
 vi.mock("recharts", async (importOriginal) => {
   const actual = await importOriginal<typeof import("recharts")>()
   return { ...actual, ResponsiveContainer: ({ children }: { children: React.ReactNode }) => <div style={{ width: 400, height: 200 }}>{children}</div> }
+  it("予約が取消済みでも積み上がりがあれば空状態にしない", async () => {
+    mocks.roomTypeBreakdown.mockResolvedValue({
+      hotelId: "hotel-a",
+      year: 2026,
+      month: 8,
+      actualDays: 31,
+      source: "reservations",
+      roomTypes: [
+        {
+          roomTypeId: "t1",
+          name: "スタンダード",
+          code: "STD",
+          count: 10,
+          soldRooms: 0,
+          revenue: 0,
+          adr: null,
+          occupancy: 0,
+          revenueShare: 0,
+          roomsShare: 0,
+          lastYearSoldRooms: null,
+          lastYearRevenue: null,
+          revenueYoy: null,
+        },
+      ],
+    })
+    mocks.segmentCurves.mockResolvedValue({
+      by: "roomType",
+      reservations: 1,
+      segments: [{ key: "t1", roomNights: 0, revenue: 0, curve: [{ lead: 30, rooms: 2, lastYear: null }, { lead: 0, rooms: 0, lastYear: null }] }],
+    })
+    render(<RoomTypeAnalysisSection targetPeriod="2026-08" />)
+
+    expect(await screen.findByTestId("room-type-composition-table")).toBeTruthy()
+    expect(screen.queryByText(/部屋タイプ別の実績はまだありません/)).toBeNull()
+  })
 })
 
 describe("RoomTypeAnalysisSection", () => {
@@ -116,5 +186,41 @@ describe("RoomTypeAnalysisSection", () => {
 
     expect(await screen.findByText(/部屋タイプ別の実績はまだありません/)).toBeTruthy()
     expect(screen.queryByTestId("room-type-composition-table")).toBeNull()
+  })
+
+  it("予約が取消済みでも積み上がりがあれば空状態にしない", async () => {
+    mocks.roomTypeBreakdown.mockResolvedValue({
+      hotelId: "hotel-a",
+      year: 2026,
+      month: 8,
+      actualDays: 31,
+      source: "reservations",
+      roomTypes: [
+        {
+          roomTypeId: "t1",
+          name: "スタンダード",
+          code: "STD",
+          count: 10,
+          soldRooms: 0,
+          revenue: 0,
+          adr: null,
+          occupancy: 0,
+          revenueShare: 0,
+          roomsShare: 0,
+          lastYearSoldRooms: null,
+          lastYearRevenue: null,
+          revenueYoy: null,
+        },
+      ],
+    })
+    mocks.segmentCurves.mockResolvedValue({
+      by: "roomType",
+      reservations: 1,
+      segments: [{ key: "t1", roomNights: 0, revenue: 0, curve: [{ lead: 30, rooms: 2, lastYear: null }, { lead: 0, rooms: 0, lastYear: null }] }],
+    })
+    render(<RoomTypeAnalysisSection targetPeriod="2026-08" />)
+
+    expect(await screen.findByTestId("room-type-composition-table")).toBeTruthy()
+    expect(screen.queryByText(/部屋タイプ別の実績はまだありません/)).toBeNull()
   })
 })

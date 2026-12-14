@@ -14,7 +14,7 @@ import { useApiQuery } from "@/hooks/use-api-query"
 import { api, type RoomTypeBreakdown } from "@/lib/api"
 import { monthLabel, parseMonthStr } from "@/lib/date"
 import { useTargetPeriod, type AnalysisSectionProps } from "@/components/analysis/section-props"
-import { attachCurves, CompositionShareCharts, CompositionTable, SegmentMonthCurveChart, type CompositionRow } from "@/components/analysis/composition-view"
+import { attachCurves, CompositionShareCharts, CompositionTable, SegmentMonthCurveChart, hasMeaningfulCurve, type CompositionRow } from "@/components/analysis/composition-view"
 
 export function RoomTypeAnalysisSection(props: AnalysisSectionProps) {
   const { hotelId } = useAuth()
@@ -32,7 +32,6 @@ export function RoomTypeAnalysisSection(props: AnalysisSectionProps) {
     "部屋タイプ別の予約の積み上がりの取得に失敗しました",
   )
   const roomTypes = useMemo(() => data?.roomTypes ?? [], [data])
-  const hasActuals = data?.source === "daily" ? (data.actualDays ?? 0) > 0 : roomTypes.some((t) => (t.soldRooms ?? 0) > 0 || t.revenue > 0)
   const rows = useMemo<CompositionRow[]>(
     () =>
       attachCurves(
@@ -61,6 +60,9 @@ export function RoomTypeAnalysisSection(props: AnalysisSectionProps) {
       ),
     [roomTypes, curves.data],
   )
+  const hasActuals = data?.source === "daily"
+    ? (data.actualDays ?? 0) > 0
+    : roomTypes.some((t) => (t.soldRooms ?? 0) > 0 || t.revenue > 0) || rows.some((r) => hasMeaningfulCurve(r.curve))
 
   return (
     <Card>
