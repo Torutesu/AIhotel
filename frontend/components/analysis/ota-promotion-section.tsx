@@ -38,6 +38,7 @@ import {
   type OtaPromotionInput,
 } from "@/lib/api"
 import { formatRooms, formatYen } from "@/lib/format"
+import { todayJstStr } from "@/lib/date"
 import { cn } from "@/lib/utils"
 import { canManage } from "@shared/types"
 
@@ -49,8 +50,6 @@ const LAST_YEAR_LABELS: Record<OtaLastYear, string> = { JOINED: "参加", DECLIN
 const SELECT_CLASS =
   "flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
 
-const pad = (n: number) => String(n).padStart(2, "0")
-const iso = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
 const fmtDate = (s: string) => `${Number(s.slice(5, 7))}/${Number(s.slice(8, 10))}`
 const fmtRange = (a: string | null, b: string | null) => (a && b ? `${fmtDate(a)}〜${fmtDate(b)}` : "-")
 /** 取得の時刻（ISO）を JST の M/D に */
@@ -151,7 +150,7 @@ const errorMessage = (e: unknown, fallback: string) => (e instanceof ApiClientEr
 export function OtaPromotionSection() {
   const { hotelId, user } = useAuth()
   const editable = canManage(user?.role)
-  const todayIso = useMemo(() => iso(new Date()), [])
+  const todayIso = useMemo(() => todayJstStr(), [])
 
   const { data, loading, error, reload } = useApiQuery(
     hotelId

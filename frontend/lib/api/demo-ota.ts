@@ -1,14 +1,14 @@
 // デモモード（NEXT_PUBLIC_DEMO_MODE=true）の OTA 販促・OTA アカウント（c分析06）。
 // 今日を基準に日付を作る（処理期限が過ぎたものと、これからのものを混ぜる）。一休.com はパスワードの期限切れで取得に失敗した例
 
+import { startOfTodayJst } from "@/lib/date"
 import type { OtaAccount, OtaPromotion } from "./types"
 
 const pad = (n: number) => String(n).padStart(2, "0")
 const iso = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
 
 function todayLocal(): Date {
-  const now = new Date()
-  return new Date(now.getFullYear(), now.getMonth(), now.getDate())
+  return startOfTodayJst()
 }
 
 export function mockOtaPromotions(today: Date = todayLocal()): OtaPromotion[] {

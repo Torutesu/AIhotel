@@ -15,7 +15,7 @@ import { ErrorState } from "@/components/error-state"
 import { useAuth } from "@/components/auth-provider"
 import { useApiQuery } from "@/hooks/use-api-query"
 import { api, ApiClientError, type PricingSimulation } from "@/lib/api"
-import { daysInMonth, monthLabel, startOfToday, toDateStr } from "@/lib/date"
+import { daysInMonth, monthLabel, startOfTodayJst, toDateStr } from "@/lib/date"
 import { formatPercent as pct, formatYen as yen } from "@/lib/format"
 import { canManage, ROLE_LABELS } from "@shared/types"
 
@@ -60,7 +60,7 @@ export function LandingForecastSummary({
 
   // 再計算できる期間。バックエンドは過去日の startDate を拒否するため本日以降に丸める
   const recomputeRange = useMemo(() => {
-    const today = startOfToday()
+    const today = startOfTodayJst()
     const monthStart = new Date(year, month - 1, 1)
     const monthEnd = new Date(year, month - 1, daysInMonth(year, month))
     const start = monthStart < today ? today : monthStart

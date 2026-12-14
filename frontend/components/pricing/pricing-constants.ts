@@ -4,6 +4,7 @@ import { EVENT_TYPE_OPTIONS } from "@/components/pricing/event-dialog"
 import type { DayClassValue, PricingCalendarDay } from "@/lib/api"
 import type { Event as HotelEvent } from "@shared/types"
 import { JP_HOLIDAYS } from "@/lib/jp-holidays-data"
+import { startOfTodayJst } from "@/lib/date"
 
 export function eventTypeLabel(type: string): string {
   return EVENT_TYPE_OPTIONS.find((o) => o.value === type)?.label ?? type
@@ -180,7 +181,7 @@ export function saleOpenStatus(
   year: number,
   month: number,
   daysBefore: number | null | undefined,
-  today = new Date(),
+  today = startOfTodayJst(),
 ): { state: "before" | "partial" | "open"; firstOpen: Date; lastOpen: Date; openedThrough: Date | null } | null {
   if (daysBefore == null || daysBefore <= 0) return null
   const start = new Date(today.getFullYear(), today.getMonth(), today.getDate())

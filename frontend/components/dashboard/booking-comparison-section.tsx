@@ -8,11 +8,12 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { ErrorState } from "@/components/error-state"
 import type { BookingBalance, BookingComparison } from "@shared/pricing/reservation-comparison"
+import { todayJstStr } from "@/lib/date"
 import { KPI_EMPTY } from "@shared/pricing"
 
 export function BookingComparisonSection({year,month}:{year:number;month:number}) {
  const {hotelId}=useAuth()
- const today=new Date(Date.now()+9*3600000).toISOString().slice(0,10)
+ const today=todayJstStr()
  const oldest=new Date(Date.parse(today)-365*86400000).toISOString().slice(0,10)
  const [date,setDate]=useState(()=>new Date(Date.parse(today)-30*86400000).toISOString().slice(0,10))
  const valid=/^\d{4}-\d{2}-\d{2}$/.test(date)&&date>=oldest&&date<=today

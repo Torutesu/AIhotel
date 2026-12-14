@@ -21,7 +21,7 @@ import { api, type DailyPerformance, type DashboardKpi } from "@/lib/api"
 import { DailyVarianceTable } from "@/components/analysis/daily-variance-table"
 import { summarizeFigures } from "@/components/analysis/performance-variance"
 import { VarianceDayCharts, VarianceMonthCharts } from "@/components/analysis/variance-charts"
-import { DAY_NAMES, monthLabel, parseDateStr, parseMonthStr } from "@/lib/date"
+import { DAY_NAMES, monthLabel, parseDateStr, parseMonthStr, startOfTodayJst } from "@/lib/date"
 import { formatPercent, formatRooms, formatYen } from "@/lib/format"
 
 interface DailyRow {
@@ -76,7 +76,7 @@ export function DailyPerformanceSection({
   const { hotelId } = useAuth()
 
   const [internalTargetMonth, setInternalTargetMonth] = useState(() => {
-    const now = new Date()
+    const now = startOfTodayJst()
     return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`
   })
   const targetMonth = targetMonthProp ?? internalTargetMonth

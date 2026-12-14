@@ -3,6 +3,7 @@ import { MAX_PRICE_RANKS } from '@shared/validation'
 import type { RankApprovalState } from '@shared/types'
 import { applyRankApproval, keepRankError, rankChangesError, withPreviousDayRanks } from '@shared/pricing'
 import { MOCK_HOTEL_ID } from '@/lib/api/demo-identity'
+import { todayJstStr } from '@/lib/date'
 import { mockRoomTypes, getMockPriceRanks } from '@/lib/api/demo-data'
 import { DemoTrialError } from '../core'
 import type { DemoKv } from './kv'
@@ -25,7 +26,7 @@ export async function demoApproveRanks(kv: DemoKv, cookie: string | undefined, i
   const actor = await verifyTrialApprovalPassword(kv,cookie,input.password,ip)
   const {hotelId,year,month,expectedVersion,changes} = input
   const types=mockRoomTypes(hotelId).filter(t=>t.isActive), ranks=getMockPriceRanks(hotelId).filter(r=>r.isActive)
-  const today = new Date(Date.now()+9*60*60*1000).toISOString().slice(0,10)
+  const today = todayJstStr()
   const invalid=rankChangesError(changes,year,month,today,types.map(t=>t.id),ranks.map(r=>r.rank))
   if(invalid)throw new DemoTrialError(400,invalid)
   const key=`pricing:approved:${actor.id}:${year}-${month}`

@@ -15,7 +15,7 @@ import { ErrorState } from "@/components/error-state"
 import { api, ApiClientError, type DashboardKpi, type PricingCalendar } from "@/lib/api"
 import { useApiQuery } from "@/hooks/use-api-query"
 import { LabeledMonthPicker } from "@/components/month-picker"
-import { parseMonthStr } from "@/lib/date"
+import { parseMonthStr, startOfTodayJst } from "@/lib/date"
 import { monthlyOnHand } from "@/lib/kpi-on-hand"
 import { formatDor, formatPercent, formatRatio, formatYen, isRatioNegative as ratioNegative } from "@/lib/format"
 
@@ -341,12 +341,13 @@ export function KpiProgressSection({
       guestUnitPrice: "客単価",
     }
 
+    const now = startOfTodayJst()
+    const currentMonthNumber = now.getFullYear() * 12 + now.getMonth() + 1
     const rows = ALL_KPI_KEYS.filter((key) => visibleKpiKeys.includes(key)).map((key) => ({
       key,
       label: labels[key],
       values: spanKpis.map((k) => {
-        const now = new Date()
-        const currentOrFuture = k.year * 12 + k.month >= now.getFullYear() * 12 + now.getMonth() + 1
+        const currentOrFuture = k.year * 12 + k.month >= currentMonthNumber
         if (!currentOrFuture) return formatters[key](k)
         const c = trendCalendars?.find(c => c.hotelId === hotelId && c.year === k.year && c.month === k.month) ?? null
         const value = monthlyOnHand(c)[key]

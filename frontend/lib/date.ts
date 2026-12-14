@@ -45,8 +45,8 @@ export function parseMonthStr(value: string): { year: number; month: number } {
   const [yearStr, monthStr] = value.split("-")
   const year = Number.parseInt(yearStr ?? "", 10)
   const month = Number.parseInt(monthStr ?? "", 10)
-  const now = new Date()
   if (!Number.isFinite(year) || !Number.isFinite(month) || month < 1 || month > 12) {
+    const now = startOfTodayJst()
     return { year: now.getFullYear(), month: now.getMonth() + 1 }
   }
   return { year, month }
@@ -108,8 +108,11 @@ export function todayJstStr(now: Date = new Date()): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Tokyo", year: "numeric", month: "2-digit", day: "2-digit" }).format(now)
 }
 
-/** 今日の 0 時（ローカルタイム） */
-export function startOfToday(): Date {
-  const now = new Date()
-  return new Date(now.getFullYear(), now.getMonth(), now.getDate())
+/**
+ * 日本時間の今日を、その日付のローカル0時の Date にする。
+ * 加減算や getFullYear/getMonth/getDate をカレンダー日として扱う画面では new Date() ではなくこちらを使う
+ * （ブラウザが日本以外の時間帯でも、backend の「今日」とずれない）
+ */
+export function startOfTodayJst(now: Date = new Date()): Date {
+  return parseDateStr(todayJstStr(now))
 }

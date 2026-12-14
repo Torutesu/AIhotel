@@ -18,7 +18,7 @@ import { ErrorState } from "@/components/error-state"
 import { useAuth } from "@/components/auth-provider"
 import { useWeekend } from "@/hooks/use-weekend"
 import { api, ApiClientError, type CompetitorPrices } from "@/lib/api"
-import { DAY_NAMES, toDateStr } from "@/lib/date"
+import { DAY_NAMES, parseDateStr, toDateStr, todayJstStr } from "@/lib/date"
 import { formatPt, formatSignedYen, formatYen as yen } from "@/lib/format"
 
 /**
@@ -69,9 +69,9 @@ export function DailyCompetitorSection() {
   const { isWeekendDow } = useWeekend()
 
   // ---- 競合価格比較（実データ: api.competitorPrices。日付選択による1週間単位表示） ----
-  const [weekStart, setWeekStart] = useState(() => toDateStr(new Date()))
+  const [weekStart, setWeekStart] = useState(() => todayJstStr())
   const weekEnd = useMemo(() => {
-    const d = new Date(weekStart)
+    const d = parseDateStr(weekStart)
     d.setDate(d.getDate() + 6)
     return toDateStr(d)
   }, [weekStart])
@@ -104,7 +104,7 @@ export function DailyCompetitorSection() {
   }, [loadCompetitorPrices])
 
   const shiftWeek = (deltaDays: number) => {
-    const d = new Date(weekStart)
+    const d = parseDateStr(weekStart)
     d.setDate(d.getDate() + deltaDays)
     setWeekStart(toDateStr(d))
   }
@@ -130,7 +130,7 @@ export function DailyCompetitorSection() {
 
     const dates = competitorData.ownPrices.map((p) => p.date)
     return dates.map((date) => {
-      const d = new Date(date)
+      const d = parseDateStr(date)
       const own = ownByDate.get(date)
       const result: CompetitorComparisonRow = {
         date: `${d.getMonth() + 1}/${d.getDate()}`,
@@ -168,7 +168,7 @@ export function DailyCompetitorSection() {
               </Button>
               <DatePicker
                 id="competitor-week-start"
-                value={new Date(weekStart)}
+                value={parseDateStr(weekStart)}
                 onChange={(date) => date && setWeekStart(toDateStr(date))}
                 placeholder="開始日を選択"
                 ariaLabel="競合価格比較の表示週の開始日"

@@ -6,6 +6,7 @@
 
 import type { Event as HotelEvent } from "@shared/types"
 import { toRoomTypeDay, highestDemandAlert } from "@shared/pricing"
+import { startOfTodayJst } from "@/lib/date"
 import { createSeededRandom } from "@/lib/format"
 import { MOCK_HOTEL } from "./client"
 import {
@@ -49,7 +50,7 @@ function startOfLocalDay(date: Date): Date {
   return new Date(date.getFullYear(), date.getMonth(), date.getDate())
 }
 
-function leadDays(stay: Date, today = startOfLocalDay(new Date())): number {
+function leadDays(stay: Date, today = startOfTodayJst()): number {
   return Math.round((startOfLocalDay(stay).getTime() - today.getTime()) / DAY_MS)
 }
 
@@ -146,7 +147,7 @@ function demoDailyBudgets(year: number, month: number, weights: number[]) {
 /** 料金カレンダーのデモに、予算・オンハンド・想定売上・日のタイプを足す */
 export function enrichMockPricingCalendar(calendar: ReturnType<typeof mockPricingCalendar>): PricingCalendar {
   const totalRooms = MOCK_HOTEL.totalRooms
-  const today = startOfLocalDay(new Date())
+  const today = startOfTodayJst()
   const curves = calendar.calendar.map((day) => {
     const stay = new Date(`${day.date}T00:00:00`)
     const finalOccupancy = day.actualOccupancy ?? day.predictedOccupancy ?? 0.7
@@ -491,7 +492,7 @@ export function mockDaySimulation(hotelId: string, date: string, rank?: number):
 /** 日別パフォーマンスのデモ（実績・日割り予算・AI の予測・前年同曜日） */
 export function mockDailyPerformance(hotelId: string, year: number, month: number): DailyPerformance {
   const totalRooms = MOCK_HOTEL.totalRooms
-  const today = startOfLocalDay(new Date())
+  const today = startOfTodayJst()
   const boost = mockSeasonBoost(month)
   const numDays = mockDaysInMonth(year, month)
   const metrics = (rooms: number, adr: number): DayMetrics => ({
@@ -611,7 +612,7 @@ export function mockDayOfWeekBreakdown(hotelId: string, year: number, month: num
 /** 日のタイプ別パフォーマンスのデモ（日ごとの型は料金カレンダーのデモと同じ判定） */
 export function mockDayTypeBreakdown(hotelId: string, year: number, month: number): DayTypeBreakdown {
   const { days, totalRooms } = mockDailyPerformance(hotelId, year, month)
-  const today = startOfLocalDay(new Date())
+  const today = startOfTodayJst()
   const groups = new Map<string, DailyPerformance["days"]>()
   let untypedDays = 0
   for (const d of days) {
@@ -690,7 +691,7 @@ let mockNewHotels: NewHotelOpening[] | null = null
 
 export function getMockNewHotels(hotelId: string): NewHotelOpening[] {
   if (mockNewHotels) return mockNewHotels
-  const today = new Date()
+  const today = startOfTodayJst()
   const day = (offset: number) => toLocalDateStr(new Date(today.getFullYear(), today.getMonth(), today.getDate() + offset))
   mockNewHotels = [
     { id: "mock-new-hotel-1", hotelId, name: "ステーションホテル新館", openingDate: day(45), rooms: 220, category: "ビジネス", location: "駅北口", distanceKm: 0.4, expectedImpact: "high", notes: "同価格帯。開業月は割引販売の見込み" },

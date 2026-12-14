@@ -39,6 +39,7 @@ import {
   type UpsertBudgetsRequest,
 } from "@/lib/api"
 import { formatGuests, formatPercent, formatYen } from "@/lib/format"
+import { startOfTodayJst } from "@/lib/date"
 import { canManage, ROLE_LABELS } from "@shared/types"
 
 /** 入力欄を持つ項目。budgetRooms / lastYearRooms はバックエンドが稼働率から導出する */
@@ -142,7 +143,7 @@ export function BudgetSection() {
   const { hotelId, user } = useAuth()
   const canEdit = canManage(user?.role)
 
-  const currentYear = new Date().getFullYear()
+  const currentYear = startOfTodayJst().getFullYear()
   const [year, setYear] = useState(currentYear)
   const [draft, setDraft] = useState<Record<number, DraftRow>>({})
   const [errors, setErrors] = useState<Record<string, string>>({})

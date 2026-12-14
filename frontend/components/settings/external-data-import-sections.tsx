@@ -10,7 +10,7 @@ import { useState } from "react"
 import { CsvImportCard } from "@/components/settings/csv-import-card"
 import { LabeledMonthPicker } from "@/components/month-picker"
 import { api } from "@/lib/api"
-import { daysInMonth, parseMonthStr, toMonthStr } from "@/lib/date"
+import { daysInMonth, parseMonthStr, startOfTodayJst, toMonthStr } from "@/lib/date"
 import {
   BOOKING_CURVE_CSV_TEMPLATE,
   COMPETITOR_PRICE_CSV_TEMPLATE,
@@ -91,7 +91,7 @@ export function stayRangeOf(monthStr: string): { stayFrom: string; stayTo: strin
 
 /** 前月（予約明細から作るときの既定の対象月） */
 function previousMonthStr(): string {
-  const d = new Date()
+  const d = startOfTodayJst()
   d.setDate(1)
   d.setMonth(d.getMonth() - 1)
   return toMonthStr(d)

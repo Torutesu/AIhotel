@@ -16,7 +16,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { ErrorState } from "@/components/error-state"
 import { useAuth } from "@/components/auth-provider"
 import { useApiQuery } from "@/hooks/use-api-query"
-import { DAY_NAMES, toDateStr } from "@/lib/date"
+import { DAY_NAMES, startOfTodayJst, toDateStr } from "@/lib/date"
 import { formatPercent, formatPt, formatSignedPercent } from "@/lib/format"
 import type { ChartTooltipProps } from "@/lib/chart-tooltip"
 import { api, type BookingCurve, type MonthPace } from "@/lib/api"
@@ -94,7 +94,7 @@ function PaceChartRow({ rows, resultLabel }: { rows: DayPaceRow[]; resultLabel: 
 }
 
 /** 今日から月末までの日数 */
-function daysUntilMonthEnd(year: number, month: number, today = new Date()): number {
+function daysUntilMonthEnd(year: number, month: number, today = startOfTodayJst()): number {
   const end = new Date(year, month, 0)
   const start = new Date(today.getFullYear(), today.getMonth(), today.getDate())
   return Math.round((end.getTime() - start.getTime()) / 86_400_000)

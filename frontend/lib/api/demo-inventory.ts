@@ -1,5 +1,6 @@
 // 在庫表のデモデータ（デモモードでバックエンドに繋がらないときだけ使う。日付から決まる）
 
+import { startOfTodayJst, toDateStr } from "@/lib/date"
 import { createSeededRandom } from "@/lib/format"
 import type { ChannelGrowthResponse, InventoryGroupFigures, InventoryResponse } from "./types"
 
@@ -53,14 +54,15 @@ export function mockInventory(totalRooms: number, start: string, days: number, c
       sellable: totalRemaining + group.wash,
     }
   })
-  const compare = new Date(Date.now() - compareDays * DAY_MS).toISOString().slice(0, 10)
+  const compareToday = startOfTodayJst()
+  const compare = toDateStr(new Date(compareToday.getFullYear(), compareToday.getMonth(), compareToday.getDate() - compareDays))
   return { start, days, compareDays, compareDate: compare, roomTypes, totalRooms: total, hasReservations: true, groupTypes: GROUP_TYPES, washRates: { AGT企画団体: 0.25 }, rows }
 }
 
 /** 伸び率の高いサイトのデモデータ（デモモードでバックエンドに繋がらないときだけ。数字はすべてサンプル） */
 export function mockChannelGrowth(days: number): ChannelGrowthResponse {
-  const today = new Date()
-  const iso = (offset: number) => new Date(today.getTime() + offset * DAY_MS).toISOString().slice(0, 10)
+  const today = startOfTodayJst()
+  const iso = (offset: number) => toDateStr(new Date(today.getFullYear(), today.getMonth(), today.getDate() + offset))
   const channels = [
     { channel: "RAKUTEN", name: "楽天トラベル", roomNights: 42, previousRoomNights: 30, revenue: 1_260_000 },
     { channel: "JALAN", name: "じゃらんnet", roomNights: 35, previousRoomNights: 31, revenue: 980_000 },

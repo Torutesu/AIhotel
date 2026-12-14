@@ -49,6 +49,7 @@ import { currentTrialId } from "@/lib/demo-trials/link"
 import { analysisEndpoints } from "./analysis"
 import { mockInventory, mockChannelGrowth } from "./demo-inventory"
 import { externalSignalsEndpoints } from "./externalSignals"
+import { todayJstStr } from "@/lib/date"
 
 /** AI チャットを待つ上限（ミリ秒） */
 export const CHAT_TIMEOUT_MS = 60_000
@@ -315,7 +316,7 @@ export const api = {
     return withDemoFallback(
       () => rawRequest(`/api/v1/dashboard/bookings/comparison?${new URLSearchParams({hotelId, year:String(year), month:String(month), baseDate})}`),
       () => {
-        const today = new Date(Date.now()+9*3600000).toISOString().slice(0,10)
+        const today = todayJstStr()
         const date = (offset:number) => new Date(Date.UTC(year,month-1,1+offset)).toISOString().slice(0,10)
         const rows: BookingLedgerRow[] = Array.from({length:80},(_,i)=>({bookedDate:date(-180+i*2),checkInDate:date(i%28), nights:2, rooms:1+i%3, revenue:24000+(i%5)*5000, guests:2, cancelledDate:i%9===0?date(-10):null}))
         return {hotelId,year,month,baseDate,currentDate:today,records:rows.length,source:'sample' as const,
