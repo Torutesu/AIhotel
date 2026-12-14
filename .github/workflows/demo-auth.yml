@@ -16,10 +16,10 @@ on:
       - 'pnpm-lock.yaml'
       - '.github/workflows/demo-auth.yml'
 jobs:
-  demo-auth-chromium:
-    name: demo-auth (Chromium)
+  demo-auth:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    # 通常は10分以内だが、WebKit の依存パッケージ導入が遅い runner では 20 分を超えることがある。
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -31,43 +31,16 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: ~/.cache/ms-playwright
-          key: ${{ runner.os }}-playwright-chromium-${{ hashFiles('e2e/package.json') }}
-      - run: pnpm --filter @hotel-revenue-system/e2e exec playwright install --with-deps chromium
+          key: ${{ runner.os }}-playwright-demo-auth-${{ hashFiles('e2e/package.json') }}
+      - run: pnpm --filter @hotel-revenue-system/e2e exec playwright install --with-deps chromium webkit
       # 各設定がローカルfixture KVを起動する。本番の資格情報は渡さない。
       - run: pnpm --filter @hotel-revenue-system/e2e exec playwright test --config playwright.demo.config.ts
       - run: pnpm --filter @hotel-revenue-system/e2e exec playwright test --config playwright.public-demo.config.ts
-      # 失敗した画面の状態を捨てずに調査できるようにする。fixture専用で、本番の資格情報は含まない。
-      - uses: actions/upload-artifact@v4
-        if: failure()
-        with:
-          name: demo-auth-chromium-failure
-          path: e2e/test-results/
-          retention-days: 7
-
-  demo-auth-webkit:
-    name: demo-auth (WebKit)
-    runs-on: ubuntu-latest
-    # WebKit は依存パッケージが多く、Chromium と同じ job に入れると 20 分を超えることがある。
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version-file: .nvmrc
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - uses: actions/cache@v4
-        with:
-          path: ~/.cache/ms-playwright
-          key: ${{ runner.os }}-playwright-webkit-${{ hashFiles('e2e/package.json') }}
-      - run: pnpm --filter @hotel-revenue-system/e2e exec playwright install --with-deps webkit
-      # 各設定がローカルfixture KVを起動する。本番の資格情報は渡さない。
       - run: pnpm --filter @hotel-revenue-system/e2e exec playwright test --config playwright.auth-webkit.config.ts
       # 失敗した画面の状態を捨てずに調査できるようにする。fixture専用で、本番の資格情報は含まない。
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: demo-auth-webkit-failure
+          name: demo-auth-failure
           path: e2e/test-results/
           retention-days: 7
