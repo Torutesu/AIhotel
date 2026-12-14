@@ -117,7 +117,7 @@ export function ReservationImportSection() {
       }
       templateFileName="予約明細テンプレート.csv"
       template={RESERVATION_CSV_TEMPLATE}
-      maxRows={10000}
+      maxRows={70000}
       parse={parseReservationCsv}
       submit={(hotelId, rows, dryRun) => api.importReservations(hotelId, stayFrom, stayTo, rows, dryRun)}
       describe={(summary, phase) => {
