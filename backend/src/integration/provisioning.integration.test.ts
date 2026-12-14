@@ -326,6 +326,17 @@ describeIntegration('新しいテナントの立ち上げと、開業直後の�
     // 退役したタイプの在籍時の室数は分からないので、分母を推測して稼働率を出さない
     expect(freeRoomTypeByDate.body.data.rows).toContainEqual({ axis1: iso(stay), axis2: '退役タイプ（RET）', value: null })
 
+    // 退役したタイプの停止が絡む日は、残ったタイプへその停止を波及させず分母不明にする
+    await prisma.roomClosure.create({
+      data: { tenantId, hotelId, roomTypeId: retiredType.id, kind: 'OUT_OF_ORDER', startDate: stay, endDate: stay, rooms: 5 },
+    })
+    const freeWithRetiredClosure = await request(app)
+      .get(`/api/v1/analysis/free?hotelId=${hotelId}&year=${y}&month=${m}&axis1=date&axis2=roomType&metric=occupancy`)
+      .set('Authorization', `Bearer ${tokens.newAdmin}`)
+    expect(freeWithRetiredClosure.status, JSON.stringify(freeWithRetiredClosure.body)).toBe(200)
+    expect(freeWithRetiredClosure.body.data.rows).toContainEqual({ axis1: iso(stay), axis2: 'スタンダード（STD）', value: null })
+    expect(freeWithRetiredClosure.body.data.rows).toContainEqual({ axis1: iso(stay), axis2: 'ラージ（LRG）', value: null })
+
     const freeSegment = await request(app)
       .get(`/api/v1/analysis/free?hotelId=${hotelId}&year=${y}&month=${m}&axis1=segment&metric=rooms`)
       .set('Authorization', `Bearer ${tokens.newAdmin}`)

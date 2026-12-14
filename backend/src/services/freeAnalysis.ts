@@ -252,9 +252,14 @@ async function loadRoomTypeCapacityOf(hotelId: string, totalRooms: number, start
   ])
   const roomTypeByCode = new Map(roomTypes.map((t) => [t.code.trim().toUpperCase(), t]))
   const actualByDate = new Map(actuals.map((a) => [a.date.getTime(), a.availableRooms as number]))
+  const activeIds = new Set(roomTypes.map((t) => t.id))
+  const retiredTypeClosures = closures.filter((c) => c.roomTypeId != null && !activeIds.has(c.roomTypeId))
   return (code, date) => {
     const roomType = roomTypeByCode.get(code)
     if (!roomType) return null
+    // 退役したタイプの停止が実績に入っているかは、ホテル全体の販売可能室数だけでは分からない。
+    // 他のタイプにその分を波及させるより、分母不明として出さない
+    if (closedRoomsOn(retiredTypeClosures, date) > 0) return null
     return allocateRoomTypeCapacity({
       totalRooms,
       roomTypes,
