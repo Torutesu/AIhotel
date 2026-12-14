@@ -120,6 +120,14 @@ describeIntegration('部屋タイプ別の日次実績の取り込み（R-4-4）
     })
     expect(parent).toMatchObject({ soldRooms: null, totalRevenue: null, guests: null })
 
+    // 外部キー用の親行だけでは、日別パフォーマンスを実績日として扱わない
+    const performance = await request(app)
+      .get(`/api/v1/analysis/daily-performance?hotelId=${HOTEL_A}&year=2026&month=8`)
+      .set('Authorization', `Bearer ${tokens.manager}`)
+    expect(performance.status, JSON.stringify(performance.body)).toBe(200)
+    const performanceDay = performance.body.data.days.find((day: { date: string }) => day.date === '2026-08-01')
+    expect(performanceDay?.actual).toBeNull()
+
     const saved = await roomRowsInDb()
     expect(saved).toHaveLength(2)
     expect(saved[0]).toMatchObject({ priceRank: 12, price1P: 20_000, soldRooms: 30, revenue: 600_000 })
