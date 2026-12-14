@@ -266,3 +266,15 @@ test('既存値を残す取り込みでは、sum の列が行に無ければ送�
   const legacy = convertRows(table, columns, DATASETS['ota-channel-data'].fields)
   assert.equal(legacy.rows[0].revenue, null)
 })
+
+test('review-scores: 行が短く終わった任意項目は送らず、末尾の空欄だけを null にする', () => {
+  const t = toTable(parseCsv('取得日,取得元,評価点,口コミ件数\n2026/12/01,rakuten,4.2\n2026/12/01,google,4.1,\n'), 1)
+  const columns = { capturedDate: '取得日', source: '取得元', score: '評価点', reviewCount: '口コミ件数' }
+  const { rows, errors } = convertRows(t, columns, DATASETS['review-scores'].fields, [], true)
+  assert.deepEqual(errors, [])
+  assert.deepEqual(rows, [
+    { capturedDate: '2026-12-01', source: 'rakuten', score: 4.2 },
+    { capturedDate: '2026-12-01', source: 'google', score: 4.1, reviewCount: null },
+  ])
+  assert.equal('reviewCount' in rows[0], false)
+})
