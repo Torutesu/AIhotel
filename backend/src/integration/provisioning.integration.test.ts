@@ -308,7 +308,7 @@ describeIntegration('新しいテナントの立ち上げと、開業直後の�
     await prisma.roomClosure.create({
       data: { tenantId, hotelId, roomTypeId: standardType.id, kind: 'OUT_OF_ORDER', startDate: stay, endDate: stay, rooms: 5 },
     })
-    await prisma.dailyData.create({ data: { tenantId, hotelId, date: stay, soldRooms: 0, totalRevenue: 0, availableRooms: 118 } })
+    await prisma.dailyData.create({ data: { tenantId, hotelId, date: stay, soldRooms: 0, totalRevenue: 0, availableRooms: 115 } })
     await prisma.reservation.create({
       data: { tenantId, hotelId, bookedDate: addUtcDays(stay, -60), checkInDate: stay, nights: 1, rooms: 55, roomTypeCode: 'LRG', roomTypeId: largeType.id },
     })
@@ -317,7 +317,7 @@ describeIntegration('新しいテナントの立ち上げと、開業直後の�
       .set('Authorization', `Bearer ${tokens.newAdmin}`)
     expect(freeRoomTypeByDate.status, JSON.stringify(freeRoomTypeByDate.body)).toBe(200)
     expect(freeRoomTypeByDate.body.data.rows).toContainEqual({ axis1: iso(stay), axis2: 'スタンダード（STD）', value: 60 })
-    // 実績118室と停止の登録（STD 5室停止）が食い違っても、停止していない LRG は室数110を超えない（55 / 110 = 50%）
+    // 停止込みの実績115室なら、STD 5室・LRG 110室がそのまま分母になる（55 / 110 = 50%）
     expect(freeRoomTypeByDate.body.data.rows).toContainEqual({ axis1: iso(stay), axis2: 'ラージ（LRG）', value: 50 })
 
     const freeSegment = await request(app)

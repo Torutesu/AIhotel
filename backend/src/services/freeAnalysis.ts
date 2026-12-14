@@ -2,7 +2,7 @@ import type { ReservationSegment } from '@prisma/client'
 import { prisma } from '../lib/prisma.js'
 import { monthRange } from '../lib/date.js'
 import { loadReservationHotel, soldReservationWhere } from './reservationScope.js'
-import { closedRoomsOn, loadRoomClosures, loadSellableRooms } from './capacity.js'
+import { closedRoomsOn, loadRoomClosures, loadSellableRooms, type ClosureSpan } from './capacity.js'
 import type { FreeAnalysisQuery } from '../lib/validators.js'
 import { GUEST_SEGMENTS, LEAD_WINDOWS, guestSegment, type ReservationRecord } from './reservationAnalysis.js'
 
@@ -206,7 +206,39 @@ export function aggregateFree(
   return { axis1Values, axis2Values, rows: result, reservations: new Set(nights.map((n) => n.r)).size }
 }
 
-/** 部屋タイプごとの販売可能室数。ホテル全体の実績・停止はタイプ別の内訳が無いので、タイプ別の停止を除いた室数の比で配る */
+/**
+ * 部屋タイプごとの販売可能室数（タイプ別の内訳が無いための按分）。
+ * 実績がタイプ別の停止込みで説明できるときは、停止を除いた室数の比で配る。説明できないほど多い実績は、
+ * 停止が取り込み後に登録されたか客室数が変わった可能性があるため、実績を正として現在の室数比で配る
+ * （過去の分母を現在の室数で切り詰めない）。
+ */
+export function allocateRoomTypeCapacity(input: {
+  totalRooms: number
+  roomTypes: Array<{ id: string; count: number }>
+  roomTypeId: string
+  closures: ClosureSpan[]
+  date: Date
+  actualAvailableRooms?: number | null
+}): number | null {
+  const { totalRooms, roomTypes, roomTypeId, closures, date, actualAvailableRooms } = input
+  const roomType = roomTypes.find((t) => t.id === roomTypeId)
+  if (!roomType) return null
+  const typeClosed = closedRoomsOn(closures, date, roomType.id)
+  const typeBase = Math.max(0, roomType.count - typeClosed)
+  const totalTypeClosed = roomTypes.reduce((sum, t) => sum + closedRoomsOn(closures, date, t.id), 0)
+  const allocationBase = Math.max(0, totalRooms - totalTypeClosed)
+  if (actualAvailableRooms != null) {
+    if (totalTypeClosed > 0 && allocationBase > 0 && actualAvailableRooms <= allocationBase) {
+      return actualAvailableRooms * (typeBase / allocationBase)
+    }
+    return totalRooms > 0 ? actualAvailableRooms * (roomType.count / totalRooms) : 0
+  }
+  const share = allocationBase > 0 ? typeBase / allocationBase : 0
+  const hotelWideClosed = closedRoomsOn(closures.filter((c) => c.roomTypeId == null), date)
+  return Math.max(0, typeBase - hotelWideClosed * share)
+}
+
+/** 部屋タイプごとの販売可能室数を読む */
 async function loadRoomTypeCapacityOf(hotelId: string, totalRooms: number, start: Date, end: Date): Promise<RoomTypeCapacityOf> {
   const lastDay = new Date(end.getTime() - DAY_MS)
   const [roomTypes, closures, actuals] = await Promise.all([
@@ -219,22 +251,17 @@ async function loadRoomTypeCapacityOf(hotelId: string, totalRooms: number, start
   ])
   const roomTypeByCode = new Map(roomTypes.map((t) => [t.code.trim().toUpperCase(), t]))
   const actualByDate = new Map(actuals.map((a) => [a.date.getTime(), a.availableRooms as number]))
-  const hotelWideClosures = closures.filter((c) => c.roomTypeId == null)
   return (code, date) => {
     const roomType = roomTypeByCode.get(code)
     if (!roomType) return null
-    const typeClosed = closedRoomsOn(closures, date, roomType.id)
-    const typeBase = Math.max(0, roomType.count - typeClosed)
-    // タイプ別に止まっている室数は他のタイプの分母に回さない。残り（ホテル全体の停止・実績の販売可能室数）は、
-    // タイプ別の停止を除いた室数の比で配る（内訳が無いための按分）
-    const totalTypeClosed = roomTypes.reduce((sum, t) => sum + closedRoomsOn(closures, date, t.id), 0)
-    const allocationBase = Math.max(0, totalRooms - totalTypeClosed)
-    const share = allocationBase > 0 ? typeBase / allocationBase : 0
-    const actual = actualByDate.get(date.getTime())
-    // 実績の販売可能室数が停止の登録と食い違う（実績の方が多い）ときでも、そのタイプの室数は超えない
-    if (actual != null) return Math.min(typeBase, actual * share)
-    const hotelWideClosed = closedRoomsOn(hotelWideClosures, date)
-    return Math.max(0, typeBase - hotelWideClosed * share)
+    return allocateRoomTypeCapacity({
+      totalRooms,
+      roomTypes,
+      roomTypeId: roomType.id,
+      closures,
+      date,
+      actualAvailableRooms: actualByDate.get(date.getTime()),
+    })
   }
 }
 

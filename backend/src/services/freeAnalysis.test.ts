@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { aggregateFree, type FreeRecord } from './freeAnalysis.js'
+import { aggregateFree, allocateRoomTypeCapacity, type FreeRecord } from './freeAnalysis.js'
 
 // フリー分析（D-13）: 予約明細の対象月の泊を1〜2つの軸で分ける
 const d = (s: string) => new Date(`${s}T00:00:00Z`)
@@ -25,6 +25,41 @@ const rows = [
   r({ cancelledDate: d('2026-11-20'), rooms: 5 }), // 取消は数えない
   r({ checkInDate: d('2026-12-31'), nights: 2, channel: null, revenue: null }), // 12/31 だけが対象月。室料なし
 ]
+
+
+describe('allocateRoomTypeCapacity', () => {
+  const date = d('2026-12-07')
+  const roomTypes = [
+    { id: 'std', count: 10 },
+    { id: 'lrg', count: 110 },
+  ]
+  const closure = { startDate: date, endDate: date, rooms: 5, roomTypeId: 'std' }
+
+  it('停止込みで説明できる実績は、タイプ別の停止を除いた室数の比で配る', () => {
+    const at = (roomTypeId: string) => allocateRoomTypeCapacity({ totalRooms: 120, roomTypes, roomTypeId, closures: [closure], date, actualAvailableRooms: 115 })
+    expect(at('std')).toBe(5)
+    expect(at('lrg')).toBe(110)
+  })
+
+  it('停止込みで説明できない実績は現在の室数比で配り、他のタイプを室数以上にしない', () => {
+    const at = (roomTypeId: string) => allocateRoomTypeCapacity({ totalRooms: 120, roomTypes, roomTypeId, closures: [closure], date, actualAvailableRooms: 118 })
+    expect(at('std')).toBeCloseTo(118 * (10 / 120))
+    expect(at('lrg')).toBeCloseTo(118 * (110 / 120))
+    expect(at('lrg')!).toBeLessThan(110)
+  })
+
+  it('客室数が後で減っても、過去の実績の分母を今の室数で切り詰めない', () => {
+    const capacity = allocateRoomTypeCapacity({
+      totalRooms: 80,
+      roomTypes: [{ id: 'std', count: 80 }],
+      roomTypeId: 'std',
+      closures: [],
+      date,
+      actualAvailableRooms: 100,
+    })
+    expect(capacity).toBe(100)
+  })
+})
 
 describe('aggregateFree', () => {
   it('単一軸: チャネル別の販売室数（多い順。チャネルの無い予約は「チャネル不明」）', () => {
