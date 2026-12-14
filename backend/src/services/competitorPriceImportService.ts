@@ -64,10 +64,14 @@ async function findExistingObservationKeys(
   return new Set(existing.map((o) => observationKey(o)))
 }
 
+// 手元の時計が少し進んでいても弾かない幅。これを超えた未来の取得日時は、古い価格を新しい観測に見せかけられるため受け付けない
+const OBSERVED_AT_FUTURE_TOLERANCE_MS = 5 * 60_000
+
 /** 行の検証（純関数）。field は "rows.<index>.<項目>" */
 export function findCompetitorPriceRowErrors(
   rows: Row[],
-  competitorIdByName: Map<string, string>
+  competitorIdByName: Map<string, string>,
+  now: Date = new Date()
 ): Array<{ field: string; message: string }> {
   const errors = new RowErrors()
   rows.forEach((row, index) => {
@@ -80,6 +84,9 @@ export function findCompetitorPriceRowErrors(
     }
     if (!row.soldOut && !hasPrice) {
       errors.add(index, 'price1P', '料金（1〜3名のいずれか）か満室のどちらかが必要です')
+    }
+    if (row.observedAt && new Date(row.observedAt).getTime() > now.getTime() + OBSERVED_AT_FUTURE_TOLERANCE_MS) {
+      errors.add(index, 'observedAt', '取得日時が未来になっています。取得したPCの時計を確認してください')
     }
     errors.duplicate(index, 'date', `${row.competitorName}|${row.date}|${row.source ?? 'manual'}`, '同じ競合・日付・取得元の行')
   })
@@ -112,7 +119,7 @@ export async function importCompetitorPricesService(
   })
   const competitorIdByName = new Map(competitors.map((c) => [c.name, c.id]))
 
-  rejectRows(findCompetitorPriceRowErrors(input.rows, competitorIdByName))
+  rejectRows(findCompetitorPriceRowErrors(input.rows, competitorIdByName, now))
 
   const keys = [...new Map(
     input.rows.map((r) => {

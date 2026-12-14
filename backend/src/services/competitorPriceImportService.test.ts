@@ -27,6 +27,14 @@ describe('findCompetitorPriceRowErrors (#9)', () => {
       'rows.4.date',
     ])
   })
+
+  it('未来の取得日時は弾き、わずかな時計のずれは許す', () => {
+    const now = new Date('2026-12-14T05:00:00.000Z')
+    const row = { competitorName: '競合A', date: '2026-10-01', price1P: 10000 }
+    expect(findCompetitorPriceRowErrors([{ ...row, observedAt: '2026-12-14T05:04:59.000Z' }], ids, now)).toEqual([])
+    const errors = findCompetitorPriceRowErrors([{ ...row, observedAt: '2026-12-14T05:05:01.000Z' }], ids, now)
+    expect(errors.map((e) => e.field)).toEqual(['rows.0.observedAt'])
+  })
 })
 
 describe('buildRepresentative (#9 段階B)', () => {
