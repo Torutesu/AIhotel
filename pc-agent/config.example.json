@@ -76,6 +76,23 @@
       }
     },
     {
+      // 部屋タイプ別の実績（料金カレンダーのタイプ別の結果）。TAP に帳票が無ければこの塊を消す
+      "kind": "daily-room-data",
+      "file": "daily-room*.csv",
+      "required": false,
+      "encoding": "auto",
+      "columns": {
+        "date": "【宿泊日】",
+        "roomTypeCode": "【部屋タイプコード】",
+        "priceRank": "【料金ランク】",
+        "price1P": "【1名料金】",
+        "price2P": "【2名料金】",
+        "price3P": "【3名料金】",
+        "soldRooms": "【販売室数】",
+        "revenue": "【室料売上】"
+      }
+    },
+    {
       // 故障部屋（TAP に登録がある — ID2）。出せなければこの塊を消し、画面の「販売停止」で入れる
       "kind": "room-closures",
       "file": "closures*.csv",

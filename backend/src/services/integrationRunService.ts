@@ -18,14 +18,15 @@ import { notifyIntegrationIssue, type NotifierDeps } from './integrationNotifier
 /** データの取り込み（「届いた」に数えるもの） */
 export const INGEST_KINDS = ['reservations', 'otb', 'daily-data'] as const
 export type IngestKind = (typeof INGEST_KINDS)[number]
-/** 受け口で記録するもの（販売停止・団体は「届いた」には数えない） */
-export type RecordedKind = IngestKind | 'room-closures' | 'groups' | 'ota-promotions' | 'competitor-prices' | 'booking-curve'
+/** 受け口で記録するもの（販売停止・団体・部屋タイプ別の実績など、任意の種類は「届いた」には数えない） */
+export type RecordedKind = IngestKind | 'room-closures' | 'groups' | 'ota-promotions' | 'competitor-prices' | 'booking-curve' | 'daily-room-data'
 export type IntegrationRunKind = RecordedKind | 'agent-report'
 
 const KIND_LABELS: Record<IntegrationRunKind, string> = {
   reservations: '予約明細',
   otb: '予約数（OTB）',
   'daily-data': '日次実績',
+  'daily-room-data': '部屋タイプ別の日次実績',
   'room-closures': '販売停止（故障部屋）',
   groups: '団体',
   'ota-promotions': 'OTA 販促',

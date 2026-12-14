@@ -68,17 +68,33 @@ export const DATASETS = {
       availableRooms: { type: 'int', min: 0, nullable: true },
     },
   },
+  'daily-room-data': {
+    label: '部屋タイプ別の日次実績',
+    path: '/api/v1/integrations/imports/daily-room-data',
+    order: 3,
+    maxRows: 1000,
+    fields: {
+      date: { type: 'date', required: true },
+      roomTypeCode: { type: 'string', required: true, maxLength: 50 },
+      priceRank: { type: 'int', min: 1, max: 100, nullable: true },
+      price1P: { type: 'int', min: 0, nullable: true },
+      price2P: { type: 'int', min: 0, nullable: true },
+      price3P: { type: 'int', min: 0, nullable: true },
+      soldRooms: { type: 'int', min: 0, nullable: true },
+      revenue: { type: 'number', min: 0, nullable: true },
+    },
+  },
   reservations: {
     label: '予約明細',
     path: '/api/v1/integrations/imports/reservations',
-    order: 3,
+    order: 4,
     maxRows: 10000,
     fields: RESERVATION_FIELDS,
   },
   otb: {
     label: 'その時点の予約数（OTB）',
     path: '/api/v1/integrations/imports/otb',
-    order: 4,
+    order: 5,
     maxRows: 1000,
     fields: {
       stayDate: { type: 'date', required: true },
@@ -89,7 +105,7 @@ export const DATASETS = {
   groups: {
     label: '団体',
     path: '/api/v1/integrations/imports/groups',
-    order: 5,
+    order: 6,
     maxRows: 2000,
     fields: {
       code: { type: 'string', required: true, maxLength: 100 },
@@ -108,7 +124,7 @@ export const DATASETS = {
   'booking-curve': {
     label: '過去の予約積上',
     path: '/api/v1/integrations/imports/booking-curve',
-    order: 6,
+    order: 7,
     maxRows: 5000,
     fields: {
       stayDate: { type: 'date', required: true },
@@ -120,7 +136,7 @@ export const DATASETS = {
   'competitor-prices': {
     label: '競合価格',
     path: '/api/v1/integrations/imports/competitor-prices',
-    order: 7,
+    order: 8,
     maxRows: 5000,
     fields: {
       competitorName: { type: 'string', required: true, maxLength: 200 },
@@ -240,9 +256,15 @@ export function buildPayloads(rows, opts, now = new Date()) {
 
   if (rows.length === 0) return { payloads: [], warnings: [`${def.label}の送る行がありません`] }
 
-  if (opts.kind === 'daily-data') {
+  if (opts.kind === 'daily-data' || opts.kind === 'daily-room-data') {
     const future = rows.filter((r) => /** @type {string} */ (r.date) >= today)
     if (future.length > 0) warnings.push(`今日以降の日付の実績 ${future.length} 件があります（前日までの実績を送る想定です）`)
+  }
+
+  if (opts.kind === 'daily-room-data') {
+    const metrics = ['priceRank', 'price1P', 'price2P', 'price3P', 'soldRooms', 'revenue']
+    const empty = rows.filter((row) => !metrics.some((key) => row[key] !== null && row[key] !== undefined))
+    if (empty.length > 0) throw new Error(`部屋タイプ別の実績で、料金ランク・人数別料金・販売室数・室料売上のどれも無い行が ${empty.length} 件あります`)
   }
 
   /** @type {Record<string, unknown>} */

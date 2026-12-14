@@ -405,7 +405,7 @@ model IntegrationRun {
   hotel            Hotel                @relation(fields: [hotelId], references: [id], onDelete: Cascade)
   integrationKeyId String?
   integrationKey   IntegrationKey?      @relation(fields: [integrationKeyId], references: [id], onDelete: SetNull)
-  // reservations / otb / daily-data（受け口での取り込み）、agent-report（PC からの実行の報告）
+  // reservations / otb / daily-data / daily-room-data（受け口での取り込み）、agent-report（PC からの実行の報告）
   kind             String
   status           IntegrationRunStatus
   // 試行（dryRun）は「届いた」に数えない

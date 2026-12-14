@@ -1,6 +1,6 @@
 import { prisma } from '../lib/prisma.js'
 import { commitImport, loadImportHotel, rejectRows, RowErrors, toDate, type ImportSummary, type RowError } from './imports/importKit.js'
-import type { ImportDailyDataInput } from '../lib/validators.js'
+import type { ImportDailyDataInput, ImportDailyRoomDataInput } from '../lib/validators.js'
 import { loadRoomClosures, sellableRooms } from './capacity.js'
 
 // 日次実績の取り込み（#82）。PMS 連携（Phase 4、#6 / #18）ができるまでのつなぎ。
@@ -77,6 +77,113 @@ export async function importDailyDataService(input: ImportDailyDataInput): Promi
           // イベント情報・メモなどの手入力項目は上書きしない
           update: values,
           create: { hotelId: hotel.id, tenantId: hotel.tenantId, date: dates[index], ...values },
+        })
+      }
+    },
+  })
+}
+
+type DailyRoomImportRow = ImportDailyRoomDataInput['rows'][number]
+type RoomTypeForImport = { id: string; code: string; count: number }
+
+function hasDailyRoomMetric(row: DailyRoomImportRow): boolean {
+  return row.priceRank != null || row.price1P != null || row.price2P != null || row.price3P != null || row.soldRooms != null || row.revenue != null
+}
+
+/**
+ * 部屋タイプ別日次実績の検証。部屋タイプの存在と室数は DB の値で見るため、サービスから呼ぶ
+ */
+export function findDailyRoomImportRowErrors(
+  rows: ImportDailyRoomDataInput['rows'],
+  totalRooms: number,
+  roomTypes: RoomTypeForImport[]
+): RowError[] {
+  const errors = new RowErrors()
+  const roomTypeByCode = new Map(roomTypes.map((roomType) => [roomType.code.toUpperCase(), roomType]))
+  const soldRoomsByDate = new Map<string, { total: number; firstIndex: number }>()
+
+  rows.forEach((row, index) => {
+    const code = row.roomTypeCode.toUpperCase()
+    errors.duplicate(index, 'roomTypeCode', `${row.date}:${code}`, `日付 ${row.date}・部屋タイプ ${row.roomTypeCode}`, 'date-room-type')
+    const roomType = roomTypeByCode.get(code)
+    if (!roomType) {
+      errors.add(index, 'roomTypeCode', `部屋タイプのコード ${row.roomTypeCode} は登録されていません`)
+    } else if (row.soldRooms != null && row.soldRooms > roomType.count) {
+      errors.add(index, 'soldRooms', `販売室数 ${row.soldRooms} が部屋タイプ ${roomType.code} の室数 ${roomType.count} を超えています`)
+    }
+    if (!hasDailyRoomMetric(row)) {
+      errors.add(index, 'soldRooms', '料金ランク・人数別料金・販売室数・室料売上のどれか1つは入力してください')
+    }
+    if (row.soldRooms === 0 && row.revenue != null && row.revenue > 0) {
+      errors.add(index, 'revenue', '販売室数が0なのに室料売上があります')
+    }
+    if (row.soldRooms != null) {
+      const current = soldRoomsByDate.get(row.date) ?? { total: 0, firstIndex: index }
+      current.total += row.soldRooms
+      soldRoomsByDate.set(row.date, current)
+    }
+  })
+
+  for (const [date, total] of soldRoomsByDate) {
+    if (total.total > totalRooms) {
+      errors.add(total.firstIndex, 'soldRooms', `日付 ${date} の販売室数の合計 ${total.total} がホテルの客室数 ${totalRooms} を超えています`)
+    }
+  }
+  return errors.list
+}
+
+export type ImportDailyRoomDataResult = ImportSummary & { roomTypes: number }
+
+/**
+ * 部屋タイプ別の日次実績を取り込む（R-4-4）。
+ * 親の日次実績（DailyData）が無い日は、実績値を入れずに親行だけ作る（部屋タイプの行の外部キー用）。
+ * 既存の日次実績・イベント情報・メモは上書きしない。optional の項目は、送らなければ既存の値を残し、null を送れば消す
+ */
+export async function importDailyRoomDataService(input: ImportDailyRoomDataInput): Promise<ImportDailyRoomDataResult> {
+  const hotel = await loadImportHotel(input.hotelId)
+  const roomTypes = await prisma.roomType.findMany({
+    where: { tenantId: hotel.tenantId, hotelId: hotel.id },
+    select: { id: true, code: true, count: true },
+  })
+  rejectRows(findDailyRoomImportRowErrors(input.rows, hotel.totalRooms, roomTypes))
+
+  const roomTypeByCode = new Map(roomTypes.map((roomType) => [roomType.code.toUpperCase(), roomType]))
+  const rows = input.rows.map((row) => ({
+    row,
+    date: toDate(row.date),
+    roomTypeId: roomTypeByCode.get(row.roomTypeCode.toUpperCase())?.id as string,
+  }))
+  return commitImport({
+    hotel,
+    dryRun: input.dryRun,
+    dates: input.rows.map((row) => row.date),
+    extra: { roomTypes: new Set(input.rows.map((row) => row.roomTypeCode.toUpperCase())).size },
+    existing: await prisma.dailyRoomData.count({
+      where: {
+        tenantId: hotel.tenantId,
+        OR: rows.map(({ date, roomTypeId }) => ({ roomTypeId, dailyData: { hotelId: hotel.id, date } })),
+      },
+    }),
+    write: async (tx) => {
+      for (const { row, date, roomTypeId } of rows) {
+        const dailyData = await tx.dailyData.upsert({
+          where: { hotelId_date: { hotelId: hotel.id, date } },
+          // 実績の合計・イベント情報・メモはここでは上書きしない（部屋タイプの内訳だけを取り込む）
+          update: {},
+          create: { tenantId: hotel.tenantId, hotelId: hotel.id, date },
+        })
+        const values = {
+          ...(row.priceRank !== undefined ? { priceRank: row.priceRank } : {}),
+          ...(row.price1P !== undefined ? { price1P: row.price1P } : {}),
+          ...(row.price2P !== undefined ? { price2P: row.price2P } : {}),
+          ...(row.price3P !== undefined ? { price3P: row.price3P } : {}),
+          ...(row.soldRooms !== undefined ? { soldRooms: row.soldRooms } : {}),
+          ...(row.revenue !== undefined ? { revenue: row.revenue } : {}),
+        }
+        await tx.dailyRoomData.upsert({
+          where: { dailyDataId_roomTypeId: { dailyDataId: dailyData.id, roomTypeId } },
+          update: values,
+          create: { tenantId: hotel.tenantId, dailyDataId: dailyData.id, roomTypeId, ...values },
         })
       }
     },

@@ -17,7 +17,7 @@ import type {
   CopyableSettingsItem, HotelIntegration, HotelIntegrationInput, IntegrationKind, SetupWorkbookResult,
   IntegrationKeySummary, IssuedIntegrationKey, IntegrationRunsView,
   RoomClosure, RoomClosureInput, GroupBookingsView, GroupBookingInput, GroupBooking, SalesChannel, SalesChannelInput,
-  OtaPromotion, OtaPromotionInput, OtaAccount, OtaAccountInput, DayClassOverride, DayClassValue,
+  OtaPromotion, OtaPromotionInput, OtaAccount, OtaAccountInput, DayClassOverride, DayClassValue, DailyRoomDataImportRow,
 } from "./types"
 
 export const adminEndpoints = {
@@ -34,6 +34,21 @@ export const adminEndpoints = {
     dryRun: boolean,
   ): Promise<{ dryRun: boolean; total: number; created: number; updated: number; startDate: string; endDate: string }> {
     return rawRequest("/api/v1/imports/daily-data", {
+      method: "POST",
+      body: JSON.stringify({ hotelId, rows, dryRun }),
+    })
+  },
+
+  /**
+   * 部屋タイプ別の日次実績の一括取り込み（R-4-4。MANAGER 以上、1回1,000行まで）。
+   * 任意項目を送らなければ既存の値を残し、null を送れば消す
+   */
+  importDailyRoomData(
+    hotelId: string,
+    rows: DailyRoomDataImportRow[],
+    dryRun: boolean,
+  ): Promise<{ dryRun: boolean; total: number; roomTypes: number; created: number; updated: number; startDate: string; endDate: string }> {
+    return rawRequest("/api/v1/imports/daily-room-data", {
       method: "POST",
       body: JSON.stringify({ hotelId, rows, dryRun }),
     })

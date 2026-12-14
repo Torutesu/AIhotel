@@ -107,3 +107,23 @@ test('実績は1,000行ずつ、OTB は取得日を付け、故障部屋は0件�
   const closures = buildPayloads([], { kind: 'room-closures', window: { pastDays: 0, futureDays: 30 } }, now).payloads
   assert.deepEqual(closures[0].body, { replaceFrom: '2026-12-09', replaceTo: '2027-01-08', rows: [] })
 })
+
+
+test('部屋タイプ別の実績は1,000行ずつ送り、空の任意項目は null にする', () => {
+  const t = toTable(parseCsv('宿泊日,部屋タイプ,ランク,販売室数\n2026/12/01,STD,,30\n'), 1)
+  const { rows, errors } = convertRows(t, { date: '宿泊日', roomTypeCode: '部屋タイプ', priceRank: 'ランク', soldRooms: '販売室数' }, DATASETS['daily-room-data'].fields)
+  assert.deepEqual(errors, [])
+  assert.deepEqual(rows, [{ date: '2026-12-01', roomTypeCode: 'STD', priceRank: null, soldRooms: 30 }])
+
+  const many = Array.from({ length: 1500 }, () => rows[0])
+  const { payloads } = buildPayloads(many, { kind: 'daily-room-data' }, new Date('2026-12-09T00:00:00Z'))
+  assert.deepEqual(payloads.map((p) => p.rowCount), [1000, 500])
+  assert.equal(payloads[0].kind, 'daily-room-data')
+})
+
+test('部屋タイプ別の実績は実績項目が1つも無い行を送らない', () => {
+  assert.throws(
+    () => buildPayloads([{ date: '2026-12-01', roomTypeCode: 'STD', soldRooms: null }], { kind: 'daily-room-data' }, new Date('2026-12-09T00:00:00Z')),
+    /どれも無い行が 1 件/
+  )
+})
