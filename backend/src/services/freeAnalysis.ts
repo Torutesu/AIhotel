@@ -1,3 +1,4 @@
+import type { ReservationSegment } from '@prisma/client'
 import { prisma } from '../lib/prisma.js'
 import { monthRange } from '../lib/date.js'
 import { loadReservationHotel, soldReservationWhere } from './reservationScope.js'
@@ -6,7 +7,7 @@ import type { FreeAnalysisQuery } from '../lib/validators.js'
 import { GUEST_SEGMENTS, LEAD_WINDOWS, guestSegment, type ReservationRecord } from './reservationAnalysis.js'
 
 // フリー分析（D-13 — 分析タブ）。予約明細の対象月の泊を、選んだ1〜2つの軸で分けて集計する。
-// 軸: チャネル・予約期間（リードタイム）・利用人数・曜日・日付（日付は軸1だけ）。部屋タイプと顧客セグメントは予約明細に無いので出さない。
+// 軸: チャネル・予約期間（リードタイム）・利用人数・曜日・日付（日付は軸1だけ）・部屋タイプ・個人/団体。
 // 取消の予約は数えない。稼働率と REV-Per の分母は「客室数 × その区分の日数」（曜日・日付ならその日数、ほかは月の日数）。
 // 室料のない予約は ADR・REV-Per・室料売上から外す（室料のある予約が1件も無ければ null）。純関数 aggregateFree をテストで固定する
 
@@ -16,16 +17,30 @@ const WEEKDAYS = ['月', '火', '水', '木', '金', '土', '日'] as const
 const TOP_CHANNELS = 10
 const OTHER_CHANNEL = 'その他'
 const UNKNOWN_CHANNEL = 'チャネル不明'
+const UNKNOWN_ROOM_TYPE = '部屋タイプ不明'
+const SEGMENT_LABELS: Record<ReservationSegment, string> = { INDIVIDUAL: '個人', GROUP: '団体' }
 
 type Axis = FreeAnalysisQuery['axis1']
 type Metric = FreeAnalysisQuery['metric']
-export type FreeRecord = Pick<ReservationRecord, 'bookedDate' | 'checkInDate' | 'nights' | 'rooms' | 'guests' | 'revenue' | 'cancelledDate'> & { channel: string | null }
+export type FreeRecord = Pick<ReservationRecord, 'bookedDate' | 'checkInDate' | 'nights' | 'rooms' | 'guests' | 'revenue' | 'cancelledDate'> & {
+  channel: string | null
+  roomTypeCode: string | null
+  segment: ReservationSegment
+  roomType?: { name: string; code: string } | null
+}
 
 const iso = (d: Date) => d.toISOString().slice(0, 10)
 const weekdayOf = (d: Date) => WEEKDAYS[(d.getUTCDay() + 6) % 7]
 const leadOf = (r: FreeRecord) => {
   const lead = Math.max(0, Math.round((r.checkInDate.getTime() - r.bookedDate.getTime()) / DAY_MS))
   return LEAD_WINDOWS.find((w) => lead >= w.min && lead <= w.max)!.label
+}
+
+const roomTypeOf = (r: FreeRecord) => {
+  const code = r.roomType?.code.trim() || r.roomTypeCode?.trim()
+  const name = r.roomType?.name.trim()
+  if (name && code) return `${name}（${code}）`
+  return name || code || UNKNOWN_ROOM_TYPE
 }
 
 interface Cell {
@@ -39,6 +54,7 @@ interface Cell {
 export function aggregateFree(rows: FreeRecord[], q: Pick<FreeAnalysisQuery, 'axis1' | 'axis2' | 'metric'>, start: Date, end: Date, sellableOf: (date: Date) => number) {
   // チャネルの上位（室数の多い順）
   const channelRooms = new Map<string, number>()
+  const roomTypeRooms = new Map<string, number>()
   const nights: Array<{ r: FreeRecord; d: Date }> = []
   for (const r of rows) {
     if (r.cancelledDate) continue
@@ -48,9 +64,12 @@ export function aggregateFree(rows: FreeRecord[], q: Pick<FreeAnalysisQuery, 'ax
       nights.push({ r, d })
       const ch = r.channel?.trim() || UNKNOWN_CHANNEL
       channelRooms.set(ch, (channelRooms.get(ch) ?? 0) + r.rooms)
+      const rt = roomTypeOf(r)
+      roomTypeRooms.set(rt, (roomTypeRooms.get(rt) ?? 0) + r.rooms)
     }
   }
   const ranked = [...channelRooms.entries()].sort((a, b) => b[1] - a[1]).map(([c]) => c)
+  const rankedRoomTypes = [...roomTypeRooms.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'ja')).map(([rt]) => rt)
   const topChannels = new Set(ranked.slice(0, TOP_CHANNELS))
   const keyOf = (axis: Axis, r: FreeRecord, d: Date): string => {
     switch (axis) {
@@ -62,6 +81,10 @@ export function aggregateFree(rows: FreeRecord[], q: Pick<FreeAnalysisQuery, 'ax
         return leadOf(r)
       case 'guests':
         return guestSegment(r)
+      case 'roomType':
+        return roomTypeOf(r)
+      case 'segment':
+        return SEGMENT_LABELS[r.segment]
       case 'dayofweek':
         return weekdayOf(d)
       case 'date':
@@ -76,9 +99,13 @@ export function aggregateFree(rows: FreeRecord[], q: Pick<FreeAnalysisQuery, 'ax
           ? LEAD_WINDOWS.map((w) => w.label)
           : axis === 'guests'
             ? [...GUEST_SEGMENTS]
-            : axis === 'dayofweek'
-              ? [...WEEKDAYS]
-              : [...present].sort()
+            : axis === 'roomType'
+              ? rankedRoomTypes
+              : axis === 'segment'
+                ? Object.values(SEGMENT_LABELS)
+                : axis === 'dayofweek'
+                  ? [...WEEKDAYS]
+                  : [...present].sort()
     return all.filter((k) => present.has(k))
   }
 
@@ -154,7 +181,19 @@ export async function getFreeAnalysisService(q: FreeAnalysisQuery) {
   const sellableOf = await loadSellableRooms(q.hotelId, hotel.totalRooms, start, new Date(end.getTime() - DAY_MS))
   const rows = await prisma.reservation.findMany({
     where: { hotelId: q.hotelId, ...soldReservationWhere(hotel.compCountsAsSold), checkInDate: { gte: new Date(start.getTime() - 60 * DAY_MS), lt: end } },
-    select: { bookedDate: true, checkInDate: true, nights: true, rooms: true, guests: true, revenue: true, cancelledDate: true, channel: true },
+    select: {
+      bookedDate: true,
+      checkInDate: true,
+      nights: true,
+      rooms: true,
+      guests: true,
+      revenue: true,
+      cancelledDate: true,
+      channel: true,
+      roomTypeCode: true,
+      segment: true,
+      roomType: { select: { name: true, code: true } },
+    },
   })
   return { year: q.year, month: q.month, axis1: q.axis1, axis2: q.axis2 ?? null, metric: q.metric, ...aggregateFree(rows, q, start, end, sellableOf) }
 }

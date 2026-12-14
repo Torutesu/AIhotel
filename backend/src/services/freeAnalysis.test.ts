@@ -12,6 +12,8 @@ const r = (over: Partial<FreeRecord>): FreeRecord => ({
   revenue: 20000,
   cancelledDate: null,
   channel: '楽天トラベル',
+  roomTypeCode: 'STD',
+  segment: 'INDIVIDUAL',
   ...over,
 })
 const start = d('2026-12-01')
@@ -54,5 +56,26 @@ describe('aggregateFree', () => {
     expect(res.rows).toContainEqual({ axis1: '1-3日前', axis2: '2名', value: 0 })
     expect(res.rows).toContainEqual({ axis1: '31-45日前', axis2: '2名', value: 2 })
     expect(res.rows).toContainEqual({ axis1: '46-60日前', axis2: '2名', value: 1 })
+  })
+
+  it('部屋タイプと個人/団体でも分ける（部屋タイプは名前とコード、未連携はコード、無ければ不明）', () => {
+    const typed = [
+      r({ roomTypeCode: 'STD', rooms: 1 }),
+      r({ roomTypeCode: 'MOD', roomType: { name: 'モデレートツイン', code: 'MOD' }, rooms: 3, segment: 'GROUP' }),
+      r({ roomTypeCode: null, rooms: 2 }),
+    ]
+    const byRoomType = aggregateFree(typed, { axis1: 'roomType', metric: 'rooms' }, start, end, () => 10)
+    expect(byRoomType.axis1Values).toEqual(['モデレートツイン（MOD）', '部屋タイプ不明', 'STD'])
+    expect(byRoomType.rows).toEqual([
+      { axis1: 'モデレートツイン（MOD）', axis2: null, value: 3 },
+      { axis1: '部屋タイプ不明', axis2: null, value: 2 },
+      { axis1: 'STD', axis2: null, value: 1 },
+    ])
+
+    const bySegment = aggregateFree(typed, { axis1: 'segment', metric: 'rooms' }, start, end, () => 10)
+    expect(bySegment.rows).toEqual([
+      { axis1: '個人', axis2: null, value: 3 },
+      { axis1: '団体', axis2: null, value: 3 },
+    ])
   })
 })
