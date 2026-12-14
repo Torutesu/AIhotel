@@ -1,15 +1,15 @@
 import { describe, expect, it } from "vitest"
 
-import { attachCurves, topWithOthers, type CompositionRow } from "./composition-view"
+import { attachCurves, segmentCurveCandidates, topWithOthers, type CompositionRow } from "./composition-view"
 
-const row = (key: string, soldRooms: number): CompositionRow => ({
+const row = (key: string, soldRooms: number | null): CompositionRow => ({
   key,
   name: key,
   soldRooms,
   occupancy: null,
   adr: null,
   guestUnitPrice: null,
-  revenue: soldRooms * 10000,
+  revenue: (soldRooms ?? 0) * 10000,
   revenueShare: null,
   roomsShare: null,
   dor: null,
@@ -43,5 +43,10 @@ describe("attachCurves", () => {
     })
     const merged = topWithOthers(rows, 1, "社")
     expect(merged[1].curve).toEqual(curve(8))
+  })
+
+  it("予約明細のカーブがある区分は、月間販売室数が不明でも選べる", () => {
+    const withCurve = { ...row("売上だけ", null), curve: curve(4) }
+    expect(segmentCurveCandidates([withCurve, row("実績なし", 0)])).toEqual([withCurve])
   })
 })

@@ -211,12 +211,17 @@ function sampleProgress(lead: number, earliness: number): number {
   return Math.pow(1 - lead / SAMPLE_CURVE_SPAN, 1.2 + earliness * 1.4)
 }
 
+/** 実カーブがあれば最終の実績室数が分からなくても出せる。サンプルにする行だけ最終室数を要する */
+export function segmentCurveCandidates(rows: CompositionRow[]): CompositionRow[] {
+  return rows.filter((r) => r.key !== "__others" && ((r.soldRooms ?? 0) > 0 || (r.curve?.length ?? 0) > 0))
+}
+
 /**
  * 区分ごとの月のブッキングカーブ。区分を選んで、月の予約室数が 360日前 → 結果 でどう積み上がったかを前年と並べる。
  * 行に curve（予約明細から作った積み上がり — D-13）があればそれを使い、無ければ最終の室数に典型的な形を当てたサンプル。
  */
 export function SegmentMonthCurveChart({ rows, title }: { rows: CompositionRow[]; title: string }) {
-  const candidates = useMemo(() => rows.filter((r) => r.key !== "__others" && (r.soldRooms ?? 0) > 0), [rows])
+  const candidates = useMemo(() => segmentCurveCandidates(rows), [rows])
   const [selected, setSelected] = useState<string | null>(null)
   const current = candidates.find((r) => r.key === selected) ?? candidates[0]
   const data = useMemo(() => {
