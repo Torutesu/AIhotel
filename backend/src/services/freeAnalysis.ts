@@ -207,7 +207,8 @@ export function aggregateFree(
 }
 
 /**
- * 部屋タイプごとの販売可能室数（タイプ別の内訳が無いための按分）。
+ * 部屋タイプごとの販売可能室数（タイプ別の内訳が無いための按分）。対象は今も有効なタイプだけ
+ * （退役したタイプの在籍時の室数は分からないので、稼働率・REV-Perは出さない）。
  * 実績がタイプ別の停止込みで説明できるときは、停止を除いた室数の比で配る。説明できないほど多い実績は、
  * 停止が取り込み後に登録されたか客室数が変わった可能性があるため、実績を正として現在の室数比で配る
  * （過去の分母を現在の室数で切り詰めない）。
@@ -242,7 +243,7 @@ export function allocateRoomTypeCapacity(input: {
 async function loadRoomTypeCapacityOf(hotelId: string, totalRooms: number, start: Date, end: Date): Promise<RoomTypeCapacityOf> {
   const lastDay = new Date(end.getTime() - DAY_MS)
   const [roomTypes, closures, actuals] = await Promise.all([
-    prisma.roomType.findMany({ where: { hotelId }, select: { id: true, code: true, count: true } }),
+    prisma.roomType.findMany({ where: { hotelId, isActive: true }, select: { id: true, code: true, count: true } }),
     loadRoomClosures(hotelId, start, lastDay),
     prisma.dailyData.findMany({
       where: { hotelId, date: { gte: start, lte: lastDay }, availableRooms: { not: null } },

@@ -246,6 +246,7 @@ describeIntegration('新しいテナントの立ち上げと、開業直後の�
     const { tenantId } = await hotelTenant()
     const standardType = await prisma.roomType.create({ data: { tenantId, hotelId, name: 'スタンダード', code: 'STD', capacity: 2, count: 10, sortOrder: 1 } })
     const largeType = await prisma.roomType.create({ data: { tenantId, hotelId, name: 'ラージ', code: 'LRG', capacity: 2, count: 110, sortOrder: 2 } })
+    const retiredType = await prisma.roomType.create({ data: { tenantId, hotelId, name: '退役タイプ', code: 'RET', capacity: 2, count: 50, sortOrder: 3, isActive: false } })
     const reimport = await post({
       stayFrom: iso(stay),
       stayTo: iso(addUtcDays(stay, 1)),
@@ -312,6 +313,9 @@ describeIntegration('新しいテナントの立ち上げと、開業直後の�
     await prisma.reservation.create({
       data: { tenantId, hotelId, bookedDate: addUtcDays(stay, -60), checkInDate: stay, nights: 1, rooms: 55, roomTypeCode: 'LRG', roomTypeId: largeType.id },
     })
+    await prisma.reservation.create({
+      data: { tenantId, hotelId, bookedDate: addUtcDays(stay, -60), checkInDate: stay, nights: 1, rooms: 25, roomTypeCode: 'RET', roomTypeId: retiredType.id },
+    })
     const freeRoomTypeByDate = await request(app)
       .get(`/api/v1/analysis/free?hotelId=${hotelId}&year=${y}&month=${m}&axis1=date&axis2=roomType&metric=occupancy`)
       .set('Authorization', `Bearer ${tokens.newAdmin}`)
@@ -319,6 +323,8 @@ describeIntegration('新しいテナントの立ち上げと、開業直後の�
     expect(freeRoomTypeByDate.body.data.rows).toContainEqual({ axis1: iso(stay), axis2: 'スタンダード（STD）', value: 60 })
     // 停止込みの実績115室なら、STD 5室・LRG 110室がそのまま分母になる（55 / 110 = 50%）
     expect(freeRoomTypeByDate.body.data.rows).toContainEqual({ axis1: iso(stay), axis2: 'ラージ（LRG）', value: 50 })
+    // 退役したタイプの在籍時の室数は分からないので、分母を推測して稼働率を出さない
+    expect(freeRoomTypeByDate.body.data.rows).toContainEqual({ axis1: iso(stay), axis2: '退役タイプ（RET）', value: null })
 
     const freeSegment = await request(app)
       .get(`/api/v1/analysis/free?hotelId=${hotelId}&year=${y}&month=${m}&axis1=segment&metric=rooms`)
