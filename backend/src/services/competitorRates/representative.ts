@@ -96,14 +96,25 @@ export async function rebuildRepresentatives(
     }
     const existing = await tx.competitorPriceData.findUnique({ where: { competitorId_date: { competitorId, date: stayDate } } })
     if (existing) {
-      await tx.competitorPriceData.update({ where: { id: existing.id }, data: values })
-      updated++
-      changes.push({
-        competitorId,
-        stayDate,
-        before: { price1P: existing.price1P, price2P: existing.price2P, soldOut: existing.soldOut },
-        after: { price1P: rep.price1P, price2P: rep.price2P, soldOut: rep.soldOut },
-      })
+      const unchanged =
+        existing.price1P === values.price1P &&
+        existing.price2P === values.price2P &&
+        existing.price3P === values.price3P &&
+        existing.soldOut === values.soldOut &&
+        existing.observedAt?.getTime() === values.observedAt.getTime() &&
+        existing.dataSource === values.dataSource &&
+        existing.reliability === values.reliability
+      // 再送で代表値が変わらないときは updatedAt も動かさない（取り込みを冪等にする）
+      if (!unchanged) {
+        await tx.competitorPriceData.update({ where: { id: existing.id }, data: values })
+        updated++
+        changes.push({
+          competitorId,
+          stayDate,
+          before: { price1P: existing.price1P, price2P: existing.price2P, soldOut: existing.soldOut },
+          after: { price1P: rep.price1P, price2P: rep.price2P, soldOut: rep.soldOut },
+        })
+      }
     } else {
       await tx.competitorPriceData.create({ data: { tenantId, competitorId, date: stayDate, ...values } })
       created++

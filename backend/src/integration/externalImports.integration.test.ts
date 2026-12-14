@@ -94,6 +94,25 @@ describeIntegration('競合価格と OTB の取り込み（#9 / #24）', () => {
       expect(log?.newValue).toMatchObject({ import: 'competitor-prices', aggregated: 2 })
     })
 
+    it('同じ観測値を再送しても、観測行と代表値を増やさない（#144）', async () => {
+      const date = iso(addUtcDays(today, 30))
+      const body = {
+        hotelId: HOTEL,
+        rows: [{ competitorName: '競合A', date, price1P: 16000, source: 'rakuten', observedAt: '2026-12-01T03:00:00.000Z' }],
+      }
+      expect((await post('/api/v1/imports/competitor-prices', 'manager', body)).status).toBe(200)
+      const stayDate = new Date(`${date}T00:00:00Z`)
+      const beforeRows = await prisma.competitorRateObservation.findMany({ where: { tenantId: TENANT, stayDate } })
+      const before = await prisma.competitorPriceData.findFirstOrThrow({ where: { tenantId: TENANT, date: stayDate } })
+      expect(beforeRows).toHaveLength(1)
+
+      expect((await post('/api/v1/imports/competitor-prices', 'manager', body)).status).toBe(200)
+      expect(await prisma.competitorRateObservation.count({ where: { tenantId: TENANT, stayDate } })).toBe(1)
+      const after = await prisma.competitorPriceData.findFirstOrThrow({ where: { tenantId: TENANT, date: stayDate } })
+      expect(after.updatedAt.getTime()).toBe(before.updatedAt.getTime())
+      expect(after.observedAt?.toISOString()).toBe('2026-12-01T03:00:00.000Z')
+    })
+
     it('取得元を別々に取り込んでも、観測値から代表値を作り直すので最安値がまとまる（#9 段階B）', async () => {
       const date = iso(addUtcDays(today, 20))
       await post('/api/v1/imports/competitor-prices', 'manager', {

@@ -102,21 +102,64 @@ export async function importCompetitorPricesService(
   }
   if (input.dryRun) return { ...summary, priceMoveAlerts: 0 }
 
+  const observations = input.rows.map((r) => ({
+    tenantId: hotel.tenantId,
+    competitorId: competitorIdByName.get(r.competitorName)!,
+    stayDate: toDate(r.date),
+    source: r.source ?? 'manual',
+    price1P: r.price1P ?? null,
+    price2P: r.price2P ?? null,
+    price3P: r.price3P ?? null,
+    soldOut: r.soldOut === true,
+    observedAt: r.observedAt ? new Date(r.observedAt) : now,
+  }))
+  const observationKey = (o: {
+    competitorId: string
+    stayDate: Date
+    source: string
+    observedAt: Date
+    price1P: number | null
+    price2P: number | null
+    price3P: number | null
+    soldOut: boolean
+  }) =>
+    JSON.stringify([
+      o.competitorId,
+      o.stayDate.getTime(),
+      o.source,
+      o.observedAt.getTime(),
+      o.price1P,
+      o.price2P,
+      o.price3P,
+      o.soldOut,
+    ])
+
   const priceMoveAlerts = await prisma.$transaction(
     async (tx) => {
-      await tx.competitorRateObservation.createMany({
-        data: input.rows.map((r) => ({
+      // 再送と同時実行で同じ観測を二重に入れないよう、同じホテルの取り込みを直列にする
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${hotel.id}))`
+      const existing = await tx.competitorRateObservation.findMany({
+        where: {
           tenantId: hotel.tenantId,
-          competitorId: competitorIdByName.get(r.competitorName)!,
-          stayDate: toDate(r.date),
-          source: r.source ?? 'manual',
-          price1P: r.price1P ?? null,
-          price2P: r.price2P ?? null,
-          price3P: r.price3P ?? null,
-          soldOut: r.soldOut === true,
-          observedAt: r.observedAt ? new Date(r.observedAt) : now,
-        })),
+          competitorId: { in: [...new Set(observations.map((o) => o.competitorId))] },
+          stayDate: { in: observations.map((o) => o.stayDate) },
+          source: { in: [...new Set(observations.map((o) => o.source))] },
+          observedAt: { in: observations.map((o) => o.observedAt) },
+        },
+        select: {
+          competitorId: true,
+          stayDate: true,
+          source: true,
+          price1P: true,
+          price2P: true,
+          price3P: true,
+          soldOut: true,
+          observedAt: true,
+        },
       })
+      const already = new Set(existing.map((o) => observationKey(o)))
+      const fresh = observations.filter((o) => !already.has(observationKey(o)))
+      if (fresh.length > 0) await tx.competitorRateObservation.createMany({ data: fresh })
       const { changes } = await rebuildRepresentatives(tx, hotel.tenantId, keys)
       // 取り込みで代表値が大きく動いたら、取得ジョブと同じくアラートにする（#9 段階C）
       return raisePriceMoveAlerts(tx, { hotelId: input.hotelId, tenantId: hotel.tenantId, changes, now })
