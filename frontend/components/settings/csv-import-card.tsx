@@ -4,7 +4,7 @@
 // CSV を読み込み、まず dryRun で検証して件数を見せ、利用者が確認してから取り込む。
 // 1行でも不正ならバックエンドは何も書き込まない。
 
-import { useRef, useState, type ReactNode } from "react"
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { Download, FileUp, Loader2, Upload } from "lucide-react"
 import { toast } from "sonner"
 
@@ -89,14 +89,22 @@ export function CsvImportCard<Row>({
 
   const [checking, setChecking] = useState(false)
   const [importing, setImporting] = useState(false)
-  const [preview, setPreview] = useState<(ImportSummary & { fileName: string; rows: Row[]; hotelId: string }) | null>(null)
+  const [preview, setPreview] = useState<(ImportSummary & { hotelId: string; fileName: string; rows: Row[] }) | null>(null)
   const [errors, setErrors] = useState<CsvParseError[]>([])
+  const hotelIdRef = useRef(hotelId)
 
-  const reset = () => {
+  const reset = useCallback(() => {
     setPreview(null)
     setErrors([])
     if (inputRef.current) inputRef.current.value = ""
-  }
+  }, [])
+
+  // 別ホテルへ切り替えたら、前ホテルで確認した内容を残さない。
+  // dryRun の回答が切替後に返ってきた場合も、古いホテルの結果として再表示しない
+  useEffect(() => {
+    hotelIdRef.current = hotelId
+    reset()
+  }, [hotelId, reset])
 
   const downloadTemplate = () => {
     // Excel で文字化けしないよう BOM を付ける
@@ -114,6 +122,7 @@ export function CsvImportCard<Row>({
 
   const handleFile = async (file: File) => {
     if (!hotelId) return
+    const targetHotelId = hotelId
     setPreview(null)
     setErrors([])
     let text: string
@@ -135,9 +144,11 @@ export function CsvImportCard<Row>({
 
     setChecking(true)
     try {
-      const result = await submit(hotelId, parsed.rows, true)
-      setPreview({ fileName: file.name, rows: parsed.rows, hotelId, ...result })
+      const result = await submit(targetHotelId, parsed.rows, true)
+      if (hotelIdRef.current !== targetHotelId) return
+      setPreview({ hotelId: targetHotelId, fileName: file.name, rows: parsed.rows, ...result })
     } catch (err) {
+      if (hotelIdRef.current !== targetHotelId) return
       if (err instanceof ApiClientError && err.fieldErrors.length > 0) {
         setErrors(toCsvErrors(err.fieldErrors))
       } else {
@@ -149,7 +160,6 @@ export function CsvImportCard<Row>({
   }
 
   const handleImport = async () => {
-    // 確認したホテルと違うホテルへ書き込まない。切り替え後に古い確認画面が残っていても、確認したホテルにだけ送る
     if (!hotelId || !preview || preview.hotelId !== hotelId) return
     setImporting(true)
     try {
