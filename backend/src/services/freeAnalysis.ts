@@ -28,7 +28,6 @@ export type FreeRecord = Pick<ReservationRecord, 'bookedDate' | 'checkInDate' | 
   segment: ReservationSegment
   roomType?: { name: string; code: string } | null
 }
-
 const iso = (d: Date) => d.toISOString().slice(0, 10)
 const weekdayOf = (d: Date) => WEEKDAYS[(d.getUTCDay() + 6) % 7]
 const leadOf = (r: FreeRecord) => {
@@ -36,11 +35,13 @@ const leadOf = (r: FreeRecord) => {
   return LEAD_WINDOWS.find((w) => lead >= w.min && lead <= w.max)!.label
 }
 
-const roomTypeOf = (r: FreeRecord) => {
-  const code = r.roomType?.code.trim() || r.roomTypeCode?.trim()
+// 取り込みは部屋タイプコードの大文字小文字を区別せずにマスタへ結びつける。集計でも同じコードにそろえる
+const normalizeRoomTypeCode = (code: string | null | undefined) => code?.trim().toUpperCase() || null
+const roomTypeKeyOf = (r: FreeRecord) => normalizeRoomTypeCode(r.roomType?.code) ?? normalizeRoomTypeCode(r.roomTypeCode) ?? UNKNOWN_ROOM_TYPE
+const roomTypeLabelOf = (r: FreeRecord, key: string) => {
+  if (key === UNKNOWN_ROOM_TYPE) return key
   const name = r.roomType?.name.trim()
-  if (name && code) return `${name}（${code}）`
-  return name || code || UNKNOWN_ROOM_TYPE
+  return name ? `${name}（${key}）` : key
 }
 
 interface Cell {
@@ -51,10 +52,17 @@ interface Cell {
   days: Set<number>
 }
 
-export function aggregateFree(rows: FreeRecord[], q: Pick<FreeAnalysisQuery, 'axis1' | 'axis2' | 'metric'>, start: Date, end: Date, sellableOf: (date: Date) => number) {
+export function aggregateFree(
+  rows: FreeRecord[],
+  q: Pick<FreeAnalysisQuery, 'axis1' | 'axis2' | 'metric'>,
+  start: Date,
+  end: Date,
+  sellableOf: (date: Date) => number
+) {
   // チャネルの上位（室数の多い順）
   const channelRooms = new Map<string, number>()
   const roomTypeRooms = new Map<string, number>()
+  const roomTypeLabels = new Map<string, string>()
   const nights: Array<{ r: FreeRecord; d: Date }> = []
   for (const r of rows) {
     if (r.cancelledDate) continue
@@ -64,8 +72,11 @@ export function aggregateFree(rows: FreeRecord[], q: Pick<FreeAnalysisQuery, 'ax
       nights.push({ r, d })
       const ch = r.channel?.trim() || UNKNOWN_CHANNEL
       channelRooms.set(ch, (channelRooms.get(ch) ?? 0) + r.rooms)
-      const rt = roomTypeOf(r)
+      const rt = roomTypeKeyOf(r)
       roomTypeRooms.set(rt, (roomTypeRooms.get(rt) ?? 0) + r.rooms)
+      const label = roomTypeLabelOf(r, rt)
+      // 同じコードでも、登録前の明細はコードだけ・登録後は名前つきで残る。名前のある表示を優先する
+      if (!roomTypeLabels.has(rt) || (roomTypeLabels.get(rt) === rt && label !== rt)) roomTypeLabels.set(rt, label)
     }
   }
   const ranked = [...channelRooms.entries()].sort((a, b) => b[1] - a[1]).map(([c]) => c)
@@ -82,7 +93,7 @@ export function aggregateFree(rows: FreeRecord[], q: Pick<FreeAnalysisQuery, 'ax
       case 'guests':
         return guestSegment(r)
       case 'roomType':
-        return roomTypeOf(r)
+        return roomTypeKeyOf(r)
       case 'segment':
         return SEGMENT_LABELS[r.segment]
       case 'dayofweek':
@@ -132,7 +143,7 @@ export function aggregateFree(rows: FreeRecord[], q: Pick<FreeAnalysisQuery, 'ax
   // 稼働率・REV-Per の分母: 販売可能室数（故障・休館を除く — 表示ルール A-01・A-03）を、
   // 曜日・日付の軸があればその区分の月内の日だけ足す
   const dayAxis = q.axis1 === 'dayofweek' || q.axis1 === 'date' ? 'axis1' : q.axis2 === 'dayofweek' ? 'axis2' : null
-  const capacityFor = (k1: string, k2: string) => {
+  const capacityFor = (k1: string, k2: string): number => {
     const axis = dayAxis === 'axis1' ? q.axis1 : dayAxis === 'axis2' ? q.axis2 : null
     const key = dayAxis === 'axis1' ? k1 : k2
     let total = 0
@@ -163,12 +174,20 @@ export function aggregateFree(rows: FreeRecord[], q: Pick<FreeAnalysisQuery, 'ax
     }
   }
 
-  const axis1Values = order(q.axis1, keys1)
-  const axis2Values = q.axis2 ? order(q.axis2, keys2) : []
+  const displayKey = (axis: Axis, key: string) => (axis === 'roomType' ? (roomTypeLabels.get(key) ?? key) : key)
+  const axis1Keys = order(q.axis1, keys1)
+  const axis2 = q.axis2
+  const axis2Keys = axis2 ? order(axis2, keys2) : []
+  const axis1Values = axis1Keys.map((k) => displayKey(q.axis1, k))
+  const axis2Values = axis2 ? axis2Keys.map((k) => displayKey(axis2, k)) : []
   const result: Array<{ axis1: string; axis2: string | null; value: number | null }> = []
-  for (const k1 of axis1Values) {
-    for (const k2 of q.axis2 ? axis2Values : ['']) {
-      result.push({ axis1: k1, axis2: q.axis2 ? k2 : null, value: valueOf(q.metric, cells.get(`${k1}\u0000${k2}`), capacityFor(k1, k2)) })
+  for (const k1 of axis1Keys) {
+    for (const k2 of axis2 ? axis2Keys : ['']) {
+      result.push({
+        axis1: displayKey(q.axis1, k1),
+        axis2: axis2 ? displayKey(axis2, k2) : null,
+        value: valueOf(q.metric, cells.get(`${k1}\u0000${k2}`), capacityFor(k1, k2)),
+      })
     }
   }
   return { axis1Values, axis2Values, rows: result, reservations: new Set(nights.map((n) => n.r)).size }

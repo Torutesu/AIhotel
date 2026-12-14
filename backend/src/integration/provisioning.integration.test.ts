@@ -243,10 +243,12 @@ describeIntegration('新しいテナントの立ち上げと、開業直後の�
 
     // 明細も保存し、同じ範囲を取り込み直すと入れ替わる（二重にならない）
     expect(await prisma.reservation.count({ where: { hotelId } })).toBe(2)
+    const { tenantId } = await hotelTenant()
+    await prisma.roomType.create({ data: { tenantId, hotelId, name: 'スタンダード', code: 'STD', capacity: 2, count: 10, sortOrder: 1 } })
     const reimport = await post({
       stayFrom: iso(stay),
       stayTo: iso(addUtcDays(stay, 1)),
-      rows: [{ ...rows[0], guests: 6, revenue: 120_000, roomTypeCode: 'STD', segment: 'GROUP' }],
+      rows: [{ ...rows[0], guests: 6, revenue: 120_000, roomTypeCode: 'std', segment: 'GROUP' }],
     })
     expect(reimport.status, JSON.stringify(reimport.body)).toBe(200)
     expect(await prisma.reservation.count({ where: { hotelId } })).toBe(1)
@@ -285,7 +287,7 @@ describeIntegration('新しいテナントの立ち上げと、開業直後の�
       .get(`/api/v1/analysis/free?hotelId=${hotelId}&year=${y}&month=${m}&axis1=roomType&metric=rooms`)
       .set('Authorization', `Bearer ${tokens.newAdmin}`)
     expect(freeRoomType.status, JSON.stringify(freeRoomType.body)).toBe(200)
-    expect(freeRoomType.body.data.rows).toContainEqual({ axis1: 'STD', axis2: null, value: expect.any(Number) })
+    expect(freeRoomType.body.data.rows).toContainEqual({ axis1: 'スタンダード（STD）', axis2: null, value: expect.any(Number) })
     const freeSegment = await request(app)
       .get(`/api/v1/analysis/free?hotelId=${hotelId}&year=${y}&month=${m}&axis1=segment&metric=rooms`)
       .set('Authorization', `Bearer ${tokens.newAdmin}`)

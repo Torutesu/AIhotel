@@ -78,4 +78,15 @@ describe('aggregateFree', () => {
       { axis1: '団体', axis2: null, value: 3 },
     ])
   })
+
+  it('同じ部屋タイプコードは登録前後・大文字小文字で分けない', () => {
+    const typed = [
+      r({ roomTypeCode: 'std', roomType: null, rooms: 1 }),
+      r({ roomTypeCode: 'STD', roomType: { name: 'スタンダード', code: 'STD' }, rooms: 2 }),
+    ]
+    const res = aggregateFree(typed, { axis1: 'roomType', metric: 'rooms' }, start, end, () => 10)
+    expect(res.axis1Values).toEqual(['スタンダード（STD）'])
+    expect(res.rows).toEqual([{ axis1: 'スタンダード（STD）', axis2: null, value: 3 }])
+  })
+
 })
