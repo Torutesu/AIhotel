@@ -165,6 +165,27 @@ describeIntegration('口コミ評価点の取り込み（R-4-4）', () => {
     }
   })
 
+  it('分析APIは新しい行が50件を超えても更新の止まった取得元を返す', async () => {
+    const rows = []
+    for (let i = 0; i < 55; i++) {
+      rows.push({
+        tenantId: TENANT_A,
+        hotelId: HOTEL_A,
+        source: 'busy',
+        score: 4.0,
+        capturedAt: new Date(Date.UTC(2022, i, 1)),
+      })
+    }
+    rows.push({ tenantId: TENANT_A, hotelId: HOTEL_A, source: 'legacy', score: 3.8, capturedAt: dateOnly('2020-01-01') })
+    await prisma.reviewScore.createMany({ data: rows })
+
+    const res = await request(app).get(`/api/v1/analysis/reviews?hotelId=${HOTEL_A}`).set('Authorization', `Bearer ${tokens.manager}`)
+    expect(res.status, JSON.stringify(res.body)).toBe(200)
+    const sources = new Set((res.body.data as Array<{ source: string }>).map((r) => r.source))
+    expect(sources.has('busy')).toBe(true)
+    expect(sources.has('legacy')).toBe(true)
+  })
+
   it('連携キーの受け口でも同じ契約で取り込み、受信記録と監査ログに残る', async () => {
     const res = await request(app)
       .post('/api/v1/integrations/imports/review-scores')
