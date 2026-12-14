@@ -104,8 +104,17 @@ export function weekendDaysLabel(weekendDays: number[]): string {
  * 日本時間の今日（"yyyy-MM-dd"）。バックエンドは日本時間で「今日」を決める（`todayJst()`）ため、
  * API が過去の日を受け付けないかどうかを画面で先に判定するときはこちらを使う（ブラウザの時間帯に左右されない）
  */
+const JST_DATE_FORMATTER = new Intl.DateTimeFormat("en-US", {
+  timeZone: "Asia/Tokyo",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+})
+
 export function todayJstStr(now: Date = new Date()): string {
-  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Tokyo", year: "numeric", month: "2-digit", day: "2-digit" }).format(now)
+  // en-CA の format 結果がたまたま yyyy-MM-dd になることに依存しない（ロケールの並びは実装依存）
+  const parts = Object.fromEntries(JST_DATE_FORMATTER.formatToParts(now).map((part) => [part.type, part.value]))
+  return `${parts.year}-${parts.month}-${parts.day}`
 }
 
 /**
