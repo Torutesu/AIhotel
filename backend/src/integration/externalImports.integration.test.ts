@@ -121,7 +121,7 @@ describeIntegration('競合価格と OTB の取り込み（#9 / #24）', () => {
       expect(after.observedAt?.toISOString()).toBe('2026-12-01T03:00:00.000Z')
     })
 
-    it('新しい観測が50件ある日では、dryRunも保存時と同じく古い51件目を代表値に入れない（#144）', async () => {
+    it('新しい観測が50件あっても、別の取得元の最新はdryRun・保存の両方で代表値に入る（#144）', async () => {
       const date = iso(addUtcDays(today, 31))
       const stayDate = new Date(`${date}T00:00:00Z`)
       const base = new Date('2026-12-02T00:00:00Z')
@@ -150,10 +150,12 @@ describeIntegration('競合価格と OTB の取り込み（#9 / #24）', () => {
       }
       const preview = await post('/api/v1/imports/competitor-prices', 'manager', { ...body, dryRun: true })
       expect(preview.status).toBe(200)
-      expect(preview.body.data).toMatchObject({ created: 0, updated: 0 })
+      expect(preview.body.data).toMatchObject({ created: 0, updated: 1 })
       const actual = await post('/api/v1/imports/competitor-prices', 'manager', body)
       expect(actual.status).toBe(200)
-      expect(actual.body.data).toMatchObject({ created: 0, updated: 0 })
+      expect(actual.body.data).toMatchObject({ created: 0, updated: 1 })
+      const representative = await prisma.competitorPriceData.findFirstOrThrow({ where: { tenantId: TENANT, date: stayDate } })
+      expect(representative).toMatchObject({ price1P: 10000, dataSource: 'manual+rakuten' })
     })
 
     it('取得元を別々に取り込んでも、観測値から代表値を作り直すので最安値がまとまる（#9 段階B）', async () => {

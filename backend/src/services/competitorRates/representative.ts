@@ -122,23 +122,69 @@ export async function planRepresentatives(
     extraByKey.set(key, [...(extraByKey.get(key) ?? []), o])
   }
 
-  const plans: RepresentativePlan[] = []
   const unique = [...new Map(keys.map((k) => [keyOf(k.competitorId, k.stayDate), k])).values()]
+  if (unique.length === 0) return []
+  const competitorIds = [...new Set(unique.map((k) => k.competitorId))]
+  const stayDates = [...new Map(unique.map((k) => [k.stayDate.getTime(), k.stayDate])).values()]
+
+  // 代表値に必要なのは取得元ごとの最新だけ。観測を1件ずつ読むのではなく、まず競合×宿泊日×取得元の
+  // 最新時刻をまとめて取り、その時刻の行だけを読む（90日×競合数のキーで件数クエリが増えないようにする）
+  const validKeys = new Set(unique.map((k) => keyOf(k.competitorId, k.stayDate)))
+  const latest = await db.competitorRateObservation.groupBy({
+    by: ['competitorId', 'stayDate', 'source'],
+    where: { tenantId, competitorId: { in: competitorIds }, stayDate: { in: stayDates } },
+    _max: { observedAt: true },
+  })
+  const wanted = latest.flatMap((row) => {
+    if (!validKeys.has(keyOf(row.competitorId, row.stayDate))) return []
+    const observedAt = row._max.observedAt
+    return observedAt ? [{ competitorId: row.competitorId, stayDate: row.stayDate, source: row.source, observedAt }] : []
+  })
+  const wantedKey = (o: { competitorId: string; stayDate: Date; source: string; observedAt: Date }) =>
+    `${keyOf(o.competitorId, o.stayDate)}|${o.source}|${o.observedAt.getTime()}`
+  const wantedKeys = new Set(wanted.map(wantedKey))
+  const storedRows = wanted.length === 0
+    ? []
+    : await db.competitorRateObservation.findMany({
+        where: {
+          tenantId,
+          competitorId: { in: [...new Set(wanted.map((o) => o.competitorId))] },
+          stayDate: { in: [...new Map(wanted.map((o) => [o.stayDate.getTime(), o.stayDate])).values()] },
+          source: { in: [...new Set(wanted.map((o) => o.source))] },
+          observedAt: { in: [...new Map(wanted.map((o) => [o.observedAt.getTime(), o.observedAt])).values()] },
+        },
+        select: {
+          competitorId: true,
+          stayDate: true,
+          source: true,
+          price1P: true,
+          price2P: true,
+          price3P: true,
+          soldOut: true,
+          observedAt: true,
+        },
+      })
+  const storedByKey = new Map<string, typeof storedRows>()
+  for (const row of storedRows) {
+    if (!wantedKeys.has(wantedKey(row))) continue
+    const key = keyOf(row.competitorId, row.stayDate)
+    storedByKey.set(key, [...(storedByKey.get(key) ?? []), row])
+  }
+
+  const existingRows = await db.competitorPriceData.findMany({
+    where: { tenantId, competitorId: { in: competitorIds }, date: { in: stayDates } },
+  })
+  const existingByKey = new Map(
+    existingRows.filter((row) => validKeys.has(keyOf(row.competitorId, row.date))).map((row) => [keyOf(row.competitorId, row.date), row])
+  )
+
+  const plans: RepresentativePlan[] = []
   for (const { competitorId, stayDate } of unique) {
-    const stored = await db.competitorRateObservation.findMany({
-      where: { tenantId, competitorId, stayDate },
-      orderBy: { observedAt: 'desc' },
-      // 取得元の数（最大9）×直近の数回ぶんあれば足りる
-      take: 50,
-    })
-    // 保存後の rebuild は observedAt の新しい50行だけを見る。dryRun でも同じ50行に切ってから代表値を計算する
-    const observations = [...stored, ...(extraByKey.get(keyOf(competitorId, stayDate)) ?? [])]
-      .sort((a, b) => b.observedAt.getTime() - a.observedAt.getTime())
-      .slice(0, 50)
-    const rep = buildRepresentative(observations)
+    const key = keyOf(competitorId, stayDate)
+    const rep = buildRepresentative([...(storedByKey.get(key) ?? []), ...(extraByKey.get(key) ?? [])])
     if (!rep) continue
     const values = valuesOf(rep)
-    const existing = await db.competitorPriceData.findFirst({ where: { tenantId, competitorId, date: stayDate } })
+    const existing = existingByKey.get(key) ?? null
     plans.push({
       competitorId,
       stayDate,
