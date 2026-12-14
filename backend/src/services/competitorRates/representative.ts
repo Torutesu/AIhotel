@@ -131,7 +131,11 @@ export async function planRepresentatives(
       // 取得元の数（最大9）×直近の数回ぶんあれば足りる
       take: 50,
     })
-    const rep = buildRepresentative([...stored, ...(extraByKey.get(keyOf(competitorId, stayDate)) ?? [])])
+    // 保存後の rebuild は observedAt の新しい50行だけを見る。dryRun でも同じ50行に切ってから代表値を計算する
+    const observations = [...stored, ...(extraByKey.get(keyOf(competitorId, stayDate)) ?? [])]
+      .sort((a, b) => b.observedAt.getTime() - a.observedAt.getTime())
+      .slice(0, 50)
+    const rep = buildRepresentative(observations)
     if (!rep) continue
     const values = valuesOf(rep)
     const existing = await db.competitorPriceData.findFirst({ where: { tenantId, competitorId, date: stayDate } })
