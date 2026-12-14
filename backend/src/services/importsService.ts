@@ -83,7 +83,38 @@ export async function importDailyDataService(input: ImportDailyDataInput): Promi
   })
 }
 
+type DailyRoomImportRow = ImportDailyRoomDataInput['rows'][number]
 type RoomTypeForImport = { id: string; code: string; count: number }
+type DailyRoomImportValues = {
+  priceRank?: number | null
+  price1P?: number | null
+  price2P?: number | null
+  price3P?: number | null
+  soldRooms?: number | null
+  revenue?: number | null
+}
+
+/**
+ * upsert に渡す変更項目。販売室数と室料売上は片方だけが送られたときも、既存値で補って2項目そろえて更新する。
+ * この2項目は組合せに意味があるため、同時実行の取り込みで列ごとに継ぎ接ぎになる（例: 片方の取り込みが室数を消し、
+ * もう片方が売上を消して両方 null になる）ことを防ぐ。同時実行時は2項目の組で後勝ちになる
+ */
+export function dailyRoomImportValues(
+  row: DailyRoomImportRow,
+  existing?: { soldRooms: number | null; revenue: number | null }
+): DailyRoomImportValues {
+  const values: DailyRoomImportValues = {
+    ...(row.priceRank !== undefined ? { priceRank: row.priceRank } : {}),
+    ...(row.price1P !== undefined ? { price1P: row.price1P } : {}),
+    ...(row.price2P !== undefined ? { price2P: row.price2P } : {}),
+    ...(row.price3P !== undefined ? { price3P: row.price3P } : {}),
+  }
+  if (row.soldRooms !== undefined || row.revenue !== undefined) {
+    values.soldRooms = row.soldRooms !== undefined ? row.soldRooms : existing?.soldRooms ?? null
+    values.revenue = row.revenue !== undefined ? row.revenue : existing?.revenue ?? null
+  }
+  return values
+}
 
 /**
  * 部屋タイプ別日次実績の検証。部屋タイプの存在と室数は DB の値で見るため、サービスから呼ぶ
@@ -187,14 +218,7 @@ export async function importDailyRoomDataService(input: ImportDailyRoomDataInput
           update: {},
           create: { tenantId: hotel.tenantId, hotelId: hotel.id, date },
         })
-        const values = {
-          ...(row.priceRank !== undefined ? { priceRank: row.priceRank } : {}),
-          ...(row.price1P !== undefined ? { price1P: row.price1P } : {}),
-          ...(row.price2P !== undefined ? { price2P: row.price2P } : {}),
-          ...(row.price3P !== undefined ? { price3P: row.price3P } : {}),
-          ...(row.soldRooms !== undefined ? { soldRooms: row.soldRooms } : {}),
-          ...(row.revenue !== undefined ? { revenue: row.revenue } : {}),
-        }
+        const values = dailyRoomImportValues(row, existingByKey.get(`${row.date}:${roomTypeId}`))
         await tx.dailyRoomData.upsert({
           where: { dailyDataId_roomTypeId: { dailyDataId: dailyData.id, roomTypeId } },
           update: values,
