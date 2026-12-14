@@ -544,13 +544,14 @@ docker build -f docker/frontend.Dockerfile -t hotel-revenue-frontend .
 
 #### vercel.json の設定
 
-ルートディレクトリの `vercel.json` は以下のようになっています：
+`frontend/vercel.json` は以下のようになっています（Vercel は Root Directory 側の設定を読む）：
 
 ```json
 {
   "buildCommand": "cd .. && pnpm --filter frontend build",
   "installCommand": "cd .. && pnpm install --frozen-lockfile",
-  "outputDirectory": ".next"
+  "outputDirectory": ".next",
+  "regions": ["hnd1"]
 }
 ```
 
