@@ -66,7 +66,7 @@ export function AuditLogSection() {
   const effectiveScope: AuditScope = isPlatformAdmin && !hotelId && scope === "current" ? "platform" : scope
 
   const tenantsQuery = useApiQuery<TenantSummary[]>(
-    isPlatformAdmin && effectiveScope === "tenant" ? () => api.tenants() : null,
+    isPlatformAdmin && effectiveScope === "tenant" ? () => api.tenants(true) : null,
     [isPlatformAdmin, effectiveScope],
     "テナントの取得に失敗しました",
   )

@@ -7,7 +7,7 @@ import {
   listTenantsService,
   updateTenantService,
 } from '../services/tenantsService.js'
-import type { CreateTenantInput, ProvisionTenantInput, UpdateTenantInput } from '../lib/validators.js'
+import type { CreateTenantInput, PlatformTenantsQuery, ProvisionTenantInput, UpdateTenantInput } from '../lib/validators.js'
 import { provisionTenantService } from '../services/provisioningService.js'
 import { sendTemporaryPasswordMail } from '../services/accountMailService.js'
 
@@ -15,8 +15,8 @@ import { sendTemporaryPasswordMail } from '../services/accountMailService.js'
  * テナント一覧（運営専用 — #81）
  * GET /api/v1/platform/tenants
  */
-export const getTenants = asyncHandler(async (_req: Request, res: Response) => {
-  sendSuccess(res, await listTenantsService())
+export const getTenants = asyncHandler(async (req: Request, res: Response) => {
+  sendSuccess(res, await listTenantsService((req.query as unknown as PlatformTenantsQuery).includeTrials === 'true'))
 })
 
 /**

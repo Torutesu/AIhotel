@@ -875,6 +875,11 @@ const createTenantSchemaBase = z.object({
 })
 export const createTenantSchema = createTenantSchemaBase
 
+/** テナント一覧。監査ログの対象を選ぶときだけ includeTrials=true でトライアルも含める */
+export const platformTenantsQuerySchema = z.object({
+  includeTrials: z.enum(['true', 'false']).optional(),
+})
+
 /**
  * 新しいテナントの立ち上げ（D-13 / R-3-8）。テナント・最初のホテル・テナント管理者を1回で作る（運営のみ）。
  * 途中で失敗したら何も残さない
@@ -1393,6 +1398,7 @@ export type CopyHotelSettingsInput = z.infer<typeof copyHotelSettingsSchema>
 export type ImportSetupWorkbookInput = z.infer<typeof importSetupWorkbookSchema>
 export type CreateTenantInput = z.infer<typeof createTenantSchema>
 export type UpdateTenantInput = z.infer<typeof updateTenantSchema>
+export type PlatformTenantsQuery = z.infer<typeof platformTenantsQuerySchema>
 export type UpdateIpRestrictionInput = z.infer<typeof updateIpRestrictionSchema>
 export type CreateTrialInputBody = z.infer<typeof createTrialSchema>
 export type UpdateTrialInputBody = z.infer<typeof updateTrialSchema>

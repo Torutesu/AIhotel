@@ -18,10 +18,10 @@ export interface TenantSummary {
   userCount: number
 }
 
-/** テナント一覧（有効なホテル数・ユーザー数つき）。トライアルはトライアルの管理画面で扱うので含めない */
-export async function listTenantsService(): Promise<TenantSummary[]> {
+/** テナント一覧（有効なホテル数・ユーザー数つき）。トライアルはトライアルの管理画面で扱うので、includeTrials=true のときだけ含める */
+export async function listTenantsService(includeTrials = false): Promise<TenantSummary[]> {
   const tenants = await prisma.tenant.findMany({
-    where: { trialKind: null },
+    where: includeTrials ? {} : { trialKind: null },
     orderBy: { createdAt: 'asc' },
     include: {
       _count: {

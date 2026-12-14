@@ -7,6 +7,7 @@ import {
   provisionTenantSchema,
   idParamSchema,
   platformAuditLogQuerySchema,
+  platformTenantsQuerySchema,
   updateTenantSchema,
   updateTrialSchema,
 } from '../lib/validators.js'
@@ -32,7 +33,7 @@ platformRouter.use(authenticate, requireRole('PLATFORM_ADMIN'))
 platformRouter.get('/audit-logs', validate(platformAuditLogQuerySchema, 'query'), getPlatformAuditLogs)
 
 // GET /api/v1/platform/tenants
-platformRouter.get('/tenants', getTenants)
+platformRouter.get('/tenants', validate(platformTenantsQuerySchema, 'query'), getTenants)
 
 // POST /api/v1/platform/tenants
 platformRouter.post('/tenants', validate(createTenantSchema), createTenant)

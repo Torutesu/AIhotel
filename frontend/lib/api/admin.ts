@@ -301,8 +301,9 @@ export const adminEndpoints = {
   },
 
   /** テナント一覧（運営のみ） */
-  tenants(): Promise<TenantSummary[]> {
-    return withDemoFallback(() => rawRequest("/api/v1/platform/tenants"), () => demoAdmin.tenants())
+  tenants(includeTrials = false): Promise<TenantSummary[]> {
+    const query = includeTrials ? "?includeTrials=true" : ""
+    return withDemoFallback(() => rawRequest(`/api/v1/platform/tenants${query}`), () => demoAdmin.tenants())
   },
 
   createTenant(input: { name: string; code: string }): Promise<TenantSummary> {

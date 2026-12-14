@@ -60,6 +60,7 @@ describe("AuditLogSection（#89）", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "テナントを指定" }))
     await waitFor(() => expect(screen.getByLabelText("テナント")).toBeTruthy())
+    expect(mocks.tenants).toHaveBeenCalledWith(true)
     expect(mocks.platformAuditLogs).toHaveBeenCalledTimes(1)
   })
 
