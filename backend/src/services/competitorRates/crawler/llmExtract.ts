@@ -113,6 +113,12 @@ export async function extractRatesWithClaude(client: MessagesClient, input: LlmE
   return { pageState, roomOnlyMinPrice: price(raw.roomOnlyMinPrice), anyMinPrice: price(raw.anyMinPrice), note: String(raw.note ?? '').slice(0, 300) }
 }
 
+/** 金額がページの文字に出てくるか（12,000 / 12000 / 12，000 のどの書き方でも） */
+export function priceAppearsInText(price: number, text: string): boolean {
+  const digits = text.normalize('NFKC').replace(/(\d),(?=\d{3}(?!\d))/g, '$1')
+  return new RegExp(`(?<!\\d)${price}(?!\\d)`).test(digits)
+}
+
 /** AI で読むサイトの取得元を作る。URL の作り方だけをサイトごとに渡す（ページはブラウザで描画してから読む） */
 export function createLlmSiteScript(params: {
   key: CompetitorPriceSourceKey
@@ -136,12 +142,13 @@ export function createLlmSiteScript(params: {
     },
     async parse(html, request): Promise<FetchedRate[]> {
       const stayDate = request.stayDates[0]
+      const pageText = reducePage(html)
       const result = await extractRatesWithClaude(params.client, {
         site: params.siteName,
         hotelName: names.get(request.url) ?? '',
         stayDate,
         occupancy: request.occupancy,
-        pageText: reducePage(html),
+        pageText,
       })
       if (result.pageState === 'blocked') throw new SiteBlockedError(request.url, `AI の判定: ${result.note || 'アクセス制限の画面'}`)
       if (result.pageState === 'unrelated') throw new Error(`指定と違うページでした（${result.note}）`)
@@ -149,6 +156,8 @@ export function createLlmSiteScript(params: {
       if (result.pageState === 'soldOut') return [{ ...empty, soldOut: true }]
       const price = result.roomOnlyMinPrice ?? result.anyMinPrice
       if (price == null) throw new Error(`料金を読み取れませんでした（${result.note}）`)
+      // AI が読んだ金額がページに実在するかを確かめる（読み違い・作り話の金額を保存しない）
+      if (!priceAppearsInText(price, pageText)) throw new Error(`読み取った料金 ${price} 円がページに見つかりません（${result.note}）`)
       return [{ ...empty, [`price${request.occupancy}P`]: price }]
     },
   }

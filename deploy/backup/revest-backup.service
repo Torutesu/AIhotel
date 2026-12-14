@@ -1,0 +1,16 @@
+[Unit]
+Description=Consistent encrypted PostgreSQL backup to S3
+After=network-online.target postgresql.service revest-backend.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /usr/local/lib/revest-backup/backup.py
+UMask=0077
+Nice=15
+IOSchedulingClass=idle
+CPUQuota=25%
+TimeoutStartSec=1800
+PrivateTmp=true
+NoNewPrivileges=true
+ProtectSystem=full

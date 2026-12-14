@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { applyPace, isInRanges, lastYearSameWeekday, leadDaysBetween, otbAtLead, paceWeight } from './pace.js'
+import { applyPace, isInRanges, lastYearSameWeekday, leadDaysBetween, otbAtLead, otbAtLeadForPastDay, paceWeight } from './pace.js'
 
 // ブッキングペースと特殊日（D-11）
 
@@ -45,6 +45,21 @@ describe('applyPace', () => {
   it('ペース比は 0.5〜1.5 に丸める', () => {
     const r = applyPace(0.5, { ...base, leadDays: 10, otbRooms: 5, lastYearOtbRooms: 50, lastYearFinalRooms: 80 })
     expect(r.ratio).toBe(0.5)
+  })
+})
+
+describe('otbAtLeadForPastDay', () => {
+  const d = new Date('2025-12-10T00:00:00Z')
+  const pts = [
+    { stayDate: d, daysBefore: 45, roomsBooked: 40 },
+    { stayDate: d, daysBefore: 30, roomsBooked: 70 },
+  ]
+  it('節目の間の残日数は前後の記録の間を直線で補う（過去の日どうしの比較専用）', () => {
+    expect(otbAtLead(pts, 40)).toBeNull()
+    expect(otbAtLeadForPastDay(pts, 40)).toBe(50)
+    expect(otbAtLeadForPastDay(pts, 44)).toBe(40) // 3日以内は近い記録そのまま
+    expect(otbAtLeadForPastDay(pts, 20)).toBeNull() // 後ろに記録が無ければ補わない
+    expect(otbAtLeadForPastDay(pts, 60)).toBeNull() // 前に記録が無ければ補わない
   })
 })
 

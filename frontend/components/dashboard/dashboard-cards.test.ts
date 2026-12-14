@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest"
 
-import { buildMonthlyBcRows, defaultStayDay } from "./booking-curve-month-card"
+import { buildMonthlyBcRows, buildMonthlyBcCsv, defaultStayDay } from "./booking-curve-month-card"
 import { inventoryStartFor } from "./inventory-table-card"
 import { alertPeriodLabel } from "./alerts-card"
 import { splitSummaryParagraphs } from "./ai-summary-card"
@@ -62,5 +62,16 @@ describe("splitSummaryParagraphs", () => {
       { heading: "先々", text: "11月は遅れています。" },
       { heading: null, text: "補足" },
     ])
+  })
+})
+
+
+describe("ブッキングカーブCSV", () => {
+  it("年跨ぎの日付、宿泊日、単位とサンプル区分を明記し、欠測を0にしない", () => {
+    const curve: BookingCurve = {hotelId:"h", stayDate:"2027-01-02", totalRooms:100, points:[{daysBefore:3,roomsBooked:0,occupancy:0}]}
+    const csv = buildMonthlyBcCsv(curve, undefined, true)
+    expect(csv[0]).toContain("ADR（円）")
+    expect(csv[1]).toEqual(["2027-01-02", "2026-12-30", 3, 0, null, null, null, null, null, "デモ・サンプル"])
+    expect(csv.at(-1)?.slice(0, 4)).toEqual(["2027-01-02", "2027-01-02", 0, null])
   })
 })

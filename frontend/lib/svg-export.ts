@@ -45,6 +45,11 @@ export function cloneSvgWithResolvedColors(source: SVGSVGElement): SVGSVGElement
 
   cloneElements.forEach((element, index) => {
     const original = sourceElements[index]
+    const computed = window.getComputedStyle(original)
+    for (const property of ["fill", "stroke", "color", "font-family", "font-size", "font-weight", "letter-spacing", "text-anchor"]) {
+      const value = computed.getPropertyValue(property)
+      if (value) (element as SVGElement).style.setProperty(property, value)
+    }
     const currentColor = original
       ? window.getComputedStyle(original).color || "#000000"
       : "#000000"
@@ -74,7 +79,7 @@ export function cloneSvgWithResolvedColors(source: SVGSVGElement): SVGSVGElement
  * 描画済みSVGをPNGのBlobに変換する。
  * 透過だと貼り付け先で見えなくなるため白地を敷き、資料用に2倍解像度で書き出す。
  */
-export function svgToPngBlob(source: SVGSVGElement, scale = 2): Promise<Blob> {
+export function svgToPngBlob(source: SVGSVGElement, scale = 2, background = "#ffffff"): Promise<Blob> {
   return new Promise((resolve, reject) => {
     const { width, height } = source.getBoundingClientRect()
     if (width === 0 || height === 0) {
@@ -86,7 +91,7 @@ export function svgToPngBlob(source: SVGSVGElement, scale = 2): Promise<Blob> {
     clone.setAttribute("width", String(width))
     clone.setAttribute("height", String(height))
     clone.setAttribute("xmlns", "http://www.w3.org/2000/svg")
-    clone.style.background = "#ffffff"
+    clone.style.background = background
 
     const serialized = new XMLSerializer().serializeToString(clone)
     const url = URL.createObjectURL(new Blob([serialized], { type: "image/svg+xml;charset=utf-8" }))
@@ -102,7 +107,7 @@ export function svgToPngBlob(source: SVGSVGElement, scale = 2): Promise<Blob> {
         reject(new Error("canvas を初期化できません"))
         return
       }
-      ctx.fillStyle = "#ffffff"
+      ctx.fillStyle = background
       ctx.fillRect(0, 0, canvas.width, canvas.height)
       ctx.drawImage(image, 0, 0, canvas.width, canvas.height)
       URL.revokeObjectURL(url)
@@ -117,4 +122,60 @@ export function svgToPngBlob(source: SVGSVGElement, scale = 2): Promise<Blob> {
     }
     image.src = url
   })
+}
+
+
+/** Rechartsは凡例にもSVGを持つ。本体はwrapper直下のsurfaceのみ。 */
+export async function chartToPngBlob(wrapper: HTMLElement, heading: {title: string; subtitle: string}): Promise<Blob> {
+  const source = wrapper.querySelector<SVGSVGElement>(".recharts-wrapper > svg.recharts-surface")
+  if (!source) throw new Error("グラフの描画が完了していません。少し待って再度お試しください")
+  const width = source.getBoundingClientRect().width
+  if (width < 100) throw new Error("グラフの表示幅が不足しています")
+  const foreground = getComputedStyle(wrapper).color
+  let background = "#ffffff"
+  for (let parent: HTMLElement | null = wrapper; parent; parent = parent.parentElement) {
+    const color = getComputedStyle(parent).backgroundColor
+    if (color !== "transparent" && color !== "rgba(0, 0, 0, 0)") { background = color; break }
+  }
+  // await前に複製して選択条件・描画を固定する。
+  const graph = svgToPngBlob(source, 2, background)
+  const legend = Array.from(wrapper.querySelectorAll<HTMLElement>(".recharts-legend-item-text")).map(el => ({
+    text: el.textContent ?? "", color: getComputedStyle(el).color,
+  }))
+  const blob = await graph
+  const bitmap = await createImageBitmap(blob)
+  try {
+    const canvas = document.createElement("canvas")
+    const ctx = canvas.getContext("2d")
+    if (!ctx) throw new Error("画像を作成できません")
+    const outputWidth = Math.max(720, width + 48)
+    ctx.font = '13px sans-serif'
+    let x = 24, line = 0
+    const items = legend.map(item => {
+      const itemWidth = ctx.measureText(item.text).width + 42
+      if (x + itemWidth > outputWidth - 24) { x = 24; line++ }
+      const position = { ...item, x, y: line * 26 }
+      x += itemWidth
+      return position
+    })
+    const graphHeight = bitmap.height / 2
+    canvas.width = Math.ceil(outputWidth * 2)
+    canvas.height = Math.ceil((100 + graphHeight + (line + 1) * 26 + 24) * 2)
+    ctx.scale(2, 2)
+    ctx.fillStyle = background
+    ctx.fillRect(0, 0, canvas.width / 2, canvas.height / 2)
+    ctx.fillStyle = foreground
+    ctx.font = '600 22px sans-serif'
+    ctx.fillText(heading.title, 24, 36)
+    ctx.font = '13px sans-serif'
+    ctx.fillText(heading.subtitle, 24, 64)
+    ctx.drawImage(bitmap, 24, 88, width, graphHeight)
+    for (const item of items) {
+      ctx.fillStyle = item.color
+      ctx.fillRect(item.x, 105 + graphHeight + item.y, 18, 3)
+      ctx.fillStyle = foreground
+      ctx.fillText(item.text, item.x + 24, 111 + graphHeight + item.y)
+    }
+    return await new Promise<Blob>((resolve, reject) => canvas.toBlob(result => result ? resolve(result) : reject(new Error("画像の保存に失敗しました")), "image/png"))
+  } finally { bitmap.close() }
 }

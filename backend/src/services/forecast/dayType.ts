@@ -18,7 +18,7 @@
 //      予約の記録が無ければ AI の予測稼働率、結果の出た日は最終の稼働率・ADR で決める
 // リードタイムのマイルストーン別のピックアップの型（①）と、背景が近い日からの予測は dayPattern.ts。
 
-import { otbAtLead, leadDaysBetween, type BookingCurvePoint } from './pace.js'
+import { otbAtLead, otbAtLeadForPastDay, leadDaysBetween, type BookingCurvePoint } from './pace.js'
 
 export type DayCategory = 'weekday' | 'weekend' | 'special'
 export const DAY_CATEGORY_LABELS: Record<DayCategory, string> = { weekday: '平日', weekend: '週末', special: '特日' }
@@ -137,7 +137,7 @@ function buildCurveShare(members: DayTypeHistoryDay[]): DayTypeProfile['curveSha
     const shares: number[] = []
     for (const day of members) {
       if (day.finalRooms <= 0 || day.points.length === 0) continue
-      const booked = otbAtLead(day.points, lead)
+      const booked = otbAtLeadForPastDay(day.points, lead)
       if (booked != null) shares.push(Math.min(1, booked / day.finalRooms))
     }
     if (shares.length >= MIN_CURVE_SAMPLES) result.push({ daysBefore: lead, share: round3(median(shares)) })

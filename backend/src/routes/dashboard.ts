@@ -11,6 +11,7 @@ import {
   monthTargetSchema,
   idParamSchema,
   inventoryQuerySchema,
+  channelGrowthQuerySchema,
 } from '../lib/validators.js'
 import {
   getKpi,
@@ -20,6 +21,7 @@ import {
   patchAlertStatus,
   postKpiSnapshot,
   getInventory,
+  getChannelGrowth,
 } from '../controllers/dashboardController.js'
 
 export const dashboardRouter: ExpressRouter = Router()
@@ -53,6 +55,9 @@ dashboardRouter.get('/ai-summary', requireQueryHotelAccess, validate(aiSummaryQu
 
 // GET /api/v1/dashboard/inventory?hotelId=&start=&days=&compareDays= — 在庫表（予約明細から）
 dashboardRouter.get('/inventory', requireQueryHotelAccess, validate(inventoryQuerySchema, 'query'), getInventory)
+
+// GET /api/v1/dashboard/channel-growth?hotelId=&days=7 — 伸び率の高いサイト（予約明細から）
+dashboardRouter.get('/channel-growth', requireQueryHotelAccess, validate(channelGrowthQuerySchema, 'query'), getChannelGrowth)
 
 /**
  * アラート操作のロール判定（N-4）。

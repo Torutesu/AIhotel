@@ -21,6 +21,30 @@ export function weatherAreaCodeForPrefecture(prefectureCode: string | null | und
   return `${prefectureCode}0000`
 }
 
+// 離島の府県予報区（市区町村コードの先頭5桁）。県庁のある地方と天気がまったく違うので、市区町村から分ける。
+// 竹富町（小浜島 — はいむるぶし）・石垣市・与那国町は八重山地方、宮古島市・多良間村は宮古島地方、南北大東は大東島地方
+const OKINAWA_YAEYAMA = new Set(['47207', '47381', '47382'])
+const OKINAWA_MIYAKO = new Set(['47214', '47375'])
+const OKINAWA_DAITO = new Set(['47357', '47358'])
+// 奄美市と大島郡（大和村〜与論町）
+const KAGOSHIMA_AMAMI = new Set(['46222', '46523', '46524', '46525', '46527', '46529', '46530', '46531', '46532', '46533', '46534', '46535'])
+
+/**
+ * ホテルの府県予報区。登録した予報区コード → 市区町村コード（離島） → 都道府県の順に決める。
+ * 北海道は地方が多く市区町村からは決めきれないので、予報区コードの登録を勧める（readiness で知らせる）
+ */
+export function weatherAreaCodeForHotel(hotel: { weatherAreaCode?: string | null; prefectureCode?: string | null; municipalityCode?: string | null }): string | null {
+  if (hotel.weatherAreaCode) return hotel.weatherAreaCode
+  const muni = hotel.municipalityCode?.trim().slice(0, 5) ?? ''
+  if (/^\d{5}$/.test(muni)) {
+    if (OKINAWA_YAEYAMA.has(muni)) return '474000'
+    if (OKINAWA_MIYAKO.has(muni)) return '473000'
+    if (OKINAWA_DAITO.has(muni)) return '472000'
+    if (KAGOSHIMA_AMAMI.has(muni)) return '460040'
+  }
+  return weatherAreaCodeForPrefecture(hotel.prefectureCode ?? muni.slice(0, 2))
+}
+
 export interface DailyWeather {
   /** YYYY-MM-DD（日本時間の日付） */
   date: string
@@ -123,10 +147,10 @@ export function parseJmaForecast(json: unknown): JmaForecastParsed {
 
   const reported = blocks[0]?.reportDatetime ?? blocks[1]?.reportDatetime
   if (!reported) throw new Error('気象庁の予報に発表時刻がありません')
-  return {
-    reportedAt: new Date(reported),
-    days: [...byDate.values()].filter((d) => d.weatherCode !== '').sort((a, b) => a.date.localeCompare(b.date)),
-  }
+  const days = [...byDate.values()].filter((d) => d.weatherCode !== '').sort((a, b) => a.date.localeCompare(b.date))
+  // 形式が変わって読めなかったときは、成功にせず失敗として知らせる（古い天気を黙って残さない）
+  if (days.length < 3) throw new Error(`気象庁の予報を読めませんでした（読めた日数 ${days.length}。形式が変わった可能性）`)
+  return { reportedAt: new Date(reported), days }
 }
 
 export async function fetchJmaForecast(areaCode: string): Promise<JmaForecastParsed> {
@@ -149,13 +173,13 @@ export interface WeatherRunResult {
  * 有効なホテルの天気を取り、宿泊日ごとに保存する（同じ日は最新の予報で上書き）。予報区ごとに1回だけ取得する
  */
 export async function runWeatherForHotels(
-  hotels: Array<{ id: string; tenantId: string; prefectureCode: string | null; weatherAreaCode: string | null }>,
+  hotels: Array<{ id: string; tenantId: string; prefectureCode: string | null; municipalityCode?: string | null; weatherAreaCode: string | null }>,
   fetcher: (areaCode: string) => Promise<JmaForecastParsed> = fetchJmaForecast
 ): Promise<WeatherRunResult> {
   const byArea = new Map<string, typeof hotels>()
   let skippedHotels = 0
   for (const hotel of hotels) {
-    const area = hotel.weatherAreaCode ?? weatherAreaCodeForPrefecture(hotel.prefectureCode)
+    const area = weatherAreaCodeForHotel(hotel)
     if (!area) {
       skippedHotels++
       continue

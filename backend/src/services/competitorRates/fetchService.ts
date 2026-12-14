@@ -4,6 +4,7 @@ import { rebuildRepresentatives } from './representative.js'
 import { raisePriceMoveAlerts } from './monitoring.js'
 import type { CompetitorRateSource } from './types.js'
 import { SiteBlockedError } from './crawler/pageSignals.js'
+import { RobotsDisallowedError } from './crawler/politeFetcher.js'
 import { config } from '../../lib/config.js'
 
 // 競合価格の定期取得（#9 段階B）。登録済みの取得元（sources.ts）を、URL が登録されている競合に対して順に呼ぶ。
@@ -49,6 +50,14 @@ export async function fetchCompetitorRatesForHotel(
       return url ? [{ competitorId: c.id, competitorName: c.name, url }] : []
     })
     if (targets.length === 0) continue
+    // 1回の取得の上限で後ろの競合がいつまでも取られないことが無いよう、最後に取れた時刻が古い競合から並べる
+    const lastSeen = await prisma.competitorRateObservation.groupBy({
+      by: ['competitorId'],
+      where: { competitorId: { in: targets.map((t) => t.competitorId) }, source: source.key },
+      _max: { observedAt: true },
+    })
+    const seenAt = new Map(lastSeen.map((r) => [r.competitorId, r._max.observedAt?.getTime() ?? 0]))
+    targets.sort((a, b) => (seenAt.get(a.competitorId) ?? 0) - (seenAt.get(b.competitorId) ?? 0))
     if (await isCoolingDown(source.key, now)) {
       results.push({ hotelId, source: source.key, status: 'skipped', observations: 0, alerts: 0, consecutiveFailure: false, errorMessage: 'ブロックの兆候のため休止中' })
       continue
@@ -59,12 +68,27 @@ export async function fetchCompetitorRatesForHotel(
     })
     try {
       const rows: Array<{ competitorId: string; rates: Awaited<ReturnType<CompetitorRateSource['fetch']>> }> = []
+      // 1社の失敗で他社の結果を捨てない。止められた兆候・robots.txt の禁止だけは、その取得元をすぐやめる
+      const failed: string[] = []
       if (source.fetchBatch) {
         const byCompetitor = await source.fetchBatch(targets, stayDates)
-        for (const target of targets) rows.push({ competitorId: target.competitorId, rates: byCompetitor.get(target.competitorId) ?? [] })
+        for (const target of targets) {
+          const rates = byCompetitor.get(target.competitorId)
+          if (rates) rows.push({ competitorId: target.competitorId, rates })
+          else failed.push(`${target.competitorName}: 取得できませんでした`)
+        }
       } else {
-        for (const target of targets) rows.push({ competitorId: target.competitorId, rates: await source.fetch(target, stayDates) })
+        for (const target of targets) {
+          try {
+            rows.push({ competitorId: target.competitorId, rates: await source.fetch(target, stayDates) })
+          } catch (error) {
+            if (error instanceof SiteBlockedError || error instanceof RobotsDisallowedError) throw error
+            failed.push(`${target.competitorName}: ${error instanceof Error ? error.message : String(error)}`)
+          }
+        }
       }
+      if (rows.length === 0) throw new Error(failed.join(' / ') || '取得できませんでした')
+      const partialError = failed.length > 0 ? `一部の競合を取れませんでした（${failed.join(' / ')}）`.slice(0, 1000) : null
 
       const observations = rows.flatMap(({ competitorId, rates }) =>
         rates.map((r) => ({
@@ -87,13 +111,21 @@ export async function fetchCompetitorRatesForHotel(
           const raised = await raisePriceMoveAlerts(tx, { hotelId, tenantId: hotel.tenantId, changes, now })
           await tx.competitorFetchRun.update({
             where: { id: run.id },
-            data: { status: 'succeeded', finishedAt: new Date(), observations: observations.length },
+            data: { status: 'succeeded', finishedAt: new Date(), observations: observations.length, errorMessage: partialError },
           })
           return raised
         },
         { timeout: 120_000 }
       )
-      results.push({ hotelId, source: source.key, status: 'succeeded', observations: observations.length, alerts, consecutiveFailure: false })
+      results.push({
+        hotelId,
+        source: source.key,
+        status: 'succeeded',
+        observations: observations.length,
+        alerts,
+        consecutiveFailure: false,
+        ...(partialError ? { errorMessage: partialError } : {}),
+      })
     } catch (error) {
       const message = `${error instanceof SiteBlockedError ? BLOCKED_PREFIX : ''}${error instanceof Error ? error.message : String(error)}`
       await prisma.competitorFetchRun.update({

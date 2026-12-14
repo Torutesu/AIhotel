@@ -1,0 +1,109 @@
+// レブスト 取得 PC の設定（はいむるぶし）。config.json にコピーして、現地で【】の所を書き換える。
+// // から行末まではコメント。列の名前は TAP の CSV の見出しと完全に同じにする（node revst-agent.mjs inspect <CSV> で見られる）
+// 項目の意味: docs/はいむるぶし_TAPのCSV項目.md
+{
+  // レブストの URL（検証環境）。末尾の / は不要
+  "apiBaseUrl": "https://【検証環境のホスト】",
+
+  // 連携キーの置き場所。Windows の資格情報マネージャー（windows\set-credential.ps1 で登録）
+  "credential": { "type": "windows", "target": "revst-integration" },
+
+  // Codex が TAP から出した CSV を置くフォルダと、ログ・未送信データのフォルダ
+  "workDir": "C:\\revst\\work",
+  "stateDir": "C:\\revst\\state",
+
+  // 送った CSV を消す（連携規約 第9条: 端末にデータを残さない）。消さずに試すときは --keep-source
+  "afterSend": "delete",
+  // 送れずに残った CSV を消すまでの時間
+  "maxSourceAgeHours": 24,
+  // 回線が止まったとき、暗号化してためておく日数（台風で最大1週間 — #144）
+  "outboxMaxDays": 14,
+  // ログの保持（要件書 III 3.5: 最低1年）
+  "logRetentionDays": 400,
+
+  // PMS の業務日付の確認（夜間バッチが終わったか）。
+  //  - { "type": "file", "path": "business-date.txt" }: Codex が TAP の画面の業務日付を書いたファイル
+  //  - { "type": "daily-data" }: 前日の実績の CSV に前日の行があるか
+  //  - { "type": "none" }: 確かめない（人が CSV を出す運用）
+  "businessDate": { "type": "daily-data" },
+
+  "datasets": [
+    {
+      // 予約明細（一番大事）。取消済みの予約も取消日つきで出す
+      "kind": "reservations",
+      "file": "reservations*.csv",
+      "encoding": "auto",
+      "headerRow": 1,
+      // upsert: 予約番号で更新（予約番号が出せなければ replace）
+      "mode": "upsert",
+      // 送る宿泊日の範囲（今日から過去7日〜365日先 — H6 で 180 なら 180）
+      "window": { "pastDays": 7, "futureDays": 365 },
+      "columns": {
+        "reservationCode": { "concat": ["【予約番号】", "【枝番】"], "separator": "-" },
+        "bookedDate": "【受付日】",
+        "checkInDate": "【到着日】",
+        "nights": "【泊数】",
+        "rooms": "【室数】",
+        "cancelledDate": "【取消日】",
+        // 添い寝・室料に計上しない子供は足さない（ID13・14）
+        "guests": { "sum": ["【大人】", "【子供A】"] },
+        // 純部屋代（税・サービス料・食事を除く — ID5）
+        "revenue": "【室料】",
+        // 販売チャネルのマスタのコードに読み替える。対応表に無い経路は OTHER
+        "channel": { "column": "【経路】", "map": { "楽天トラベル": "RAKUTEN", "じゃらん": "JALAN", "一休": "IKKYU", "直販": "DIRECT" }, "default": "OTHER" },
+        "roomTypeCode": "【部屋タイプコード】",
+        "segment": { "column": "【個人団体区分】", "map": { "個人": "INDIVIDUAL", "団体": "GROUP" }, "default": "INDIVIDUAL" },
+        "groupCode": "【団体コード】",
+        // COMP・ハウスユースの区別（H5）。空なら販売
+        "usage": { "column": "【利用区分】", "map": { "COMP": "COMP", "ハウスユース": "HOUSE_USE" }, "default": "SALE" },
+        "noShow": { "column": "【ノーショー】", "map": { "1": true, "NS": true }, "default": false }
+      },
+      // 送らない行（仮予約・ウェイティングなど）
+      "skip": [{ "column": "【予約状態】", "equals": ["仮", "ウェイティング"] }]
+    },
+    {
+      // 前日の実績（毎日。取り直しは過去7日）
+      "kind": "daily-data",
+      "file": "daily*.csv",
+      "encoding": "auto",
+      "columns": {
+        "date": "【宿泊日】",
+        // COMP を含め、ハウスユースを除く（ID3・4）
+        "soldRooms": "【販売室数】",
+        "totalRevenue": "【室料売上】",
+        "guests": "【人数】",
+        "availableRooms": "【販売可能室数】"
+      }
+    },
+    {
+      // 故障部屋（TAP に登録がある — ID2）。出せなければこの塊を消し、画面の「販売停止」で入れる
+      "kind": "room-closures",
+      "file": "closures*.csv",
+      "required": false,
+      "window": { "pastDays": 7, "futureDays": 365 },
+      "columns": {
+        "externalCode": { "concat": ["【部屋番号】", "【開始日】"], "separator": "_" },
+        "startDate": "【開始日】",
+        "endDate": "【終了日】",
+        "rooms": { "value": 1 },
+        "kind": { "value": "OUT_OF_ORDER" },
+        "roomTypeCode": "【部屋タイプコード】"
+      }
+    },
+    {
+      // 団体のブロック。TAP に画面が無ければこの塊を消し、画面の「団体」で入れる
+      "kind": "groups",
+      "file": "groups*.csv",
+      "required": false,
+      "columns": {
+        "code": "【団体コード】",
+        "name": "【団体名】",
+        "stayStartDate": "【到着日】",
+        "stayEndDate": "【出発日】",
+        "rooms": "【ブロック室数】",
+        "groupType": "【団体種別】",
+        "agent": "【代理店】"
+      }
+    }
+  ]
+}

@@ -9,7 +9,7 @@ function sampleReply(query: string): string {
   const lowerQuery = query.toLowerCase()
 
   if (lowerQuery.includes("稼働率") || lowerQuery.includes("occupancy")) {
-    return "現在の稼働率は82.5%です。前月比-2.1%とやや低下していますが、週末は95%以上を維持しています。平日の稼働率向上のため、ビジネス客向けプロモーションの実施を推奨します。"
+    return "現在の稼働率は82.5%です。前月比-2.1%とやや低下していますが、週末は95%以上を維持しています。平日は連泊プランや早割の露出を増やすと、取りこぼしを減らせます。"
   }
 
   if (lowerQuery.includes("adr") || lowerQuery.includes("平均客室単価")) {
@@ -21,7 +21,7 @@ function sampleReply(query: string): string {
   }
 
   if (lowerQuery.includes("チャネル") || lowerQuery.includes("予約")) {
-    return "公式サイトが全体の38.5%を占め、最も重要な予約チャネルとなっています。公式アプリの成長率が+24.8%と突出しており、モバイル戦略の強化が効果を発揮しています。"
+    return "公式サイトが全体の38.5%を占め、最も大きい予約チャネルです。直近7日では楽天トラベルの予約が前の7日より+24.8%伸びています。"
   }
 
   if (lowerQuery.includes("収益") || lowerQuery.includes("売上") || lowerQuery.includes("revenue")) {
@@ -29,7 +29,7 @@ function sampleReply(query: string): string {
   }
 
   if (lowerQuery.includes("レポート") || lowerQuery.includes("report")) {
-    return "レポートタブで月次レポートのPDF・Excel出力を選べます。デモでは画面と月次報告フォーム案を確認できます。四半期・カスタム形式や定期配信には対応していません。"
+    return "レポートタブで月次・四半期・年次・期間指定のレポートを PDF・Excel で出力できます。定期配信には対応していません。"
   }
 
   if (lowerQuery.includes("予測") || lowerQuery.includes("forecast")) {

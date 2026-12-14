@@ -1,0 +1,415 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "Encrypted versioned backup storage and missing-backup monitoring; existing database remains unchanged.",
+  "Metadata": {
+    "AWSToolsMetrics": {
+      "AWSAgentToolkit": "aws-cloudformation"
+    },
+    "com.aws.cloudformation.Context": {
+      "ref": [
+        "deploy/backup/README.md"
+      ]
+    }
+  },
+  "Parameters": {
+    "WriterRole": {
+      "Type": "String",
+      "AllowedPattern": "revest-stg-[A-Za-z0-9-]+"
+    },
+    "TopicArn": {
+      "Type": "String",
+      "AllowedPattern": "arn:aws:sns:ap-northeast-1:[0-9]{12}:.+"
+    },
+    "AlarmPrefix": {
+      "Type": "String",
+      "AllowedPattern": "revest-stg-health-repair"
+    },
+    "EnableNotifications": {
+      "Type": "String",
+      "Default": "false",
+      "AllowedValues": [
+        "true",
+        "false"
+      ]
+    }
+  },
+  "Conditions": {
+    "Notify": {
+      "Fn::Equals": [
+        {
+          "Ref": "EnableNotifications"
+        },
+        "true"
+      ]
+    }
+  },
+  "Resources": {
+    "Key": {
+      "Type": "AWS::KMS::Key",
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Protect database and MFA recovery material independently of host disk",
+          "must": [
+            "Never delete key while backups are retained"
+          ]
+        }
+      },
+      "Properties": {
+        "EnableKeyRotation": true,
+        "KeyPolicy": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Sid": "AccountAdministration",
+              "Effect": "Allow",
+              "Principal": {
+                "AWS": {
+                  "Fn::Sub": "arn:aws:iam::${AWS::AccountId}:root"
+                }
+              },
+              "Action": "kms:*",
+              "Resource": "*"
+            }
+          ]
+        },
+        "Tags": [
+          {
+            "Key": "Project",
+            "Value": "revest-stg-backup"
+          }
+        ]
+      }
+    },
+    "Bucket": {
+      "Type": "AWS::S3::Bucket",
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Independent backup copies survive source host loss",
+          "must": [
+            "Private TLS-only storage",
+            "Versioning enabled",
+            "Retain on stack deletion"
+          ]
+        }
+      },
+      "Properties": {
+        "BucketName": {
+          "Fn::Sub": "${AWS::StackName}-${AWS::AccountId}-${AWS::Region}"
+        },
+        "PublicAccessBlockConfiguration": {
+          "BlockPublicAcls": true,
+          "BlockPublicPolicy": true,
+          "IgnorePublicAcls": true,
+          "RestrictPublicBuckets": true
+        },
+        "OwnershipControls": {
+          "Rules": [
+            {
+              "ObjectOwnership": "BucketOwnerEnforced"
+            }
+          ]
+        },
+        "VersioningConfiguration": {
+          "Status": "Enabled"
+        },
+        "BucketEncryption": {
+          "ServerSideEncryptionConfiguration": [
+            {
+              "ServerSideEncryptionByDefault": {
+                "SSEAlgorithm": "aws:kms",
+                "KMSMasterKeyID": {
+                  "Fn::GetAtt": [
+                    "Key",
+                    "Arn"
+                  ]
+                }
+              },
+              "BucketKeyEnabled": true
+            }
+          ]
+        },
+        "LifecycleConfiguration": {
+          "Rules": [
+            {
+              "Id": "DatabaseRetention",
+              "Status": "Enabled",
+              "Prefix": "database/",
+              "ExpirationInDays": 14,
+              "NoncurrentVersionExpiration": {
+                "NoncurrentDays": 14
+              }
+            },
+            {
+              "Id": "ArtifactRetention",
+              "Status": "Enabled",
+              "Prefix": "artifacts/",
+              "ExpirationInDays": 30,
+              "NoncurrentVersionExpiration": {
+                "NoncurrentDays": 30
+              }
+            },
+            {
+              "Id": "AbortIncompleteUploads",
+              "Status": "Enabled",
+              "AbortIncompleteMultipartUpload": {
+                "DaysAfterInitiation": 1
+              }
+            }
+          ]
+        },
+        "Tags": [
+          {
+            "Key": "Project",
+            "Value": "revest-stg-backup"
+          }
+        ]
+      }
+    },
+    "BucketPolicy": {
+      "Type": "AWS::S3::BucketPolicy",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Deny transport downgrade and writer deletion",
+          "must": [
+            "Writer must not delete backup versions"
+          ]
+        }
+      },
+      "Properties": {
+        "Bucket": {
+          "Ref": "Bucket"
+        },
+        "PolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Sid": "TLSOnly",
+              "Effect": "Deny",
+              "Principal": "*",
+              "Action": "s3:*",
+              "Resource": [
+                {
+                  "Fn::GetAtt": [
+                    "Bucket",
+                    "Arn"
+                  ]
+                },
+                {
+                  "Fn::Sub": "${Bucket.Arn}/*"
+                }
+              ],
+              "Condition": {
+                "Bool": {
+                  "aws:SecureTransport": "false"
+                }
+              }
+            },
+            {
+              "Sid": "WriterCannotDelete",
+              "Effect": "Deny",
+              "Principal": {
+                "AWS": {
+                  "Fn::Sub": "arn:aws:iam::${AWS::AccountId}:role/${WriterRole}"
+                }
+              },
+              "Action": [
+                "s3:DeleteObject",
+                "s3:DeleteObjectVersion"
+              ],
+              "Resource": {
+                "Fn::Sub": "${Bucket.Arn}/*"
+              }
+            }
+          ]
+        }
+      }
+    },
+    "WriterPolicy": {
+      "Type": "AWS::IAM::Policy",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Only the backup bucket and backup metric are accessible",
+          "must": [
+            "No existing policy replacement",
+            "No delete or bucket administration permissions"
+          ]
+        }
+      },
+      "Properties": {
+        "PolicyName": {
+          "Fn::Sub": "${AWS::StackName}-writer"
+        },
+        "Roles": [
+          {
+            "Ref": "WriterRole"
+          }
+        ],
+        "PolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Action": [
+                "s3:PutObject",
+                "s3:GetObject",
+                "s3:GetObjectVersion",
+                "s3:AbortMultipartUpload"
+              ],
+              "Resource": {
+                "Fn::Sub": "${Bucket.Arn}/*"
+              }
+            },
+            {
+              "Effect": "Allow",
+              "Action": [
+                "kms:GenerateDataKey",
+                "kms:Decrypt"
+              ],
+              "Resource": {
+                "Fn::GetAtt": [
+                  "Key",
+                  "Arn"
+                ]
+              }
+            },
+            {
+              "Effect": "Allow",
+              "Action": "cloudwatch:PutMetricData",
+              "Resource": "*",
+              "Condition": {
+                "StringEquals": {
+                  "cloudwatch:namespace": "Revest/Backup"
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "MissingBackupAlarm": {
+      "Type": "AWS::CloudWatch::Alarm",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Alert when hourly successful backup heartbeat disappears",
+          "must": [
+            "Keep missing data breaching to detect host or timer loss"
+          ]
+        }
+      },
+      "Properties": {
+        "AlarmName": {
+          "Fn::Sub": "${AlarmPrefix}-backup-missing"
+        },
+        "AlarmDescription": "No successful database backup for at least 90 minutes",
+        "ActionsEnabled": {
+          "Fn::If": [
+            "Notify",
+            true,
+            false
+          ]
+        },
+        "Namespace": "Revest/Backup",
+        "MetricName": "Success",
+        "Dimensions": [
+          {
+            "Name": "Environment",
+            "Value": "stg"
+          }
+        ],
+        "Period": 300,
+        "EvaluationPeriods": 18,
+        "DatapointsToAlarm": 18,
+        "Statistic": "Maximum",
+        "Threshold": 1,
+        "ComparisonOperator": "LessThanThreshold",
+        "TreatMissingData": "breaching",
+        "AlarmActions": [
+          {
+            "Ref": "TopicArn"
+          }
+        ],
+        "OKActions": [
+          {
+            "Ref": "TopicArn"
+          }
+        ]
+      }
+    },
+    "FailedBackupAlarm": {
+      "Type": "AWS::CloudWatch::Alarm",
+      "Metadata": {
+        "com.aws.cloudformation.Context": {
+          "why": "Notify explicit failed backup immediately without alerting between hourly runs",
+          "must": [
+            "Missing samples are not failures; missing-backup alarm owns absence detection"
+          ]
+        }
+      },
+      "Properties": {
+        "AlarmName": {
+          "Fn::Sub": "${AlarmPrefix}-backup-failed"
+        },
+        "AlarmDescription": "Backup process reported failure",
+        "ActionsEnabled": {
+          "Fn::If": [
+            "Notify",
+            true,
+            false
+          ]
+        },
+        "Namespace": "Revest/Backup",
+        "MetricName": "Success",
+        "Dimensions": [
+          {
+            "Name": "Environment",
+            "Value": "stg"
+          }
+        ],
+        "Period": 60,
+        "EvaluationPeriods": 1,
+        "DatapointsToAlarm": 1,
+        "Statistic": "Minimum",
+        "Threshold": 1,
+        "ComparisonOperator": "LessThanThreshold",
+        "TreatMissingData": "notBreaching",
+        "AlarmActions": [
+          {
+            "Ref": "TopicArn"
+          }
+        ],
+        "OKActions": [
+          {
+            "Ref": "TopicArn"
+          }
+        ]
+      }
+    }
+  },
+  "Outputs": {
+    "BucketName": {
+      "Description": "BucketName",
+      "Value": {
+        "Ref": "Bucket"
+      }
+    },
+    "KeyArn": {
+      "Description": "KeyArn",
+      "Value": {
+        "Fn::GetAtt": [
+          "Key",
+          "Arn"
+        ]
+      }
+    },
+    "AlarmName": {
+      "Description": "AlarmName",
+      "Value": {
+        "Ref": "MissingBackupAlarm"
+      }
+    }
+  }
+}

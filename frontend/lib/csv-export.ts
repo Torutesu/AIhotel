@@ -31,7 +31,7 @@ export function downloadCsv(fileName: string, rows: CsvValue[][]): void {
   document.body.appendChild(a)
   a.click()
   a.remove()
-  URL.revokeObjectURL(url)
+  window.setTimeout(() => URL.revokeObjectURL(url), 60_000)
 }
 
 /** ファイル名に付ける今日の日付（例: 20261019） */

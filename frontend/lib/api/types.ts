@@ -1381,3 +1381,24 @@ export interface AnalysisPreference {
   reservationTypeView: "reservation" | "group"
   includeBatch: boolean
 }
+
+/** 伸び率の高いサイト（GET /dashboard/channel-growth — 予約明細の予約日で直近と前の期間を比べる） */
+export interface ChannelGrowthRow {
+  channel: string
+  name: string
+  roomNights: number
+  previousRoomNights: number
+  revenue: number
+  /** (直近 − 前) ÷ 前。前の期間が 0 なら null（新規） */
+  growthRate: number | null
+}
+
+export interface ChannelGrowthResponse {
+  current: { from: string; to: string }
+  previous: { from: string; to: string }
+  days: number
+  top: ChannelGrowthRow[]
+  channels: ChannelGrowthRow[]
+  totals: { roomNights: number; previousRoomNights: number }
+  hasReservations: boolean
+}

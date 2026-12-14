@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
-import { parseJmaForecast, weatherAreaCodeForPrefecture } from './jmaWeather.js'
+import { parseJmaForecast, weatherAreaCodeForHotel, weatherAreaCodeForPrefecture } from './jmaWeather.js'
 import { weatherClassOf } from '../dayTypeService.js'
 
 // 気象庁の予報 JSON（2026-11-12 17時発表の東京都 — 実データを保存したもの）を日ごとの天気にする（D-13）
@@ -39,6 +39,15 @@ describe('予報区・天気の大分類', () => {
     expect(weatherAreaCodeForPrefecture('47')).toBe('471000')
     expect(weatherAreaCodeForPrefecture('48')).toBeNull()
     expect(weatherAreaCodeForPrefecture(null)).toBeNull()
+  })
+
+  it('離島は市区町村から予報区を決める（竹富町＝八重山地方）。登録した予報区コードが最優先', () => {
+    expect(weatherAreaCodeForHotel({ prefectureCode: '47', municipalityCode: '473812' })).toBe('474000')
+    expect(weatherAreaCodeForHotel({ prefectureCode: '47', municipalityCode: '47214' })).toBe('473000')
+    expect(weatherAreaCodeForHotel({ prefectureCode: '47', municipalityCode: '47201' })).toBe('471000')
+    expect(weatherAreaCodeForHotel({ prefectureCode: '46', municipalityCode: '46222' })).toBe('460040')
+    expect(weatherAreaCodeForHotel({ prefectureCode: null, municipalityCode: '47381' })).toBe('474000')
+    expect(weatherAreaCodeForHotel({ prefectureCode: '47', municipalityCode: '47381', weatherAreaCode: '471000' })).toBe('471000')
   })
 
   it('天気コードの先頭の桁で晴れ・くもり・雨・雪に分ける', () => {

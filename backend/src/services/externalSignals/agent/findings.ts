@@ -124,13 +124,35 @@ export const SUBMIT_FINDINGS_INPUT_SCHEMA = {
   },
 } as const
 
+/** 出典の URL を比べる形（# と末尾の / を除き、ホストは小文字） */
+export function normalizeSourceUrl(raw: string): string | null {
+  try {
+    const u = new URL(raw)
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return null
+    return `${u.protocol}//${u.host.toLowerCase()}${u.pathname.replace(/\/+$/, '')}${u.search}`
+  } catch {
+    return null
+  }
+}
+
+/** 文章に入った URL を落とし、短くする（Web のページの文章が、後で AI の材料になるときの指示として働かないように） */
+const tidyText = (text: string, max: number) => text.replace(/https?:\/\/\S+/g, '').replace(/\s+/g, ' ').trim().slice(0, max)
+
+export interface SanitizeOptions {
+  /** 今日（YYYY-MM-DD）。台風・災害（基準から外す期間）は、もう終わったものだけを受け取る */
+  today?: string
+  /** 検索で実際に読んだページの URL（normalizeSourceUrl 済み）。渡したときは、ここに無い出典の項目を捨てる */
+  seenUrls?: Set<string>
+}
+
 /**
  * モデルの出力を確かめる。形に合わない項目は捨て、残りを返す（1件の誤りで全部を捨てない）。
- * 期間の前後が逆・範囲外の日付も捨てる
+ * 期間の前後が逆・範囲外の日付も捨てる。出典の無い項目・検索で読んでいない出典の項目も捨てる（作られた出典を保存しない）
  */
 export function sanitizeFindings(
   raw: unknown,
-  window: { from: string; to: string }
+  window: { from: string; to: string },
+  options: SanitizeOptions = {}
 ): { findings: AgentFindings; dropped: number } {
   const input = (typeof raw === 'object' && raw !== null ? raw : {}) as Record<string, unknown>
   let dropped = 0
@@ -145,10 +167,22 @@ export function sanitizeFindings(
     return result
   }
   const inWindow = (start: string, end: string) => start <= end && end >= window.from && start <= window.to
+  const sourced = (url: string | null) => {
+    if (!options.seenUrls) return true
+    const normalized = url ? normalizeSourceUrl(url) : null
+    return normalized != null && options.seenUrls.has(normalized)
+  }
+  // 台風・災害・基準から外す期間は、終わったものだけ（これからの台風を「需要が増える日」として入れない）
+  const pastOnly = (e: { type: string; endDate: string; excludeFromHistory: boolean }) =>
+    !(e.type === 'weather' || e.excludeFromHistory) || options.today == null || e.endDate < options.today
   const findings: AgentFindings = {
-    events: keep(input.events, agentEventSchema, (e) => inWindow(e.startDate, e.endDate)).slice(0, 60),
-    newHotelOpenings: keep(input.newHotelOpenings, agentOpeningSchema, () => true).slice(0, 20),
-    marketSignals: keep(input.marketSignals, agentSignalSchema, (s) => inWindow(s.periodStart, s.periodEnd)).slice(0, 20),
+    events: keep(input.events, agentEventSchema, (e) => inWindow(e.startDate, e.endDate) && sourced(e.sourceUrl) && pastOnly(e))
+      .map((e) => ({ ...e, description: tidyText(e.description, 300) }))
+      .slice(0, 60),
+    newHotelOpenings: keep(input.newHotelOpenings, agentOpeningSchema, (o) => sourced(o.sourceUrl)).slice(0, 20),
+    marketSignals: keep(input.marketSignals, agentSignalSchema, (s) => inWindow(s.periodStart, s.periodEnd) && sourced(s.sourceUrl))
+      .map((s) => ({ ...s, summary: tidyText(s.summary, 300) }))
+      .slice(0, 20),
   }
   return { findings, dropped }
 }

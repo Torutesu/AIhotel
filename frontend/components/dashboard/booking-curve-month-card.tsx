@@ -24,12 +24,13 @@ import { useApiQuery } from "@/hooks/use-api-query"
 import { DAY_NAMES, toDateStr } from "@/lib/date"
 import { formatPercent, formatRooms, formatYen } from "@/lib/format"
 import { downloadCsv } from "@/lib/csv-export"
-import { svgToPngBlob } from "@/lib/svg-export"
+import { chartToPngBlob } from "@/lib/svg-export"
 import type { ChartTooltipEntry, ChartTooltipProps } from "@/lib/chart-tooltip"
-import { api, type BookingCurve } from "@/lib/api"
+import { api, isDemoModeEnabled, type BookingCurve } from "@/lib/api"
 
 export interface MonthlyBcRow {
   daysBefore: number
+  date: string
   /** 予約日（"M/d"） */
   label: string
   rooms: number | null
@@ -55,6 +56,7 @@ export function buildMonthlyBcRows(curve: BookingCurve): MonthlyBcRow[] {
     const date = new Date(y, m - 1, d - lead)
     return {
       daysBefore: lead,
+      date: toDateStr(date),
       label: `${date.getMonth() + 1}/${date.getDate()}`,
       rooms: rooms.get(lead) ?? null,
       reference: reference.get(lead) ?? null,
@@ -63,6 +65,14 @@ export function buildMonthlyBcRows(curve: BookingCurve): MonthlyBcRow[] {
       rate: rate.get(lead) ?? null,
     }
   })
+}
+
+/** 年跨ぎでも日付を特定でき、空欄をゼロと混同しない明細CSV。 */
+export function buildMonthlyBcCsv(curve: BookingCurve, rows = buildMonthlyBcRows(curve), demo = false) {
+  return [
+    ["宿泊日", "予約日", "宿泊日までの日数", "予約室数（室）", "前年同曜日の予約室数（室）", "団体予約室数（室）", "ADR（円）", "販売価格（円）", "前年比較宿泊日", "データ区分"],
+    ...rows.map(r => [curve.stayDate, r.date, r.daysBefore, r.rooms, r.reference, r.group, r.adr, r.rate, curve.reference?.date ?? null, demo ? "デモ・サンプル" : "実データ"]),
+  ]
 }
 
 /** 既定の宿泊日: 対象月が今月なら今日、それ以外は月の15日 */
@@ -127,22 +137,28 @@ export function BookingCurveMonthCard({ year, month }: BookingCurveMonthCardProp
   const referenceAtLatest = latest ? curve?.reference?.points.find((p) => p.daysBefore === latest.daysBefore) ?? null : null
   const totalRooms = curve?.totalRooms ?? null
   const chartWrapperRef = useRef<HTMLDivElement>(null)
-  const fileStem = `稼働ADR月間推移_${stayDate}`
+  const [exporting, setExporting] = useState(false)
+  const exportingRef = useRef(false)
+  const ready = !loading && !error && curve?.stayDate === stayDate && rows.some(r => r.rooms != null || r.reference != null)
+  const demo = isDemoModeEnabled()
+  const fileStem = `稼働ADR月間推移_${stayDate}${demo ? "_サンプル" : ""}`
 
   // 表のCSV（予約日ごとの予約室数・参考カーブ・団体・ADR・販売価格）
   const exportCsv = useCallback(() => {
-    downloadCsv(`${fileStem}.csv`, [
-      ["予約日", "残日数", "予約室数", "参考カーブ（前年同曜日）", "GROUP", "ADR", "HR（販売価格）"],
-      ...rows.map((r) => [r.label, r.daysBefore, r.rooms, r.reference, r.group, r.adr, r.rate]),
-    ])
-  }, [rows, fileStem])
+    if (!ready || !curve) return
+    downloadCsv(`${fileStem}.csv`, buildMonthlyBcCsv(curve, rows, demo))
+    toast.success("CSVをダウンロードしました")
+  }, [rows, fileStem, ready, curve, demo])
 
-  // グラフのPNG（描画済みSVGをcanvasに転写。線色は書き出し前に実色へ解決する — U-10）
   const exportImage = useCallback(async () => {
-    const svg = chartWrapperRef.current?.querySelector("svg")
-    if (!svg) return
+    if (!ready || exportingRef.current || !chartWrapperRef.current) return
+    exportingRef.current = true
+    setExporting(true)
     try {
-      const blob = await svgToPngBlob(svg)
+      const blob = await chartToPngBlob(chartWrapperRef.current, {
+        title: "稼働・ADR月間推移",
+        subtitle: `宿泊日 ${stayDate} ｜ 左軸: 室数 / 右軸: 円${demo ? " ｜ デモ・サンプルデータ" : ""}`,
+      })
       const url = URL.createObjectURL(blob)
       const link = document.createElement("a")
       link.href = url
@@ -150,14 +166,62 @@ export function BookingCurveMonthCard({ year, month }: BookingCurveMonthCardProp
       document.body.appendChild(link)
       link.click()
       link.remove()
-      URL.revokeObjectURL(url)
+      window.setTimeout(() => URL.revokeObjectURL(url), 60_000)
+      toast.success("画像をダウンロードしました")
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "画像の書き出しに失敗しました")
+    } finally {
+      exportingRef.current = false
+      setExporting(false)
     }
-  }, [fileStem])
+  }, [fileStem, ready, stayDate, demo])
+
+  const renderChart = () => curve ? (
+            <ResponsiveContainer width="100%" height={340}>
+              <ComposedChart data={rows} margin={{ top: 10, right: 12, left: 0, bottom: 4 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="currentColor" opacity={0.1} />
+                <XAxis dataKey="label" tick={{ fontSize: 10 }} minTickGap={24} stroke="currentColor" opacity={0.5} />
+                <YAxis
+                  yAxisId="rooms"
+                  tick={{ fontSize: 11 }}
+                  stroke="currentColor"
+                  opacity={0.5}
+                  domain={[0, totalRooms ? Math.ceil((totalRooms * 1.15) / 10) * 10 : "auto"]}
+                />
+                <YAxis
+                  yAxisId="yen"
+                  orientation="right"
+                  tick={{ fontSize: 11 }}
+                  stroke="currentColor"
+                  opacity={0.5}
+                  width={72}
+                  domain={[0, (max: number) => Math.ceil((Math.max(max, curve.budget?.adr ?? 0) * 1.2) / 1000) * 1000]}
+                  tickFormatter={(v) => `¥${Number(v).toLocaleString()}`}
+                />
+                <Tooltip content={<BcTooltip />} />
+                <Legend wrapperStyle={{ fontSize: "11px" }} />
+                {hasGroup && (
+                  <Area yAxisId="rooms" type="stepAfter" isAnimationActive={false} dataKey="group" name="GROUP" fill="var(--chart-2)" fillOpacity={0.5} stroke="var(--chart-2)" />
+                )}
+                {totalRooms != null && (
+                  <ReferenceLine yAxisId="rooms" y={totalRooms} ifOverflow="extendDomain" stroke="currentColor" strokeWidth={2} label={{ value: `客室 ${totalRooms}`, position: "insideTopLeft", fontSize: 10 }} />
+                )}
+                {curve.budget?.adr != null && (
+                  // 実データでは円の軸に線が無いことがある（予約明細が無い日の ADR・HR）。そのままだと軸の範囲外として消えるので広げる
+                  <ReferenceLine yAxisId="yen" y={curve.budget.adr} ifOverflow="extendDomain" stroke="var(--chart-4)" strokeWidth={2} label={{ value: "予算ADR", position: "insideBottomRight", fontSize: 10 }} />
+                )}
+                <Line isAnimationActive={false} yAxisId="rooms" type="linear" dataKey="reference" name="参考カーブ（前年同曜日）" stroke="#f19a9a" strokeWidth={1.5} dot={false} connectNulls />
+                <Line isAnimationActive={false} yAxisId="rooms" type="linear" dataKey="rooms" name="Booking Curve" stroke="var(--positive)" strokeWidth={3} dot={false} connectNulls />
+                {hasAdr && <Line isAnimationActive={false} yAxisId="yen" type="linear" dataKey="adr" name="ADR" stroke="var(--negative)" strokeWidth={1.5} dot={false} connectNulls />}
+                {hasRate && (
+                  <Line isAnimationActive={false} yAxisId="yen" type="stepAfter" dataKey="rate" name="HR（販売価格）" stroke="var(--negative)" strokeDasharray="5 3" strokeWidth={1.5} dot={false} connectNulls />
+                )}
+              </ComposedChart>
+            </ResponsiveContainer>
+  ) : null
 
   return (
-    <Card>
+    <Card data-testid="monthly-booking-curve">
       <CardHeader className="pb-1">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
@@ -167,18 +231,18 @@ export function BookingCurveMonthCard({ year, month }: BookingCurveMonthCardProp
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
-            <Button variant="outline" size="sm" className="h-8 gap-1 text-xs" onClick={exportCsv} disabled={rows.length === 0}>
+            <Button variant="outline" size="sm" className="h-8 gap-1 text-xs" onClick={exportCsv} disabled={!ready || exporting}>
               <Download className="h-3.5 w-3.5" aria-hidden />
-              CSV
+              CSV出力
             </Button>
-            <Button variant="outline" size="sm" className="h-8 gap-1 text-xs" onClick={() => void exportImage()} disabled={rows.length === 0}>
+            <Button variant="outline" size="sm" className="h-8 gap-1 text-xs" onClick={() => void exportImage()} disabled={!ready || exporting}>
               <ImageDown className="h-3.5 w-3.5" aria-hidden />
-              画像
+              {exporting ? "画像を作成中…" : "画像保存"}
             </Button>
             <Label htmlFor="bc-stay-day" className="whitespace-nowrap text-xs">
               宿泊日
             </Label>
-            <Select value={String(Math.min(day, daysInMonth))} onValueChange={(v) => setDay(Number(v))}>
+            <Select disabled={exporting} value={String(Math.min(day, daysInMonth))} onValueChange={(v) => setDay(Number(v))}>
               <SelectTrigger id="bc-stay-day" className="h-8 w-36 text-xs">
                 <SelectValue />
               </SelectTrigger>
@@ -197,6 +261,11 @@ export function BookingCurveMonthCard({ year, month }: BookingCurveMonthCardProp
         </div>
       </CardHeader>
       <CardContent className="space-y-3 pt-2">
+        {ready && (
+          <div aria-hidden="true" className="pointer-events-none fixed -left-[10000px] top-0 w-[1080px] bg-card text-card-foreground" ref={chartWrapperRef}>
+            {renderChart()}
+          </div>
+        )}
         {loading ? (
           <Skeleton className="h-[320px] w-full" />
         ) : error || !curve ? (
@@ -239,48 +308,8 @@ export function BookingCurveMonthCard({ year, month }: BookingCurveMonthCardProp
                 </dd>
               </div>
             </dl>
-            <div ref={chartWrapperRef}>
-            <ResponsiveContainer width="100%" height={340}>
-              <ComposedChart data={rows} margin={{ top: 10, right: 12, left: 0, bottom: 4 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="currentColor" opacity={0.1} />
-                <XAxis dataKey="label" tick={{ fontSize: 10 }} minTickGap={24} stroke="currentColor" opacity={0.5} />
-                <YAxis
-                  yAxisId="rooms"
-                  tick={{ fontSize: 11 }}
-                  stroke="currentColor"
-                  opacity={0.5}
-                  domain={[0, totalRooms ? Math.ceil((totalRooms * 1.15) / 10) * 10 : "auto"]}
-                />
-                <YAxis
-                  yAxisId="yen"
-                  orientation="right"
-                  tick={{ fontSize: 11 }}
-                  stroke="currentColor"
-                  opacity={0.5}
-                  width={72}
-                  domain={[0, (max: number) => Math.ceil((Math.max(max, curve.budget?.adr ?? 0) * 1.2) / 1000) * 1000]}
-                  tickFormatter={(v) => `¥${Number(v).toLocaleString()}`}
-                />
-                <Tooltip content={<BcTooltip />} />
-                <Legend wrapperStyle={{ fontSize: "11px" }} />
-                {hasGroup && (
-                  <Area yAxisId="rooms" type="stepAfter" dataKey="group" name="GROUP" fill="var(--chart-2)" fillOpacity={0.5} stroke="var(--chart-2)" />
-                )}
-                {totalRooms != null && (
-                  <ReferenceLine yAxisId="rooms" y={totalRooms} ifOverflow="extendDomain" stroke="currentColor" strokeWidth={2} label={{ value: `客室 ${totalRooms}`, position: "insideTopLeft", fontSize: 10 }} />
-                )}
-                {curve.budget?.adr != null && (
-                  // 実データでは円の軸に線が無いことがある（予約明細が無い日の ADR・HR）。そのままだと軸の範囲外として消えるので広げる
-                  <ReferenceLine yAxisId="yen" y={curve.budget.adr} ifOverflow="extendDomain" stroke="var(--chart-4)" strokeWidth={2} label={{ value: "予算ADR", position: "insideBottomRight", fontSize: 10 }} />
-                )}
-                <Line yAxisId="rooms" type="linear" dataKey="reference" name="参考カーブ（前年同曜日）" stroke="#f19a9a" strokeWidth={1.5} dot={false} connectNulls />
-                <Line yAxisId="rooms" type="linear" dataKey="rooms" name="Booking Curve" stroke="var(--positive)" strokeWidth={3} dot={false} connectNulls />
-                {hasAdr && <Line yAxisId="yen" type="linear" dataKey="adr" name="ADR" stroke="var(--negative)" strokeWidth={1.5} dot={false} connectNulls />}
-                {hasRate && (
-                  <Line yAxisId="yen" type="stepAfter" dataKey="rate" name="HR（販売価格）" stroke="var(--negative)" strokeDasharray="5 3" strokeWidth={1.5} dot={false} connectNulls />
-                )}
-              </ComposedChart>
-            </ResponsiveContainer>
+            <div>
+            {renderChart()}
             </div>
             {(!hasAdr || !hasRate || !hasGroup) && (
               <p className="text-[11px] text-muted-foreground">

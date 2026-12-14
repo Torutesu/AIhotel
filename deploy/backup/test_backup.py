@@ -1,0 +1,59 @@
+"""Failure-path tests with no AWS calls or database writes."""
+import contextlib
+import importlib.util
+import io
+import json
+import pathlib
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+import fcntl
+
+spec=importlib.util.spec_from_file_location('backup',pathlib.Path(__file__).with_name('backup.py'))
+backup=importlib.util.module_from_spec(spec)
+spec.loader.exec_module(backup)
+
+
+class BackupSafetyTests(unittest.TestCase):
+    def main_fixture(self, root):
+        config=root/'config.json'
+        config.write_text(json.dumps({'region':'ap-northeast-1','bucket':'test','keyArn':'test'}))
+        stack=contextlib.ExitStack()
+        stack.enter_context(patch.object(backup,'ROOT',root))
+        stack.enter_context(patch.object(backup,'CONFIG',config))
+        cw=Mock();s3=Mock()
+        stack.enter_context(patch.object(backup.boto3,'client',side_effect=[s3,cw]))
+        return stack,cw
+
+    def test_failure_never_reports_success_or_secret(self):
+        with tempfile.TemporaryDirectory() as directory:
+            stack,cw=self.main_fixture(pathlib.Path(directory))
+            with stack,patch.object(backup,'backup',side_effect=RuntimeError('SECRET-MUST-NOT-LOG')),contextlib.redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(backup.main(),1)
+            self.assertNotIn('SECRET-MUST-NOT-LOG',output.getvalue())
+            self.assertEqual(cw.put_metric_data.call_args.kwargs['MetricData'][0]['Value'],0)
+
+    def test_success_reports_success_metric(self):
+        with tempfile.TemporaryDirectory() as directory:
+            stack,cw=self.main_fixture(pathlib.Path(directory))
+            with stack,patch.object(backup,'backup'):
+                self.assertEqual(backup.main(),0)
+            self.assertEqual(cw.put_metric_data.call_args.kwargs['MetricData'][0]['Value'],1)
+
+    def test_concurrent_job_does_not_run_backup(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=pathlib.Path(directory);stack,cw=self.main_fixture(root)
+            with (root/'lock').open('a') as lock,stack,patch.object(backup,'backup') as job,contextlib.redirect_stdout(io.StringIO()):
+                fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                self.assertEqual(backup.main(),0)
+                job.assert_not_called();cw.put_metric_data.assert_not_called()
+
+    def test_upload_rejects_checksum_metadata_mismatch(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path=pathlib.Path(directory)/'data';path.write_bytes(b'backup')
+            s3=Mock();s3.head_object.return_value={'ContentLength':6,'Metadata':{'sha256':'wrong'},'ServerSideEncryption':'aws:kms','VersionId':'v1'}
+            with self.assertRaises(AssertionError):backup.upload(s3,{'bucket':'test','keyArn':'test'},path,'key')
+
+
+if __name__=='__main__':
+    unittest.main()

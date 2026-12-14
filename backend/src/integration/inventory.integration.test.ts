@@ -166,6 +166,19 @@ describeIntegration('在庫表', () => {
     expect(loaded.body.data.analysis).toEqual(analysis)
   })
 
+  it('伸び率の高いサイト: 予約日で直近と前の期間を比べ、チャネルごとに室泊数を出す', async () => {
+    const get = (q: string) => request(app).get(`/api/v1/dashboard/channel-growth?${q}`).set('Authorization', `Bearer ${token}`)
+    const week = await get(`hotelId=${HOTEL}`)
+    expect(week.status).toBe(200)
+    expect(week.body.data).toMatchObject({ days: 7, hasReservations: true, current: { to: iso(today) } })
+    expect(week.body.data.channels).toEqual([expect.objectContaining({ name: '不明', roomNights: 2, previousRoomNights: 0, growthRate: null })])
+    expect(week.body.data.top).toEqual([])
+    const month = await get(`hotelId=${HOTEL}&days=31`)
+    expect(month.body.data.channels.map((c: { name: string; roomNights: number }) => [c.name, c.roomNights])).toEqual([['不明', 12], ['楽天トラベル', 3]])
+    expect((await get(`hotelId=${HOTEL}&days=0`)).status).toBe(400)
+    expect((await get(`hotelId=${OTHER_HOTEL}`)).status).toBe(403)
+  })
+
   it('他テナントのホテルは見られない', async () => {
     const res = await request(app)
       .get('/api/v1/dashboard/inventory')

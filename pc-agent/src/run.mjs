@@ -1,0 +1,292 @@
+// @ts-check
+// 1回の実行: CSV を読む → 変換 → 業務日付の確認 → ためたデータを送り直す → 今回の分を送る → 報告。
+// 数字は CSV から変換するだけで、AI に作らせない（導入計画 §2.1）
+import { readdir, readFile, rm, stat, writeFile, mkdir } from 'node:fs/promises'
+import { join } from 'node:path'
+import { decodeBytes, parseCsv, toTable } from './csv.mjs'
+import { checkMapping, convertRows } from './convert.mjs'
+import { DATASETS, buildPayloads } from './datasets.mjs'
+import { checkBusinessDate } from './businessDate.mjs'
+import { createdAtOf } from './outbox.mjs'
+import { ApiError } from './api.mjs'
+
+/** @typedef {import('./config.mjs').AgentConfig} AgentConfig */
+/** @typedef {import('./config.mjs').DatasetConfig} DatasetConfig */
+/** @typedef {import('./datasets.mjs').Payload} Payload */
+/** @typedef {import('./log.mjs').Logger} Logger */
+/** @typedef {ReturnType<typeof import('./api.mjs').createApi>} Api */
+/** @typedef {ReturnType<typeof import('./outbox.mjs').createOutbox>} Outbox */
+
+export const EXIT = { OK: 0, FAILED: 1, CONFIG: 2, ABORTED: 3, LOCKED: 4 }
+
+/** ファイル名の * と ? だけの簡単な照合 @param {string} pattern */
+export function globToRegExp(pattern) {
+  const escaped = pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.')
+  return new RegExp(`^${escaped}$`, 'i')
+}
+
+/** @param {string} dir @param {string} pattern */
+export async function findFiles(dir, pattern) {
+  const re = globToRegExp(pattern)
+  const names = await readdir(dir).catch(() => /** @type {string[]} */ ([]))
+  return names.filter((n) => re.test(n)).sort().map((n) => join(dir, n))
+}
+
+/**
+ * CSV を読んで変換する（送らない）
+ * @param {DatasetConfig} ds
+ * @param {string[]} files
+ */
+export async function loadDataset(ds, files) {
+  const def = DATASETS[ds.kind]
+  /** @type {Record<string, unknown>[]} */
+  const rows = []
+  /** @type {string[]} */
+  const problems = []
+  /** @type {{ file: string, line: number, field: string, reason: string }[]} */
+  const errors = []
+  let skipped = 0
+  const encodings = new Set()
+  for (const file of files) {
+    const decoded = decodeBytes(await readFile(file), ds.encoding ?? 'auto')
+    encodings.add(decoded.encoding)
+    const table = toTable(parseCsv(decoded.text, ds.delimiter ?? ','), ds.headerRow ?? 1)
+    const mappingProblems = checkMapping(ds.columns, table.headers, def.fields)
+    if (mappingProblems.length > 0) {
+      problems.push(...mappingProblems.map((p) => `${file}: ${p}`))
+      continue
+    }
+    const result = convertRows(table, ds.columns, def.fields, ds.skip)
+    rows.push(...result.rows)
+    errors.push(...result.errors.map((e) => ({ file, ...e })))
+    skipped += result.skipped
+  }
+  return { rows, problems, errors, skipped, encodings: [...encodings] }
+}
+
+/** @param {Payload} p */
+const describe = (p) => `${DATASETS[p.kind]?.label ?? p.kind}${p.note ? `（${p.note}）` : ''} ${p.rowCount}行`
+
+/**
+ * @param {AgentConfig} config
+ * @param {{
+ *   api: Api,
+ *   outbox: Outbox,
+ *   logger: Logger,
+ *   now?: Date,
+ *   serverDryRun?: boolean,
+ *   keepSource?: boolean,
+ *   skipBusinessDate?: boolean,
+ * }} deps
+ * @returns {Promise<{ code: number, message: string }>}
+ */
+export async function runAgent(config, deps) {
+  const { api, outbox, logger } = deps
+  const now = deps.now ?? new Date()
+  const startedAt = now.toISOString()
+  /** @type {string[]} */
+  const failures = []
+  /** @type {string[]} */
+  const sent = []
+  let queued = 0
+  let offline = false
+
+  // 1. 古い一時ファイルを消す（端末に残さない — 連携規約 第9条。当日中に消す）
+  const maxAgeMs = config.maxSourceAgeHours * 3600_000
+  for (const ds of config.datasets) {
+    for (const file of await findFiles(config.workDir, ds.file)) {
+      const info = await stat(file).catch(() => null)
+      if (info && now.getTime() - info.mtimeMs > maxAgeMs) {
+        await rm(file, { force: true })
+        logger.warn(`古い CSV を消しました（${config.maxSourceAgeHours}時間を過ぎたもの）`, { file })
+      }
+    }
+  }
+
+  // 2. CSV を読んで変換する
+  /** @type {{ ds: DatasetConfig, files: string[], payloads: Payload[] }[]} */
+  const prepared = []
+  let latestDailyDate = /** @type {string | null} */ (null)
+  for (const ds of config.datasets) {
+    const label = DATASETS[ds.kind].label
+    const files = await findFiles(config.workDir, ds.file)
+    if (files.length === 0) {
+      if (ds.required !== false) failures.push(`${label}の CSV（${ds.file}）がありません`)
+      else logger.info(`${label}の CSV が無いので飛ばします`)
+      continue
+    }
+    try {
+      const loaded = await loadDataset(ds, files)
+      if (loaded.problems.length > 0) {
+        failures.push(`${label}: 列の対応表が CSV と合いません（${loaded.problems.length}件）`)
+        for (const p of loaded.problems) logger.error(p)
+        continue
+      }
+      if (loaded.errors.length > 0) {
+        failures.push(`${label}: 読めない値が ${loaded.errors.length} 件（送っていません）`)
+        for (const e of loaded.errors.slice(0, 20)) logger.error(`${label}: ${e.file} の ${e.line} 行目「${e.field}」: ${e.reason}`)
+        continue
+      }
+      if (ds.kind === 'daily-data') {
+        latestDailyDate = loaded.rows.map((r) => /** @type {string} */ (r.date)).sort().at(-1) ?? null
+      }
+      const built = buildPayloads(loaded.rows, { kind: ds.kind, mode: ds.mode, window: ds.window }, now)
+      for (const w of built.warnings) logger.warn(`${label}: ${w}`)
+      logger.info(`${label}: ${loaded.rows.length}行を読みました（飛ばした行 ${loaded.skipped}、文字コード ${loaded.encodings.join('・')}）`)
+      prepared.push({ ds, files, payloads: built.payloads })
+    } catch (error) {
+      failures.push(`${label}: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
+  // 3. 業務日付（夜間バッチが終わっているか）
+  if (!deps.skipBusinessDate) {
+    const bd = await checkBusinessDate(config.businessDate, { workDir: config.workDir, now, latestDailyDate })
+    if (!bd.ok) {
+      logger.warn(bd.message)
+      await sendReport(deps, { status: 'ABORTED', startedAt, finishedAt: new Date().toISOString(), message: bd.message })
+      return { code: EXIT.ABORTED, message: bd.message }
+    }
+    logger.info(bd.message)
+  }
+
+  // 4. 回線と鍵の確認。画面から取り直しを頼まれた OTA は、Codex が読めるようにファイルに書く
+  try {
+    const status = await api.status()
+    logger.info(`レブストに接続しました（${status.hotelName}）`)
+    await mkdir(config.stateDir, { recursive: true })
+    await writeFile(join(config.stateDir, 'ota-refresh-requests.json'), JSON.stringify(status.otaRefreshRequests ?? [], null, 2))
+  } catch (error) {
+    if (error instanceof ApiError && !error.retryable) {
+      const message = `レブストが受け付けません: ${error.message}（連携キー・IP 制限を確かめてください）`
+      logger.error(message)
+      return { code: EXIT.FAILED, message }
+    }
+    offline = true
+    logger.warn(`レブストに接続できません。今回の分は暗号化してためます（${error instanceof Error ? error.message : String(error)}）`)
+  }
+
+  // 5. ためていたデータを古い順に送る（順番を守るため、1つ送れなければそこで止める）
+  if (!offline && !deps.serverDryRun) {
+    const expiry = now.getTime() - config.outboxMaxDays * 86_400_000
+    for (const file of await outbox.list()) {
+      const created = createdAtOf(file)
+      if (created && created.getTime() < expiry) {
+        await outbox.remove(file)
+        failures.push(`${config.outboxMaxDays}日を過ぎて送れなかったデータを消しました（${file}）`)
+        continue
+      }
+      let entry
+      try {
+        entry = await outbox.read(file)
+      } catch {
+        await outbox.remove(file)
+        failures.push(`ためたデータを読めないので消しました（連携キーを変えた可能性 — ${file}）`)
+        continue
+      }
+      try {
+        await api.post(entry.path, entry.body)
+        await outbox.remove(file)
+        sent.push(`再送 ${entry.kind === 'runs' ? '実行の報告' : describe(entry)}`)
+      } catch (error) {
+        if (error instanceof ApiError && !error.retryable) {
+          await outbox.remove(file)
+          failures.push(`再送が受け付けられませんでした（${entry.kind}）: ${error.message}`)
+          continue
+        }
+        offline = true
+        logger.warn('ためたデータの再送に失敗しました。次の実行で送り直します')
+        break
+      }
+    }
+  }
+
+  // 6. 今回の分を送る
+  for (const { ds, files, payloads } of prepared) {
+    const def = DATASETS[ds.kind]
+    let datasetOk = true
+    for (const payload of payloads) {
+      const body = deps.serverDryRun ? { ...payload.body, dryRun: true } : payload.body
+      if (offline && !deps.serverDryRun) {
+        await outbox.put({ ...payload, path: def.path, createdAt: new Date().toISOString() })
+        queued++
+        continue
+      }
+      try {
+        const result = await api.post(def.path, body)
+        sent.push(describe(payload))
+        logger.info(`送りました: ${describe(payload)}`, { result: summarizeResult(result) })
+      } catch (error) {
+        if (error instanceof ApiError && !error.retryable) {
+          datasetOk = false
+          const detail = error.errors.slice(0, 5).map((e) => `${e.field ?? ''} ${e.message ?? ''}`.trim()).join(' / ')
+          failures.push(`${describe(payload)}: ${error.message}${detail ? `（${detail}）` : ''}`)
+          logger.error(`受け付けられませんでした: ${describe(payload)}: ${error.message}`, { errors: error.errors.slice(0, 20) })
+          continue
+        }
+        if (deps.serverDryRun) {
+          datasetOk = false
+          failures.push(`${describe(payload)}: ${error instanceof Error ? error.message : String(error)}`)
+          continue
+        }
+        offline = true
+        await outbox.put({ ...payload, path: def.path, createdAt: new Date().toISOString() })
+        queued++
+        logger.warn(`送れなかったのでためました: ${describe(payload)}`)
+      }
+    }
+    // 送った（かためた）CSV は消す。受け付けられなかったものは、人が見られるよう残す（maxSourceAgeHours で消える）
+    if (datasetOk && config.afterSend === 'delete' && !deps.keepSource && !deps.serverDryRun) {
+      for (const file of files) await rm(file, { force: true })
+    }
+  }
+  // 業務日付のファイルは、全部送れた（かためた）ときだけ消す。失敗したときに人がもう一度動かしても中断しないように
+  if (config.businessDate.type === 'file' && failures.length === 0 && config.afterSend === 'delete' && !deps.keepSource && !deps.serverDryRun) {
+    const path = config.businessDate.path
+    await rm(path.match(/^[a-zA-Z]:|^\//) ? path : join(config.workDir, path), { force: true })
+  }
+
+  // 7. 報告
+  const parts = []
+  if (deps.serverDryRun) parts.push('試行（保存していません）')
+  if (sent.length > 0) parts.push(`送信: ${sent.join('、')}`)
+  if (queued > 0) parts.push(`回線が使えないため ${queued} 件をためました`)
+  if (failures.length > 0) parts.push(`失敗: ${failures.join('、')}`)
+  if (parts.length === 0) parts.push('送るデータがありませんでした')
+  const message = parts.join(' / ')
+  const status = failures.length > 0 ? 'FAILED' : 'SUCCEEDED'
+  if (!deps.serverDryRun) await sendReport({ ...deps, offlineHint: offline }, { status, startedAt, finishedAt: new Date().toISOString(), message })
+  if (failures.length > 0) logger.error(message)
+  else logger.info(message)
+  return { code: failures.length > 0 ? EXIT.FAILED : EXIT.OK, message }
+}
+
+/** 取り込みの結果から、件数だけをログに残す（値は残さない） @param {unknown} result */
+function summarizeResult(result) {
+  if (!result || typeof result !== 'object') return null
+  /** @type {Record<string, unknown>} */
+  const out = {}
+  for (const [k, v] of Object.entries(result)) if (typeof v === 'number' || typeof v === 'boolean') out[k] = v
+  return out
+}
+
+/**
+ * 実行の報告。送れなければためて、次に回線が戻ったときに送る
+ * @param {{ api: Api, outbox: Outbox, logger: Logger, offlineHint?: boolean }} deps
+ * @param {{ status: 'SUCCEEDED' | 'FAILED' | 'ABORTED', startedAt: string, finishedAt: string, message: string }} report
+ */
+async function sendReport(deps, report) {
+  const body = { ...report, message: report.message.slice(0, 500) }
+  if (!deps.offlineHint) {
+    try {
+      await deps.api.report(body)
+      return
+    } catch (error) {
+      if (error instanceof ApiError && !error.retryable) {
+        deps.logger.error(`実行の報告が受け付けられませんでした: ${error.message}`)
+        return
+      }
+    }
+  }
+  await deps.outbox.put({ kind: 'runs', path: '/api/v1/integrations/runs', body, rowCount: 0, note: '', createdAt: new Date().toISOString() })
+}

@@ -8,6 +8,17 @@ import type { AgentFindings } from './findings.js'
 
 const date = (s: string) => new Date(`${s}T00:00:00Z`)
 
+/** 同じイベントかを比べる名前（回数・年・空白・括弧の中・全角半角の違いを除く） */
+export function eventNameKey(name: string): string {
+  return name
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/[（(][^）)]*[）)]/g, '')
+    .replace(/第\s*\d+\s*回/g, '')
+    .replace(/(19|20)\d{2}\s*年?/g, '')
+    .replace(/[\s・\-ー_]/g, '')
+}
+
 export interface SaveResult {
   events: number
   openings: number
@@ -19,12 +30,26 @@ export interface SaveResult {
 export async function saveAgentFindings(hotel: { id: string; tenantId: string }, findings: AgentFindings): Promise<SaveResult> {
   const result: SaveResult = { events: 0, openings: 0, signals: 0, skippedManual: 0 }
 
+  // 期間の重なるイベントを一度に読み、表記ゆれ（「第45回」「2026」・空白・全角半角）を除いた名前で同じものを探す
+  const spans = findings.events.map((e) => [date(e.startDate), date(e.endDate)] as const)
+  const known =
+    spans.length === 0
+      ? []
+      : await prisma.event.findMany({
+          where: {
+            hotelId: hotel.id,
+            startDate: { lte: new Date(Math.max(...spans.map(([, end]) => end.getTime()))) },
+            endDate: { gte: new Date(Math.min(...spans.map(([start]) => start.getTime()))) },
+          },
+          select: { id: true, source: true, name: true, startDate: true, endDate: true },
+        })
   for (const e of findings.events) {
     const startDate = date(e.startDate)
-    const existing = await prisma.event.findFirst({
-      where: { hotelId: hotel.id, name: e.name, startDate },
-      select: { id: true, source: true },
-    })
+    const endDate = date(e.endDate)
+    const key = eventNameKey(e.name)
+    const existing =
+      known.find((k) => k.name === e.name && k.startDate.getTime() === startDate.getTime()) ??
+      known.find((k) => eventNameKey(k.name) === key && k.startDate <= endDate && k.endDate >= startDate)
     if (existing && existing.source !== 'agent') {
       result.skippedManual++
       continue
@@ -41,7 +66,10 @@ export async function saveAgentFindings(hotel: { id: string; tenantId: string },
       sourceUrl: e.sourceUrl,
     }
     if (existing) await prisma.event.update({ where: { id: existing.id }, data })
-    else await prisma.event.create({ data: { ...data, tenantId: hotel.tenantId, hotelId: hotel.id, source: 'agent' } })
+    else {
+      const created = await prisma.event.create({ data: { ...data, tenantId: hotel.tenantId, hotelId: hotel.id, source: 'agent' }, select: { id: true } })
+      known.push({ id: created.id, source: 'agent', name: e.name, startDate, endDate })
+    }
     result.events++
   }
 

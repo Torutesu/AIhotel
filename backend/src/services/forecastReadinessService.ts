@@ -5,7 +5,7 @@ import { loadDayTypeModel } from './dayTypeService.js'
 import { MIN_PATTERN_HISTORY } from './forecast/dayPattern.js'
 import { MIN_OWN_HISTORY_DAYS } from './forecast/coldStart.js'
 import { COMPETITOR_PRICE_MAX_AGE_HOURS } from './forecast/strategyWeighting.js'
-import { weatherAreaCodeForPrefecture } from './externalSignals/jmaWeather.js'
+import { weatherAreaCodeForHotel } from './externalSignals/jmaWeather.js'
 
 // 予測の準備状況（D-13）。「このホテルで AI のどの機能が、どこまで働いているか」を返す。
 // 初期設定のチェックリスト（setupStatusService — 設定が揃ったか）とは別に、データがたまるにつれて働く機能を見せる。
@@ -26,7 +26,7 @@ const FULL_HISTORY_DAYS = 300
 export async function getForecastReadinessService(hotelId: string) {
   const hotel = await prisma.hotel.findFirst({
     where: { id: hotelId, isActive: true },
-    select: { hotelType: true, openedOn: true, prefectureCode: true, weatherAreaCode: true },
+    select: { hotelType: true, openedOn: true, prefectureCode: true, municipalityCode: true, weatherAreaCode: true },
   })
   if (!hotel) throw new NotFoundError('ホテル')
   const today = todayJst()
@@ -52,7 +52,7 @@ export async function getForecastReadinessService(hotelId: string) {
 
   const clusteredDays = model.paceClustering.clusters.reduce((a, c) => a + c.days, 0)
   const typeCount = model.types.length
-  const weatherArea = hotel.weatherAreaCode ?? weatherAreaCodeForPrefecture(hotel.prefectureCode)
+  const weatherArea = weatherAreaCodeForHotel(hotel)
 
   const capabilities: Capability[] = [
     {

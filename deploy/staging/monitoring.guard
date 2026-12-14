@@ -1,0 +1,21 @@
+let keys = Resources.*[ Type == 'AWS::KMS::Key' ]
+let topics = Resources.*[ Type == 'AWS::SNS::Topic' ]
+let queues = Resources.*[ Type == 'AWS::SQS::Queue' ]
+let alarms = Resources.*[ Type == 'AWS::CloudWatch::Alarm' ]
+rule rotating_keys when %keys !empty {
+  %keys.Properties.EnableKeyRotation == true
+}
+rule encrypted_topics when %topics !empty {
+  %topics.Properties.KmsMasterKeyId exists
+}
+rule encrypted_queues when %queues !empty {
+  %queues.Properties.KmsMasterKeyId exists
+}
+rule linked_alarm_actions when %alarms !empty {
+  %alarms.Properties.ActionsEnabled == true
+  %alarms.Properties.AlarmActions !empty
+  %alarms.Properties.OKActions !empty
+}
+rule monitoring_only {
+  Resources.*.Type IN ['AWS::IAM::Policy', 'AWS::CloudWatch::Alarm', 'AWS::KMS::Key', 'AWS::SNS::Topic', 'AWS::SNS::TopicPolicy', 'AWS::SQS::Queue', 'AWS::SQS::QueuePolicy', 'AWS::SNS::Subscription']
+}

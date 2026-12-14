@@ -28,7 +28,7 @@ import type {
   CompetitorPrices, MonthlyTrend, CompetitorAnalysis, CreateEventInput, UpdateEventInput,
   CreatePriceRankInput, UpdateHotelSettingsInput, SetupStatus, CreateCompetitorInput, UpdateCompetitorInput,
   DashboardPreference, UserPreferences, CompetitorFetchSourceStatus, EventImportRow, ImportResult, NewHotelInput,
-  NewHotelOpening, InventoryResponse, MfaStatus, MfaSetup
+  NewHotelOpening, InventoryResponse, MfaStatus, MfaSetup, ChannelGrowthResponse
 } from "./types"
 import {
   mockDashboardKpi, mockAlerts, mockAiSummary,
@@ -47,8 +47,11 @@ import { mockChatReply } from "./demo-chat"
 import { demoShared, demoSharedStatus } from "./demo-shared"
 import { currentTrialId } from "@/lib/demo-trials/link"
 import { analysisEndpoints } from "./analysis"
-import { mockInventory } from "./demo-inventory"
+import { mockInventory, mockChannelGrowth } from "./demo-inventory"
 import { externalSignalsEndpoints } from "./externalSignals"
+
+/** AI チャットを待つ上限（ミリ秒） */
+export const CHAT_TIMEOUT_MS = 60_000
 
 // フロントエンドが扱うホテルは APIレスポンス型（weekendDays が number[] 確定）に統一する（U-6）
 export type { Hotel, PriceRank, RoomType, RoomTypeInput, TenantSummary, AuditLogItem }
@@ -356,6 +359,14 @@ export const api = {
     )
   },
 
+  /** 伸び率の高いサイト（予約明細から。直近 days 日とその前の days 日） */
+  channelGrowth(hotelId: string, days = 7): Promise<ChannelGrowthResponse> {
+    return withDemoFallback(
+      () => rawRequest(`/api/v1/dashboard/channel-growth?hotelId=${hotelId}&days=${days}`),
+      async () => mockChannelGrowth(days)
+    )
+  },
+
   /** minLevel を指定するとその重要度以上のみ取得（ダッシュボードは4＝Level 5・4のみ） */
   alerts(hotelId: string, minLevel?: number): Promise<AlertItem[]> {
     const levelParam = minLevel != null ? `&minLevel=${minLevel}` : ""
@@ -365,10 +376,32 @@ export const api = {
     )
   },
 
-  /** AI チャット（D-13）。会話はブラウザが持ち、毎回まとめて送る */
-  chat(hotelId: string, messages: Array<{ role: "user" | "assistant"; content: string }>): Promise<{ reply: string }> {
+  /**
+   * AI チャット（D-13）。会話はブラウザが持ち、毎回まとめて送る。context は開いている画面と月（質問に月が無いときの材料）。
+   * 60秒で諦める（サーバーは45秒で Claude API を打ち切る）
+   */
+  chat(
+    hotelId: string,
+    messages: Array<{ role: "user" | "assistant"; content: string }>,
+    context?: { tab?: string; year?: number; month?: number }
+  ): Promise<{ reply: string }> {
     return withDemoFallback(
-      () => rawRequest("/api/v1/chat", { method: "POST", body: JSON.stringify({ hotelId, messages }) }),
+      async () => {
+        const controller = new AbortController()
+        const timer = setTimeout(() => controller.abort(), CHAT_TIMEOUT_MS)
+        try {
+          return await rawRequest<{ reply: string }>("/api/v1/chat", {
+            method: "POST",
+            body: JSON.stringify({ hotelId, messages, ...(context ? { context } : {}) }),
+            signal: controller.signal,
+          })
+        } catch (err) {
+          if (controller.signal.aborted) throw new ApiClientError(504, "AI の答えに時間がかかっています。少し待ってから、質問を短くしてもう一度お試しください")
+          throw err
+        } finally {
+          clearTimeout(timer)
+        }
+      },
       async () => ({ reply: mockChatReply(messages[messages.length - 1]?.content ?? "") })
     )
   },

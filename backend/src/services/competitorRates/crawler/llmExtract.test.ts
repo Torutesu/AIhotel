@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createLlmSiteScript, reducePage } from './llmExtract.js'
+import { createLlmSiteScript, priceAppearsInText, reducePage } from './llmExtract.js'
 import { agodaUrl, bookingUrl } from './sites/browserSites.js'
 import { SiteBlockedError } from './pageSignals.js'
 import type { MessagesClient } from '../../externalSignals/agent/collect.js'
@@ -41,12 +41,12 @@ describe('createLlmSiteScript', () => {
     const calls: Array<{ messages: Array<{ content: string }>; fallbacks: unknown }> = []
     const script = createLlmSiteScript({ key: 'booking', siteName: 'Booking.com', buildUrl: bookingUrl, client: fakeClient({ pageState: 'ok', roomOnlyMinPrice: 18500, anyMinPrice: 16000, note: '' }, calls) })
     const [request] = script.buildRequests(target, ['2026-12-05'], [2])
-    expect(await script.parse('<p>料金</p>', request)).toEqual([{ stayDate: '2026-12-05', price1P: null, price2P: 18500, price3P: null, soldOut: false }])
+    expect(await script.parse('<p>料金 ¥18,500</p>', request)).toEqual([{ stayDate: '2026-12-05', price1P: null, price2P: 18500, price3P: null, soldOut: false }])
     expect(calls[0].messages[0].content).toContain('ホテル: ホテルA')
     expect(calls[0].messages[0].content).toContain('<page>')
     expect(calls[0].fallbacks).toBe('default')
     const anyOnly = createLlmSiteScript({ key: 'booking', siteName: 'B', buildUrl: bookingUrl, client: fakeClient({ pageState: 'ok', roomOnlyMinPrice: null, anyMinPrice: 21000, note: '' }) })
-    expect((await anyOnly.parse('', req('u')))[0].price2P).toBe(21000)
+    expect((await anyOnly.parse('<p>21000円</p>', req('u')))[0].price2P).toBe(21000)
   })
 
   it('満室・ブロックの画面・別のページ・ありえない金額を見分ける', async () => {
@@ -55,5 +55,13 @@ describe('createLlmSiteScript', () => {
     await expect(make({ pageState: 'blocked', roomOnlyMinPrice: null, anyMinPrice: null, note: 'CAPTCHA' }).parse('', req('u'))).rejects.toBeInstanceOf(SiteBlockedError)
     await expect(make({ pageState: 'unrelated', roomOnlyMinPrice: null, anyMinPrice: null, note: '別ホテル' }).parse('', req('u'))).rejects.toThrow('違うページ')
     await expect(make({ pageState: 'ok', roomOnlyMinPrice: 12, anyMinPrice: 99_999_999, note: '' }).parse('', req('u'))).rejects.toThrow('読み取れません')
+    await expect(make({ pageState: 'ok', roomOnlyMinPrice: 15000, anyMinPrice: null, note: '' }).parse('<p>¥18,500</p>', req('u'))).rejects.toThrow('見つかりません')
+  })
+
+  it('読んだ金額がページにあるかは、桁区切り・全角でも確かめる', () => {
+    expect(priceAppearsInText(18500, '料金 ¥18,500〜')).toBe(true)
+    expect(priceAppearsInText(18500, '１８，５００円')).toBe(true)
+    expect(priceAppearsInText(18500, '118,500円')).toBe(false)
+    expect(priceAppearsInText(1850, '18,500円')).toBe(false)
   })
 })

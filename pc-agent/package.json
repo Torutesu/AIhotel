@@ -1,0 +1,18 @@
+{
+  "name": "@hotel-revenue-system/pc-agent",
+  "version": "0.1.0",
+  "private": true,
+  "description": "取得 PC の送信プログラム（TAP の CSV を当社形式に直し、連携キーの受け口へ送る — はいむるぶし導入計画 P0-6）",
+  "type": "module",
+  "bin": { "revst-agent": "./revst-agent.mjs" },
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "type-check": "tsc --noEmit",
+    "lint": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "^22",
+    "typescript": "^5"
+  }
+}

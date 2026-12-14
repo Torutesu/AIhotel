@@ -1,0 +1,128 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Disposable recovery host with no inbound access; restore a logical dump from a read-only snapshot copy.
+Metadata:
+  AWSToolsMetrics:
+    AWSAgentToolkit: aws-cloudformation
+  com.aws.cloudformation.Context:
+    ref: [deploy/staging/README.md]
+    must: [Never attach the source volume, Never start services from the snapshot, Remove only this QA stack after verification]
+Parameters:
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+  SubnetId:
+    Type: AWS::EC2::Subnet::Id
+  AvailabilityZone:
+    Type: AWS::EC2::AvailabilityZone::Name
+  ImageId:
+    Type: AWS::EC2::Image::Id
+  BackupSnapshotId:
+    Type: String
+    Default: ''
+    AllowedPattern: '(|snap-[a-f0-9]{17})'
+  PublicAlbSecurityGroupId:
+    Type: String
+    Default: ''
+    AllowedPattern: '(|sg-[a-f0-9]{17})'
+  InstanceProfile:
+    Type: String
+    AllowedPattern: 'revest-stg-[A-Za-z0-9-]+'
+Conditions:
+  AllowPublicMfa: !Not [!Equals [!Ref PublicAlbSecurityGroupId, '']]
+  HasBackup: !Not [!Equals [!Ref BackupSnapshotId, '']]
+Resources:
+  SecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: SSM administration and outbound public HTTPS browser verification without inbound exposure
+        must: [No ingress rules, Preserve existing inbound rules]
+    Properties:
+      GroupDescription: Isolated recovery QA - outbound web only
+      VpcId: !Ref VpcId
+      SecurityGroupEgress:
+        - IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          CidrIp: 0.0.0.0/0
+        - IpProtocol: tcp
+          FromPort: 80
+          ToPort: 80
+          CidrIp: 0.0.0.0/0
+      Tags: [{Key: Project, Value: revest-cross-host-qa}]
+  Host:
+    Type: AWS::EC2::Instance
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Fresh operating system prevents copied production timers from running
+        must: [IMDSv2 required, Encrypted root volume, No SSH key or public inbound access]
+    Properties:
+      ImageId: !Ref ImageId
+      InstanceType: t3.medium
+      IamInstanceProfile: !Ref InstanceProfile
+      MetadataOptions:
+        HttpTokens: required
+        HttpPutResponseHopLimit: 1
+      NetworkInterfaces:
+        - DeviceIndex: '0'
+          AssociatePublicIpAddress: true
+          SubnetId: !Ref SubnetId
+          GroupSet: [!Ref SecurityGroup]
+      BlockDeviceMappings:
+        - DeviceName: /dev/sda1
+          Ebs:
+            VolumeSize: 24
+            VolumeType: gp3
+            Encrypted: true
+            DeleteOnTermination: true
+      Tags: [{Key: Project, Value: revest-cross-host-qa}, {Key: Name, Value: !Sub '${AWS::StackName}-host'}]
+      UserData:
+        Fn::Base64: |
+          #!/bin/bash
+          set -eu
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update
+          apt-get install -y postgresql-16 python3-psycopg2
+  BackupCopy:
+    Type: AWS::EC2::Volume
+    Condition: HasBackup
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Disposable encrypted copy of backup; never the source disk
+        must: [Mount read-only, Delete only the QA copy after testing]
+    Properties:
+      AvailabilityZone: !Ref AvailabilityZone
+      SnapshotId: !Ref BackupSnapshotId
+      VolumeType: gp3
+      Encrypted: true
+      Tags: [{Key: Project, Value: revest-cross-host-qa}]
+  BackupAttachment:
+    Type: AWS::EC2::VolumeAttachment
+    Condition: HasBackup
+    Properties:
+      Device: /dev/sdf
+      InstanceId: !Ref Host
+      VolumeId: !Ref BackupCopy
+  PublicMfaAccess:
+    Type: AWS::EC2::SecurityGroupIngress
+    Condition: AllowPublicMfa
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Permit only the disposable browser host through the staging IP allowlist during QA
+        must: [HTTPS only, Single host IPv4 only, Remove on stack deletion, Preserve existing rules]
+    Properties:
+      GroupId: !Ref PublicAlbSecurityGroupId
+      IpProtocol: tcp
+      FromPort: 443
+      ToPort: 443
+      CidrIp: !Sub '${Host.PublicIp}/32'
+      Description: Temporary isolated MFA browser QA
+Outputs:
+  InstanceId:
+    Description: Disposable QA host only
+    Value: !Ref Host
+  BackupVolumeId:
+    Condition: HasBackup
+    Description: Copied backup disk, not the live disk
+    Value: !Ref BackupCopy

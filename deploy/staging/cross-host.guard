@@ -1,0 +1,15 @@
+rule isolated_host {
+  Resources.SecurityGroup.Properties.SecurityGroupIngress !exists
+  Resources.Host.Properties.MetadataOptions.HttpTokens == 'required'
+  Resources.Host.Properties.BlockDeviceMappings.*.Ebs.Encrypted == true
+  Resources.BackupCopy.Properties.Encrypted == true
+  Resources.BackupCopy.Properties.SnapshotId exists
+  Resources.BackupAttachment.Properties.VolumeId.Ref == 'BackupCopy'
+}
+rule public_mfa_access {
+  Resources.PublicMfaAccess.Properties.IpProtocol == 'tcp'
+  Resources.PublicMfaAccess.Properties.FromPort == 443
+  Resources.PublicMfaAccess.Properties.ToPort == 443
+  Resources.PublicMfaAccess.Properties.CidrIp.'Fn::Sub' == '${Host.PublicIp}/32'
+  Resources.PublicMfaAccess.Condition == 'AllowPublicMfa'
+}

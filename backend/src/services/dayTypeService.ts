@@ -97,7 +97,7 @@ export async function loadDayTypeModel(hotelId: string, today: Date): Promise<Da
     // イベント（日の背景）と特殊日（予測の基準から外す期間）。特殊日の過去は型の材料から外し、先の日は特日として扱う
     prisma.event.findMany({
       where: { hotelId, endDate: { gte: from }, startDate: { lte: until } },
-      select: { startDate: true, endDate: true, expectedImpact: true, excludeFromHistory: true },
+      select: { startDate: true, endDate: true, expectedImpact: true, excludeFromHistory: true, type: true },
     }),
     prisma.bookingCurveData.findMany({
       where: { hotelId, stayDate: { gte: from, lt: today }, daysBefore: { in: CURVE_LEADS_TO_READ } },

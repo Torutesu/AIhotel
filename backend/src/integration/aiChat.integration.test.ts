@@ -78,6 +78,54 @@ describeIntegration('AI チャット（D-13）', () => {
     expect(calls[0].system[1].cache_control).toEqual({ type: 'ephemeral' })
   })
 
+  it('質問の日付の前後の、予約室数・残室・ピックアップ・推奨料金・団体・販売停止を材料に足す', async () => {
+    const today = new Date(Date.UTC(2026, 11, 10))
+    const stay = new Date(Date.UTC(2026, 11, 20))
+    const base = { tenantId: TENANT_A, hotelId: HOTEL_A }
+    await prisma.bookingCurveData.createMany({
+      data: [
+        { ...base, stayDate: stay, daysBefore: 10, roomsBooked: 30 },
+        { ...base, stayDate: stay, daysBefore: 17, roomsBooked: 22 },
+      ],
+    })
+    await prisma.aiPriceRecommendation.create({
+      data: { ...base, date: stay, predictedOccupancy: 0.9, predictedAdr: 21000.4, recommendedRank: 12, recommendedPrice: 24000, demandLevel: 'B', confidence: 0.7 },
+    })
+    await prisma.groupBooking.create({ data: { ...base, name: '修学旅行A', groupType: '修学旅行', stayStartDate: stay, stayEndDate: stay, rooms: 8 } })
+    await prisma.roomClosure.create({ data: { ...base, startDate: stay, endDate: stay, rooms: 2 } })
+
+    const calls: Array<{ system: Array<{ text: string; cache_control?: unknown }> }> = []
+    const client: MessagesClient = {
+      create: (async (params: (typeof calls)[number]) => {
+        calls.push(params)
+        return { model: 'm', stop_reason: 'end_turn', content: [{ type: 'text', text: 'ok' }], usage: { input_tokens: 1, output_tokens: 1 } }
+      }) as unknown as MessagesClient['create'],
+    }
+    await answerChat(client, { hotelId: HOTEL_A, messages: [{ role: 'user', content: '12/20の残室は？' }], context: { tab: 'プライシング', year: 2027, month: 1 } }, today)
+    const focusBlock = calls[0].system[2]
+    expect(focusBlock.cache_control).toBeUndefined()
+    const json = JSON.parse(focusBlock.text.match(/<focus>\n([\s\S]*)\n<\/focus>/)![1])
+    expect(json.period).toBe('2026-12-17〜2026-12-23')
+    const day = json.days.find((d: { date: string }) => d.date === '2026-12-20')
+    expect(day).toMatchObject({
+      weekday: '日',
+      sellableRooms: 48,
+      closedRooms: 2,
+      onBooksRooms: 30,
+      remainingRooms: 18,
+      pickup7Days: 8,
+      ai: { predictedOccupancyPct: 90, predictedAdr: 21000, recommendedRank: 12, recommendedPrice: 24000, demandLevel: 'B', confidencePct: 70 },
+      groups: [{ name: '修学旅行A', rooms: 8 }],
+    })
+    expect(focusBlock.text).toContain('利用者がいま開いている画面: プライシング（2027年1月）')
+    expect(json.dataAsOf.forecastComputedAt).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/)
+  })
+
+  it('画面の月（context）を検証する', async () => {
+    expect((await post({ hotelId: HOTEL_A, messages: [{ role: 'user', content: 'x' }], context: { month: 13 } })).status).toBe(400)
+    expect((await post({ hotelId: HOTEL_A, messages: [{ role: 'user', content: 'x' }], context: { other: 1 } })).status).toBe(400)
+  })
+
   it('入力を検証し、ほかのテナントのホテルには答えない', async () => {
     expect((await post({ hotelId: HOTEL_A, messages: [] })).status).toBe(400)
     expect((await post({ hotelId: HOTEL_A, messages: [{ role: 'assistant', content: 'x' }] })).status).toBe(400)

@@ -21,6 +21,13 @@ const today = todayJst()
 const iso = (d: Date) => d.toISOString().slice(0, 10)
 const usage = { input_tokens: 1000, output_tokens: 200, server_tool_use: { web_search_requests: 2 } }
 
+/** 検索で読んだページ（出典はここにあるものだけ保存される） */
+const searchResult = {
+  type: 'web_search_tool_result',
+  tool_use_id: 'srv_1',
+  content: ['tour', 'typhoon', 'new', 'flight'].map((p) => ({ type: 'web_search_result', url: `https://example.com/${p}`, title: p, encrypted_content: '', page_age: null })),
+}
+
 /** 1回目は検索の途中で止まり（pause_turn）、2回目で submit_findings を呼ぶ偽のクライアント */
 function fakeClient(findings: unknown, calls: unknown[] = []): MessagesClient {
   let n = 0
@@ -28,7 +35,7 @@ function fakeClient(findings: unknown, calls: unknown[] = []): MessagesClient {
     create: (async (params: unknown) => {
       calls.push(params)
       n++
-      if (n === 1) return { model: 'claude-opus-5-5', stop_reason: 'pause_turn', content: [{ type: 'text', text: '検索中' }], usage }
+      if (n === 1) return { model: 'claude-opus-5-5', stop_reason: 'pause_turn', content: [{ type: 'text', text: '検索中' }, searchResult], usage }
       return {
         model: 'claude-opus-5-5',
         stop_reason: 'tool_use',
