@@ -28,6 +28,16 @@ export interface Representative {
   sources: string[]
 }
 
+interface RepresentativeValues {
+  price1P: number | null
+  price2P: number | null
+  price3P: number | null
+  soldOut: boolean
+  observedAt: Date
+  dataSource: string
+  reliability: string | null
+}
+
 const minOrNull = (values: Array<number | null>): number | null => {
   const present = values.filter((v): v is number => v != null)
   return present.length > 0 ? Math.min(...present) : null
@@ -55,6 +65,82 @@ export function buildRepresentative(observations: ObservationLike[]): Representa
   }
 }
 
+const valuesOf = (rep: Representative): RepresentativeValues => ({
+  price1P: rep.price1P,
+  price2P: rep.price2P,
+  price3P: rep.price3P,
+  soldOut: rep.soldOut,
+  observedAt: rep.observedAt,
+  dataSource: rep.sources.join('+'),
+  reliability: null,
+})
+
+function sameValues(existing: Omit<RepresentativeValues, 'observedAt'> & { observedAt: Date | null }, values: RepresentativeValues): boolean {
+  return (
+    existing.price1P === values.price1P &&
+    existing.price2P === values.price2P &&
+    existing.price3P === values.price3P &&
+    existing.soldOut === values.soldOut &&
+    existing.observedAt?.getTime() === values.observedAt.getTime() &&
+    existing.dataSource === values.dataSource &&
+    existing.reliability === values.reliability
+  )
+}
+
+type RepresentativeKey = { competitorId: string; stayDate: Date }
+type NewObservation = ObservationLike & RepresentativeKey
+type RepresentativeDb = Pick<Prisma.TransactionClient, 'competitorRateObservation' | 'competitorPriceData'>
+
+export interface RepresentativePlan {
+  competitorId: string
+  stayDate: Date
+  rep: Representative
+  values: RepresentativeValues
+  existing: (Omit<RepresentativeValues, 'observedAt' | 'reliability'> & { id: string; observedAt: Date | null; reliability: string | null }) | null
+  unchanged: boolean
+}
+
+/**
+ * 代表値を作り直したらどうなるかを読むだけで計算する。extraObservations は、まだ DB に入れていない入力行
+ * （dryRun の確認）を足したいときに使う
+ */
+export async function planRepresentatives(
+  db: RepresentativeDb,
+  keys: RepresentativeKey[],
+  extraObservations: NewObservation[] = []
+): Promise<RepresentativePlan[]> {
+  const keyOf = (competitorId: string, stayDate: Date) => `${competitorId}|${stayDate.getTime()}`
+  const extraByKey = new Map<string, NewObservation[]>()
+  for (const o of extraObservations) {
+    const key = keyOf(o.competitorId, o.stayDate)
+    extraByKey.set(key, [...(extraByKey.get(key) ?? []), o])
+  }
+
+  const plans: RepresentativePlan[] = []
+  const unique = [...new Map(keys.map((k) => [keyOf(k.competitorId, k.stayDate), k])).values()]
+  for (const { competitorId, stayDate } of unique) {
+    const stored = await db.competitorRateObservation.findMany({
+      where: { competitorId, stayDate },
+      orderBy: { observedAt: 'desc' },
+      // 取得元の数（最大9）×直近の数回ぶんあれば足りる
+      take: 50,
+    })
+    const rep = buildRepresentative([...stored, ...(extraByKey.get(keyOf(competitorId, stayDate)) ?? [])])
+    if (!rep) continue
+    const values = valuesOf(rep)
+    const existing = await db.competitorPriceData.findUnique({ where: { competitorId_date: { competitorId, date: stayDate } } })
+    plans.push({
+      competitorId,
+      stayDate,
+      rep,
+      values,
+      existing,
+      unchanged: existing != null && sameValues(existing, values),
+    })
+  }
+  return plans
+}
+
 /** 代表値の変化（変動の監視 — monitoring.ts が使う）。前の代表値があった行だけ */
 export interface RepresentativeChange {
   competitorId: string
@@ -70,42 +156,16 @@ export interface RepresentativeChange {
 export async function rebuildRepresentatives(
   tx: Prisma.TransactionClient,
   tenantId: string,
-  keys: Array<{ competitorId: string; stayDate: Date }>
+  keys: RepresentativeKey[]
 ): Promise<{ created: number; updated: number; changes: RepresentativeChange[] }> {
   let created = 0
   let updated = 0
   const changes: RepresentativeChange[] = []
-  const unique = [...new Map(keys.map((k) => [`${k.competitorId}|${k.stayDate.getTime()}`, k])).values()]
-  for (const { competitorId, stayDate } of unique) {
-    const observations = await tx.competitorRateObservation.findMany({
-      where: { competitorId, stayDate },
-      orderBy: { observedAt: 'desc' },
-      // 取得元の数（最大9）×直近の数回ぶんあれば足りる
-      take: 50,
-    })
-    const rep = buildRepresentative(observations)
-    if (!rep) continue
-    const values = {
-      price1P: rep.price1P,
-      price2P: rep.price2P,
-      price3P: rep.price3P,
-      soldOut: rep.soldOut,
-      observedAt: rep.observedAt,
-      dataSource: rep.sources.join('+'),
-      reliability: null,
-    }
-    const existing = await tx.competitorPriceData.findUnique({ where: { competitorId_date: { competitorId, date: stayDate } } })
+  for (const plan of await planRepresentatives(tx, keys)) {
+    const { competitorId, stayDate, rep, values, existing } = plan
     if (existing) {
-      const unchanged =
-        existing.price1P === values.price1P &&
-        existing.price2P === values.price2P &&
-        existing.price3P === values.price3P &&
-        existing.soldOut === values.soldOut &&
-        existing.observedAt?.getTime() === values.observedAt.getTime() &&
-        existing.dataSource === values.dataSource &&
-        existing.reliability === values.reliability
       // 再送で代表値が変わらないときは updatedAt も動かさない（取り込みを冪等にする）
-      if (!unchanged) {
+      if (!plan.unchanged) {
         await tx.competitorPriceData.update({ where: { id: existing.id }, data: values })
         updated++
         changes.push({

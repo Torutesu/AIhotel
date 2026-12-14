@@ -1,7 +1,8 @@
+import type { Prisma } from '@prisma/client'
 import { prisma } from '../lib/prisma.js'
 import { BadRequestError, NotFoundError } from '../middlewares/errorHandler.js'
 import type { ImportCompetitorPricesInput } from '../lib/validators.js'
-import { rebuildRepresentatives } from './competitorRates/representative.js'
+import { planRepresentatives, rebuildRepresentatives } from './competitorRates/representative.js'
 import { raisePriceMoveAlerts } from './competitorRates/monitoring.js'
 
 // 競合価格の取り込み（#9）。CSV の手動取り込みの入口。自前の取得（jobs/competitor-prices.ts）と同じく、
@@ -10,6 +11,58 @@ import { raisePriceMoveAlerts } from './competitorRates/monitoring.js'
 // 全行を検証してから1トランザクションで書く。1行でも不正なら何も書き込まない（#82 と同じ方針）。
 
 type Row = ImportCompetitorPricesInput['rows'][number]
+
+type ObservationKeyFields = {
+  competitorId: string
+  stayDate: Date
+  source: string
+  observedAt: Date
+  price1P: number | null
+  price2P: number | null
+  price3P: number | null
+  soldOut: boolean
+}
+type ObservationWrite = ObservationKeyFields & { tenantId: string }
+
+const observationKey = (o: ObservationKeyFields) =>
+  JSON.stringify([
+    o.competitorId,
+    o.stayDate.getTime(),
+    o.source,
+    o.observedAt.getTime(),
+    o.price1P,
+    o.price2P,
+    o.price3P,
+    o.soldOut,
+  ])
+
+/** 同じ内容の観測値が保存済みかを調べる。価格はキー比較で見るため、DB からは時点と取得元の組だけを取る */
+async function findExistingObservationKeys(
+  db: Pick<Prisma.TransactionClient, 'competitorRateObservation'>,
+  tenantId: string,
+  observations: ObservationWrite[]
+): Promise<Set<string>> {
+  const existing = await db.competitorRateObservation.findMany({
+    where: {
+      tenantId,
+      competitorId: { in: [...new Set(observations.map((o) => o.competitorId))] },
+      stayDate: { in: observations.map((o) => o.stayDate) },
+      source: { in: [...new Set(observations.map((o) => o.source))] },
+      observedAt: { in: observations.map((o) => o.observedAt) },
+    },
+    select: {
+      competitorId: true,
+      stayDate: true,
+      source: true,
+      price1P: true,
+      price2P: true,
+      price3P: true,
+      soldOut: true,
+      observedAt: true,
+    },
+  })
+  return new Set(existing.map((o) => observationKey(o)))
+}
 
 /** 行の検証（純関数）。field は "rows.<index>.<項目>" */
 export function findCompetitorPriceRowErrors(
@@ -85,23 +138,18 @@ export async function importCompetitorPricesService(
       return [`${competitorId}|${r.date}`, { competitorId, stayDate: toDate(r.date) }] as const
     })
   ).values()]
-  const existing = await prisma.competitorPriceData.count({
-    where: { OR: keys.map((k) => ({ competitorId: k.competitorId, date: k.stayDate })) },
-  })
   const dates = input.rows.map((r) => r.date).sort()
 
   const summary: Omit<ImportCompetitorPricesResult, 'priceMoveAlerts'> = {
     dryRun: Boolean(input.dryRun),
     total: input.rows.length,
     aggregated: keys.length,
-    created: keys.length - existing,
-    updated: existing,
+    created: 0,
+    updated: 0,
     startDate: dates[0],
     endDate: dates[dates.length - 1],
     tenantId: hotel.tenantId,
   }
-  if (input.dryRun) return { ...summary, priceMoveAlerts: 0 }
-
   const observations = input.rows.map((r) => ({
     tenantId: hotel.tenantId,
     competitorId: competitorIdByName.get(r.competitorName)!,
@@ -113,51 +161,28 @@ export async function importCompetitorPricesService(
     soldOut: r.soldOut === true,
     observedAt: r.observedAt ? new Date(r.observedAt) : now,
   }))
-  const observationKey = (o: {
-    competitorId: string
-    stayDate: Date
-    source: string
-    observedAt: Date
-    price1P: number | null
-    price2P: number | null
-    price3P: number | null
-    soldOut: boolean
-  }) =>
-    JSON.stringify([
-      o.competitorId,
-      o.stayDate.getTime(),
-      o.source,
-      o.observedAt.getTime(),
-      o.price1P,
-      o.price2P,
-      o.price3P,
-      o.soldOut,
-    ])
+  if (input.dryRun) {
+    return prisma.$transaction(
+      async (tx) => {
+        const already = await findExistingObservationKeys(tx, hotel.tenantId, observations)
+        const fresh = observations.filter((o) => !already.has(observationKey(o)))
+        const plans = await planRepresentatives(tx, keys, fresh)
+        return {
+          ...summary,
+          created: plans.filter((p) => !p.existing).length,
+          updated: plans.filter((p) => p.existing && !p.unchanged).length,
+          priceMoveAlerts: 0,
+        }
+      },
+      { timeout: 60_000 }
+    )
+  }
 
   const result = await prisma.$transaction(
     async (tx) => {
       // 再送と同時実行で同じ観測を二重に入れないよう、同じホテルの取り込みを直列にする
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${hotel.id}))`
-      const existing = await tx.competitorRateObservation.findMany({
-        where: {
-          tenantId: hotel.tenantId,
-          competitorId: { in: [...new Set(observations.map((o) => o.competitorId))] },
-          stayDate: { in: observations.map((o) => o.stayDate) },
-          source: { in: [...new Set(observations.map((o) => o.source))] },
-          observedAt: { in: observations.map((o) => o.observedAt) },
-        },
-        select: {
-          competitorId: true,
-          stayDate: true,
-          source: true,
-          price1P: true,
-          price2P: true,
-          price3P: true,
-          soldOut: true,
-          observedAt: true,
-        },
-      })
-      const already = new Set(existing.map((o) => observationKey(o)))
+      const already = await findExistingObservationKeys(tx, hotel.tenantId, observations)
       const fresh = observations.filter((o) => !already.has(observationKey(o)))
       if (fresh.length > 0) await tx.competitorRateObservation.createMany({ data: fresh })
       const { changes, created, updated } = await rebuildRepresentatives(tx, hotel.tenantId, keys)

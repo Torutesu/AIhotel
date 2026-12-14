@@ -108,6 +108,10 @@ describeIntegration('競合価格と OTB の取り込み（#9 / #24）', () => {
       const before = await prisma.competitorPriceData.findFirstOrThrow({ where: { tenantId: TENANT, date: stayDate } })
       expect(beforeRows).toHaveLength(1)
 
+      const preview = await post('/api/v1/imports/competitor-prices', 'manager', { ...body, dryRun: true })
+      expect(preview.status).toBe(200)
+      expect(preview.body.data).toMatchObject({ created: 0, updated: 0 })
+
       const second = await post('/api/v1/imports/competitor-prices', 'manager', body)
       expect(second.status).toBe(200)
       expect(second.body.data).toMatchObject({ created: 0, updated: 0 })
