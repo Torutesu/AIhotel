@@ -64,10 +64,14 @@ async function readCsvText(file: File): Promise<string> {
 }
 
 /** バックエンドの "rows.<index>.<項目>" をファイル上の行番号（見出しが1行目）へ直す */
-function toCsvErrors(fieldErrors: Array<{ field: string; message: string }>): CsvParseError[] {
+export function toCsvErrors(fieldErrors: Array<{ field: string; message: string }>): CsvParseError[] {
   return fieldErrors.map((e) => {
     const m = e.field.match(/^rows\.(\d+)/)
-    return { line: m ? Number(m[1]) + 2 : 1, message: e.message }
+    return {
+      line: m ? Number(m[1]) + 2 : 1,
+      // backend は入力配列の1始まりで重複元を返す。CSV では見出しが1行あるため、案内中の行番号も1つ進める
+      message: e.message.replace(/(\d+) 行目/g, (_, row) => `${Number(row) + 1} 行目`),
+    }
   })
 }
 

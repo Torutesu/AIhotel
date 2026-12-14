@@ -50,8 +50,8 @@ export class RowErrors {
     const map = this.seen.get(group) ?? new Map<string, number>()
     this.seen.set(group, map)
     const first = map.get(key)
-    // CSV の行番号は見出しを1行目として数える（CsvImportCard が backend の rows.<index> を index+2 の行に対応させる）
-    if (first !== undefined) this.add(index, field, `${label} が ${first + 2} 行目と重複しています`)
+    // API の行番号は入力配列の1始まりの行番号。CSV のように見出しがある入力では、クライアントがファイル上の行番号へ直す
+    if (first !== undefined) this.add(index, field, `${label} が ${first + 1} 行目と重複しています`)
     else map.set(key, index)
   }
 
