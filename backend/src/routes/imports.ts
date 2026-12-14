@@ -1,7 +1,7 @@
 import { Router, type Router as ExpressRouter } from 'express'
 import { authenticate, requireHotelAccess, requireRole } from '../middlewares/auth.js'
 import { validate } from '../middlewares/validate.js'
-import { importBookingCurveSchema, importReservationsSchema, importCompetitorPricesSchema, importDailyDataSchema, importDailyRoomDataSchema, importOtaChannelDataSchema, importOtbSchema, importReviewScoresSchema } from '../lib/validators.js'
+import { importBookingCurveSchema, importReservationsWithBatchSchema, importCompetitorPricesSchema, importDailyDataSchema, importDailyRoomDataSchema, importOtaChannelDataSchema, importOtbSchema, importReviewScoresSchema } from '../lib/validators.js'
 import { importBookingCurve, importReservations, importCompetitorPrices, importDailyData, importDailyRoomData, importOtaChannelData, importOtb, importReviewScores } from '../controllers/importsController.js'
 
 // 実績データの取り込み（#82）。PMS 連携までのつなぎで、MANAGER 以上だけが実行できる
@@ -67,7 +67,7 @@ importsRouter.post(
 importsRouter.post(
   '/reservations',
   requireRole('ADMIN', 'MANAGER'),
-  validate(importReservationsSchema),
+  validate(importReservationsWithBatchSchema),
   requireHotelAccess((req) => req.body?.hotelId),
   importReservations
 )

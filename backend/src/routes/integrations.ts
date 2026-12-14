@@ -7,7 +7,7 @@ import {
   importDailyRoomDataSchema,
   importOtaChannelDataSchema,
   importOtbSchema,
-  integrationImportReservationsSchema,
+  importReservationsWithBatchSchema,
   importRoomClosuresSchema,
   importGroupBookingsSchema,
   integrationRunReportSchema,
@@ -48,7 +48,7 @@ integrationsRouter.post(
   recordIntegrationRun('reservations'),
   jsonBody,
   bindHotelFromIntegrationKey,
-  validate(integrationImportReservationsSchema),
+  validate(importReservationsWithBatchSchema),
   importReservationsIntegration
 )
 

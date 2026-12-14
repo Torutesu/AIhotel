@@ -8,7 +8,7 @@ import { PrismaClient } from '@prisma/client'
 // - 部屋タイプのコードは登録済みの部屋タイプに結びつく。登録の無いコードは結果で知らせる
 // - 予約番号で更新（upsert）すると、送らなかった明細は残り、予約の推移は残りと合わせて作り直す
 // - ハウスユースは予約の推移に数えない。COMP はホテルの設定で決める
-// - 連携キーの受け口は 1MB を超える本文を受ける。人の取り込みは 1MB のまま
+// - 連携キーの受け口は 1MB を超える本文を受ける。人の取り込みも batch なら分けられるが、個々の本文は 1MB のまま
 //
 // DATABASE_URL が無ければスキップする。データはプレフィクス rdtest で作って消す。
 
@@ -23,6 +23,7 @@ const HOTEL_NO_COMP = `${PREFIX}-hotel-nocomp`
 const HOTEL_BATCH = `${PREFIX}-hotel-batch`
 const HOTEL_BATCH_EMPTY = `${PREFIX}-hotel-batch-empty`
 const HOTEL_BATCH_ZERO = `${PREFIX}-hotel-batch-zero`
+const HOTEL_BATCH_HUMAN = `${PREFIX}-hotel-batch-human`
 const ADMIN = `${PREFIX}-admin@example.com`
 
 describeIntegration('予約明細の項目と予約番号での更新', () => {
@@ -61,6 +62,7 @@ describeIntegration('予約明細の項目と予約番号での更新', () => {
         { id: HOTEL_BATCH, tenantId: TENANT, name: '分割取り込みホテル', totalRooms: 1 },
         { id: HOTEL_BATCH_EMPTY, tenantId: TENANT, name: '分割取り込みの空範囲ホテル', totalRooms: 10 },
         { id: HOTEL_BATCH_ZERO, tenantId: TENANT, name: '分割取り込みの0件ホテル', totalRooms: 10 },
+        { id: HOTEL_BATCH_HUMAN, tenantId: TENANT, name: '手動分割取り込みホテル', totalRooms: 10 },
       ],
     })
     await prisma.roomType.create({ data: { tenantId: TENANT, hotelId: HOTEL, name: 'スタンダード', code: 'STD', capacity: 2, count: 30 } })
@@ -179,6 +181,40 @@ describeIntegration('予約明細の項目と予約番号での更新', () => {
     )
     expect(res.status, JSON.stringify(res.body)).toBe(200)
     expect(await curveAt(HOTEL_NO_COMP, '2026-11-10', 0)).toBe(2)
+  })
+
+  it('人の取り込みも batch なら分割を1回の論理取り込みとして確定する', async () => {
+    const logical = { stayFrom: '2026-11-01', stayTo: '2026-11-30' }
+    const batchId = 'human-batch-0001'
+    const post = (body: Record<string, unknown>) => importReservations(body, HOTEL_BATCH_HUMAN)
+
+    const first = await post({
+      ...logical,
+      rows: [{ reservationCode: 'HUMAN-A', bookedDate: '2026-10-01', checkInDate: '2026-11-10', nights: 1, rooms: 1 }],
+      batch: { id: batchId, chunkIndex: 0, chunkCount: 2, ...logical },
+    })
+    expect(first.status, JSON.stringify(first.body)).toBe(202)
+    expect(first.body.data.receivedChunks).toBe(1)
+    expect(await prisma.reservation.count({ where: { hotelId: HOTEL_BATCH_HUMAN } })).toBe(0)
+
+    const secondBody = {
+      ...logical,
+      rows: [{ reservationCode: 'HUMAN-B', bookedDate: '2026-10-02', checkInDate: '2026-11-11', nights: 1, rooms: 2 }],
+      batch: { id: batchId, chunkIndex: 1, chunkCount: 2, ...logical },
+    }
+    const second = await post(secondBody)
+    expect(second.status, JSON.stringify(second.body)).toBe(200)
+    expect(second.body.data.reservations).toBe(2)
+    expect(await prisma.reservation.count({ where: { hotelId: HOTEL_BATCH_HUMAN } })).toBe(2)
+    expect(await curveAt(HOTEL_BATCH_HUMAN, '2026-11-10', 0)).toBe(1)
+    expect(await curveAt(HOTEL_BATCH_HUMAN, '2026-11-11', 0)).toBe(2)
+
+    const retry = await post(secondBody)
+    expect(retry.status, JSON.stringify(retry.body)).toBe(200)
+    expect(retry.body.data.deduplicated).toBe(true)
+    expect(await prisma.reservation.count({ where: { hotelId: HOTEL_BATCH_HUMAN } })).toBe(2)
+    // 確定は1回だけ監査ログに残し、途中の chunk や再送では増やさない
+    expect(await prisma.auditLog.count({ where: { tenantId: TENANT, entity: 'BookingCurveData', entityId: HOTEL_BATCH_HUMAN } })).toBe(1)
   })
 
   it('分割して送った upsert は全部そろってから1回の論理取り込みとして検証・反映する', async () => {

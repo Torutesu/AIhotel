@@ -812,7 +812,7 @@ const reservationImportBatchSchema = z.object({
   stayTo: importDateSchema,
 })
 
-export const integrationImportReservationsSchema = reservationImportObjectSchema
+export const importReservationsWithBatchSchema = reservationImportObjectSchema
   .extend({
     rows: z
       .array(reservationImportRowSchema)
@@ -846,7 +846,7 @@ export const integrationImportReservationsSchema = reservationImportObjectSchema
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['stayTo'], message: '分割した範囲は、分割前の範囲の中にしてください' })
     }
   })
-export type IntegrationImportReservationsInput = z.infer<typeof integrationImportReservationsSchema>
+export type ImportReservationsWithBatchInput = z.infer<typeof importReservationsWithBatchSchema>
 
 // イベントの取り込み（外部需要動向の規定フォーム — 2026-10）。同じホテル・同じ名前・同じ開始日のイベントは上書きする
 export const MAX_EVENT_IMPORT_ROWS = 500

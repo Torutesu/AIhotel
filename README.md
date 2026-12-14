@@ -688,7 +688,7 @@ seed を流し直すと、seed のアカウントの期限は数え直す。
 
 - `GET /api/v1/analysis/monthly` - 年間の月次推移取得（`hotelId`, `year`）
 - `GET /api/v1/analysis/competitor` - 競合分析取得（`hotelId`, `startDate`, `endDate`）
-- `GET /api/v1/analysis/reviews` - 口コミ評価点取得（`hotelId`。CSV/API で取り込んだ月ごとの観測値。自動収集は未実装）
+- `GET /api/v1/analysis/reviews` - 口コミ評価点取得（`hotelId`。現状はシードデータ、収集バッチは未実装）
 - `GET /api/v1/analysis/channels` / `GET /api/v1/analysis/room-types` - チャネル別・部屋タイプ別（`hotelId`, `year`, `month`。構成比・稼働率・前年同月比 — 2026-10 c分析02）
 - `GET /api/v1/analysis/day-of-week` / `GET /api/v1/analysis/day-type` - 曜日別・日のタイプ別パフォーマンス（`hotelId`, `year`, `month`。前月以前は実績、当月以降は実績＋予約。前年同曜日と対象日つき — 2026-10 c分析01）
 - `GET /api/v1/analysis/daily-performance` - 日別パフォーマンス（`hotelId`, `year`, `month`。実績・予約実数（結果の出ていない日の今の予約室数）と日割り予算・AI の予測・前年同曜日 — 2026-10）
@@ -720,6 +720,8 @@ seed を流し直すと、seed のアカウントの期限は数え直す。
 - `POST /api/v1/imports/otb` - その時点の予約積上室数（OTB）の取り込み（**MANAGER以上**、1,000行まで — #24 E2）。
   提供側が毎日自動で呼ぶ（運営のアカウントでも実行できる）
 - `POST /api/v1/imports/review-scores` - 口コミ評価点の一括取り込み（**MANAGER以上**、1,000行まで。取得日は月ごとの観測値として月初にそろえ、同じ月・取得元の評価点は上書き — R-4-4）
+- `POST /api/v1/imports/reservations` - 予約明細から過去の予約の推移を作る取り込み（**MANAGER以上**。予約番号で更新。部屋タイプ・個人/団体・団体コード・COMP/ハウスユース・ノーショー・地域）。
+  `batch` を付けた分割送信は全部そろってから1回の取り込みとして確定する（手動CSVは本文サイズに合わせて自動で分ける — P0-5）
 
 ### Integrations（取得 PC の受け口 — 連携キーで認証） (`backend/src/routes/integrations.ts`)
 
@@ -729,9 +731,6 @@ seed を流し直すと、seed のアカウントの期限は数え直す。
 - `POST /api/v1/integrations/imports/reservations` - 予約明細（予約番号で更新。部屋タイプ・個人/団体・団体コード・COMP/ハウスユース・ノーショー・地域。`batch` を付けた分割送信は全部そろってから1回の取り込みとして確定。`batch` では0件＝対象範囲に予約無しを送れる）
 - `POST /api/v1/integrations/imports/otb` - その時点の予約室数（`roomsBooked: null` は「データ無し」として書かない — P2-3）
 - `POST /api/v1/integrations/imports/daily-data` - 日次実績
--- `POST /api/v1/integrations/imports/daily-room-data` - 部屋タイプ別の日次実績（新規行は販売室数または室料売上が必須。料金ランク・人数別料金も送れる）
--- `POST /api/v1/integrations/imports/ota-channel-data` - チャネル別の日次実績（新規行は販売室数または室料売上が必須。チャネルは販売チャネルのマスタのコードまたは表示名）
--- `POST /api/v1/integrations/imports/review-scores` - 口コミ評価点（人の取り込みと同じ形。自動収集そのものではない）
 - `POST /api/v1/integrations/imports/room-closures` - PMS の故障部屋（`replaceFrom`〜`replaceTo` で送らなかった PMS 由来の登録は消す）
 - `POST /api/v1/integrations/imports/groups` - PMS の団体（団体コードで更新）
 - `POST /api/v1/integrations/imports/ota-promotions` - OTA 販促（チャネル＋販促番号で更新）と OTA ごとの取得の結果（成功・失敗・パスワードの期限）
@@ -846,7 +845,7 @@ spec:
 
 ### 未実装（Phase 4以降）
 
-PMS/OTA連携（取込・書き戻し）、OTAスクレイピング、需要予測MLモデル、口コミの自動収集は未実装です。DBスキーマ（`Campaign`, `ReviewScore`, `GroupBooking` 等）とAPIの器は用意済みで、Phase 4で順次接続します。
+PMS/OTA連携（取込・書き戻し）、OTAスクレイピング、需要予測MLモデル、Claude APIによるAIコメント自動生成（現状は `ai_comments` テーブルへのシードデータ表示のみ）、口コミの自動収集は未実装です。DBスキーマ（`Campaign`, `ReviewScore`, `GroupBooking` 等）とAPIの器は用意済みで、Phase 4で順次接続します。
 
 日次バッチ（`job daily`）・実績の CSV 取り込み・レポートの PDF/Excel 出力は実装済みです（スケジューラへの登録はデプロイ先で行う）。
 画面ごとの実装状況は `要件定義書.md` §6、未解消の所見と対応タスクは `docs/改善計画.md` を参照してください。

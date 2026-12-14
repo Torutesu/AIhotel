@@ -124,6 +124,80 @@ export interface ProvisionTenantResult {
   temporaryPassword: string | null
 }
 
+/** 予約明細の1行。任意の列は分析タブの集計にも使う */
+export interface ReservationImportRow {
+  bookedDate: string
+  checkInDate: string
+  nights: number
+  rooms: number
+  cancelledDate?: string | null
+  reservationCode?: string | null
+  guests?: number | null
+  revenue?: number | null
+  channel?: string | null
+  roomTypeCode?: string | null
+  segment?: "INDIVIDUAL" | "GROUP"
+  groupType?: string | null
+  groupCode?: string | null
+  usage?: "SALE" | "COMP" | "HOUSE_USE"
+  noShow?: boolean
+  market?: string | null
+  source?: string | null
+  region?: string | null
+}
+
+export interface ReservationImportResult {
+  dryRun: boolean
+  total: number
+  created: number
+  updated: number
+  startDate: string
+  endDate: string
+  reservations: number
+  outOfRange: number
+}
+
+type ReservationImportPending = {
+  batch: { id: string; chunkIndex: number; chunkCount: number }
+  receivedChunks: number
+}
+
+// backend の通常の JSON 上限は 1MB。手動CSVでも上限に当たらないよう、大きい予約明細だけは
+// batch つきの複数回に分け、サーバーで全部そろってから1回の論理取り込みにする（P0-5）
+const RESERVATION_IMPORT_DIRECT_MAX_BYTES = 900_000
+const RESERVATION_IMPORT_CHUNK_ROWS_MAX_BYTES = 600_000
+const textEncoder = new TextEncoder()
+const utf8Length = (value: string) => textEncoder.encode(value).length
+const jsonBytes = (value: unknown) => utf8Length(JSON.stringify(value))
+
+function chunkReservationImportRows(rows: ReservationImportRow[]): ReservationImportRow[][] {
+  const chunks: ReservationImportRow[][] = []
+  let current: ReservationImportRow[] = []
+  // 行そのものの JSON 長に配列のカンマ分を足す。余分に1バイト見積もる
+  let currentBytes = 2
+  for (const row of rows) {
+    const rowBytes = jsonBytes(row) + 1
+    if (current.length > 0 && currentBytes + rowBytes > RESERVATION_IMPORT_CHUNK_ROWS_MAX_BYTES) {
+      chunks.push(current)
+      current = []
+      currentBytes = 2
+    }
+    current.push(row)
+    currentBytes += rowBytes
+  }
+  if (current.length > 0) chunks.push(current)
+  return chunks
+}
+
+function reservationImportBatchId(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") return crypto.randomUUID()
+  return `manual-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`
+}
+
+function isReservationImportPending(value: ReservationImportResult | ReservationImportPending): value is ReservationImportPending {
+  return typeof (value as ReservationImportPending).receivedChunks === "number"
+}
+
 export const externalSignalsEndpoints = {
   forecastReadiness(hotelId: string): Promise<ForecastReadiness> {
     return withDemoFallback(
@@ -177,19 +251,41 @@ export const externalSignalsEndpoints = {
   /**
    * 予約明細から過去の予約の推移を作って取り込む（推奨の方法 — MANAGER 以上、1回10,000行まで）。
    * stayFrom〜stayTo（62日以内。画面は1か月ずつ）の泊にかかる予約をすべて含めて送る。
+   * 本文が大きいときは batch つきで分ける。サーバーは全部そろってから1回の論理取り込みとして確定する。
    * reservations は保存した明細（範囲の泊にかかるもの）の件数、outOfRange は範囲のどの泊にもかからず保存しなかった件数
    */
-  importReservations(
+  async importReservations(
     hotelId: string,
     stayFrom: string,
     stayTo: string,
-    rows: Array<{ bookedDate: string; checkInDate: string; nights: number; rooms: number; cancelledDate?: string | null }>,
+    rows: ReservationImportRow[],
     dryRun: boolean,
-  ): Promise<{ dryRun: boolean; total: number; created: number; updated: number; startDate: string; endDate: string; reservations: number; outOfRange: number }> {
-    return rawRequest("/api/v1/imports/reservations", {
-      method: "POST",
-      body: JSON.stringify({ hotelId, stayFrom, stayTo, rows, dryRun }),
-    })
+  ): Promise<ReservationImportResult> {
+    const body = { hotelId, stayFrom, stayTo, rows, dryRun }
+    if (jsonBytes(body) <= RESERVATION_IMPORT_DIRECT_MAX_BYTES) {
+      return rawRequest("/api/v1/imports/reservations", {
+        method: "POST",
+        body: JSON.stringify(body),
+      })
+    }
+
+    const chunks = chunkReservationImportRows(rows)
+    const batch = { id: reservationImportBatchId(), chunkCount: chunks.length, stayFrom, stayTo }
+    for (const [chunkIndex, chunkRows] of chunks.entries()) {
+      const result = await rawRequest<ReservationImportResult | ReservationImportPending>("/api/v1/imports/reservations", {
+        method: "POST",
+        body: JSON.stringify({
+          hotelId,
+          stayFrom,
+          stayTo,
+          rows: chunkRows,
+          dryRun,
+          batch: { ...batch, chunkIndex },
+        }),
+      })
+      if (!isReservationImportPending(result)) return result
+    }
+    throw new Error("分割取り込みの結果を受け取れませんでした")
   },
 
   /** 新しいテナントの立ち上げ（運営のみ） */
