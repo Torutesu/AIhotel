@@ -154,6 +154,8 @@ dl.company dd { margin: 0; }
 .browser-bar span { width: 10px; height: 10px; border-radius: 50%; background: #b6ad9f; }
 .dashboard { padding: 1.1rem; display: grid; gap: .9rem; background: #f7f5f0; }
 .dash-head { display: flex; justify-content: space-between; align-items: center; font-size: .78rem; color: var(--muted); }
+.dash-product { display: inline-flex; align-items: center; gap: .35rem; color: var(--ink); }
+.product-logo { width: 16px; height: 18px; }
 .dash-metrics { display: grid; grid-template-columns: repeat(4,1fr); gap: .65rem; }
 .metric { padding: .8rem; border-radius: 16px; background: #fff; border: 1px solid #e5ded2; }
 .metric b { display: block; font-size: clamp(1.1rem, 2vw, 1.55rem); line-height: 1.15; }
@@ -396,7 +398,7 @@ def revenue_body():
     <div class="product-frame">
       <div class="browser-bar"><span></span><span></span><span></span></div>
       <div class="dashboard">
-        <div class="dash-head"><strong>レブスト 画面イメージ</strong><span>値はすべて仮の値</span></div>
+        <div class="dash-head"><span class="dash-product"><svg class="product-logo" viewBox="0 0 40 44" aria-hidden="true" fill="currentColor"><path d="M10 12H15Q17 12 17 14V34A10 10 0 0 1 7 44H2Q0 44 0 42V22A10 10 0 0 1 10 12Z"/><path d="M33 0H38Q40 0 40 2V22A10 10 0 0 1 30 32H25Q23 32 23 30V10A10 10 0 0 1 33 0Z"/></svg><strong>レブスト 画面イメージ</strong></span><span>値はすべて仮の値</span></div>
         <div class="dash-metrics">
           <div class="metric"><span>室料売上</span><b>¥4.2M</b></div>
           <div class="metric"><span>販売室数</span><b>238室</b></div>
