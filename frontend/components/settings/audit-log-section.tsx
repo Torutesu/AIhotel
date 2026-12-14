@@ -62,16 +62,19 @@ export function AuditLogSection() {
   const [cursor, setCursor] = useState<string | null>(null)
   const [loadingMore, setLoadingMore] = useState(false)
 
+  // ホテルが1件も無い初期状態では「このホテルのテナント」を選べないので、運営・テナント外を開く
+  const effectiveScope: AuditScope = isPlatformAdmin && !hotelId && scope === "current" ? "platform" : scope
+
   const tenantsQuery = useApiQuery<TenantSummary[]>(
-    isPlatformAdmin && scope === "tenant" ? () => api.tenants() : null,
-    [isPlatformAdmin, scope],
+    isPlatformAdmin && effectiveScope === "tenant" ? () => api.tenants() : null,
+    [isPlatformAdmin, effectiveScope],
     "テナントの取得に失敗しました",
   )
   const tenants = tenantsQuery.data ?? []
 
   const filters = { action: action === ALL_ACTIONS ? undefined : action, from: from || undefined, to: to || undefined }
-  const usesCurrentTenant = !isPlatformAdmin || scope === "current"
-  const needsTenantChoice = isPlatformAdmin && scope === "tenant"
+  const usesCurrentTenant = !isPlatformAdmin || effectiveScope === "current"
+  const needsTenantChoice = isPlatformAdmin && effectiveScope === "tenant"
   const canQuery = usesCurrentTenant ? Boolean(hotelId) : needsTenantChoice ? Boolean(tenantId) : true
 
   const { data, loading, error, reload } = useApiQuery(
@@ -85,7 +88,7 @@ export function AuditLogSection() {
           return page.items
         }
       : null,
-    [hotelId, action, from, to, scope, tenantId, isPlatformAdmin],
+    [hotelId, action, from, to, effectiveScope, tenantId, isPlatformAdmin],
     "監査ログの取得に失敗しました",
   )
   const items = [...(data ?? []), ...more]
@@ -128,22 +131,24 @@ export function AuditLogSection() {
                       ["tenant", "テナントを指定"],
                       ["platform", "運営・テナント外"],
                     ] as const
-                  ).map(([value, label]) => (
-                    <Button
-                      key={value}
-                      type="button"
-                      size="sm"
-                      variant={scope === value ? "default" : "outline"}
-                      className="h-8 px-2 text-xs"
-                      aria-pressed={scope === value}
-                      onClick={() => setScope(value)}
-                    >
-                      {label}
-                    </Button>
-                  ))}
+                  )
+                    .filter(([value]) => value !== "current" || hotelId)
+                    .map(([value, label]) => (
+                      <Button
+                        key={value}
+                        type="button"
+                        size="sm"
+                        variant={effectiveScope === value ? "default" : "outline"}
+                        className="h-8 px-2 text-xs"
+                        aria-pressed={effectiveScope === value}
+                        onClick={() => setScope(value)}
+                      >
+                        {label}
+                      </Button>
+                    ))}
                 </div>
               </div>
-              {scope === "tenant" && (
+              {effectiveScope === "tenant" && (
                 <div className="space-y-1">
                   <Label htmlFor="audit-tenant" className="text-xs">テナント</Label>
                   <Select value={tenantId} onValueChange={setTenantId}>

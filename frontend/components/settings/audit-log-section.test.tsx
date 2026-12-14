@@ -3,13 +3,13 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react"
 
 import { AuditLogSection } from "@/components/settings/audit-log-section"
 
-const mocks = vi.hoisted(() => ({ auditLogs: vi.fn(), platformAuditLogs: vi.fn(), tenants: vi.fn(), user: null as { role: string } | null }))
+const mocks = vi.hoisted(() => ({ auditLogs: vi.fn(), platformAuditLogs: vi.fn(), tenants: vi.fn(), user: null as { role: string } | null, hotelId: "hotel-a" as string | null }))
 
 vi.mock("@/lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api")>()
   return { ...actual, api: { auditLogs: mocks.auditLogs, platformAuditLogs: mocks.platformAuditLogs, tenants: mocks.tenants } }
 })
-vi.mock("@/components/auth-provider", () => ({ useAuth: () => ({ hotelId: "hotel-a", user: mocks.user }) }))
+vi.mock("@/components/auth-provider", () => ({ useAuth: () => ({ hotelId: mocks.hotelId, user: mocks.user }) }))
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 
 const row = (id: string, action: string) => ({
@@ -30,6 +30,7 @@ describe("AuditLogSection（#89）", () => {
     mocks.platformAuditLogs.mockReset()
     mocks.tenants.mockReset()
     mocks.user = null
+    mocks.hotelId = "hotel-a"
   })
 
   it("操作を日本語で表示し、続きのページを読み込める", async () => {
@@ -60,5 +61,17 @@ describe("AuditLogSection（#89）", () => {
     fireEvent.click(screen.getByRole("button", { name: "テナントを指定" }))
     await waitFor(() => expect(screen.getByLabelText("テナント")).toBeTruthy())
     expect(mocks.platformAuditLogs).toHaveBeenCalledTimes(1)
+  })
+
+  it("ホテルが無い状態の運営には、最初からテナント外の記録を出す", async () => {
+    mocks.user = { role: "PLATFORM_ADMIN" }
+    mocks.hotelId = null
+    mocks.platformAuditLogs.mockResolvedValue({ items: [row("p1", "LOGIN")], nextCursor: null })
+    render(<AuditLogSection />)
+
+    await waitFor(() => expect(mocks.platformAuditLogs).toHaveBeenCalled())
+    expect(mocks.auditLogs).not.toHaveBeenCalled()
+    expect(screen.queryByRole("button", { name: "このホテルのテナント" })).toBeNull()
+    await waitFor(() => expect(screen.getByText("ログイン")).toBeTruthy())
   })
 })
