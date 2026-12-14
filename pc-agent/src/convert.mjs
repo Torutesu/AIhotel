@@ -113,15 +113,16 @@ function coerce(value, def) {
  * @param {string[]} cells
  * @param {string[]} headers
  * @param {boolean} [preserveMissing]
+ * @param {boolean} [required]
  */
-function pick(spec, cells, headers, preserveMissing = false) {
+function pick(spec, cells, headers, preserveMissing = false, required = false) {
   /** @param {string} col @returns {string | undefined} */
   const cell = (col) => cells[columnIndex(col, headers)]
   if (typeof spec === 'string') return cell(spec)
   if ('value' in spec) return spec.value
   if ('concat' in spec) {
     // つなぐ元の列が行に残っていないと、一部だけの値を送ってしまう。既存値を残す取り込みでは送らない
-    if (preserveMissing && spec.concat.some((c) => cell(c) === undefined)) return undefined
+    if (preserveMissing && !required && spec.concat.some((c) => cell(c) === undefined)) return undefined
     const parts = spec.concat.map((c) => (cell(c) ?? '').trim()).filter((p) => p !== '')
     return parts.join(spec.separator ?? '-')
   }
@@ -190,7 +191,7 @@ export function convertRows(table, columns, fields, skip = [], omitMissingOption
       const def = fields[target]
       if (!def) continue
       try {
-        let picked = pick(spec, record.cells, table.headers, omitMissingOptional)
+        let picked = pick(spec, record.cells, table.headers, omitMissingOptional, def.required)
         if (picked === undefined) {
           if (def.required) throw new Error('値がありません')
           // 行が列より短く終わった任意項目は、既存値を残す取り込みだけ「送らない」。

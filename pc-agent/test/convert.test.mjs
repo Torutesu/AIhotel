@@ -295,3 +295,15 @@ test('review-scores: concat の一部が行に無ければ口コミ件数を送�
   assert.equal('reviewCount' in rows[1], false)
   assert.equal(rows[2].reviewCount, null)
 })
+
+
+test('review-scores: 必須のconcatは末尾の枝番が無くても基礎の値で送る', () => {
+  const table = {
+    headers: ['取得日', '取得元', '評価点', '枝番'],
+    records: [{ cells: ['2026/12/01', 'rakuten', '4.2'], line: 2 }],
+  }
+  const columns = { capturedDate: '取得日', source: { concat: ['取得元', '枝番'] }, score: '評価点' }
+  const { rows, errors } = convertRows(table, columns, DATASETS['review-scores'].fields, [], true)
+  assert.deepEqual(errors, [])
+  assert.deepEqual(rows, [{ capturedDate: '2026-12-01', source: 'rakuten', score: 4.2 }])
+})
