@@ -174,8 +174,12 @@ export async function runAgent(config, deps) {
     logger.warn(`レブストに接続できません。今回の分は暗号化してためます（${error instanceof Error ? error.message : String(error)}）`)
   }
 
-  // 5. ためていたデータを古い順に送る（順番を守るため、1つ送れなければそこで止める）
-  if (!offline && !deps.serverDryRun) {
+  // 5. ためていたデータを古い順に送る（順番を守るため、1つ送れなければそこで止める）。
+  // 期限切れの削除は回線が戻るまで待たない。オフラインが続くほど残し続けると、
+  // 端末にデータを残さない約束（最大 outboxMaxDays 日）に反するため
+  /** @type {string[]} */
+  const pendingOutbox = []
+  if (!deps.serverDryRun) {
     const expiry = now.getTime() - config.outboxMaxDays * 86_400_000
     const completedBatches = new Set()
     for (const file of await outbox.list()) {
@@ -183,8 +187,13 @@ export async function runAgent(config, deps) {
       if (created && created.getTime() < expiry) {
         await outbox.remove(file)
         failures.push(`${config.outboxMaxDays}日を過ぎて送れなかったデータを消しました（${file}）`)
-        continue
+      } else {
+        pendingOutbox.push(file)
       }
+    }
+  }
+  if (!offline && !deps.serverDryRun) {
+    for (const file of pendingOutbox) {
       let entry
       try {
         entry = await outbox.read(file)
