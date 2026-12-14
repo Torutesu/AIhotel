@@ -112,8 +112,9 @@ function coerce(value, def) {
  * @param {ColumnSpec} spec
  * @param {string[]} cells
  * @param {string[]} headers
+ * @param {boolean} [preserveMissing]
  */
-function pick(spec, cells, headers) {
+function pick(spec, cells, headers, preserveMissing = false) {
   /** @param {string} col @returns {string | undefined} */
   const cell = (col) => cells[columnIndex(col, headers)]
   if (typeof spec === 'string') return cell(spec)
@@ -135,8 +136,8 @@ function pick(spec, cells, headers) {
     return any ? String(total) : ''
   }
   const rawCell = cell(spec.column)
-  if (rawCell === undefined) return 'default' in spec ? spec.default : undefined
-  const raw = rawCell.trim()
+  if (rawCell === undefined && preserveMissing) return 'default' in spec ? spec.default : undefined
+  const raw = (rawCell ?? '').trim()
   if (spec.map) {
     if (Object.prototype.hasOwnProperty.call(spec.map, raw)) return spec.map[raw]
     if ('default' in spec) return spec.default
@@ -157,8 +158,9 @@ function pick(spec, cells, headers) {
  * @param {Record<string, ColumnSpec>} columns
  * @param {Record<string, FieldDef>} fields
  * @param {SkipRule[]} [skip]
+ * @param {boolean} [omitMissingOptional] 行が列より短く終わった任意項目を送らない（既存値を残す取り込みだけ true）
  */
-export function convertRows(table, columns, fields, skip = []) {
+export function convertRows(table, columns, fields, skip = [], omitMissingOptional = false) {
   /** @type {Record<string, unknown>[]} */
   const rows = []
   /** @type {{ line: number, field: string, reason: string }[]} */
@@ -181,11 +183,13 @@ export function convertRows(table, columns, fields, skip = []) {
       const def = fields[target]
       if (!def) continue
       try {
-        const picked = pick(spec, record.cells, table.headers)
-        // 行が列より短く終わった任意項目は「送らない」（既存値を残す）。末尾のカンマまで書いた空欄だけ null にする
+        let picked = pick(spec, record.cells, table.headers, omitMissingOptional)
         if (picked === undefined) {
           if (def.required) throw new Error('値がありません')
-          continue
+          // 行が列より短く終わった任意項目は、既存値を残す取り込みだけ「送らない」。
+          // それ以外は従来どおり空欄として送り、必須キーや対応表の検証を変えない
+          if (omitMissingOptional) continue
+          picked = ''
         }
         const value = coerce(picked, def)
         if (value === null) {

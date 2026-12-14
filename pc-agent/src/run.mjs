@@ -56,7 +56,7 @@ export async function loadDataset(ds, files) {
       problems.push(...mappingProblems.map((p) => `${file}: ${p}`))
       continue
     }
-    const result = convertRows(table, ds.columns, def.fields, ds.skip)
+    const result = convertRows(table, ds.columns, def.fields, ds.skip, ds.kind === 'daily-room-data')
     rows.push(...result.rows)
     errors.push(...result.errors.map((e) => ({ file, ...e })))
     skipped += result.skipped
