@@ -56,12 +56,18 @@ export async function deleteSalesChannelService(id: string, hotelId: string) {
   return found
 }
 
-/** channel の値 → マスタ（code と表示名のどちらでも当てる。大文字小文字は区別しない） */
+/** channel の値 → マスタ（code と表示名のどちらでも当てる。大文字小文字は区別しない。code を表示名より先に当てる） */
 export function channelLookup(channels: Array<{ code: string; name: string; category: string | null; commissionRate: number | null }>) {
-  const map = new Map<string, (typeof channels)[number]>()
+  const codes = new Map<string, (typeof channels)[number]>()
+  const names = new Map<string, (typeof channels)[number]>()
   for (const c of channels) {
-    map.set(c.name.trim().toUpperCase(), c)
-    map.set(c.code.trim().toUpperCase(), c)
+    codes.set(c.code.trim().toUpperCase(), c)
+    names.set(c.name.trim().toUpperCase(), c)
   }
-  return (value: string) => map.get(value.trim().toUpperCase())
+  // 表示名が別チャネルの code と同じでも、code を書いた行が code 側へ行くようにする。
+  // 同じ文字を表示名に持つ側は、そのチャネルの code で指定する（曖昧な1語を後勝ちで別チャネルにしない）
+  return (value: string) => {
+    const key = value.trim().toUpperCase()
+    return codes.get(key) ?? names.get(key)
+  }
 }
