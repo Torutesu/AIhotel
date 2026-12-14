@@ -136,6 +136,10 @@ test('部屋タイプ別の実績は行が短く終わった任意列を送ら�
     { date: '2026-12-01', roomTypeCode: 'STD', soldRooms: 30, priceRank: null },
   ])
   assert.equal(Object.hasOwn(rows[0], 'priceRank'), false)
+
+  const objectMapped = convertRows(table, { date: '宿泊日', roomTypeCode: '部屋タイプ', soldRooms: '販売室数', priceRank: { column: 'ランク' } }, DATASETS['daily-room-data'].fields)
+  assert.equal(Object.hasOwn(objectMapped.rows[0], 'priceRank'), false)
+  assert.equal(objectMapped.rows[1].priceRank, null)
 })
 
 test('部屋タイプ別の実績は料金だけを消す修正を送れる', () => {

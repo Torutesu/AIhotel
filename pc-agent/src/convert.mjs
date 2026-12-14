@@ -134,7 +134,9 @@ function pick(spec, cells, headers) {
     }
     return any ? String(total) : ''
   }
-  const raw = (cell(spec.column) ?? '').trim()
+  const rawCell = cell(spec.column)
+  if (rawCell === undefined) return 'default' in spec ? spec.default : undefined
+  const raw = rawCell.trim()
   if (spec.map) {
     if (Object.prototype.hasOwnProperty.call(spec.map, raw)) return spec.map[raw]
     if ('default' in spec) return spec.default
