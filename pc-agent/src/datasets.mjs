@@ -308,35 +308,41 @@ export function buildPayloads(rows, opts, now = new Date()) {
     return { payloads: [{ kind: opts.kind, body: { replaceFrom, replaceTo, rows }, rowCount: rows.length, note: `${replaceFrom}〜${replaceTo}` }], warnings }
   }
 
-  if (rows.length === 0) return { payloads: [], warnings: [`${def.label}の送る行がありません`] }
+  // 競合価格の CSV に取得日時が無ければ、この実行で読んだ時刻を入れる。
+  // 回線断のあとに同じ本文を再送しても、古い価格が届いた日の新しい観測に見えないようにする
+  const rowsForPayload = opts.kind === 'competitor-prices'
+    ? rows.map((r) => (r.observedAt ? r : { ...r, observedAt: now.toISOString() }))
+    : rows
+
+  if (rowsForPayload.length === 0) return { payloads: [], warnings: [`${def.label}の送る行がありません`] }
 
   if (opts.kind === 'daily-room-data') {
-    const future = rows.filter((r) => /** @type {string} */ (r.date) > today)
+    const future = rowsForPayload.filter((r) => /** @type {string} */ (r.date) > today)
     if (future.length > 0) throw new Error(`日付が今日（${today}）より後の部屋タイプ別実績が ${future.length} 件あります。PC の日付か CSV の列を確かめてください`)
-    const sameDay = rows.filter((r) => /** @type {string} */ (r.date) === today)
+    const sameDay = rowsForPayload.filter((r) => /** @type {string} */ (r.date) === today)
     if (sameDay.length > 0) warnings.push(`当日の部屋タイプ別実績 ${sameDay.length} 件があります（前日までの実績を送る想定です）`)
   }
 
   if (opts.kind === 'ota-channel-data') {
-    const future = rows.filter((r) => /** @type {string} */ (r.date) > today)
+    const future = rowsForPayload.filter((r) => /** @type {string} */ (r.date) > today)
     if (future.length > 0) throw new Error(`日付が今日（${today}）より後のチャネル別実績が ${future.length} 件あります。PC の日付か CSV の列を確かめてください`)
   }
 
   if (opts.kind === 'daily-data' || opts.kind === 'ota-channel-data') {
-    const sameDayOrFuture = rows.filter((r) => /** @type {string} */ (r.date) >= today)
+    const sameDayOrFuture = rowsForPayload.filter((r) => /** @type {string} */ (r.date) >= today)
     if (sameDayOrFuture.length > 0) warnings.push(`今日以降の日付の実績 ${sameDayOrFuture.length} 件があります（前日までの実績を送る想定です）`)
   }
 
   /** @type {Record<string, unknown>} */
   const extra = {}
   if (opts.kind === 'otb') extra.capturedDate = opts.capturedDate ?? today
-  const parts = opts.kind === 'daily-room-data' ? chunkByDate(rows, def.maxRows, def.label) : chunk(rows, def.maxRows)
+  const parts = opts.kind === 'daily-room-data' ? chunkByDate(rowsForPayload, def.maxRows, def.label) : chunk(rowsForPayload, def.maxRows)
 
   if (opts.kind === 'daily-room-data') {
     const metrics = ['priceRank', 'price1P', 'price2P', 'price3P', 'soldRooms', 'revenue']
     // 列があって空なら null（消す）の修正なので、項目が row に載っているかで見る。
     // 新規行として実績が足りるかは、保存済みの値を見られるサーバー側で判定する
-    const empty = rows.filter((row) => !metrics.some((key) => key in row))
+    const empty = rowsForPayload.filter((row) => !metrics.some((key) => key in row))
     if (empty.length > 0) throw new Error(`部屋タイプ別の実績で、料金ランク・人数別料金・販売室数・室料売上のどれも無い行が ${empty.length} 件あります`)
   }
 
@@ -344,7 +350,7 @@ export function buildPayloads(rows, opts, now = new Date()) {
     const metrics = ['roomsSold', 'revenue', 'campaignFlag']
     // 列があって空なら null（消す）または false の修正なので、項目が row に載っているかで見る。
     // 新規行として実績が足りるかは、保存済みの値を見られるサーバー側で判定する
-    const empty = rows.filter((row) => !metrics.some((key) => key in row))
+    const empty = rowsForPayload.filter((row) => !metrics.some((key) => key in row))
     if (empty.length > 0) throw new Error(`チャネル別の実績で、販売室数・室料売上・販促のどれも無い行が ${empty.length} 件あります`)
   }
 

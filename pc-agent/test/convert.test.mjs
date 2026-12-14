@@ -307,3 +307,13 @@ test('review-scores: 必須のconcatは末尾の枝番が無くても基礎の�
   assert.deepEqual(errors, [])
   assert.deepEqual(rows, [{ capturedDate: '2026-12-01', source: 'rakuten', score: 4.2 }])
 })
+
+test('競合価格は取得日時が無ければ実行時刻を入れ、入っているものは残す', () => {
+  const now = new Date('2026-12-09T01:02:03.456Z')
+  const rows = /** @type {Record<string, unknown>[]} */ (buildPayloads([
+    { competitorName: '競合A', date: '2026-12-20', price1P: 10000 },
+    { competitorName: '競合A', date: '2026-12-21', price1P: 11000, observedAt: '2026-12-08T10:00:00.000Z' },
+  ], { kind: 'competitor-prices' }, now).payloads[0].body.rows)
+  assert.equal(rows[0].observedAt, now.toISOString())
+  assert.equal(rows[1].observedAt, '2026-12-08T10:00:00.000Z')
+})
