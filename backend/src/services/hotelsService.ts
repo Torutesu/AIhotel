@@ -5,6 +5,7 @@ import { NotFoundError } from '../middlewares/errorHandler.js'
 
 /**
  * ホテル一覧を取得。運営（PLATFORM_ADMIN）は全件、それ以外は自テナントのみ（テナント分離 — #62）。
+ * hotelId を持つユーザーには自ホテルだけを返し、データ系APIと同じホテル単位の境界にする（R-3-6）。
  *
  * ADMIN はテナント管理者であり他テナントのホテルを列挙してはならないため、
  * MANAGER / OPERATOR とまったく同じテナント条件で絞り込む。
@@ -14,6 +15,7 @@ import { NotFoundError } from '../middlewares/errorHandler.js'
 export async function getHotelsService(scope: {
   role: UserRole
   tenantId: string | null | undefined
+  hotelId: string | null | undefined
 }): Promise<Hotel[]> {
   const isPlatformAdmin = scope.role === 'PLATFORM_ADMIN'
 
@@ -24,7 +26,10 @@ export async function getHotelsService(scope: {
   const hotels = await prisma.hotel.findMany({
     where: {
       isActive: true,
-      ...(!isPlatformAdmin && { tenantId: scope.tenantId as string }),
+      ...(!isPlatformAdmin && {
+        tenantId: scope.tenantId as string,
+        ...(scope.hotelId && { id: scope.hotelId }),
+      }),
     },
     orderBy: { name: 'asc' },
   })

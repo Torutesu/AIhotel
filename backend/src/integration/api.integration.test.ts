@@ -29,6 +29,7 @@ const PREFIX = 'itest'
 const TENANT_A = `${PREFIX}-tenant-a`
 const TENANT_B = `${PREFIX}-tenant-b`
 const HOTEL_A = `${PREFIX}-hotel-a`
+const HOTEL_A2 = `${PREFIX}-hotel-a2`
 const HOTEL_B = `${PREFIX}-hotel-b`
 const ALERT_ID = `${PREFIX}-alert-a`
 /** テナントB側の料金ランク（テナントAのADMINが触れないことの検証用 — #62） */
@@ -114,6 +115,9 @@ describeIntegration('API 統合テスト', () => {
         data: { id: hotelId, tenantId, name: `統合テストホテル${suffix}`, totalRooms: 100 },
       })
     }
+    await prisma.hotel.create({
+      data: { id: HOTEL_A2, tenantId: TENANT_A, name: '統合テストホテルA2', totalRooms: 80 },
+    })
 
     await prisma.user.createMany({
       data: [
@@ -425,7 +429,18 @@ describeIntegration('API 統合テスト', () => {
       expect(res.status).toBe(200)
       const ids = (res.body.data as Array<{ id: string }>).map((h) => h.id)
       expect(ids).toContain(HOTEL_A)
+      expect(ids).toContain(HOTEL_A2)
       expect(ids).not.toContain(HOTEL_B)
+    })
+
+    it('GET /hotels は hotelId を持つユーザーに自ホテルだけを返す（R-3-6）', async () => {
+      const res = await request(app)
+        .get('/api/v1/hotels')
+        .set('Authorization', `Bearer ${tokens.manager}`)
+
+      expect(res.status).toBe(200)
+      const ids = (res.body.data as Array<{ id: string }>).map((h) => h.id)
+      expect(ids).toEqual([HOTEL_A])
     })
 
     it('OPERATOR は更新系（予算の一括更新）を実行できない', async () => {
