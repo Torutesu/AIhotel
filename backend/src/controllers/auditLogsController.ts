@@ -1,7 +1,7 @@
 import type { Request, Response } from 'express'
 import { asyncHandler } from '../middlewares/errorHandler.js'
 import { sendSuccess } from '../utils/response.js'
-import { listAuditLogsService, listPlatformAuditLogsService } from '../services/auditService.js'
+import { listAuditLogsService, listPlatformAuditLogsService, recordPlatformTenantAccess } from '../services/auditService.js'
 import type { AuditLogQuery, PlatformAuditLogQuery } from '../lib/validators.js'
 
 /**
@@ -18,5 +18,18 @@ export const getAuditLogs = asyncHandler(async (req: Request, res: Response) => 
  * tenantId を省略するとテナントに属さない記録だけを返す
  */
 export const getPlatformAuditLogs = asyncHandler(async (req: Request, res: Response) => {
-  sendSuccess(res, await listPlatformAuditLogsService(req.query as unknown as PlatformAuditLogQuery))
+  const query = req.query as unknown as PlatformAuditLogQuery
+  const data = await listPlatformAuditLogsService(query)
+  if (req.user) {
+    await recordPlatformTenantAccess({
+      userId: req.user.userId,
+      tenantId: query.tenantId ?? null,
+      method: req.method,
+      path: req.originalUrl,
+      scope: 'audit-logs',
+      ipAddress: req.ip,
+      userAgent: req.headers['user-agent'],
+    })
+  }
+  sendSuccess(res, data)
 })

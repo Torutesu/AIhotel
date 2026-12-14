@@ -367,7 +367,7 @@ describeIntegration('アカウント運用（#89）', () => {
       expect(second.body.data.items.some((i: { id: string }) => firstIds.includes(i.id))).toBe(false)
     })
 
-    it('運営はテナントに属さない記録と、ホテルの無いテナントの記録を見られる（R-3-10）', async () => {
+    it('運営はテナントに属さない記録と、ホテルの無いテナントの記録を見られ、閲覧も記録される（R-3-10）', async () => {
       await prisma.tenant.create({ data: { id: TENANT_NO_HOTEL, code: TENANT_NO_HOTEL, name: TENANT_NO_HOTEL } })
       const tenantless = await prisma.auditLog.create({
         data: { tenantId: null, userId: ids.platform, action: 'PLATFORM_TEST', entity: 'Platform', entityId: 'tenantless' },
@@ -390,6 +390,26 @@ describeIntegration('アカウント運用（#89）', () => {
         .set(auth(tokens.platform))
       expect(hotelless.status, JSON.stringify(hotelless.body)).toBe(200)
       expect(hotelless.body.data.items.map((i: { id: string }) => i.id)).toEqual([inTenant.id])
+
+      // 監査ログそのものを開いたことも、ホテルに紐づかない顧客データの閲覧として残す。
+      // 画面の再取得で埋め尽くさないよう、同じ運営・テナント・領域は1時間に1回だけ
+      const tenantView = await prisma.auditLog.findFirst({
+        where: { tenantId: TENANT_NO_HOTEL, userId: ids.platform, action: 'VIEW', entity: 'PlatformAccess' },
+      })
+      expect(tenantView?.entityId).toBe(TENANT_NO_HOTEL)
+      expect(tenantView?.newValue).toMatchObject({ area: 'platform', method: 'GET', path: '/api/v1/platform/audit-logs', scope: 'audit-logs' })
+      const tenantlessView = await prisma.auditLog.findFirst({
+        where: { tenantId: null, userId: ids.platform, action: 'VIEW', entity: 'PlatformAccess' },
+      })
+      expect(tenantlessView?.newValue).toMatchObject({ scope: 'audit-logs' })
+      const repeat = await request(app)
+        .get('/api/v1/platform/audit-logs')
+        .query({ tenantId: TENANT_NO_HOTEL, action: 'PLATFORM_TEST' })
+        .set(auth(tokens.platform))
+      expect(repeat.status).toBe(200)
+      expect(
+        await prisma.auditLog.count({ where: { tenantId: TENANT_NO_HOTEL, userId: ids.platform, action: 'VIEW', entity: 'PlatformAccess' } })
+      ).toBe(1)
 
       expect((await request(app).get('/api/v1/platform/audit-logs').query({ tenantId: `${PREFIX}-missing` }).set(auth(tokens.platform))).status).toBe(404)
       expect((await request(app).get('/api/v1/platform/audit-logs').set(auth(tokens.admin))).status).toBe(403)
