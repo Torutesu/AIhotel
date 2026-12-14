@@ -78,7 +78,7 @@
     {
       // 部屋タイプ別の実績（料金カレンダーのタイプ別の結果）。TAP に帳票が無ければこの塊を消す
       "kind": "daily-room-data",
-      "file": "daily-room*.csv",
+      "file": "room-daily*.csv",
       "required": false,
       "encoding": "auto",
       "columns": {
