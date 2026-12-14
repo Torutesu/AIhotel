@@ -1,6 +1,6 @@
 // 部屋タイプ別の日次実績 CSV の読み込み（R-4-4）。
 // 1行目は見出し。列の順番は問わず、英語名と日本語名のどちらでもよい。
-// date と roomTypeCode だけが必須列で、料金ランク・人数別料金・販売室数・室料売上のどれか1つは値が要る。
+// date と roomTypeCode だけが必須列で、販売室数・室料売上のどちらかは値が要る。
 // 任意列そのものが無ければ既存の値を残し、列があって空欄なら null（消す）として送る。
 
 import { normalizeDate, parseNumber, readCsvTable, type CsvParseError } from "@/lib/csv"
@@ -66,8 +66,8 @@ export function parseDailyRoomDataCsv(text: string): { rows: DailyRoomDataCsvRow
         else if (label !== "室料売上" && !Number.isInteger(parsed.value)) problems.push(`${label}は整数で入力してください`)
       }
     }
-    if (![priceRank, price1P, price2P, price3P, soldRooms, revenue].some((parsed) => parsed.present && parsed.value !== null && !Number.isNaN(parsed.value))) {
-      problems.push("料金ランク・人数別料金・販売室数・室料売上のどれか1つは入力してください")
+    if (![soldRooms, revenue].some((parsed) => parsed.present && parsed.value !== null && !Number.isNaN(parsed.value))) {
+      problems.push("販売室数・室料売上のどちらかは入力してください")
     }
     if (priceRank.present && priceRank.value !== null && !Number.isNaN(priceRank.value) && priceRank.value < 1) {
       problems.push("料金ランクは1以上で入力してください")

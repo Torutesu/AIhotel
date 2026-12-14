@@ -262,9 +262,9 @@ export function buildPayloads(rows, opts, now = new Date()) {
   }
 
   if (opts.kind === 'daily-room-data') {
-    const metrics = ['priceRank', 'price1P', 'price2P', 'price3P', 'soldRooms', 'revenue']
-    const empty = rows.filter((row) => !metrics.some((key) => row[key] !== null && row[key] !== undefined))
-    if (empty.length > 0) throw new Error(`部屋タイプ別の実績で、料金ランク・人数別料金・販売室数・室料売上のどれも無い行が ${empty.length} 件あります`)
+    const outcomes = ['soldRooms', 'revenue']
+    const empty = rows.filter((row) => !outcomes.some((key) => row[key] !== null && row[key] !== undefined))
+    if (empty.length > 0) throw new Error(`部屋タイプ別の実績で、販売室数・室料売上のどちらも無い行が ${empty.length} 件あります`)
   }
 
   /** @type {Record<string, unknown>} */

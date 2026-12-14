@@ -86,8 +86,8 @@ export async function importDailyDataService(input: ImportDailyDataInput): Promi
 type DailyRoomImportRow = ImportDailyRoomDataInput['rows'][number]
 type RoomTypeForImport = { id: string; code: string; count: number }
 
-function hasDailyRoomMetric(row: DailyRoomImportRow): boolean {
-  return row.priceRank != null || row.price1P != null || row.price2P != null || row.price3P != null || row.soldRooms != null || row.revenue != null
+function hasDailyRoomOutcome(row: DailyRoomImportRow): boolean {
+  return row.soldRooms != null || row.revenue != null
 }
 
 /**
@@ -111,8 +111,8 @@ export function findDailyRoomImportRowErrors(
     } else if (row.soldRooms != null && row.soldRooms > roomType.count) {
       errors.add(index, 'soldRooms', `販売室数 ${row.soldRooms} が部屋タイプ ${roomType.code} の室数 ${roomType.count} を超えています`)
     }
-    if (!hasDailyRoomMetric(row)) {
-      errors.add(index, 'soldRooms', '料金ランク・人数別料金・販売室数・室料売上のどれか1つは入力してください')
+    if (!hasDailyRoomOutcome(row)) {
+      errors.add(index, 'soldRooms', '販売室数・室料売上のどちらかは入力してください')
     }
     if (row.soldRooms === 0 && row.revenue != null && row.revenue > 0) {
       errors.add(index, 'revenue', '販売室数が0なのに室料売上があります')

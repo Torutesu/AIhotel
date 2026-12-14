@@ -155,7 +155,7 @@ describeIntegration('部屋タイプ別の日次実績の取り込み（R-4-4）
         { date: '2026-08-02', roomTypeCode: 'std', soldRooms: 10 },
         { date: '2026-08-02', roomTypeCode: 'UNKNOWN', soldRooms: 1 },
         { date: '2026-08-02', roomTypeCode: 'TWIN', soldRooms: 41 },
-        { date: '2026-08-02', roomTypeCode: 'TWIN' },
+        { date: '2026-08-02', roomTypeCode: 'TWIN', priceRank: 5 },
         { date: '2026-08-02', roomTypeCode: 'TWIN', soldRooms: 0, revenue: 1 },
       ],
     })
@@ -165,7 +165,7 @@ describeIntegration('部屋タイプ別の日次実績の取り込み（R-4-4）
         { field: 'rows.1.roomTypeCode', message: '日付 2026-08-02・部屋タイプ std が 1 行目と重複しています' },
         { field: 'rows.2.roomTypeCode', message: '部屋タイプのコード UNKNOWN は登録されていません' },
         { field: 'rows.3.soldRooms', message: '販売室数 41 が部屋タイプ TWIN の室数 40 を超えています' },
-        { field: 'rows.4.soldRooms', message: '料金ランク・人数別料金・販売室数・室料売上のどれか1つは入力してください' },
+        { field: 'rows.4.soldRooms', message: '販売室数・室料売上のどちらかは入力してください' },
         { field: 'rows.5.revenue', message: '販売室数が0なのに室料売上があります' },
       ])
     )
