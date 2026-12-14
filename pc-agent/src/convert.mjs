@@ -114,19 +114,19 @@ function coerce(value, def) {
  * @param {string[]} headers
  */
 function pick(spec, cells, headers) {
-  /** @param {string} col */
-  const cell = (col) => cells[columnIndex(col, headers)] ?? ''
+  /** @param {string} col @returns {string | undefined} */
+  const cell = (col) => cells[columnIndex(col, headers)]
   if (typeof spec === 'string') return cell(spec)
   if ('value' in spec) return spec.value
   if ('concat' in spec) {
-    const parts = spec.concat.map((c) => cell(c).trim()).filter((p) => p !== '')
+    const parts = spec.concat.map((c) => (cell(c) ?? '').trim()).filter((p) => p !== '')
     return parts.join(spec.separator ?? '-')
   }
   if ('sum' in spec) {
     let total = 0
     let any = false
     for (const c of spec.sum) {
-      const n = parseNumber(cell(c))
+      const n = parseNumber(cell(c) ?? '')
       if (n === null) continue
       if (Number.isNaN(n)) throw new Error(`「${c}」が数として読めません`)
       total += n
@@ -134,7 +134,7 @@ function pick(spec, cells, headers) {
     }
     return any ? String(total) : ''
   }
-  const raw = cell(spec.column).trim()
+  const raw = (cell(spec.column) ?? '').trim()
   if (spec.map) {
     if (Object.prototype.hasOwnProperty.call(spec.map, raw)) return spec.map[raw]
     if ('default' in spec) return spec.default
@@ -179,7 +179,13 @@ export function convertRows(table, columns, fields, skip = []) {
       const def = fields[target]
       if (!def) continue
       try {
-        const value = coerce(pick(spec, record.cells, table.headers), def)
+        const picked = pick(spec, record.cells, table.headers)
+        // 行が列より短く終わった任意項目は「送らない」（既存値を残す）。末尾のカンマまで書いた空欄だけ null にする
+        if (picked === undefined) {
+          if (def.required) throw new Error('値がありません')
+          continue
+        }
+        const value = coerce(picked, def)
         if (value === null) {
           if (def.required) throw new Error('値がありません')
           if (def.nullable) row[target] = null

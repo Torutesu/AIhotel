@@ -59,7 +59,7 @@ test('読めない値は行番号と項目だけを返す（値は出さない�
 
 test('対応表に無い値は default が無ければエラー', () => {
   const t = toTable(parseCsv('受付日,到着日,泊数,室数,区分\n2026/12/01,2026/12/02,1,1,XX\n'), 1)
-  const { errors } = convertRows(t, { bookedDate: '受付日', checkInDate: '到着日', nights: '泊数', rooms: '室数', usage: { column: '区分', map: { HU: 'HOUSE_USE' } } }, fields)
+  const { errors } = convertRows(table, { bookedDate: '受付日', checkInDate: '到着日', nights: '泊数', rooms: '室数', usage: { column: '区分', map: { HU: 'HOUSE_USE' } } }, fields)
   assert.equal(errors[0].field, 'usage')
 })
 
@@ -119,6 +119,23 @@ test('部屋タイプ別の実績は1,000行ずつ送り、空の任意項目は
   const { payloads } = buildPayloads(many, { kind: 'daily-room-data' }, new Date('2026-12-09T00:00:00Z'))
   assert.deepEqual(payloads.map((p) => p.rowCount), [1000, 500])
   assert.equal(payloads[0].kind, 'daily-room-data')
+})
+
+test('部屋タイプ別の実績は行が短く終わった任意列を送らず、末尾カンマは null にする', () => {
+  const table = {
+    headers: ['宿泊日', '部屋タイプ', '販売室数', 'ランク'],
+    records: [
+      { cells: ['2026/12/01', 'STD', '30'], line: 2 },
+      { cells: ['2026/12/01', 'STD', '30', ''], line: 3 },
+    ],
+  }
+  const { rows, errors } = convertRows(table, { date: '宿泊日', roomTypeCode: '部屋タイプ', soldRooms: '販売室数', priceRank: 'ランク' }, DATASETS['daily-room-data'].fields)
+  assert.deepEqual(errors, [])
+  assert.deepEqual(rows, [
+    { date: '2026-12-01', roomTypeCode: 'STD', soldRooms: 30 },
+    { date: '2026-12-01', roomTypeCode: 'STD', soldRooms: 30, priceRank: null },
+  ])
+  assert.equal(Object.hasOwn(rows[0], 'priceRank'), false)
 })
 
 test('部屋タイプ別の実績は料金だけを消す修正を送れる', () => {

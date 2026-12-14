@@ -28,8 +28,9 @@ const COLUMN_ALIASES: Record<ColumnKey, string[]> = {
 }
 
 function optionalNumber(cells: string[], index: number): { present: boolean; value: number | null } {
-  if (index < 0) return { present: false, value: null }
-  return { present: true, value: parseNumber(cells[index] ?? "") }
+  // 行が列より短く終わった場合は「列が無い」として既存値を残す。末尾のカンマまで書いた空欄だけを null（消す）にする
+  if (index < 0 || index >= cells.length) return { present: false, value: null }
+  return { present: true, value: parseNumber(cells[index]) }
 }
 
 export function parseDailyRoomDataCsv(text: string): { rows: DailyRoomDataCsvRow[]; errors: CsvParseError[] } {

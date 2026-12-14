@@ -20,6 +20,16 @@ describe("parseDailyRoomDataCsv（R-4-4）", () => {
     expect(parsed.rows[0]).toMatchObject({ priceRank: null, soldRooms: 30 })
   })
 
+  it("行が短く終わった任意列は既存値を残し、末尾カンマの空欄だけ消す", () => {
+    const truncated = parseDailyRoomDataCsv("日付,部屋タイプコード,販売室数,料金ランク\n2026-09-01,STD,30\n")
+    expect(truncated.errors).toEqual([])
+    expect(truncated.rows).toEqual([{ date: "2026-09-01", roomTypeCode: "STD", soldRooms: 30 }])
+
+    const explicitBlank = parseDailyRoomDataCsv("日付,部屋タイプコード,販売室数,料金ランク\n2026-09-01,STD,30,\n")
+    expect(explicitBlank.errors).toEqual([])
+    expect(explicitBlank.rows).toEqual([{ date: "2026-09-01", roomTypeCode: "STD", soldRooms: 30, priceRank: null }])
+  })
+
   it("料金だけを消す修正は空欄のまま送れる", () => {
     const parsed = parseDailyRoomDataCsv("日付,部屋タイプコード,料金ランク\n2026-09-01,STD,\n")
     expect(parsed.errors).toEqual([])
