@@ -13,6 +13,7 @@ import { demoAdmin, demoTrials } from "./demo-admin"
 import { mockAuditLogs, mockRoomTypes } from "./demo-data"
 import { mockOtaAccounts, mockOtaPromotions } from "./demo-ota"
 import type { CompetitorPriceCsvRow, OtbCsvRow } from "@/lib/import-csv"
+import type { OtaChannelDataCsvRow } from "@/lib/ota-channel-data-csv"
 import type {
   CopyableSettingsItem, HotelIntegration, HotelIntegrationInput, IntegrationKind, SetupWorkbookResult,
   IntegrationKeySummary, IssuedIntegrationKey, IntegrationRunsView,
@@ -49,6 +50,21 @@ export const adminEndpoints = {
     dryRun: boolean,
   ): Promise<{ dryRun: boolean; total: number; roomTypes: number; created: number; updated: number; startDate: string; endDate: string }> {
     return rawRequest("/api/v1/imports/daily-room-data", {
+      method: "POST",
+      body: JSON.stringify({ hotelId, rows, dryRun }),
+    })
+  },
+
+  /**
+   * チャネル別の日次実績の一括取り込み（R-4-4。MANAGER 以上、1回5,000行まで）。
+   * 販売室数・室料売上は送らなければ既存値を残し、null を送れば消す。ADR は backend が算出する
+   */
+  importOtaChannelData(
+    hotelId: string,
+    rows: OtaChannelDataCsvRow[],
+    dryRun: boolean,
+  ): Promise<{ dryRun: boolean; total: number; created: number; updated: number; startDate: string; endDate: string }> {
+    return rawRequest("/api/v1/imports/ota-channel-data", {
       method: "POST",
       body: JSON.stringify({ hotelId, rows, dryRun }),
     })
