@@ -38,12 +38,43 @@ describe("RoomTypeAnalysisSection", () => {
           name: "スタンダード",
           code: "STD",
           count: 10,
-          soldRooms: 0,
+          soldRooms: null,
           revenue: 100_000,
           adr: null,
-          occupancy: 0,
+          occupancy: null,
           revenueShare: 100,
-          roomsShare: 0,
+          roomsShare: null,
+          lastYearSoldRooms: null,
+          lastYearRevenue: null,
+          revenueYoy: null,
+        },
+      ],
+    })
+    render(<RoomTypeAnalysisSection targetPeriod="2026-08" />)
+
+    expect(await screen.findByTestId("room-type-composition-table")).toBeTruthy()
+    expect(screen.queryByText(/部屋タイプ別の実績はまだありません/)).toBeNull()
+  })
+
+  it("月次の正の指標が無くても、実績日があれば空状態にしない", async () => {
+    mocks.roomTypeBreakdown.mockResolvedValue({
+      hotelId: "hotel-a",
+      year: 2026,
+      month: 8,
+      actualDays: 1,
+      source: "daily",
+      roomTypes: [
+        {
+          roomTypeId: "t1",
+          name: "スタンダード",
+          code: "STD",
+          count: 10,
+          soldRooms: null,
+          revenue: 0,
+          adr: null,
+          occupancy: null,
+          revenueShare: 0,
+          roomsShare: null,
           lastYearSoldRooms: null,
           lastYearRevenue: null,
           revenueYoy: null,

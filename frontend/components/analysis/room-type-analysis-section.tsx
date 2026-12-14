@@ -32,7 +32,7 @@ export function RoomTypeAnalysisSection(props: AnalysisSectionProps) {
     "部屋タイプ別の予約の積み上がりの取得に失敗しました",
   )
   const roomTypes = useMemo(() => data?.roomTypes ?? [], [data])
-  const hasActuals = roomTypes.some((t) => (t.soldRooms ?? 0) > 0 || t.revenue > 0)
+  const hasActuals = (data?.actualDays ?? 0) > 0 || roomTypes.some((t) => (t.soldRooms ?? 0) > 0 || t.revenue > 0)
   const rows = useMemo<CompositionRow[]>(
     () =>
       attachCurves(
