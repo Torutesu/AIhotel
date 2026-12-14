@@ -244,7 +244,7 @@ describeIntegration('新しいテナントの立ち上げと、開業直後の�
     // 明細も保存し、同じ範囲を取り込み直すと入れ替わる（二重にならない）
     expect(await prisma.reservation.count({ where: { hotelId } })).toBe(2)
     const { tenantId } = await hotelTenant()
-    await prisma.roomType.create({ data: { tenantId, hotelId, name: 'スタンダード', code: 'STD', capacity: 2, count: 10, sortOrder: 1 } })
+    const standardType = await prisma.roomType.create({ data: { tenantId, hotelId, name: 'スタンダード', code: 'STD', capacity: 2, count: 10, sortOrder: 1 } })
     const reimport = await post({
       stayFrom: iso(stay),
       stayTo: iso(addUtcDays(stay, 1)),
@@ -302,6 +302,18 @@ describeIntegration('新しいテナントの立ち上げと、開業直後の�
     }
     const expectedOccupancy = Math.round((roomNights / (10 * monthDays)) * 1000) / 10
     expect(freeRoomTypeOccupancy.body.data.rows).toContainEqual({ axis1: 'スタンダード（STD）', axis2: null, value: expectedOccupancy })
+
+    // 実績の販売可能室数がホテル全体の値しか無くても、タイプ別の停止はそのタイプだけの分母にする
+    await prisma.roomClosure.create({
+      data: { tenantId, hotelId, roomTypeId: standardType.id, kind: 'OUT_OF_ORDER', startDate: stay, endDate: stay, rooms: 5 },
+    })
+    await prisma.dailyData.create({ data: { tenantId, hotelId, date: stay, soldRooms: 0, totalRevenue: 0, availableRooms: 115 } })
+    const freeRoomTypeByDate = await request(app)
+      .get(`/api/v1/analysis/free?hotelId=${hotelId}&year=${y}&month=${m}&axis1=date&axis2=roomType&metric=occupancy`)
+      .set('Authorization', `Bearer ${tokens.newAdmin}`)
+    expect(freeRoomTypeByDate.status, JSON.stringify(freeRoomTypeByDate.body)).toBe(200)
+    expect(freeRoomTypeByDate.body.data.rows).toContainEqual({ axis1: iso(stay), axis2: 'スタンダード（STD）', value: 60 })
+
     const freeSegment = await request(app)
       .get(`/api/v1/analysis/free?hotelId=${hotelId}&year=${y}&month=${m}&axis1=segment&metric=rooms`)
       .set('Authorization', `Bearer ${tokens.newAdmin}`)

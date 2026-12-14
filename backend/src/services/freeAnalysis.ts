@@ -206,7 +206,7 @@ export function aggregateFree(
   return { axis1Values, axis2Values, rows: result, reservations: new Set(nights.map((n) => n.r)).size }
 }
 
-/** 部屋タイプごとの販売可能室数。ホテル全体の停止はタイプ別の内訳が無いので室数の比で配る */
+/** 部屋タイプごとの販売可能室数。ホテル全体の実績・停止はタイプ別の内訳が無いので、タイプ別の停止を除いた室数の比で配る */
 async function loadRoomTypeCapacityOf(hotelId: string, totalRooms: number, start: Date, end: Date): Promise<RoomTypeCapacityOf> {
   const lastDay = new Date(end.getTime() - DAY_MS)
   const [roomTypes, closures, actuals] = await Promise.all([
@@ -223,12 +223,17 @@ async function loadRoomTypeCapacityOf(hotelId: string, totalRooms: number, start
   return (code, date) => {
     const roomType = roomTypeByCode.get(code)
     if (!roomType) return null
-    const share = totalRooms > 0 ? roomType.count / totalRooms : 0
+    const typeClosed = closedRoomsOn(closures, date, roomType.id)
+    const typeBase = Math.max(0, roomType.count - typeClosed)
+    // タイプ別に止まっている室数は他のタイプの分母に回さない。残り（ホテル全体の停止・実績の販売可能室数）は、
+    // タイプ別の停止を除いた室数の比で配る（内訳が無いための按分）
+    const totalTypeClosed = roomTypes.reduce((sum, t) => sum + closedRoomsOn(closures, date, t.id), 0)
+    const allocationBase = Math.max(0, totalRooms - totalTypeClosed)
+    const share = allocationBase > 0 ? typeBase / allocationBase : 0
     const actual = actualByDate.get(date.getTime())
     if (actual != null) return actual * share
-    const typeClosed = closedRoomsOn(closures, date, roomType.id)
     const hotelWideClosed = closedRoomsOn(hotelWideClosures, date)
-    return Math.max(0, roomType.count - typeClosed - hotelWideClosed * share)
+    return Math.max(0, typeBase - hotelWideClosed * share)
   }
 }
 
