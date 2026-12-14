@@ -106,6 +106,7 @@ export interface RepresentativePlan {
  */
 export async function planRepresentatives(
   db: RepresentativeDb,
+  tenantId: string,
   keys: RepresentativeKey[],
   extraObservations: NewObservation[] = []
 ): Promise<RepresentativePlan[]> {
@@ -120,7 +121,7 @@ export async function planRepresentatives(
   const unique = [...new Map(keys.map((k) => [keyOf(k.competitorId, k.stayDate), k])).values()]
   for (const { competitorId, stayDate } of unique) {
     const stored = await db.competitorRateObservation.findMany({
-      where: { competitorId, stayDate },
+      where: { tenantId, competitorId, stayDate },
       orderBy: { observedAt: 'desc' },
       // 取得元の数（最大9）×直近の数回ぶんあれば足りる
       take: 50,
@@ -128,7 +129,7 @@ export async function planRepresentatives(
     const rep = buildRepresentative([...stored, ...(extraByKey.get(keyOf(competitorId, stayDate)) ?? [])])
     if (!rep) continue
     const values = valuesOf(rep)
-    const existing = await db.competitorPriceData.findUnique({ where: { competitorId_date: { competitorId, date: stayDate } } })
+    const existing = await db.competitorPriceData.findFirst({ where: { tenantId, competitorId, date: stayDate } })
     plans.push({
       competitorId,
       stayDate,
@@ -161,7 +162,7 @@ export async function rebuildRepresentatives(
   let created = 0
   let updated = 0
   const changes: RepresentativeChange[] = []
-  for (const plan of await planRepresentatives(tx, keys)) {
+  for (const plan of await planRepresentatives(tx, tenantId, keys)) {
     const { competitorId, stayDate, rep, values, existing } = plan
     if (existing) {
       // 再送で代表値が変わらないときは updatedAt も動かさない（取り込みを冪等にする）

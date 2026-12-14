@@ -166,7 +166,7 @@ export async function importCompetitorPricesService(
       async (tx) => {
         const already = await findExistingObservationKeys(tx, hotel.tenantId, observations)
         const fresh = observations.filter((o) => !already.has(observationKey(o)))
-        const plans = await planRepresentatives(tx, keys, fresh)
+        const plans = await planRepresentatives(tx, hotel.tenantId, keys, fresh)
         return {
           ...summary,
           created: plans.filter((p) => !p.existing).length,
