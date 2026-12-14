@@ -46,7 +46,7 @@ TEMPLATE = '''<!doctype html>
 <header class="site-header">
   <a class="brand" href="#top" aria-label="レブスト">@@LOGO@@<span>レブスト</span></a>
   <nav class="nav" aria-label="ページ内リンク">
-    <a href="#problems">課題</a><a href="#features">機能</a><a href="#flow">導入の流れ</a><a href="#faq">FAQ</a>
+    <a href="#problems">課題</a><a href="#features">機能</a><a href="#flow">導入の流れ</a>@@FAQ_NAV@@
   </nav>
   <a class="header-cta" href="#contact">導入相談</a>
 </header>
@@ -59,17 +59,17 @@ TEMPLATE = '''<!doctype html>
 </html>
 '''
 
-def hero(eyebrow, title, lead, primary, secondary, points):
+def hero(eyebrow, title, lead, primary, secondary, points, secondary_href='#features'):
     pts = ''.join(f'<li>{p}</li>' for p in points)
     return f'''<section class="hero" id="top">
   <div class="hero-copy">
     <p class="eyebrow">{eyebrow}</p>
     <h1>{title}</h1>
     <p class="lead">{lead}</p>
-    <div class="hero-actions"><a class="btn primary" href="#contact">{primary}</a><a class="btn secondary" href="#features">{secondary}</a></div>
+    <div class="hero-actions"><a class="btn primary" href="#contact">{primary}</a><a class="btn secondary" href="{secondary_href}">{secondary}</a></div>
     <ul class="proof-list">{pts}</ul>
   </div>
-  <div class="product-visual" aria-label="レブストの画面イメージ">
+  <div class="product-visual" id="preview" aria-label="レブストの画面イメージ">
     <div class="visual-frame">
       <div class="browser-bar"><span></span><span></span><span></span></div>
       <div class="dashboard">
@@ -160,7 +160,7 @@ candidates = [
     },
     {
         'num':'03','file':'03-premium-simple.html','variant':'variant-c','title':'高級感・簡潔重視',
-        'hero':hero('REVENUE, CLEARLY','収益管理を、<br>毎日の確かな判断に。','レブストは、予約・実績・競合の変化を静かに整え、次に見るべき価格を示すホテル収益管理システムです。','話を聞く','画面を見る',['落ち着いた画面','根拠のある提案','日本語UI']),
+        'hero':hero('REVENUE, CLEARLY','収益管理を、<br>毎日の確かな判断に。','レブストは、予約・実績・競合の変化を静かに整え、次に見るべき価格を示すホテル収益管理システムです。','話を聞く','画面を見る',['落ち着いた画面','根拠のある提案','日本語UI'], '#preview'),
         'body':features('多くを語るより、毎日使えることを示す構成。高級宿・小規模チームにも違和感のない簡潔な見せ方です。', common_features)
           + problems('複雑な収益管理を、静かな画面に','数字を並べるだけでなく、判断の順番を整えます。',[
             ('見る','今日の予算との差、予約の入り方、競合との差を確認する。'),
@@ -179,6 +179,7 @@ for c in candidates:
         .replace('@@NUM@@', c['num'])
         .replace('@@VARIANT@@', c['variant'])
         .replace('@@TITLE@@', c['title'])
+        .replace('@@FAQ_NAV@@', '<a href="#faq">FAQ</a>' if 'id="faq"' in c['body'] else '')
         .replace('@@HERO@@', c['hero'])
         .replace('@@BODY@@', c['body']))
     (OUT / c['file']).write_text(html, encoding='utf-8')
