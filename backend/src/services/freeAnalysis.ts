@@ -231,7 +231,8 @@ async function loadRoomTypeCapacityOf(hotelId: string, totalRooms: number, start
     const allocationBase = Math.max(0, totalRooms - totalTypeClosed)
     const share = allocationBase > 0 ? typeBase / allocationBase : 0
     const actual = actualByDate.get(date.getTime())
-    if (actual != null) return actual * share
+    // 実績の販売可能室数が停止の登録と食い違う（実績の方が多い）ときでも、そのタイプの室数は超えない
+    if (actual != null) return Math.min(typeBase, actual * share)
     const hotelWideClosed = closedRoomsOn(hotelWideClosures, date)
     return Math.max(0, typeBase - hotelWideClosed * share)
   }
