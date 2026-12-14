@@ -2,13 +2,14 @@ import type { ReservationSegment } from '@prisma/client'
 import { prisma } from '../lib/prisma.js'
 import { monthRange } from '../lib/date.js'
 import { loadReservationHotel, soldReservationWhere } from './reservationScope.js'
-import { loadSellableRooms } from './capacity.js'
+import { closedRoomsOn, loadRoomClosures, loadSellableRooms } from './capacity.js'
 import type { FreeAnalysisQuery } from '../lib/validators.js'
 import { GUEST_SEGMENTS, LEAD_WINDOWS, guestSegment, type ReservationRecord } from './reservationAnalysis.js'
 
 // フリー分析（D-13 — 分析タブ）。予約明細の対象月の泊を、選んだ1〜2つの軸で分けて集計する。
 // 軸: チャネル・予約期間（リードタイム）・利用人数・曜日・日付（日付は軸1だけ）・部屋タイプ・個人/団体。
 // 取消の予約は数えない。稼働率と REV-Per の分母は「客室数 × その区分の日数」（曜日・日付ならその日数、ほかは月の日数）。
+// 部屋タイプの軸ではそのタイプの販売可能室数で割る。登録の無いコードは分母が分からないので稼働率・REV-Perは null。
 // 室料のない予約は ADR・REV-Per・室料売上から外す（室料のある予約が1件も無ければ null）。純関数 aggregateFree をテストで固定する
 
 const DAY_MS = 86_400_000
@@ -28,6 +29,9 @@ export type FreeRecord = Pick<ReservationRecord, 'bookedDate' | 'checkInDate' | 
   segment: ReservationSegment
   roomType?: { name: string; code: string } | null
 }
+/** 部屋タイプの軸の稼働率・REV-Perの分母。分からなければ null */
+export type RoomTypeCapacityOf = (roomTypeCode: string, date: Date) => number | null
+
 const iso = (d: Date) => d.toISOString().slice(0, 10)
 const weekdayOf = (d: Date) => WEEKDAYS[(d.getUTCDay() + 6) % 7]
 const leadOf = (r: FreeRecord) => {
@@ -57,7 +61,8 @@ export function aggregateFree(
   q: Pick<FreeAnalysisQuery, 'axis1' | 'axis2' | 'metric'>,
   start: Date,
   end: Date,
-  sellableOf: (date: Date) => number
+  sellableOf: (date: Date) => number,
+  roomTypeCapacityOf?: RoomTypeCapacityOf
 ) {
   // チャネルの上位（室数の多い順）
   const channelRooms = new Map<string, number>()
@@ -141,32 +146,40 @@ export function aggregateFree(
   }
 
   // 稼働率・REV-Per の分母: 販売可能室数（故障・休館を除く — 表示ルール A-01・A-03）を、
-  // 曜日・日付の軸があればその区分の月内の日だけ足す
+  // 曜日・日付の軸があればその区分の月内の日だけ足す。部屋タイプの軸ではタイプごとの分母を使う
   const dayAxis = q.axis1 === 'dayofweek' || q.axis1 === 'date' ? 'axis1' : q.axis2 === 'dayofweek' ? 'axis2' : null
-  const capacityFor = (k1: string, k2: string): number => {
+  const roomTypeAxis = q.axis1 === 'roomType' ? 'axis1' : q.axis2 === 'roomType' ? 'axis2' : null
+  const capacityFor = (k1: string, k2: string): number | null => {
     const axis = dayAxis === 'axis1' ? q.axis1 : dayAxis === 'axis2' ? q.axis2 : null
     const key = dayAxis === 'axis1' ? k1 : k2
+    const roomTypeKey = roomTypeAxis === 'axis1' ? k1 : roomTypeAxis === 'axis2' ? k2 : null
     let total = 0
     for (let t = start.getTime(); t < end.getTime(); t += DAY_MS) {
       const d = new Date(t)
       if (axis === 'date' && iso(d) !== key) continue
       if (axis === 'dayofweek' && weekdayOf(d) !== key) continue
-      total += sellableOf(d)
+      if (roomTypeKey != null) {
+        const capacity = roomTypeCapacityOf?.(roomTypeKey, d)
+        if (capacity == null) return null
+        total += capacity
+      } else {
+        total += sellableOf(d)
+      }
     }
     return total
   }
-  const valueOf = (metric: Metric, cell: Cell | undefined, capacity: number): number | null => {
-    if (!cell) return metric === 'adr' || ((metric === 'occupancy' || metric === 'revpar') && capacity <= 0) ? null : 0
+  const valueOf = (metric: Metric, cell: Cell | undefined, capacity: number | null): number | null => {
+    if (!cell) return metric === 'adr' || ((metric === 'occupancy' || metric === 'revpar') && (capacity == null || capacity <= 0)) ? null : 0
     const priced = cell.pricedRoomNights > 0
     switch (metric) {
       case 'rooms':
         return cell.roomNights
       case 'occupancy':
-        return capacity > 0 ? Math.round((cell.roomNights / capacity) * 1000) / 10 : null
+        return capacity != null && capacity > 0 ? Math.round((cell.roomNights / capacity) * 1000) / 10 : null
       case 'adr':
         return priced ? Math.round(cell.revenue / cell.pricedRoomNights) : null
       case 'revpar':
-        return priced && capacity > 0 ? Math.round(cell.revenue / capacity) : null
+        return priced && capacity != null && capacity > 0 ? Math.round(cell.revenue / capacity) : null
       case 'revenue':
         return priced ? Math.round(cell.revenue) : null
       case 'bookings':
@@ -193,11 +206,38 @@ export function aggregateFree(
   return { axis1Values, axis2Values, rows: result, reservations: new Set(nights.map((n) => n.r)).size }
 }
 
+/** 部屋タイプごとの販売可能室数。ホテル全体の停止はタイプ別の内訳が無いので室数の比で配る */
+async function loadRoomTypeCapacityOf(hotelId: string, totalRooms: number, start: Date, end: Date): Promise<RoomTypeCapacityOf> {
+  const lastDay = new Date(end.getTime() - DAY_MS)
+  const [roomTypes, closures, actuals] = await Promise.all([
+    prisma.roomType.findMany({ where: { hotelId }, select: { id: true, code: true, count: true } }),
+    loadRoomClosures(hotelId, start, lastDay),
+    prisma.dailyData.findMany({
+      where: { hotelId, date: { gte: start, lte: lastDay }, availableRooms: { not: null } },
+      select: { date: true, availableRooms: true },
+    }),
+  ])
+  const roomTypeByCode = new Map(roomTypes.map((t) => [t.code.trim().toUpperCase(), t]))
+  const actualByDate = new Map(actuals.map((a) => [a.date.getTime(), a.availableRooms as number]))
+  const hotelWideClosures = closures.filter((c) => c.roomTypeId == null)
+  return (code, date) => {
+    const roomType = roomTypeByCode.get(code)
+    if (!roomType) return null
+    const share = totalRooms > 0 ? roomType.count / totalRooms : 0
+    const actual = actualByDate.get(date.getTime())
+    if (actual != null) return actual * share
+    const typeClosed = closedRoomsOn(closures, date, roomType.id)
+    const hotelWideClosed = closedRoomsOn(hotelWideClosures, date)
+    return Math.max(0, roomType.count - typeClosed - hotelWideClosed * share)
+  }
+}
+
 /** GET /analysis/free */
 export async function getFreeAnalysisService(q: FreeAnalysisQuery) {
   const hotel = await loadReservationHotel(q.hotelId)
   const { start, end } = monthRange(q.year, q.month)
   const sellableOf = await loadSellableRooms(q.hotelId, hotel.totalRooms, start, new Date(end.getTime() - DAY_MS))
+  const roomTypeCapacityOf = q.axis1 === 'roomType' || q.axis2 === 'roomType' ? await loadRoomTypeCapacityOf(q.hotelId, hotel.totalRooms, start, end) : undefined
   const rows = await prisma.reservation.findMany({
     where: { hotelId: q.hotelId, ...soldReservationWhere(hotel.compCountsAsSold), checkInDate: { gte: new Date(start.getTime() - 60 * DAY_MS), lt: end } },
     select: {
@@ -214,5 +254,5 @@ export async function getFreeAnalysisService(q: FreeAnalysisQuery) {
       roomType: { select: { name: true, code: true } },
     },
   })
-  return { year: q.year, month: q.month, axis1: q.axis1, axis2: q.axis2 ?? null, metric: q.metric, ...aggregateFree(rows, q, start, end, sellableOf) }
+  return { year: q.year, month: q.month, axis1: q.axis1, axis2: q.axis2 ?? null, metric: q.metric, ...aggregateFree(rows, q, start, end, sellableOf, roomTypeCapacityOf) }
 }

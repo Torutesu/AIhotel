@@ -89,4 +89,17 @@ describe('aggregateFree', () => {
     expect(res.rows).toEqual([{ axis1: 'スタンダード（STD）', axis2: null, value: 3 }])
   })
 
+  it('部屋タイプの稼働率は全客室ではなくそのタイプの室数で割り、不明なら出さない', () => {
+    const day = d('2026-12-07')
+    const next = d('2026-12-08')
+    const typed = [
+      r({ checkInDate: day, roomTypeCode: 'STD', roomType: { name: 'スタンダード', code: 'STD' }, rooms: 8 }),
+      r({ checkInDate: day, roomTypeCode: 'UNREGISTERED', roomType: null, rooms: 5 }),
+    ]
+    const res = aggregateFree(typed, { axis1: 'roomType', metric: 'occupancy' }, day, next, () => 100, (code) => (code === 'STD' ? 10 : null))
+    expect(res.rows).toEqual([
+      { axis1: 'スタンダード（STD）', axis2: null, value: 80 },
+      { axis1: 'UNREGISTERED', axis2: null, value: null },
+    ])
+  })
 })

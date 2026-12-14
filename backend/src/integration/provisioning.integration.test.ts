@@ -288,6 +288,20 @@ describeIntegration('新しいテナントの立ち上げと、開業直後の�
       .set('Authorization', `Bearer ${tokens.newAdmin}`)
     expect(freeRoomType.status, JSON.stringify(freeRoomType.body)).toBe(200)
     expect(freeRoomType.body.data.rows).toContainEqual({ axis1: 'スタンダード（STD）', axis2: null, value: expect.any(Number) })
+    const freeRoomTypeOccupancy = await request(app)
+      .get(`/api/v1/analysis/free?hotelId=${hotelId}&year=${y}&month=${m}&axis1=roomType&metric=occupancy`)
+      .set('Authorization', `Bearer ${tokens.newAdmin}`)
+    expect(freeRoomTypeOccupancy.status, JSON.stringify(freeRoomTypeOccupancy.body)).toBe(200)
+    const monthStart = new Date(Date.UTC(y, m - 1, 1))
+    const monthEnd = new Date(Date.UTC(y, m, 1))
+    const monthDays = (monthEnd.getTime() - monthStart.getTime()) / 86_400_000
+    let roomNights = 0
+    for (let n = 0; n < 2; n++) {
+      const day = addUtcDays(stay, n)
+      if (day >= monthStart && day < monthEnd) roomNights += 3
+    }
+    const expectedOccupancy = Math.round((roomNights / (10 * monthDays)) * 1000) / 10
+    expect(freeRoomTypeOccupancy.body.data.rows).toContainEqual({ axis1: 'スタンダード（STD）', axis2: null, value: expectedOccupancy })
     const freeSegment = await request(app)
       .get(`/api/v1/analysis/free?hotelId=${hotelId}&year=${y}&month=${m}&axis1=segment&metric=rooms`)
       .set('Authorization', `Bearer ${tokens.newAdmin}`)
