@@ -41,7 +41,7 @@ export const CHAT_SYSTEM = `あなたはホテルのレベニューマネージ�
 - demandLevel: 需要レベル A（最も高い）〜 E（最も低い）。recommendedRank: 推奨の料金ランク（数字が大きいほど高い）、recommendedPrice: その料金（円）
 - budgetStance: onTrack（予算どおり）/ chase（予算を追う）/ giveUp（予算より実勢に合わせる）
 - confidencePct: 予測の確からしさ（%）。低い日は「実績が少なく幅がある」と添える
-- staleData: 予約・日次実績の取り込みが止まっていること。latestBookingDate / latestActualDate は最後にデータがある日、止まり方は reasons に入っている`
+- staleData: 予約・日次実績の取り込みが止まっていること。latestBookingDate は予約データを最後に取得した日、latestActualDate は実績のある最後の日。止まり方は reasons に入っている`
 
 export interface ChatReply {
   reply: string
