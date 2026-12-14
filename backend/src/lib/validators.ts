@@ -442,6 +442,28 @@ export const importDailyRoomDataSchema = z.object({
     .max(MAX_IMPORT_ROWS, `1回に取り込めるのは${MAX_IMPORT_ROWS}行までです`),
 }).strict()
 
+/** チャネル別実績の1回の取り込みの最大行数（チャネル10件 × 1年分に余裕を持たせる） */
+export const MAX_CHANNEL_IMPORT_ROWS = 5000
+
+// チャネル別の日次実績の取り込み（R-4-4）。チャネルの値は販売チャネルのマスタのコードまたは表示名。
+// 任意項目は送らなければ既存値を残し、null を送れば消す。新しい行に実績が足りるかは backend が既存の値を見て判定する
+export const importOtaChannelDataSchema = z.object({
+  hotelId: entityIdSchema,
+  dryRun: z.boolean().optional(),
+  rows: z
+    .array(
+      z.object({
+        date: importDateSchema,
+        channel: z.string().trim().min(1, 'チャネルは必須です').max(100, 'チャネルは100文字以内で入力してください'),
+        roomsSold: z.number({ error: '販売室数は数値で入力してください' }).int('販売室数は整数で入力してください').min(0, '販売室数は0以上で入力してください').nullable().optional(),
+        revenue: z.number({ error: '室料売上は数値で入力してください' }).min(0, '室料売上は0以上で入力してください').nullable().optional(),
+        campaignFlag: z.boolean().optional(),
+      })
+    )
+    .min(1, '取り込む行がありません')
+    .max(MAX_CHANNEL_IMPORT_ROWS, `1回に取り込めるのは${MAX_CHANNEL_IMPORT_ROWS}行までです`),
+})
+
 // 日の区分の手動指定（休前日・休日・平日）。dayClass を null にすると指定を外して自動に戻す
 export const setDayClassSchema = z.object({
   hotelId: entityIdSchema,
@@ -1380,6 +1402,7 @@ export type ChangePasswordInput = z.infer<typeof changePasswordSchema>
 export type AuditLogQuery = z.infer<typeof auditLogQuerySchema>
 export type ImportDailyDataInput = z.infer<typeof importDailyDataSchema>
 export type ImportDailyRoomDataInput = z.infer<typeof importDailyRoomDataSchema>
+export type ImportOtaChannelDataInput = z.infer<typeof importOtaChannelDataSchema>
 export type SetDayClassInput = z.infer<typeof setDayClassSchema>
 export type DayClassesQuery = z.infer<typeof dayClassesQuerySchema>
 export type CreateRoomClosureInput = z.infer<typeof createRoomClosureSchema>

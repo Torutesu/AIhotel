@@ -1,0 +1,206 @@
+import { describe, it, expect, beforeAll, afterAll } from 'vitest'
+import request from 'supertest'
+import type { Express } from 'express'
+import bcrypt from 'bcryptjs'
+import { PrismaClient } from '@prisma/client'
+import { createHash } from 'node:crypto'
+
+// チャネル別の日次実績の取り込み（R-4-4）の統合テスト。
+// DATABASE_URL が無ければスキップし、専用テナント（プレフィクス octest）で検証する。
+
+const hasDatabase = Boolean(process.env.DATABASE_URL)
+const describeIntegration = hasDatabase ? describe : describe.skip
+
+const PREFIX = 'octest'
+const TENANT_A = `${PREFIX}-tenant-a`
+const TENANT_B = `${PREFIX}-tenant-b`
+const HOTEL_A = `${PREFIX}-hotel-a`
+const HOTEL_B = `${PREFIX}-hotel-b`
+const PASSWORD = 'Test1234'
+const EMAILS = {
+  manager: `${PREFIX}-manager@example.com`,
+  operator: `${PREFIX}-operator@example.com`,
+  otherManager: `${PREFIX}-manager-b@example.com`,
+}
+const KEY = `rsk_${'a'.repeat(43)}`
+
+const dateOnly = (iso: string) => new Date(`${iso}T00:00:00Z`)
+
+describeIntegration('チャネル別の日次実績の取り込み（R-4-4）', () => {
+  let app: Express
+  let prisma: PrismaClient
+  const tokens: Record<string, string> = {}
+
+  async function cleanup() {
+    const users = await prisma.user.findMany({ where: { email: { startsWith: PREFIX } }, select: { id: true } })
+    await prisma.auditLog.deleteMany({
+      where: { OR: [{ tenantId: { in: [TENANT_A, TENANT_B] } }, { userId: { in: users.map((u) => u.id) } }] },
+    })
+    await prisma.user.deleteMany({ where: { email: { startsWith: PREFIX } } })
+    await prisma.tenant.deleteMany({ where: { id: { in: [TENANT_A, TENANT_B] } } })
+  }
+
+  const post = (token: string, body: object) =>
+    request(app).post('/api/v1/imports/ota-channel-data').set('Authorization', `Bearer ${token}`).send(body)
+
+  const rowsInDb = () => prisma.otaChannelData.findMany({ where: { hotelId: HOTEL_A }, orderBy: [{ date: 'asc' }, { channel: 'asc' }] })
+
+  beforeAll(async () => {
+    const appModule = await import('../app.js')
+    app = appModule.app as unknown as Express
+    prisma = new PrismaClient()
+    await cleanup()
+
+    const password = await bcrypt.hash(PASSWORD, 10)
+    for (const [tenantId, hotelId] of [
+      [TENANT_A, HOTEL_A],
+      [TENANT_B, HOTEL_B],
+    ] as const) {
+      await prisma.tenant.create({ data: { id: tenantId, code: tenantId, name: tenantId } })
+      await prisma.hotel.create({ data: { id: hotelId, tenantId, name: hotelId, totalRooms: 100 } })
+    }
+    await prisma.salesChannel.createMany({
+      data: [
+        { tenantId: TENANT_A, hotelId: HOTEL_A, code: 'RAKUTEN', name: '楽天トラベル', category: 'OTA', commissionRate: 0.1 },
+        { tenantId: TENANT_A, hotelId: HOTEL_A, code: 'JALAN', name: 'じゃらん', category: 'OTA', commissionRate: 0.1 },
+      ],
+    })
+    await prisma.integrationKey.create({
+      data: {
+        tenantId: TENANT_A,
+        hotelId: HOTEL_A,
+        name: '取得PC',
+        keyPrefix: KEY.slice(0, 12),
+        keyHash: createHash('sha256').update(KEY).digest('hex'),
+      },
+    })
+    await prisma.user.createMany({
+      data: [
+        { email: EMAILS.manager, password, name: 'm', role: 'MANAGER', tenantId: TENANT_A, hotelId: HOTEL_A },
+        { email: EMAILS.operator, password, name: 'o', role: 'OPERATOR', tenantId: TENANT_A, hotelId: HOTEL_A },
+        { email: EMAILS.otherManager, password, name: 'b', role: 'MANAGER', tenantId: TENANT_B, hotelId: HOTEL_B },
+      ],
+    })
+    for (const [key, email] of Object.entries(EMAILS)) {
+      const res = await request(app).post('/api/v1/auth/login').send({ email, password: PASSWORD })
+      tokens[key] = res.body.data.tokens.accessToken
+    }
+  })
+
+  afterAll(async () => {
+    if (!prisma) return
+    await cleanup()
+    await prisma.$disconnect()
+  })
+
+  it('オペレーターと他テナントのマネージャーは取り込めない', async () => {
+    const body = { hotelId: HOTEL_A, rows: [{ date: '2026-08-01', channel: 'RAKUTEN', roomsSold: 10, revenue: 100_000 }] }
+    expect((await post(tokens.operator, body)).status).toBe(403)
+    expect((await post(tokens.otherManager, body)).status).toBe(403)
+  })
+
+  it('dryRun は件数だけ返して書き込まない', async () => {
+    const res = await post(tokens.manager, {
+      hotelId: HOTEL_A,
+      dryRun: true,
+      rows: [{ date: '2026-08-01', channel: 'RAKUTEN', roomsSold: 40, revenue: 800_000 }],
+    })
+    expect(res.status, JSON.stringify(res.body)).toBe(200)
+    expect(res.body.data).toMatchObject({ dryRun: true, total: 1, created: 1, updated: 0 })
+    expect(await rowsInDb()).toHaveLength(0)
+  })
+
+  it('コード・表示名をコードへ正規化して保存し、ADR を算出する', async () => {
+    const res = await post(tokens.manager, {
+      hotelId: HOTEL_A,
+      rows: [
+        { date: '2026-08-01', channel: 'RAKUTEN', roomsSold: 40, revenue: 800_000, campaignFlag: true },
+        { date: '2026-08-01', channel: 'じゃらん', roomsSold: 30, revenue: 600_000 },
+      ],
+    })
+    expect(res.status, JSON.stringify(res.body)).toBe(200)
+    expect(res.body.data).toMatchObject({ total: 2, created: 2, updated: 0 })
+
+    const saved = await rowsInDb()
+    expect(saved).toHaveLength(2)
+    expect(saved.find((r) => r.channel === 'RAKUTEN')).toMatchObject({ roomsSold: 40, revenue: 800_000, adr: 20_000, campaignFlag: true })
+    expect(saved.find((r) => r.channel === 'JALAN')).toMatchObject({ roomsSold: 30, revenue: 600_000, adr: 20_000, campaignFlag: false })
+
+    const audit = await prisma.auditLog.findFirst({ where: { tenantId: TENANT_A, entity: 'OtaChannelData' } })
+    expect(audit?.newValue).toMatchObject({ import: 'ota-channel-data', total: 2 })
+  })
+
+  it('販促だけの修正は既存の実績を残し、片方だけの実績修正は組として更新する', async () => {
+    const campaignOnly = await post(tokens.manager, {
+      hotelId: HOTEL_A,
+      rows: [{ date: '2026-08-01', channel: 'RAKUTEN', campaignFlag: false }],
+    })
+    expect(campaignOnly.status, JSON.stringify(campaignOnly.body)).toBe(200)
+    let saved = await prisma.otaChannelData.findFirstOrThrow({ where: { hotelId: HOTEL_A, channel: 'RAKUTEN' } })
+    expect(saved).toMatchObject({ roomsSold: 40, revenue: 800_000, adr: 20_000, campaignFlag: false })
+
+    const roomsOnly = await post(tokens.manager, {
+      hotelId: HOTEL_A,
+      rows: [{ date: '2026-08-01', channel: 'RAKUTEN', roomsSold: 50 }],
+    })
+    expect(roomsOnly.status, JSON.stringify(roomsOnly.body)).toBe(200)
+    saved = await prisma.otaChannelData.findFirstOrThrow({ where: { hotelId: HOTEL_A, channel: 'RAKUTEN' } })
+    expect(saved).toMatchObject({ roomsSold: 50, revenue: 800_000, adr: 16_000 })
+  })
+
+  it('未登録のチャネル・重複・実績の無い新規行・矛盾は1行も書き込まない', async () => {
+    const before = await rowsInDb()
+    const res = await post(tokens.manager, {
+      hotelId: HOTEL_A,
+      rows: [
+        { date: '2026-08-02', channel: 'UNKNOWN', roomsSold: 10, revenue: 100_000 },
+        { date: '2026-08-02', channel: 'RAKUTEN', roomsSold: 10, revenue: 100_000 },
+        { date: '2026-08-02', channel: '楽天トラベル', roomsSold: 10, revenue: 100_000 },
+        { date: '2026-08-03', channel: 'JALAN', campaignFlag: true },
+        { date: '2026-08-04', channel: 'JALAN', roomsSold: 0, revenue: 1_000 },
+      ],
+    })
+    expect(res.status).toBe(400)
+    expect(res.body.errors).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ field: 'rows.0.channel' }),
+        expect.objectContaining({ field: 'rows.2.channel' }),
+        expect.objectContaining({ field: 'rows.3.roomsSold' }),
+        expect.objectContaining({ field: 'rows.4.revenue' }),
+      ])
+    )
+    expect(await rowsInDb()).toEqual(before)
+  })
+
+  it('日付ごとの販売室数の合計が客室数を超えるファイルは止まる', async () => {
+    const res = await post(tokens.manager, {
+      hotelId: HOTEL_A,
+      rows: [
+        { date: '2026-08-05', channel: 'RAKUTEN', roomsSold: 80, revenue: 800_000 },
+        { date: '2026-08-05', channel: 'JALAN', roomsSold: 30, revenue: 300_000 },
+      ],
+    })
+    expect(res.status).toBe(400)
+    expect(res.body.errors).toEqual(
+      expect.arrayContaining([
+        { field: 'rows.0.roomsSold', message: '日付 2026-08-05 の販売室数の合計 110 がホテルの客室数 100 を超えています' },
+      ])
+    )
+    expect(await prisma.otaChannelData.count({ where: { hotelId: HOTEL_A, date: dateOnly('2026-08-05') } })).toBe(0)
+  })
+
+  it('連携キーの受け口でも同じ契約で取り込み、受信記録と監査ログに残る', async () => {
+    const res = await request(app)
+      .post('/api/v1/integrations/imports/ota-channel-data')
+      .set('Authorization', `Bearer ${KEY}`)
+      .send({ rows: [{ date: '2026-08-06', channel: 'RAKUTEN', roomsSold: 10, revenue: 100_000 }] })
+    expect(res.status, JSON.stringify(res.body)).toBe(200)
+    const saved = await prisma.otaChannelData.findFirstOrThrow({ where: { hotelId: HOTEL_A, date: dateOnly('2026-08-06') } })
+    expect(saved).toMatchObject({ tenantId: TENANT_A, channel: 'RAKUTEN', roomsSold: 10 })
+
+    const run = await prisma.integrationRun.findFirst({ where: { hotelId: HOTEL_A, kind: 'ota-channel-data' }, orderBy: { createdAt: 'desc' } })
+    expect(run).toMatchObject({ status: 'SUCCEEDED', rowCount: 1 })
+    const audit = await prisma.auditLog.findFirst({ where: { tenantId: TENANT_A, entity: 'OtaChannelData', entityId: HOTEL_A }, orderBy: { createdAt: 'desc' } })
+    expect(audit?.newValue).toMatchObject({ import: 'ota-channel-data', via: 'integration-key' })
+  })
+})

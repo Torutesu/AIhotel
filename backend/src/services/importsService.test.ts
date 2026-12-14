@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { computeDailyMetrics, dailyRoomImportValues, findImportRowErrors } from './importsService.js'
+import { computeDailyMetrics, dailyRoomImportValues, findImportRowErrors, otaChannelImportValues } from './importsService.js'
 
 describe('computeDailyMetrics（#82）', () => {
   it('客室数から稼働率・ADR・RevPAR を算出する', () => {
@@ -54,5 +54,33 @@ describe('dailyRoomImportValues（R-4-4）', () => {
         { soldRooms: 10, revenue: 100_000 }
       )
     ).toEqual({ priceRank: null })
+  })
+})
+
+describe('otaChannelImportValues（R-4-4）', () => {
+  it('販売室数・室料売上は片方の修正でも2項目そろえ、ADR を出す', () => {
+    expect(
+      otaChannelImportValues(
+        { date: '2026-09-01', channel: 'RAKUTEN', roomsSold: 20 },
+        { roomsSold: 10, revenue: 100_000 }
+      )
+    ).toEqual({ roomsSold: 20, revenue: 100_000, adr: 5_000 })
+  })
+
+  it('実績の2項目をどちらも送らなければ更新値に入れない', () => {
+    expect(
+      otaChannelImportValues(
+        { date: '2026-09-01', channel: 'RAKUTEN', campaignFlag: false },
+        { roomsSold: 10, revenue: 100_000 }
+      )
+    ).toEqual({ campaignFlag: false })
+  })
+
+  it('売上か室数が無ければ ADR は null', () => {
+    expect(otaChannelImportValues({ date: '2026-09-01', channel: 'RAKUTEN', roomsSold: null, revenue: 100_000 })).toEqual({
+      roomsSold: null,
+      revenue: 100_000,
+      adr: null,
+    })
   })
 })
