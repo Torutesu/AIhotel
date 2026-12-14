@@ -165,7 +165,9 @@ type ReservationImportPending = {
 // backend の通常の JSON 上限は 1MB。手動CSVでも上限に当たらないよう、大きい予約明細だけは
 // batch つきの複数回に分け、サーバーで全部そろってから1回の論理取り込みにする（P0-5）
 const RESERVATION_IMPORT_DIRECT_MAX_BYTES = 900_000
-const RESERVATION_IMPORT_CHUNK_ROWS_MAX_BYTES = 600_000
+const RESERVATION_IMPORT_CHUNK_ROWS_MAX_BYTES = 900_000
+const RESERVATION_IMPORT_REQUEST_MAX_ROWS = 10_000
+const RESERVATION_IMPORT_MAX_CHUNKS = 32
 const textEncoder = new TextEncoder()
 const utf8Length = (value: string) => textEncoder.encode(value).length
 const jsonBytes = (value: unknown) => utf8Length(JSON.stringify(value))
@@ -177,7 +179,7 @@ function chunkReservationImportRows(rows: ReservationImportRow[]): ReservationIm
   let currentBytes = 2
   for (const row of rows) {
     const rowBytes = jsonBytes(row) + 1
-    if (current.length > 0 && currentBytes + rowBytes > RESERVATION_IMPORT_CHUNK_ROWS_MAX_BYTES) {
+    if (current.length > 0 && (current.length >= RESERVATION_IMPORT_REQUEST_MAX_ROWS || currentBytes + rowBytes > RESERVATION_IMPORT_CHUNK_ROWS_MAX_BYTES)) {
       chunks.push(current)
       current = []
       currentBytes = 2
@@ -276,7 +278,7 @@ export const externalSignalsEndpoints = {
     dryRun: boolean,
   ): Promise<ReservationImportResult> {
     const body = { hotelId, stayFrom, stayTo, rows, dryRun }
-    if (jsonBytes(body) <= RESERVATION_IMPORT_DIRECT_MAX_BYTES) {
+    if (rows.length <= RESERVATION_IMPORT_REQUEST_MAX_ROWS && jsonBytes(body) <= RESERVATION_IMPORT_DIRECT_MAX_BYTES) {
       return rawRequest("/api/v1/imports/reservations", {
         method: "POST",
         body: JSON.stringify(body),
@@ -284,6 +286,9 @@ export const externalSignalsEndpoints = {
     }
 
     const chunks = chunkReservationImportRows(rows)
+    if (chunks.length > RESERVATION_IMPORT_MAX_CHUNKS) {
+      throw new ApiClientError(400, `予約明細が大きすぎます（${RESERVATION_IMPORT_MAX_CHUNKS}回の分割に収まりません）。任意の列を減らしてください`)
+    }
     const batch = { id: reservationImportBatchId(), chunkCount: chunks.length, stayFrom, stayTo }
     let rowOffset = 0
     for (const [chunkIndex, chunkRows] of chunks.entries()) {

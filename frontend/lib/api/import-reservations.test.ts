@@ -100,6 +100,51 @@ describe("importReservations の分割送信", () => {
     }
   })
 
+  it("10,000行を超える小さい行も、1回の上限を超えないよう分ける", async () => {
+    const rows = Array.from({ length: 10_001 }, () => ({
+      bookedDate: "2026-10-01",
+      checkInDate: "2026-11-10",
+      nights: 1,
+      rooms: 1,
+    }))
+    const calls: Array<{ rows: unknown[]; batch?: { chunkIndex: number; chunkCount: number } }> = []
+    fetchMock.mockImplementation(async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as (typeof calls)[number]
+      calls.push(body)
+      if (body.batch && body.batch.chunkIndex < body.batch.chunkCount - 1) {
+        return ok({ batch: body.batch, receivedChunks: body.batch.chunkIndex + 1 }, 202)
+      }
+      return ok(RESULT)
+    })
+
+    await expect(api.importReservations("hotel-1", "2026-11-01", "2026-11-30", rows, true)).resolves.toEqual(RESULT)
+
+    expect(calls.length).toBe(2)
+    expect(calls[0].rows).toHaveLength(10_000)
+    expect(calls[1].rows).toHaveLength(1)
+  })
+
+  it("項目の多い行は1MBに近い chunk に詰め、32回以内に収める", async () => {
+    const rows = Array.from({ length: 21_000 }, (_, i) => row(i, true))
+    const calls: Array<{ rows: unknown[]; batch?: { chunkIndex: number; chunkCount: number } }> = []
+    fetchMock.mockImplementation(async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as (typeof calls)[number]
+      calls.push(body)
+      if (body.batch && body.batch.chunkIndex < body.batch.chunkCount - 1) {
+        return ok({ batch: body.batch, receivedChunks: body.batch.chunkIndex + 1 }, 202)
+      }
+      return ok(RESULT)
+    })
+
+    await expect(api.importReservations("hotel-1", "2026-11-01", "2026-11-30", rows, true)).resolves.toEqual(RESULT)
+
+    expect(calls.length).toBeLessThanOrEqual(32)
+    expect(calls.reduce((sum, c) => sum + c.rows.length, 0)).toBe(rows.length)
+    for (const c of calls) {
+      expect(new TextEncoder().encode(JSON.stringify(c)).length).toBeLessThan(1024 * 1024)
+    }
+  })
+
   it("後ろの chunk の行エラーはCSV全体の行番号に直す", async () => {
     const rows = Array.from({ length: 1500 }, (_, i) => row(i, true))
     let firstChunkRows = 0
