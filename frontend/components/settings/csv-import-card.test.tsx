@@ -84,4 +84,34 @@ describe("CsvImportCard", () => {
     expect(screen.queryByText(/test\.csv/)).toBeNull()
     expect(screen.queryByRole("button", { name: /取り込む/ })).toBeNull()
   })
+
+  it("取り込みの完了が切替後に返ってきても新しいホテルの確認内容を消さない", async () => {
+    let resolveImport: (value: ImportSummary) => void = () => undefined
+    const submit = vi.fn<Submit>().mockImplementation((_hotelId, _rows, dryRun) => {
+      if (dryRun) return Promise.resolve(summary)
+      return new Promise<ImportSummary>((resolve) => {
+        resolveImport = resolve
+      })
+    })
+    const view = renderCard(submit)
+    selectFile()
+    expect(await screen.findByText(/test\.csv/)).toBeTruthy()
+
+    fireEvent.click(screen.getByRole("button", { name: /取り込む/ }))
+    await waitFor(() => expect(submit).toHaveBeenCalledWith("hotel-a", expect.anything(), false))
+
+    mocks.hotelId = "hotel-b"
+    view.rerender(<CsvImportCard {...cardProps(submit)} />)
+    selectFile()
+    expect(await screen.findByText(/test\.csv/)).toBeTruthy()
+
+    await act(async () => {
+      resolveImport(summary)
+      await Promise.resolve()
+    })
+
+    expect(screen.getByText(/test\.csv/)).toBeTruthy()
+    expect(screen.getByRole("button", { name: /取り込む/ })).toBeTruthy()
+  })
+
 })

@@ -91,7 +91,7 @@ export function CsvImportCard<Row>({
   const [importing, setImporting] = useState(false)
   const [preview, setPreview] = useState<(ImportSummary & { hotelId: string; fileName: string; rows: Row[] }) | null>(null)
   const [errors, setErrors] = useState<CsvParseError[]>([])
-  const hotelIdRef = useRef(hotelId)
+  const hotelVersionRef = useRef(0)
 
   const reset = useCallback(() => {
     setPreview(null)
@@ -102,7 +102,9 @@ export function CsvImportCard<Row>({
   // 別ホテルへ切り替えたら、前ホテルで確認した内容を残さない。
   // dryRun の回答が切替後に返ってきた場合も、古いホテルの結果として再表示しない
   useEffect(() => {
-    hotelIdRef.current = hotelId
+    hotelVersionRef.current += 1
+    setChecking(false)
+    setImporting(false)
     reset()
   }, [hotelId, reset])
 
@@ -123,15 +125,18 @@ export function CsvImportCard<Row>({
   const handleFile = async (file: File) => {
     if (!hotelId) return
     const targetHotelId = hotelId
+    const hotelVersion = hotelVersionRef.current
+    const isCurrentHotel = () => hotelVersionRef.current === hotelVersion
     setPreview(null)
     setErrors([])
     let text: string
     try {
       text = await readCsvText(file)
     } catch {
-      toast.error("ファイルを読み込めませんでした")
+      if (isCurrentHotel()) toast.error("ファイルを読み込めませんでした")
       return
     }
+    if (!isCurrentHotel()) return
     const parsed = parse(text)
     if (parsed.errors.length > 0) {
       setErrors(parsed.errors)
@@ -145,39 +150,46 @@ export function CsvImportCard<Row>({
     setChecking(true)
     try {
       const result = await submit(targetHotelId, parsed.rows, true)
-      if (hotelIdRef.current !== targetHotelId) return
+      if (!isCurrentHotel()) return
       setPreview({ hotelId: targetHotelId, fileName: file.name, rows: parsed.rows, ...result })
     } catch (err) {
-      if (hotelIdRef.current !== targetHotelId) return
+      if (!isCurrentHotel()) return
       if (err instanceof ApiClientError && err.fieldErrors.length > 0) {
         setErrors(toCsvErrors(err.fieldErrors))
       } else {
         toast.error(err instanceof ApiClientError ? err.message : "ファイルの確認に失敗しました")
       }
     } finally {
-      setChecking(false)
+      if (isCurrentHotel()) setChecking(false)
     }
   }
 
   const handleImport = async () => {
     if (!hotelId || !preview || preview.hotelId !== hotelId) return
+    const hotelVersion = hotelVersionRef.current
+    const isCurrentHotel = () => hotelVersionRef.current === hotelVersion
     setImporting(true)
     try {
       const result = await submit(preview.hotelId, preview.rows, false)
       toast.success(`${preview.rows.length}行を取り込みました`, {
         description: `${describe ? describe(result, "done") : `新規 ${result.created}${unit}・更新 ${result.updated}${unit}`}（${result.startDate} 〜 ${result.endDate}）`,
       })
-      reset()
-      onImported?.()
+      // 取り込みの完了を待つ間に別ホテルへ切り替わっていても、新しいホテルの確認状態を消さない
+      if (isCurrentHotel()) {
+        reset()
+        onImported?.()
+      }
     } catch (err) {
       if (err instanceof ApiClientError && err.fieldErrors.length > 0) {
-        setPreview(null)
-        setErrors(toCsvErrors(err.fieldErrors))
+        if (isCurrentHotel()) {
+          setPreview(null)
+          setErrors(toCsvErrors(err.fieldErrors))
+        }
       } else {
         toast.error(err instanceof ApiClientError ? err.message : "取り込みに失敗しました")
       }
     } finally {
-      setImporting(false)
+      if (isCurrentHotel()) setImporting(false)
     }
   }
 
