@@ -27,7 +27,7 @@ describe('findImportRowErrors（#82）', () => {
     )
     expect(errors).toEqual([
       { field: 'rows.1.soldRooms', message: '販売室数 120 がホテルの客室数 100 を超えています' },
-      { field: 'rows.2.date', message: '日付 2026-09-01 が 1 行目と重複しています' },
+      { field: 'rows.2.date', message: '日付 2026-09-01 が 2 行目と重複しています' },
       { field: 'rows.2.totalRevenue', message: '販売室数が0なのに室料売上があります' },
     ])
   })
