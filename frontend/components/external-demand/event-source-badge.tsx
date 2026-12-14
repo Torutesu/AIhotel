@@ -6,18 +6,8 @@
 import { ExternalLink } from "lucide-react"
 
 import { Badge } from "@/components/ui/badge"
+import { safeExternalUrl } from "@/lib/url"
 import type { Event as HotelEvent } from "@shared/types"
-
-/** sourceUrl は外部のページ。http(s) 以外（javascript: など）はリンクにしない */
-export function safeExternalUrl(url: string | null | undefined): string | null {
-  if (!url) return null
-  try {
-    const parsed = new URL(url)
-    return parsed.protocol === "https:" || parsed.protocol === "http:" ? parsed.toString() : null
-  } catch {
-    return null
-  }
-}
 
 export function EventSourceBadge({ event }: { event: Pick<HotelEvent, "name" | "source" | "sourceUrl"> }) {
   if (event.source !== "agent") return null

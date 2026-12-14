@@ -22,6 +22,7 @@ import {
   type CompetitorFormValues,
 } from "@/components/settings/competitor-dialog"
 import { api, ApiClientError, type CompetitorSetting } from "@/lib/api"
+import { safeExternalUrl } from "@/lib/url"
 import { MAX_COMPETITORS_PER_HOTEL, canManage as canManageRole, ROLE_LABELS } from "@shared/types"
 
 const LIMIT_REASON = `競合ホテルは最大${MAX_COMPETITORS_PER_HOTEL}件までです。不要な競合を削除してから追加してください`
@@ -160,7 +161,10 @@ export function CompetitorSection() {
               </thead>
               <tbody>
                 {competitors.map((competitor) => {
-                  const links = OTA_FIELDS.filter((f) => competitor.otaUrls?.[f.key])
+                  const links = OTA_FIELDS.flatMap((field) => {
+                    const url = safeExternalUrl(competitor.otaUrls?.[field.key])
+                    return url ? [{ ...field, url }] : []
+                  })
                   return (
                     <tr key={competitor.id} className="border-b align-top hover:bg-muted/50">
                       <td className="px-3 py-2 font-medium">{competitor.name}</td>
@@ -178,7 +182,7 @@ export function CompetitorSection() {
                             {links.map((field) => (
                               <a
                                 key={field.key}
-                                href={competitor.otaUrls?.[field.key] ?? "#"}
+                                href={field.url}
                                 target="_blank"
                                 rel="noopener noreferrer"
                                 className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs text-primary hover:underline"
