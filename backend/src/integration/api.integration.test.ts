@@ -703,6 +703,36 @@ describeIntegration('API 統合テスト', () => {
         expect(ids).toContain(HOTEL_B)
       })
 
+      it('GET /hotels はテナントごとの閲覧を残し、ホテル詳細の記録と独立している（R-3-10）', async () => {
+        const { resetPlatformAccessMemory } = await import('../services/auditService.js')
+        resetPlatformAccessMemory()
+        const countViews = (tenantId: string, entityId: string) =>
+          prisma.auditLog.count({ where: { tenantId, action: 'VIEW', entity: 'PlatformAccess', entityId } })
+
+        const beforeListA = await countViews(TENANT_A, TENANT_A)
+        const beforeListB = await countViews(TENANT_B, TENANT_B)
+        for (let i = 0; i < 2; i++) {
+          const res = await request(app).get('/api/v1/hotels').set('Authorization', `Bearer ${tokens.platformAdmin}`)
+          expect(res.status).toBe(200)
+        }
+        expect(await countViews(TENANT_A, TENANT_A)).toBe(beforeListA + 1)
+        expect(await countViews(TENANT_B, TENANT_B)).toBe(beforeListB + 1)
+
+        const listLog = await prisma.auditLog.findFirst({
+          where: { tenantId: TENANT_B, action: 'VIEW', entity: 'PlatformAccess', entityId: TENANT_B },
+          orderBy: { createdAt: 'desc' },
+        })
+        expect(listLog).toMatchObject({
+          newValue: { area: 'hotels', method: 'GET', path: '/api/v1/hotels', scope: 'hotel-list' },
+        })
+        expect((listLog?.newValue as { hotelCount?: number } | null)?.hotelCount).toBeGreaterThan(0)
+
+        const beforeDetail = await countViews(TENANT_B, HOTEL_B)
+        const detail = await request(app).get(`/api/v1/hotels/${HOTEL_B}`).set('Authorization', `Bearer ${tokens.platformAdmin}`)
+        expect(detail.status).toBe(200)
+        expect(await countViews(TENANT_B, HOTEL_B)).toBe(beforeDetail + 1)
+      })
+
       it('テナントのデータを開くと、そのテナントの監査ログに閲覧が残る（1時間・領域ごとに1回 — 要件書 I-5）', async () => {
         const { resetPlatformAccessMemory } = await import('../services/auditService.js')
         resetPlatformAccessMemory()
@@ -718,7 +748,7 @@ describeIntegration('API 統合テスト', () => {
         expect(logs[0]).toMatchObject({ entityId: HOTEL_B, newValue: { area: 'dashboard', method: 'GET', path: '/api/v1/dashboard/kpi' } })
         // テナントの利用者の閲覧は残さない
         await request(app).get(`/api/v1/dashboard/kpi?hotelId=${HOTEL_A}&year=2030&month=1`).set('Authorization', `Bearer ${tokens.admin}`)
-        expect(await prisma.auditLog.count({ where: { tenantId: TENANT_A, action: 'VIEW' } })).toBe(0)
+        expect(await prisma.auditLog.count({ where: { tenantId: TENANT_A, action: 'VIEW', entityId: HOTEL_A } })).toBe(0)
       })
 
       it('ADMIN が読めない他テナントのホテルを参照できる', async () => {

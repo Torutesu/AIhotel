@@ -143,6 +143,17 @@ export function apiAreaOf(path: string): string {
   return (v1 >= 0 ? segments[v1 + 1] : segments[0]) ?? ''
 }
 
+function rememberPlatformView(key: string, now: number): boolean {
+  const last = recentPlatformViews.get(key)
+  if (last !== undefined && now - last < PLATFORM_VIEW_INTERVAL_MS) return false
+  recentPlatformViews.set(key, now)
+  // 記憶が増え続けないよう、古いものを捨てる
+  if (recentPlatformViews.size > 5000) {
+    for (const [k, t] of recentPlatformViews) if (now - t >= PLATFORM_VIEW_INTERVAL_MS) recentPlatformViews.delete(k)
+  }
+  return true
+}
+
 /**
  * 運営（PLATFORM_ADMIN）がテナントのホテルのデータにアクセスしたことを監査ログに残す。
  * 1時間・領域ごとに1回（コンテナごとの記憶なので、複数台では台数分まで重なる）。
@@ -153,14 +164,7 @@ export async function recordPlatformAccess(
   now: number = Date.now()
 ): Promise<boolean> {
   const area = apiAreaOf(input.path)
-  const key = `${input.userId}|${input.hotelId}|${area}`
-  const last = recentPlatformViews.get(key)
-  if (last !== undefined && now - last < PLATFORM_VIEW_INTERVAL_MS) return false
-  recentPlatformViews.set(key, now)
-  // 記憶が増え続けないよう、古いものを捨てる
-  if (recentPlatformViews.size > 5000) {
-    for (const [k, t] of recentPlatformViews) if (now - t >= PLATFORM_VIEW_INTERVAL_MS) recentPlatformViews.delete(k)
-  }
+  if (!rememberPlatformView(`${input.userId}|${input.hotelId}|${area}`, now)) return false
   await writeAuditLog({
     tenantId: input.tenantId,
     userId: input.userId,
@@ -168,6 +172,45 @@ export async function recordPlatformAccess(
     entity: 'PlatformAccess',
     entityId: input.hotelId,
     newValue: { area, method: input.method, path: input.path.split('?')[0] },
+    ipAddress: input.ipAddress,
+    userAgent: input.userAgent,
+  })
+  return true
+}
+
+/**
+ * ホテル一覧のように1回の応答がテナント全体に及ぶ閲覧を残す。
+ * キーをホテル単位の記録と分け、一覧を見たあとのホテル詳細・業務画面の記録まで
+ * 1時間の間引きで消えないようにする。
+ */
+export async function recordPlatformTenantAccess(
+  input: {
+    userId: string
+    tenantId: string
+    method: string
+    path: string
+    scope: string
+    hotelCount?: number
+    ipAddress?: string
+    userAgent?: string
+  },
+  now: number = Date.now()
+): Promise<boolean> {
+  const area = apiAreaOf(input.path)
+  if (!rememberPlatformView(`${input.userId}|tenant:${input.tenantId}|${area}|${input.scope}`, now)) return false
+  await writeAuditLog({
+    tenantId: input.tenantId,
+    userId: input.userId,
+    action: 'VIEW',
+    entity: 'PlatformAccess',
+    entityId: input.tenantId,
+    newValue: {
+      area,
+      method: input.method,
+      path: input.path.split('?')[0],
+      scope: input.scope,
+      ...(input.hotelCount !== undefined && { hotelCount: input.hotelCount }),
+    },
     ipAddress: input.ipAddress,
     userAgent: input.userAgent,
   })
