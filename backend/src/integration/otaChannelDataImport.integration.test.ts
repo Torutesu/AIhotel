@@ -189,6 +189,22 @@ describeIntegration('チャネル別の日次実績の取り込み（R-4-4）', 
     expect(await prisma.otaChannelData.count({ where: { hotelId: HOTEL_A, date: dateOnly('2026-08-05') } })).toBe(0)
   })
 
+  it('保存済みのほかのチャネルを含めた合計が客室数を超える修正は止まる', async () => {
+    // この時点で 2026-08-01 は RAKUTEN 50・JALAN 30（合計80）。JALAN を 60 にすると取り込み後の合計は110
+    const res = await post(tokens.manager, {
+      hotelId: HOTEL_A,
+      rows: [{ date: '2026-08-01', channel: 'JALAN', roomsSold: 60 }],
+    })
+    expect(res.status).toBe(400)
+    expect(res.body.errors).toEqual(
+      expect.arrayContaining([
+        { field: 'rows.0.roomsSold', message: '日付 2026-08-01 の販売室数の合計 110 がホテルの客室数 100 を超えています' },
+      ])
+    )
+    const saved = await prisma.otaChannelData.findFirstOrThrow({ where: { hotelId: HOTEL_A, date: dateOnly('2026-08-01'), channel: 'JALAN' } })
+    expect(saved.roomsSold).toBe(30)
+  })
+
   it('連携キーの受け口でも同じ契約で取り込み、受信記録と監査ログに残る', async () => {
     const res = await request(app)
       .post('/api/v1/integrations/imports/ota-channel-data')

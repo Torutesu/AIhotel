@@ -370,12 +370,14 @@ export async function importOtaChannelDataService(input: ImportOtaChannelDataInp
     errors.duplicate(index, 'channel', `${row.date}:${master.code}`, `日付 ${row.date}・チャネル「${master.code}」`, 'date-channel')
     rows.push({ row, index, date, channel: master.code })
   })
-  // optional 項目の「送らなければ残す」を決めるため、同じキーの既存の値を先に読む
+  // optional 項目の「送らなければ残す」を決めるため、同じキーの既存の値を先に読む。
+  // 室数の上限はチャネルごとではなく日付の合計で見るので、対象日の保存済みの行はほかのチャネルも読む
+  const inputDates = [...new Set(rows.map(({ date }) => date))]
   const existingRows = await prisma.otaChannelData.findMany({
     where: {
       tenantId: hotel.tenantId,
       hotelId: hotel.id,
-      OR: rows.map(({ date, channel }) => ({ date, channel })),
+      date: { in: inputDates },
     },
     select: { date: true, channel: true, roomsSold: true, revenue: true },
   })
@@ -383,7 +385,6 @@ export async function importOtaChannelDataService(input: ImportOtaChannelDataInp
   const existingByKey = new Map(existingRows.map((existing) => [keyOf(existing.date, existing.channel), existing]))
 
   const mergedErrors = new RowErrors()
-  const roomsByDate = new Map<string, number>()
   for (const { row, index, date, channel } of rows) {
     const existing = existingByKey.get(keyOf(date, channel))
     if (row.roomsSold === undefined && row.revenue === undefined && row.campaignFlag === undefined) {
@@ -401,7 +402,21 @@ export async function importOtaChannelDataService(input: ImportOtaChannelDataInp
     if (roomsSold === 0 && revenue != null && revenue > 0) {
       mergedErrors.add(index, 'revenue', '販売室数が0なのに室料売上があります')
     }
-    if (roomsSold != null) roomsByDate.set(row.date, (roomsByDate.get(row.date) ?? 0) + roomsSold)
+  }
+
+  // 既存の値に今回の差分を足した、取り込み後の日付ごとの合計で確かめる。
+  // 1チャネルだけの修正でも、保存済みのほかのチャネルを数え漏らさないようにする
+  const roomsByDate = new Map<string, number>()
+  for (const existing of existingRows) {
+    const date = existing.date.toISOString().slice(0, 10)
+    roomsByDate.set(date, (roomsByDate.get(date) ?? 0) + (existing.roomsSold ?? 0))
+  }
+  for (const { row, date, channel } of rows) {
+    const key = keyOf(date, channel)
+    const beforeRooms = existingByKey.get(key)?.roomsSold ?? null
+    const afterRooms = row.roomsSold !== undefined ? row.roomsSold : beforeRooms
+    const dateKey = date.toISOString().slice(0, 10)
+    roomsByDate.set(dateKey, (roomsByDate.get(dateKey) ?? 0) + (afterRooms ?? 0) - (beforeRooms ?? 0))
   }
   for (const [date, total] of roomsByDate) {
     if (total > hotel.totalRooms) {
@@ -416,7 +431,7 @@ export async function importOtaChannelDataService(input: ImportOtaChannelDataInp
     hotel,
     dryRun: input.dryRun,
     dates: rows.map(({ row }) => row.date),
-    existing: existingRows.length,
+    existing: rows.filter(({ date, channel }) => existingByKey.has(keyOf(date, channel))).length,
     write: async (tx) => {
       for (const [index, { row, date, channel }] of rows.entries()) {
         const values = otaChannelImportValues(row, existingByKey.get(keyOf(date, channel)))
