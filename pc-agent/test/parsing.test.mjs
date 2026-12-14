@@ -57,6 +57,10 @@ test('設定: コメントを書け、足りない項目はまとめて知らせ
   )
   assert.equal(ok.workDir, '/srv/agent/work')
   assert.deepEqual(ok.datasets.map((d) => d.kind), ['daily-data', 'reservations'])
+  assert.throws(
+    () => validateConfig({ apiBaseUrl: 'https://stg.example.com', outboxMaxDays: 'abc', datasets: [{ kind: 'daily-data', file: 'd.csv', columns: {} }] }, '/tmp/config.json'),
+    /outboxMaxDays/
+  )
 })
 
 test('個人情報らしい見出しを見分ける', () => {

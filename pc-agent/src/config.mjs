@@ -89,6 +89,13 @@ export function validateConfig(raw, configPath) {
   if (!['none', 'file', 'daily-data'].includes(bd.type) || (bd.type === 'file' && typeof bd.path !== 'string')) {
     problems.push('businessDate は none・file（path が要る）・daily-data のどれかにしてください')
   }
+  const maxSourceAgeHours = Number(c.maxSourceAgeHours ?? 24)
+  const outboxMaxDays = Number(c.outboxMaxDays ?? 14)
+  const logRetentionDays = Number(c.logRetentionDays ?? 400)
+  for (const [name, value] of /** @type {Array<[string, number]>} */ ([['maxSourceAgeHours', maxSourceAgeHours], ['outboxMaxDays', outboxMaxDays], ['logRetentionDays', logRetentionDays]])) {
+    // NaN だと期限の比較が全部falseになり、古いCSV・未送信データ・ログが残り続ける
+    if (!Number.isFinite(value) || value <= 0) problems.push(`${name} は0より大きい数で書いてください`)
+  }
   if (!Array.isArray(c.datasets) || c.datasets.length === 0) problems.push('datasets に送るデータを1つ以上書いてください')
   const seen = new Set()
   for (const [i, d] of (Array.isArray(c.datasets) ? c.datasets : []).entries()) {
@@ -109,9 +116,9 @@ export function validateConfig(raw, configPath) {
     workDir: abs(c.workDir ?? './work'),
     stateDir: abs(c.stateDir ?? './state'),
     afterSend: c.afterSend === 'keep' ? 'keep' : 'delete',
-    maxSourceAgeHours: Number(c.maxSourceAgeHours ?? 24),
-    outboxMaxDays: Number(c.outboxMaxDays ?? 14),
-    logRetentionDays: Number(c.logRetentionDays ?? 400),
+    maxSourceAgeHours,
+    outboxMaxDays,
+    logRetentionDays,
     businessDate: bd,
     datasets: [...c.datasets].sort((a, b) => DATASETS[a.kind].order - DATASETS[b.kind].order),
     configPath,
