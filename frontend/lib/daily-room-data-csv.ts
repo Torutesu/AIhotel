@@ -67,7 +67,9 @@ export function parseDailyRoomDataCsv(text: string): { rows: DailyRoomDataCsvRow
         else if (label !== "室料売上" && !Number.isInteger(parsed.value)) problems.push(`${label}は整数で入力してください`)
       }
     }
-    if (![priceRank, price1P, price2P, price3P, soldRooms, revenue].some((parsed) => parsed.present && parsed.value !== null && !Number.isNaN(parsed.value))) {
+    // 列があって空欄なら「消す」修正なので、値が無くても列そのものは実績項目として扱う。
+    // 新規行として実績が足りるかは、保存済みの値を見られる backend 側で判定する
+    if (![priceRank, price1P, price2P, price3P, soldRooms, revenue].some((parsed) => parsed.present)) {
       problems.push("料金ランク・人数別料金・販売室数・室料売上のどれか1つは入力してください")
     }
     if (priceRank.present && priceRank.value !== null && !Number.isNaN(priceRank.value) && priceRank.value < 1) {

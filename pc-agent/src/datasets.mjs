@@ -263,7 +263,9 @@ export function buildPayloads(rows, opts, now = new Date()) {
 
   if (opts.kind === 'daily-room-data') {
     const metrics = ['priceRank', 'price1P', 'price2P', 'price3P', 'soldRooms', 'revenue']
-    const empty = rows.filter((row) => !metrics.some((key) => row[key] !== null && row[key] !== undefined))
+    // 列があって空なら null（消す）の修正なので、項目が row に載っているかで見る。
+    // 新規行として実績が足りるかは、保存済みの値を見られるサーバー側で判定する
+    const empty = rows.filter((row) => !metrics.some((key) => key in row))
     if (empty.length > 0) throw new Error(`部屋タイプ別の実績で、料金ランク・人数別料金・販売室数・室料売上のどれも無い行が ${empty.length} 件あります`)
   }
 

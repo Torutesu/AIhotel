@@ -20,12 +20,23 @@ describe("parseDailyRoomDataCsv（R-4-4）", () => {
     expect(parsed.rows[0]).toMatchObject({ priceRank: null, soldRooms: 30 })
   })
 
-  it("実績項目が1つも無い行と形式の誤りを行番号で返す", () => {
-    const parsed = parseDailyRoomDataCsv("日付,部屋タイプコード,料金ランク,販売室数\n2026-09-01,STD,,\n9月1日,STD,12,10\n")
-    expect(parsed.rows).toEqual([])
-    expect(parsed.errors).toEqual([
+  it("料金だけを消す修正は空欄のまま送れる", () => {
+    const parsed = parseDailyRoomDataCsv("日付,部屋タイプコード,料金ランク\n2026-09-01,STD,\n")
+    expect(parsed.errors).toEqual([])
+    expect(parsed.rows).toEqual([{ date: "2026-09-01", roomTypeCode: "STD", priceRank: null }])
+  })
+
+  it("実績項目の列が無い行と形式の誤りを行番号で返す", () => {
+    const noMetrics = parseDailyRoomDataCsv("日付,部屋タイプコード\n2026-09-01,STD\n")
+    expect(noMetrics.rows).toEqual([])
+    expect(noMetrics.errors).toEqual([
       { line: 2, message: "料金ランク・人数別料金・販売室数・室料売上のどれか1つは入力してください" },
-      { line: 3, message: "日付は YYYY-MM-DD または YYYY/M/D 形式で入力してください" },
+    ])
+
+    const invalidDate = parseDailyRoomDataCsv("日付,部屋タイプコード,料金ランク\n9月1日,STD,12\n")
+    expect(invalidDate.rows).toEqual([])
+    expect(invalidDate.errors).toEqual([
+      { line: 2, message: "日付は YYYY-MM-DD または YYYY/M/D 形式で入力してください" },
     ])
   })
 
