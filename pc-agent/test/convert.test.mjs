@@ -242,3 +242,20 @@ test('既存値を残す取り込みでも、必須列が短く切れていれ�
   assert.deepEqual(rows, [])
   assert.equal(errors[0].field, 'channel')
 })
+
+test('既存値を残す取り込みでは、sum の列が行に無ければ送らない', () => {
+  const table = {
+    headers: ['宿泊日', 'チャネル', '販売室数', '室料A', '室料B'],
+    records: [
+      { cells: ['2026/12/01', 'RAKUTEN', '30'], line: 2 },
+      { cells: ['2026/12/01', 'RAKUTEN', '30', '', ''], line: 3 },
+    ],
+  }
+  const columns = { date: '宿泊日', channel: 'チャネル', roomsSold: '販売室数', revenue: { sum: ['室料A', '室料B'] } }
+  const omitted = convertRows(table, columns, DATASETS['ota-channel-data'].fields, [], true)
+  assert.equal(Object.hasOwn(omitted.rows[0], 'revenue'), false)
+  assert.equal(omitted.rows[1].revenue, null)
+
+  const legacy = convertRows(table, columns, DATASETS['ota-channel-data'].fields)
+  assert.equal(legacy.rows[0].revenue, null)
+})
