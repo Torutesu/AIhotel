@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { api } from "./index"
+import { ApiClientError, api } from "./index"
 import type { ReservationImportResult, ReservationImportRow } from "./externalSignals"
 
 function ok(data: unknown, status = 200): Response {
@@ -9,6 +9,15 @@ function ok(data: unknown, status = 200): Response {
     status,
     headers: new Headers(),
     json: async () => ({ success: true, data }),
+  } as Response
+}
+
+function fail(status: number, error: string, errors: Array<{ field: string; message: string }> = []): Response {
+  return {
+    ok: false,
+    status,
+    headers: new Headers(),
+    json: async () => ({ success: false, error, errors }),
   } as Response
 }
 
@@ -89,5 +98,27 @@ describe("importReservations の分割送信", () => {
     for (const c of calls) {
       expect(new TextEncoder().encode(JSON.stringify(c)).length).toBeLessThan(1024 * 1024)
     }
+  })
+
+  it("後ろの chunk の行エラーはCSV全体の行番号に直す", async () => {
+    const rows = Array.from({ length: 1500 }, (_, i) => row(i, true))
+    let firstChunkRows = 0
+    fetchMock.mockImplementation(async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as { rows: unknown[]; batch?: { chunkIndex: number; chunkCount: number } }
+      if (body.batch?.chunkIndex === 0) {
+        firstChunkRows = body.rows.length
+        return ok({ batch: body.batch, receivedChunks: 1 }, 202)
+      }
+      return fail(400, "入力エラー", [{ field: "rows.3.channel", message: "チャネルは100文字以内で入力してください" }])
+    })
+
+    const error = await api.importReservations("hotel-1", "2026-11-01", "2026-11-30", rows, true).catch((e) => e)
+
+    expect(error).toBeInstanceOf(ApiClientError)
+    expect(firstChunkRows).toBeGreaterThan(0)
+    expect((error as ApiClientError).fieldErrors[0]).toEqual({
+      field: `rows.${firstChunkRows + 3}.channel`,
+      message: "チャネルは100文字以内で入力してください",
+    })
   })
 })

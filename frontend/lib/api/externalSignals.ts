@@ -2,7 +2,7 @@
 // 読み取りの API はデモモード（バックエンド未接続）でサンプル（demo-external-signals.ts）に切り替わる。
 // 保存・取り込み・立ち上げは他の取り込みと同じく実 API だけ（デモ表示中は「保存できません」の案内になる）。
 
-import { rawRequest, withDemoFallback } from "./client"
+import { ApiClientError, rawRequest, withDemoFallback } from "./client"
 import {
   mockDailyBudgets,
   mockDemandIndex,
@@ -198,6 +198,20 @@ function isReservationImportPending(value: ReservationImportResult | Reservation
   return typeof (value as ReservationImportPending).receivedChunks === "number"
 }
 
+/** chunk 内の rows.N を、CSV全体での行番号に直す（CSV取り込みカードが全体の行番号で表示するため） */
+function withReservationImportRowOffset(error: unknown, rowOffset: number): unknown {
+  if (!(error instanceof ApiClientError) || rowOffset === 0) return error
+  return new ApiClientError(
+    error.status,
+    error.message,
+    error.isBackendUnreachable,
+    error.fieldErrors.map((fieldError) => ({
+      ...fieldError,
+      field: fieldError.field.replace(/^rows\.(\d+)/, (_match, index) => `rows.${Number(index) + rowOffset}`),
+    })),
+  )
+}
+
 export const externalSignalsEndpoints = {
   forecastReadiness(hotelId: string): Promise<ForecastReadiness> {
     return withDemoFallback(
@@ -271,19 +285,25 @@ export const externalSignalsEndpoints = {
 
     const chunks = chunkReservationImportRows(rows)
     const batch = { id: reservationImportBatchId(), chunkCount: chunks.length, stayFrom, stayTo }
+    let rowOffset = 0
     for (const [chunkIndex, chunkRows] of chunks.entries()) {
-      const result = await rawRequest<ReservationImportResult | ReservationImportPending>("/api/v1/imports/reservations", {
-        method: "POST",
-        body: JSON.stringify({
-          hotelId,
-          stayFrom,
-          stayTo,
-          rows: chunkRows,
-          dryRun,
-          batch: { ...batch, chunkIndex },
-        }),
-      })
-      if (!isReservationImportPending(result)) return result
+      try {
+        const result = await rawRequest<ReservationImportResult | ReservationImportPending>("/api/v1/imports/reservations", {
+          method: "POST",
+          body: JSON.stringify({
+            hotelId,
+            stayFrom,
+            stayTo,
+            rows: chunkRows,
+            dryRun,
+            batch: { ...batch, chunkIndex },
+          }),
+        })
+        if (!isReservationImportPending(result)) return result
+      } catch (error) {
+        throw withReservationImportRowOffset(error, rowOffset)
+      }
+      rowOffset += chunkRows.length
     }
     throw new Error("分割取り込みの結果を受け取れませんでした")
   },
