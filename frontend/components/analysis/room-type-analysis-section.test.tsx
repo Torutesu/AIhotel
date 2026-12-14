@@ -86,4 +86,35 @@ describe("RoomTypeAnalysisSection", () => {
     expect(await screen.findByTestId("room-type-composition-table")).toBeTruthy()
     expect(screen.queryByText(/部屋タイプ別の実績はまだありません/)).toBeNull()
   })
+
+  it("予約明細に部屋タイプが無く登録タイプが全部0なら空状態を出す", async () => {
+    mocks.roomTypeBreakdown.mockResolvedValue({
+      hotelId: "hotel-a",
+      year: 2026,
+      month: 8,
+      actualDays: 31,
+      source: "reservations",
+      roomTypes: [
+        {
+          roomTypeId: "t1",
+          name: "スタンダード",
+          code: "STD",
+          count: 10,
+          soldRooms: 0,
+          revenue: 0,
+          adr: null,
+          occupancy: 0,
+          revenueShare: 0,
+          roomsShare: 0,
+          lastYearSoldRooms: null,
+          lastYearRevenue: null,
+          revenueYoy: null,
+        },
+      ],
+    })
+    render(<RoomTypeAnalysisSection targetPeriod="2026-08" />)
+
+    expect(await screen.findByText(/部屋タイプ別の実績はまだありません/)).toBeTruthy()
+    expect(screen.queryByTestId("room-type-composition-table")).toBeNull()
+  })
 })
