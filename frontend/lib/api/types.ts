@@ -868,12 +868,12 @@ export interface RoomTypeBreakdown {
     name: string
     code: string
     count: number
-    soldRooms: number
+    soldRooms: number | null
     revenue: number
     adr: number | null
     occupancy: number | null
     revenueShare: number
-    roomsShare: number
+    roomsShare: number | null
     lastYearSoldRooms: number | null
     lastYearRevenue: number | null
     /** 室料売上の前年同月比（%） */

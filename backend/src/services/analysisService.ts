@@ -305,13 +305,14 @@ export interface RoomTypeRow {
   name: string
   code: string
   count: number
-  soldRooms: number
+  /** 行はあるのに室数が無ければ不明（0室と混ぜない） */
+  soldRooms: number | null
   revenue: number
   adr: number | null
   /** その部屋タイプの室数に対する稼働率（実績日数ぶん） */
   occupancy: number | null
   revenueShare: number
-  roomsShare: number
+  roomsShare: number | null
   lastYearSoldRooms: number | null
   lastYearRevenue: number | null
   /** 室料売上の前年同月比（%） */
@@ -329,7 +330,8 @@ export function aggregateRoomTypes(
     const mine = list.filter((r) => r.roomTypeId === id)
     return {
       count: mine.length,
-      soldRooms: mine.reduce((a, r) => a + (r.soldRooms ?? 0), 0),
+      // 実績行があるのに室数の無いものは「不明」。0室として足すと、売上だけの取り込みが0%稼働に見える
+      soldRooms: mine.some((r) => r.soldRooms == null) ? null : mine.reduce((a, r) => a + (r.soldRooms ?? 0), 0),
       revenue: mine.reduce((a, r) => a + (r.revenue ?? 0), 0),
     }
   }
@@ -337,7 +339,7 @@ export function aggregateRoomTypes(
   const listed = new Set(roomTypes.map((t) => t.id))
   const shown = rows.filter((r) => listed.has(r.roomTypeId))
   const totalRevenue = shown.reduce((a, r) => a + (r.revenue ?? 0), 0)
-  const totalRooms = shown.reduce((a, r) => a + (r.soldRooms ?? 0), 0)
+  const totalRooms = shown.some((r) => r.soldRooms == null) ? null : shown.reduce((a, r) => a + (r.soldRooms ?? 0), 0)
   return roomTypes.map((t) => {
     const { soldRooms, revenue } = sumOf(rows, t.id)
     const ly = sumOf(lastYearRows, t.id)
@@ -349,10 +351,10 @@ export function aggregateRoomTypes(
       count: t.count,
       soldRooms,
       revenue: Math.round(revenue),
-      adr: soldRooms > 0 ? Math.round(revenue / soldRooms) : null,
-      occupancy: capacity > 0 ? Math.round((soldRooms / capacity) * 1000) / 1000 : null,
+      adr: soldRooms != null && soldRooms > 0 ? Math.round(revenue / soldRooms) : null,
+      occupancy: soldRooms != null && capacity > 0 ? Math.round((soldRooms / capacity) * 1000) / 1000 : null,
       revenueShare: sharePercent(revenue, totalRevenue),
-      roomsShare: sharePercent(soldRooms, totalRooms),
+      roomsShare: soldRooms == null || totalRooms == null ? null : sharePercent(soldRooms, totalRooms),
       lastYearSoldRooms: ly.count > 0 ? ly.soldRooms : null,
       lastYearRevenue: ly.count > 0 ? Math.round(ly.revenue) : null,
       revenueYoy: ly.count > 0 ? yoyPercent(revenue, ly.revenue) : null,

@@ -78,11 +78,11 @@ export async function buildAnalysisFacts(hotelId: string, year: number, month: n
       revenueYoyPct: c.revenueYoy,
     })),
     roomTypes: roomTypes.roomTypes
-      .filter((t) => t.soldRooms > 0)
+      .filter((t) => (t.soldRooms ?? 0) > 0)
       .map((t) => ({
         name: t.name,
         rooms: t.count,
-        soldRooms: t.soldRooms,
+        soldRooms: t.soldRooms ?? 0,
         adr: t.adr,
         occupancyPct: pct(t.occupancy),
         revenueSharePct: t.revenueShare,

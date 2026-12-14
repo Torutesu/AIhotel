@@ -74,6 +74,15 @@ describe('aggregateRoomTypes（#88）', () => {
     expect(rows[1]).toMatchObject({ soldRooms: 0, revenue: 0, adr: null, occupancy: 0, revenueShare: 0, lastYearRevenue: null, revenueYoy: null })
   })
 
+  it('実績行があるのに販売室数が無いときは、0室ではなく不明にする', () => {
+    const rows = aggregateRoomTypes(
+      [{ id: 't1', name: 'ツイン', code: 'TWN', count: 10 }],
+      [{ roomTypeId: 't1', soldRooms: null, revenue: 160_000 }],
+      1
+    )
+    expect(rows[0]).toMatchObject({ soldRooms: null, revenue: 160_000, adr: null, occupancy: null, revenueShare: 100, roomsShare: null })
+  })
+
   it('一覧に無い（無効にした）部屋タイプの実績は構成比の分母に入れない', () => {
     const rows = aggregateRoomTypes(
       [{ id: 't1', name: 'ツイン', code: 'TWN', count: 10 }],
