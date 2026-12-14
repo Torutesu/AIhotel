@@ -278,3 +278,20 @@ test('review-scores: 行が短く終わった任意項目は送らず、末尾�
   ])
   assert.equal('reviewCount' in rows[0], false)
 })
+
+test('review-scores: concat の一部が行に無ければ口コミ件数を送らない', () => {
+  const table = {
+    headers: ['取得日', '取得元', '評価点', '件数A', '件数B'],
+    records: [
+      { cells: ['2026/12/01', 'rakuten', '4.2'], line: 2 },
+      { cells: ['2026/12/01', 'google', '4.1', '12'], line: 3 },
+      { cells: ['2026/12/01', 'jalan', '4.0', '', ''], line: 4 },
+    ],
+  }
+  const columns = { capturedDate: '取得日', source: '取得元', score: '評価点', reviewCount: { concat: ['件数A', '件数B'], separator: '' } }
+  const { rows, errors } = convertRows(table, columns, DATASETS['review-scores'].fields, [], true)
+  assert.deepEqual(errors, [])
+  assert.equal('reviewCount' in rows[0], false)
+  assert.equal('reviewCount' in rows[1], false)
+  assert.equal(rows[2].reviewCount, null)
+})

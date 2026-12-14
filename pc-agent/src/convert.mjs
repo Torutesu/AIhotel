@@ -120,6 +120,8 @@ function pick(spec, cells, headers, preserveMissing = false) {
   if (typeof spec === 'string') return cell(spec)
   if ('value' in spec) return spec.value
   if ('concat' in spec) {
+    // つなぐ元の列が行に残っていないと、一部だけの値を送ってしまう。既存値を残す取り込みでは送らない
+    if (preserveMissing && spec.concat.some((c) => cell(c) === undefined)) return undefined
     const parts = spec.concat.map((c) => (cell(c) ?? '').trim()).filter((p) => p !== '')
     return parts.join(spec.separator ?? '-')
   }
