@@ -154,6 +154,8 @@ export interface AiSummary {
   id: string
   section: string
   content: string
+  /** 生成に使ったモデル。seed/demo で始まるものはデモ用の固定文 */
+  modelVersion?: string | null
   generatedAt: string
 }
 

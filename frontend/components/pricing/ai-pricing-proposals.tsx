@@ -8,6 +8,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { ErrorState } from "@/components/error-state"
 import { PROPOSAL_LEVEL_STYLE } from "@/components/pricing/pricing-constants"
 import { useApiQuery } from "@/hooks/use-api-query"
+import { isSampleAiSummary } from "@/lib/ai-summary"
 import { api, type AiSummary } from "@/lib/api"
 
 export type PricingProposal = { level: "high" | "medium" | "low"; text: string }
@@ -41,7 +42,9 @@ export function AiPricingProposals({ hotelId }: { hotelId: string | null }) {
         <CardTitle className="flex flex-wrap items-center gap-2 text-base font-medium">
           AI価格最適化の提案
           {query.data && (
-            <span className="text-xs font-normal text-muted-foreground">（{formatGeneratedAt(query.data.generatedAt)} に AI が作成）</span>
+            <span className="text-xs font-normal text-muted-foreground">
+              （{isSampleAiSummary(query.data) ? `${formatGeneratedAt(query.data.generatedAt)} のデモ用サンプル文` : `${formatGeneratedAt(query.data.generatedAt)} に AI が作成`}）
+            </span>
           )}
         </CardTitle>
       </CardHeader>

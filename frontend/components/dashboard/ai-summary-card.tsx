@@ -1,11 +1,12 @@
 "use client"
 
 // ダッシュボードのAI解説（U-15 で dashboard-tab.tsx から分割）
-// GET /dashboard/ai-summary の実データ（現在は seed の AiComment）。
+// GET /dashboard/ai-summary の実データ。seed・デモ用の固定文はサンプルと明示する。
 // 当月だけでなく先々（翌月以降）の見通しも知らせる（PDF a01）。本文の行頭の【当月】【先々】は見出しとして表示する。
 
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
+import { isSampleAiSummary } from "@/lib/ai-summary"
 import type { AiSummary } from "@/lib/api"
 
 /** 本文を段落に分け、行頭の【…】を見出しとして取り出す（純関数） */
@@ -42,6 +43,11 @@ export function AiSummaryCard({ summary, loading }: AiSummaryCardProps) {
           </div>
         ) : summary?.content ? (
           <>
+            {isSampleAiSummary(summary) && (
+              <p className="mb-2 rounded-md border border-amber-300 bg-amber-50 px-2 py-1 text-xs text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
+                これはデモ用のサンプル文で、AI が作成した解説ではありません。
+              </p>
+            )}
             {/* 本文は160px以内。長い解説は枠内でスクロールする */}
             <div role="region" aria-label="AI解説の本文" tabIndex={0} className="max-h-40 space-y-2 overflow-y-auto overscroll-contain text-sm leading-relaxed">
               {splitSummaryParagraphs(summary.content).map((p, i) => (

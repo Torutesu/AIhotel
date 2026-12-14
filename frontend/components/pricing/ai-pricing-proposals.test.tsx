@@ -55,4 +55,28 @@ describe("AiPricingProposals / AiOutlookCard", () => {
     expect(screen.getByText("【総合見通し】")).toBeInTheDocument()
     expect(mocks.aiSummary).toHaveBeenCalledWith("h1", "external-outlook")
   })
+
+  it("seed・demo の固定文は AI が作ったと書かずサンプルと出す", async () => {
+    mocks.aiSummary.mockResolvedValueOnce({
+      id: "3",
+      section: "pricing",
+      content: JSON.stringify([{ level: "high", text: "サンプルの提案です。" }]),
+      modelVersion: "seed-v1",
+      generatedAt: "2026-11-13T06:00:00.000Z",
+    })
+    const { unmount } = render(<AiPricingProposals hotelId="h1" />)
+    expect(await screen.findByText(/デモ用サンプル文/)).toBeInTheDocument()
+    expect(screen.queryByText(/に AI が作成/)).toBeNull()
+    unmount()
+
+    mocks.aiSummary.mockResolvedValueOnce({
+      id: "4",
+      section: "external-outlook",
+      content: "【総合見通し】サンプルです。",
+      modelVersion: "demo-v1",
+      generatedAt: "2026-11-13T06:00:00.000Z",
+    })
+    render(<AiOutlookCard hotelId="h1" />)
+    expect(await screen.findByText(/デモ用サンプル文/)).toBeInTheDocument()
+  })
 })

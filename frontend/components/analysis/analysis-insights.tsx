@@ -11,6 +11,7 @@ import { ErrorState } from "@/components/error-state"
 import { formatGeneratedAt } from "@/components/pricing/ai-pricing-proposals"
 import { useAuth } from "@/components/auth-provider"
 import { useApiQuery } from "@/hooks/use-api-query"
+import { isSampleAiSummary } from "@/lib/ai-summary"
 import { api, type AiSummary } from "@/lib/api"
 
 export const INSIGHT_SEGMENTS = ["部屋タイプ", "利用人数", "チャネル", "日のタイプ"] as const
@@ -88,7 +89,11 @@ export function AnalysisInsightsBody({
   return (
     <>
       {children(insights, query.data.generatedAt)}
-      <p className="text-[10px] text-muted-foreground">{formatGeneratedAt(query.data.generatedAt)} に AI が当月の集計から作成</p>
+      <p className="text-[10px] text-muted-foreground">
+        {isSampleAiSummary(query.data)
+          ? `${formatGeneratedAt(query.data.generatedAt)} のデモ用サンプル文`
+          : `${formatGeneratedAt(query.data.generatedAt)} に AI が当月の集計から作成`}
+      </p>
     </>
   )
 }
