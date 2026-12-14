@@ -4,13 +4,13 @@ import { NotFoundError } from '../../middlewares/errorHandler.js'
 import { loadBudgetStances } from '../budgetStance.js'
 import { getDemandIndexService } from '../externalSignals/demandIndex.js'
 import { travelSeasonsOf, TRAVEL_SEASON_LABELS } from '../../lib/travelSeasons.js'
-import { isDemoTenant, measureDataFreshnessService } from '../dataFreshnessService.js'
+import { measureDataFreshnessService } from '../dataFreshnessService.js'
+import { staleDataFacts, type StaleDataFacts } from './staleData.js'
 
 // AI 解説の材料（D-13）。Claude に渡す「事実の束」を DB から決まった形で作る。
 // 文章の中の数字は、ここに入れた値からしか使わせない（作文の段階で数字を作らせない）。純粋な読み出しだけで、書き込まない。
 
 const iso = (d: Date) => d.toISOString().slice(0, 10)
-const jstDateTime = (d: Date) => new Date(d.getTime() + 9 * 3_600_000).toISOString().slice(0, 16).replace('T', ' ')
 const pct = (v: number | null | undefined) => (v == null ? null : Math.round(v * 1000) / 10)
 
 export interface MonthFact {
@@ -39,17 +39,7 @@ export interface HotelFacts {
   events: Array<{ name: string; period: string; impact: string | null; source: string }>
   newHotelOpenings: Array<{ name: string; openingDate: string; rooms: number | null }>
   /** 予約・日次実績の取り込みが止まっているときだけ入れる（#144） */
-  staleData: {
-    /** 最後に取り込んだ時点（JST。「2026-12-09 09:00」） */
-    latestBookingAt: string | null
-    /** 実績のある最後の日（「2026-12-09」） */
-    latestActualDate: string | null
-    bookingAgeDays: number | null
-    actualLagDays: number | null
-    staleBooking: boolean
-    staleActuals: boolean
-    reasons: string[]
-  } | null
+  staleData: StaleDataFacts | null
 }
 
 const WEEKDAYS = ['日', '月', '火', '水', '木', '金', '土']
@@ -147,17 +137,7 @@ export async function buildHotelFacts(hotelId: string, today: Date): Promise<Hot
     }
   })
 
-  const staleData = !isDemoTenant(hotel.tenant) && freshness.reasons.length > 0
-    ? {
-        latestBookingAt: freshness.latestBookingAt ? jstDateTime(freshness.latestBookingAt) : null,
-        latestActualDate: freshness.latestActualDate ? iso(freshness.latestActualDate) : null,
-        bookingAgeDays: freshness.bookingAgeDays,
-        actualLagDays: freshness.actualLagDays,
-        staleBooking: freshness.staleBooking,
-        staleActuals: freshness.staleActuals,
-        reasons: freshness.reasons,
-      }
-    : null
+  const staleData = staleDataFacts(freshness, hotel.tenant)
 
   const period = (a: Date, b: Date) => (iso(a) === iso(b) ? iso(a) : `${iso(a)}〜${iso(b)}`)
   return {

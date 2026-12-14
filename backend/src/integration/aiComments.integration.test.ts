@@ -117,6 +117,9 @@ describeIntegration('AI 解説の生成（D-13）', () => {
     expect(stale.staleData).toMatchObject({ bookingAgeDays: 5, staleBooking: true, staleActuals: false, latestActualDate: null })
     expect(stale.staleData?.latestBookingAt).toMatch(/^\d{4}-\d{2}-\d{2} 09:00$/)
     expect(stale.staleData?.reasons[0]).toContain('予約の取り込みが 5 日前で止まっています')
+
+    const staleAnalysis = await analysis.buildAnalysisFacts(STALE_HOTEL, today.getUTCFullYear(), today.getUTCMonth() + 1, today)
+    expect(staleAnalysis.staleData?.staleBooking).toBe(true)
   })
 
   it('3つのセクションを保存し、価格の提案は JSON の配列。古い解説は消す', async () => {
@@ -176,7 +179,7 @@ describeIntegration('AI 解説の生成（D-13）', () => {
 
   it('分析インサイト: 材料が無ければ呼び出さない', () => {
     expect(
-      analysis.hasAnalysisFacts({ hotelName: 'x', month: 'x', today: 'x', channels: [], roomTypes: [], guestCounts: [], leadTimes: [], dayTypes: [] }),
+      analysis.hasAnalysisFacts({ hotelName: 'x', month: 'x', today: 'x', channels: [], roomTypes: [], guestCounts: [], leadTimes: [], dayTypes: [], staleData: null }),
     ).toBe(false)
   })
 })
