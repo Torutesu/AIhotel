@@ -136,7 +136,7 @@ function pick(spec, cells, headers, preserveMissing = false) {
     return any ? String(total) : ''
   }
   const rawCell = cell(spec.column)
-  if (rawCell === undefined && preserveMissing) return 'default' in spec ? spec.default : undefined
+  if (rawCell === undefined && preserveMissing) return undefined
   const raw = (rawCell ?? '').trim()
   if (spec.map) {
     if (Object.prototype.hasOwnProperty.call(spec.map, raw)) return spec.map[raw]

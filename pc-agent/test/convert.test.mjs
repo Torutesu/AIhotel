@@ -108,8 +108,6 @@ test('実績は1,000行ずつ、OTB は取得日を付け、故障部屋は0件�
   assert.deepEqual(closures[0].body, { replaceFrom: '2026-12-09', replaceTo: '2027-01-08', rows: [] })
 })
 
-
-
 test('短いOTB行は予約室数を null のまま送る', () => {
   const shortOtb = {
     headers: ['宿泊日', '予約室数'],
@@ -196,4 +194,51 @@ test('部屋タイプ別の実績は実績項目が1つも無い行を送らな�
     () => buildPayloads([{ date: '2026-12-01', roomTypeCode: 'STD' }], { kind: 'daily-room-data' }, new Date('2026-12-09T00:00:00Z')),
     /どれも無い行が 1 件/
   )
+})
+
+test('チャネル別の実績は行が短く終わった任意列を送らず、末尾カンマは null にする', () => {
+  const table = {
+    headers: ['宿泊日', 'チャネル', '販売室数', '室料'],
+    records: [
+      { cells: ['2026/12/01', 'RAKUTEN', '30'], line: 2 },
+      { cells: ['2026/12/01', 'RAKUTEN', '30', ''], line: 3 },
+    ],
+  }
+  const { rows, errors } = convertRows(table, { date: '宿泊日', channel: 'チャネル', roomsSold: '販売室数', revenue: '室料' }, DATASETS['ota-channel-data'].fields, [], true)
+  assert.deepEqual(errors, [])
+  assert.deepEqual(rows, [
+    { date: '2026-12-01', channel: 'RAKUTEN', roomsSold: 30 },
+    { date: '2026-12-01', channel: 'RAKUTEN', roomsSold: 30, revenue: null },
+  ])
+  assert.equal(Object.hasOwn(rows[0], 'revenue'), false)
+
+  const objectMapped = convertRows(table, { date: '宿泊日', channel: 'チャネル', roomsSold: '販売室数', revenue: { column: '室料' } }, DATASETS['ota-channel-data'].fields, [], true)
+  assert.equal(Object.hasOwn(objectMapped.rows[0], 'revenue'), false)
+  assert.equal(objectMapped.rows[1].revenue, null)
+})
+
+test('チャネル別の実績は販促だけの修正を送れ、実績項目が無い行は止める', () => {
+  const { payloads } = buildPayloads([{ date: '2026-12-01', channel: 'RAKUTEN', campaignFlag: false }], { kind: 'ota-channel-data' }, new Date('2026-12-09T00:00:00Z'))
+  assert.equal(payloads.length, 1)
+  assert.deepEqual(payloads[0].body.rows, [{ date: '2026-12-01', channel: 'RAKUTEN', campaignFlag: false }])
+  assert.throws(
+    () => buildPayloads([{ date: '2026-12-01', channel: 'RAKUTEN' }], { kind: 'ota-channel-data' }, new Date('2026-12-09T00:00:00Z')),
+    /どれも無い行が 1 件/
+  )
+})
+
+test('既存値を残す取り込みでも、必須列が短く切れていれば default にせずエラーにする', () => {
+  const table = {
+    headers: ['宿泊日', 'チャネル', '販売室数'],
+    records: [{ cells: ['2026/12/01'], line: 2 }],
+  }
+  const { rows, errors } = convertRows(
+    table,
+    { date: '宿泊日', channel: { column: 'チャネル', default: 'OTHER' }, roomsSold: '販売室数' },
+    DATASETS['ota-channel-data'].fields,
+    [],
+    true
+  )
+  assert.deepEqual(rows, [])
+  assert.equal(errors[0].field, 'channel')
 })
