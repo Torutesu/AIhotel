@@ -1,7 +1,7 @@
 import type { Prisma } from '@prisma/client'
 import { prisma } from '../lib/prisma.js'
-import { BadRequestError, NotFoundError } from '../middlewares/errorHandler.js'
 import type { ImportCompetitorPricesInput } from '../lib/validators.js'
+import { IMPORT_TX_TIMEOUT_MS, loadImportHotel, rejectRows, RowErrors, toDate } from './imports/importKit.js'
 import { lockCompetitorRatesForHotel, planRepresentatives, rebuildRepresentatives } from './competitorRates/representative.js'
 import { raisePriceMoveAlerts } from './competitorRates/monitoring.js'
 
@@ -69,31 +69,21 @@ export function findCompetitorPriceRowErrors(
   rows: Row[],
   competitorIdByName: Map<string, string>
 ): Array<{ field: string; message: string }> {
-  const errors: Array<{ field: string; message: string }> = []
-  const seen = new Map<string, number>()
+  const errors = new RowErrors()
   rows.forEach((row, index) => {
     if (!competitorIdByName.has(row.competitorName)) {
-      errors.push({
-        field: `rows.${index}.competitorName`,
-        message: `競合ホテル「${row.competitorName}」が登録されていません（設定タブの競合ホテル名と一致させてください）`,
-      })
+      errors.add(index, 'competitorName', `競合ホテル「${row.competitorName}」が登録されていません（設定タブの競合ホテル名と一致させてください）`)
     }
     const hasPrice = row.price1P != null || row.price2P != null || row.price3P != null
     if (row.soldOut && hasPrice) {
-      errors.push({ field: `rows.${index}.soldOut`, message: '満室の行には料金を入れないでください' })
+      errors.add(index, 'soldOut', '満室の行には料金を入れないでください')
     }
     if (!row.soldOut && !hasPrice) {
-      errors.push({ field: `rows.${index}.price1P`, message: '料金（1〜3名のいずれか）か満室のどちらかが必要です' })
+      errors.add(index, 'price1P', '料金（1〜3名のいずれか）か満室のどちらかが必要です')
     }
-    const key = `${row.competitorName}|${row.date}|${row.source ?? 'manual'}`
-    const first = seen.get(key)
-    if (first !== undefined) {
-      errors.push({ field: `rows.${index}.date`, message: `同じ競合・日付・取得元の行が ${first + 1} 行目にあります` })
-    } else {
-      seen.set(key, index)
-    }
+    errors.duplicate(index, 'date', `${row.competitorName}|${row.date}|${row.source ?? 'manual'}`, '同じ競合・日付・取得元の行')
   })
-  return errors
+  return errors.list
 }
 
 export interface ImportCompetitorPricesResult {
@@ -114,11 +104,7 @@ export async function importCompetitorPricesService(
   input: ImportCompetitorPricesInput,
   now: Date = new Date()
 ): Promise<ImportCompetitorPricesResult> {
-  const hotel = await prisma.hotel.findFirst({
-    where: { id: input.hotelId, isActive: true },
-    select: { id: true, tenantId: true },
-  })
-  if (!hotel) throw new NotFoundError('ホテル')
+  const hotel = await loadImportHotel(input.hotelId)
 
   const competitors = await prisma.competitor.findMany({
     where: { hotelId: hotel.id, isActive: true },
@@ -126,12 +112,8 @@ export async function importCompetitorPricesService(
   })
   const competitorIdByName = new Map(competitors.map((c) => [c.name, c.id]))
 
-  const errors = findCompetitorPriceRowErrors(input.rows, competitorIdByName)
-  if (errors.length > 0) {
-    throw new BadRequestError('取り込めない行があります。1行も取り込んでいません', errors)
-  }
+  rejectRows(findCompetitorPriceRowErrors(input.rows, competitorIdByName))
 
-  const toDate = (iso: string) => new Date(`${iso}T00:00:00Z`)
   const keys = [...new Map(
     input.rows.map((r) => {
       const competitorId = competitorIdByName.get(r.competitorName)!
@@ -174,7 +156,7 @@ export async function importCompetitorPricesService(
           priceMoveAlerts: 0,
         }
       },
-      { timeout: 60_000 }
+      { timeout: IMPORT_TX_TIMEOUT_MS }
     )
   }
 
@@ -190,7 +172,7 @@ export async function importCompetitorPricesService(
       const priceMoveAlerts = await raisePriceMoveAlerts(tx, { hotelId: input.hotelId, tenantId: hotel.tenantId, changes, now })
       return { priceMoveAlerts, created, updated }
     },
-    { timeout: 60_000 }
+    { timeout: IMPORT_TX_TIMEOUT_MS }
   )
   return { ...summary, created: result.created, updated: result.updated, priceMoveAlerts: result.priceMoveAlerts }
 }
