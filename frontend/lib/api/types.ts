@@ -982,7 +982,7 @@ export interface IntegrationRunsView {
   hasActiveKey: boolean
   runs: Array<{
     id: string
-    kind: IntegrationIngestKind | "room-closures" | "groups" | "ota-promotions" | "competitor-prices" | "booking-curve" | "daily-room-data" | "ota-channel-data" | "agent-report"
+    kind: IntegrationIngestKind | "room-closures" | "groups" | "ota-promotions" | "competitor-prices" | "booking-curve" | "daily-room-data" | "ota-channel-data" | "review-scores" | "agent-report"
     status: IntegrationRunStatus
     dryRun: boolean
     rowCount: number | null

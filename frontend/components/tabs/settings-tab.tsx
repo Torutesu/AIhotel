@@ -48,6 +48,7 @@ import { TrialManagementSection } from "@/components/settings/trials/trial-manag
 import { DailyDataImportSection } from "@/components/settings/daily-data-import-section"
 import { DailyRoomDataImportSection } from "@/components/settings/daily-room-data-import-section"
 import { OtaChannelDataImportSection } from "@/components/settings/ota-channel-data-import-section"
+import { ReviewScoresImportSection } from "@/components/settings/review-scores-import-section"
 import {
   BookingCurveImportSection,
   CompetitorPriceImportSection,
@@ -216,6 +217,9 @@ export function SettingsTab() {
       {/* 過去の予約の推移（ブッキングカーブ）の一括取り込み（D-13）。予約明細から作る方法を先に置く（推奨） */}
       <ReservationImportSection />
       <BookingCurveImportSection />
+
+      {/* 口コミ評価点の取り込み（F-ANA-04 / R-4-4） */}
+      <ReviewScoresImportSection />
 
       </section>
       <section id="settings-competitors" tabIndex={-1} aria-label="競合ホテル" className="settings-group outline-none">

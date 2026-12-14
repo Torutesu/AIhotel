@@ -26,6 +26,7 @@ const KIND_LABELS: Record<IntegrationRunsView["runs"][number]["kind"], string> =
   "competitor-prices": "競合価格",
   "booking-curve": "過去の予約積上",
   "ota-channel-data": "チャネル別の日次実績",
+  "review-scores": "口コミ評価点",
   "agent-report": "PC の実行報告",
 }
 
