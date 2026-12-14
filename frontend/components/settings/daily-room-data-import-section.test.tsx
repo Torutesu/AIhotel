@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react"
 
 import { DailyRoomDataImportSection } from "@/components/settings/daily-room-data-import-section"
 
-const mocks = vi.hoisted(() => ({ importDailyRoomData: vi.fn(), role: "MANAGER" as string }))
+const mocks = vi.hoisted(() => ({ importDailyRoomData: vi.fn(), role: "MANAGER" as string, hotelId: "hotel-a" }))
 
 vi.mock("@/lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api")>()
@@ -11,7 +11,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
 })
 
 vi.mock("@/components/auth-provider", () => ({
-  useAuth: () => ({ hotelId: "hotel-a", user: { role: mocks.role } }),
+  useAuth: () => ({ hotelId: mocks.hotelId, user: { role: mocks.role } }),
 }))
 
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
@@ -25,6 +25,7 @@ describe("DailyRoomDataImportSection（R-4-4）", () => {
   beforeEach(() => {
     mocks.role = "MANAGER"
     mocks.importDailyRoomData.mockReset()
+    mocks.hotelId = "hotel-a"
   })
 
   it("まず dryRun で確認し、任意列の省略と null を保って送る", async () => {
@@ -44,6 +45,24 @@ describe("DailyRoomDataImportSection（R-4-4）", () => {
     fireEvent.click(screen.getByRole("button", { name: /取り込む/ }))
     await waitFor(() => expect(mocks.importDailyRoomData).toHaveBeenCalledTimes(2))
     expect(mocks.importDailyRoomData.mock.calls[1][2]).toBe(false)
+  })
+
+  it("ホテルを切り替えると確認画面を出さず、別ホテルへは取り込めない", async () => {
+    mocks.importDailyRoomData.mockResolvedValue({
+      dryRun: true, total: 1, roomTypes: 1, created: 1, updated: 0, startDate: "2026-09-01", endDate: "2026-09-01",
+    })
+    const { rerender } = render(<DailyRoomDataImportSection />)
+    selectFile("日付,部屋タイプコード,販売室数\n2026-09-01,STD,30\n")
+    await waitFor(() => expect(screen.getByRole("button", { name: /取り込む/ })).toBeTruthy())
+
+    mocks.hotelId = "hotel-b"
+    rerender(<DailyRoomDataImportSection />)
+    expect(screen.queryByRole("button", { name: /取り込む/ })).toBeNull()
+    expect(mocks.importDailyRoomData).toHaveBeenCalledTimes(1)
+
+    mocks.hotelId = "hotel-a"
+    rerender(<DailyRoomDataImportSection />)
+    expect(screen.getByRole("button", { name: /取り込む/ })).toBeTruthy()
   })
 
   it("形式の誤りはサーバーに送らずに表示する", async () => {
