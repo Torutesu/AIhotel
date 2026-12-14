@@ -1,8 +1,8 @@
 import { Router, type Router as ExpressRouter } from 'express'
 import { authenticate, requireHotelAccess, requireRole } from '../middlewares/auth.js'
 import { validate } from '../middlewares/validate.js'
-import { importBookingCurveSchema, importReservationsSchema, importCompetitorPricesSchema, importDailyDataSchema, importDailyRoomDataSchema, importOtaChannelDataSchema, importOtbSchema } from '../lib/validators.js'
-import { importBookingCurve, importReservations, importCompetitorPrices, importDailyData, importDailyRoomData, importOtaChannelData, importOtb } from '../controllers/importsController.js'
+import { importBookingCurveSchema, importReservationsSchema, importCompetitorPricesSchema, importDailyDataSchema, importDailyRoomDataSchema, importOtaChannelDataSchema, importOtbSchema, importReviewScoresSchema } from '../lib/validators.js'
+import { importBookingCurve, importReservations, importCompetitorPrices, importDailyData, importDailyRoomData, importOtaChannelData, importOtb, importReviewScores } from '../controllers/importsController.js'
 
 // 実績データの取り込み（#82）。PMS 連携までのつなぎで、MANAGER 以上だけが実行できる
 export const importsRouter: ExpressRouter = Router()
@@ -70,4 +70,13 @@ importsRouter.post(
   validate(importReservationsSchema),
   requireHotelAccess((req) => req.body?.hotelId),
   importReservations
+)
+
+// POST /api/v1/imports/review-scores — 口コミ評価点（F-ANA-04 / R-4-4）。MANAGER 以上
+importsRouter.post(
+  '/review-scores',
+  requireRole('ADMIN', 'MANAGER'),
+  validate(importReviewScoresSchema),
+  requireHotelAccess((req) => req.body?.hotelId),
+  importReviewScores
 )

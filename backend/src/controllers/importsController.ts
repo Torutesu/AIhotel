@@ -5,7 +5,8 @@ import { writeAuditLog } from '../services/auditService.js'
 import { importDailyDataService, importDailyRoomDataService, importOtaChannelDataService } from '../services/importsService.js'
 import { importCompetitorPricesService } from '../services/competitorPriceImportService.js'
 import { importOtbService, importBookingCurveService, importReservationsService } from '../services/otbImportService.js'
-import type { ImportReservationsInput, ImportBookingCurveInput, ImportCompetitorPricesInput, ImportDailyDataInput, ImportDailyRoomDataInput, ImportOtaChannelDataInput, ImportOtbInput } from '../lib/validators.js'
+import { importReviewScoresService } from '../services/reviewScoreImportService.js'
+import type { ImportReservationsInput, ImportBookingCurveInput, ImportCompetitorPricesInput, ImportDailyDataInput, ImportDailyRoomDataInput, ImportOtaChannelDataInput, ImportOtbInput, ImportReviewScoresInput } from '../lib/validators.js'
 
 /**
  * 日次実績の取り込み（MANAGER 以上・監査対象 — #82）
@@ -162,4 +163,17 @@ export const importReservations = asyncHandler(async (req: Request, res: Respons
     200,
     `予約明細 ${result.reservations}件から、宿泊日 ${input.stayFrom}〜${input.stayTo} の予約の推移 ${result.total}点を${verb}（新規 ${result.created} / 更新 ${result.updated}）`
   )
+})
+
+/**
+ * 口コミ評価点の取り込み（MANAGER 以上・監査対象 — F-ANA-04 / R-4-4）
+ * POST /api/v1/imports/review-scores
+ */
+export const importReviewScores = asyncHandler(async (req: Request, res: Response) => {
+  const input = req.body as ImportReviewScoresInput
+  const { tenantId, ...result } = await importReviewScoresService(input)
+  await auditImport(req, tenantId, 'ReviewScore', 'review-scores', result)
+
+  const verb = result.dryRun ? '確認しました' : '取り込みました'
+  sendSuccess(res, result, 200, `口コミ評価点 ${result.total}行を${verb}（新規 ${result.created} / 更新 ${result.updated}）`)
 })

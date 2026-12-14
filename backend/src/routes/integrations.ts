@@ -14,10 +14,11 @@ import {
   importOtaPromotionsSchema,
   importCompetitorPricesSchema,
   importBookingCurveSchema,
+  importReviewScoresSchema,
 } from '../lib/validators.js'
 import { importOtaPromotions } from '../controllers/otaPromotionsController.js'
 import { importRoomClosures } from '../controllers/roomClosuresController.js'
-import { importBookingCurve, importCompetitorPrices, importDailyData, importDailyRoomData, importOtaChannelData, importOtb, importReservations } from '../controllers/importsController.js'
+import { importBookingCurve, importCompetitorPrices, importDailyData, importDailyRoomData, importOtaChannelData, importOtb, importReservations, importReviewScores } from '../controllers/importsController.js'
 import { getIntegrationStatus, reportIntegrationRun } from '../controllers/integrationKeysController.js'
 import { recordIntegrationRun } from '../middlewares/integrationRunRecorder.js'
 
@@ -139,6 +140,17 @@ integrationsRouter.post(
   bindHotelFromIntegrationKey,
   validate(importBookingCurveSchema),
   importBookingCurve
+)
+
+
+// POST /api/v1/integrations/imports/review-scores — 口コミ評価点（人の取り込みと同じ形。自動収集そのものではない）
+integrationsRouter.post(
+  '/imports/review-scores',
+  recordIntegrationRun('review-scores'),
+  jsonBody,
+  bindHotelFromIntegrationKey,
+  validate(importReviewScoresSchema),
+  importReviewScores
 )
 
 // POST /api/v1/integrations/runs — 取得 PC からの実行の報告（成功・失敗・中断）。
