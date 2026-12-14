@@ -27,7 +27,7 @@ export interface AnalysisFacts {
   /** 当月の何日目までが実績か（それより後は予約済みの分だけ） */
   today: string
   channels: Array<{ channel: string; roomsSold: number; revenue: number; adr: number | null; revenueSharePct: number; revenueYoyPct: number | null }>
-  roomTypes: Array<{ name: string; rooms: number; soldRooms: number; adr: number | null; occupancyPct: number | null; revenueSharePct: number; revenueYoyPct: number | null }>
+  roomTypes: Array<{ name: string; rooms: number; soldRooms: number | null; adr: number | null; occupancyPct: number | null; revenueSharePct: number; revenueYoyPct: number | null }>
   guestCounts: Array<{ segment: string; soldRooms: number; adr: number | null; guestUnitPrice: number | null; roomsSharePct: number | null; revenueYoyPct: number | null }>
   leadTimes: Array<{ window: string; soldRooms: number; adr: number | null; revenueSharePct: number | null; cancelRatePct: number | null; yoyPct: number | null }>
   dayTypes: Array<{ dayType: string; days: number; actualDays: number; avgOccupancyPct: number | null; avgAdr: number | null; avgPredictedOccupancyPct: number | null }>
@@ -78,11 +78,11 @@ export async function buildAnalysisFacts(hotelId: string, year: number, month: n
       revenueYoyPct: c.revenueYoy,
     })),
     roomTypes: roomTypes.roomTypes
-      .filter((t) => (t.soldRooms ?? 0) > 0)
+      .filter((t) => (t.soldRooms ?? 0) > 0 || t.revenue > 0)
       .map((t) => ({
         name: t.name,
         rooms: t.count,
-        soldRooms: t.soldRooms ?? 0,
+        soldRooms: t.soldRooms,
         adr: t.adr,
         occupancyPct: pct(t.occupancy),
         revenueSharePct: t.revenueShare,
