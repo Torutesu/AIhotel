@@ -157,9 +157,13 @@ async function upsertCurvePoints(
 // 1行は「宿泊日・残日数（または取得日）・予約室数」。取得した時点（capturedAt）は宿泊日 − 残日数にする（取り込んだ時刻にはしない —
 // 予約の取り込みが止まっていないかの判定を、過去の取り込みでごまかさないため）。
 
-export function findBookingCurveRowErrors(rows: ImportBookingCurveInput['rows'], totalRooms: number): RowError[] {
+export function findBookingCurveRowErrors(rows: ImportBookingCurveInput['rows'], totalRooms: number, today: string): RowError[] {
   const errors = new RowErrors()
   rows.forEach((row, index) => {
+    if (row.daysBefore != null && row.capturedDate) {
+      errors.add(index, 'daysBefore', '残日数と取得日はどちらか一方だけを入れてください')
+      return
+    }
     const daysBefore = curveDaysBefore(row)
     if (daysBefore == null) {
       errors.add(index, 'daysBefore', '残日数か取得日のどちらかを入れてください')
@@ -167,6 +171,13 @@ export function findBookingCurveRowErrors(rows: ImportBookingCurveInput['rows'],
     }
     if (daysBefore < 0) errors.add(index, 'capturedDate', `取得日 ${row.capturedDate} が宿泊日 ${row.stayDate} より後です`)
     if (daysBefore > MAX_CURVE_DAYS_BEFORE) errors.add(index, 'daysBefore', `残日数は ${MAX_CURVE_DAYS_BEFORE} 日までです`)
+    if (daysBefore >= 0) {
+      const capturedDate = new Date(toDate(row.stayDate).getTime() - daysBefore * DAY_MS).toISOString().slice(0, 10)
+      if (capturedDate > today) {
+        if (row.capturedDate) errors.add(index, 'capturedDate', `取得日 ${row.capturedDate} が今日 ${today} より後です`)
+        else errors.add(index, 'daysBefore', `残日数 ${daysBefore} では取得日が ${capturedDate} になり、今日 ${today} より後です`)
+      }
+    }
     errors.duplicate(index, 'stayDate', `${row.stayDate}:${daysBefore}`, `宿泊日 ${row.stayDate}・残日数 ${daysBefore}`)
     if (row.roomsBooked != null && row.roomsBooked > totalRooms) {
       errors.add(index, 'roomsBooked', `予約室数 ${row.roomsBooked} がホテルの客室数 ${totalRooms} を超えています`)
@@ -190,7 +201,8 @@ export async function importBookingCurveService(input: ImportBookingCurveInput):
 
 async function importBookingCurveWithTx(input: ImportBookingCurveInput, tx?: Prisma.TransactionClient): Promise<ImportSummary> {
   const hotel = await loadImportHotel(input.hotelId)
-  rejectRows(findBookingCurveRowErrors(input.rows, hotel.totalRooms))
+  const today = todayJst().toISOString().slice(0, 10)
+  rejectRows(findBookingCurveRowErrors(input.rows, hotel.totalRooms, today))
   const points = input.rows.map((row) => ({
     stayDate: toDate(row.stayDate),
     daysBefore: curveDaysBefore(row) as number,

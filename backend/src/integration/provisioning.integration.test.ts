@@ -187,6 +187,9 @@ describeIntegration('新しいテナントの立ち上げと、開業直後の�
         { stayDate: stay, capturedDate: iso(addUtcDays(today, -100)), roomsBooked: 10 }, // 宿泊日より後
         { stayDate: stay, roomsBooked: 10 }, // 残日数も取得日も無い
         { stayDate: stay, daysBefore: 1, roomsBooked: 999 }, // 客室数を超える
+        { stayDate: iso(addUtcDays(today, 30)), daysBefore: 0, roomsBooked: 3 }, // 取得日が未来
+        { stayDate: iso(addUtcDays(today, 40)), capturedDate: iso(addUtcDays(today, 30)), roomsBooked: 3 }, // 取得日が未来
+        { stayDate: iso(addUtcDays(today, 50)), daysBefore: 5, capturedDate: iso(addUtcDays(today, 45)), roomsBooked: 3 }, // 残日数と取得日の両方
       ],
     })
     expect(bad.status).toBe(400)
@@ -195,7 +198,17 @@ describeIntegration('新しいテナントの立ち上げと、開業直後の�
       'rows.2.capturedDate',
       'rows.3.daysBefore',
       'rows.4.roomsBooked',
+      'rows.5.daysBefore',
+      'rows.6.capturedDate',
+      'rows.7.daysBefore',
     ])
+    expect(bad.body.errors).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ field: 'rows.5.daysBefore', message: expect.stringContaining('今日') }),
+        expect.objectContaining({ field: 'rows.6.capturedDate', message: expect.stringContaining('今日') }),
+        expect.objectContaining({ field: 'rows.7.daysBefore', message: expect.stringContaining('どちらか一方') }),
+      ])
+    )
 
     const rows = [
       { stayDate: stay, daysBefore: 90, roomsBooked: 20 },
