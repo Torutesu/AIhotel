@@ -140,10 +140,21 @@ test('部屋タイプ別の実績は1,000行ずつ送り、空の任意項目は
   assert.deepEqual(errors, [])
   assert.deepEqual(rows, [{ date: '2026-12-01', roomTypeCode: 'STD', priceRank: null, soldRooms: 30 }])
 
-  const many = Array.from({ length: 1500 }, () => rows[0])
+  const many = [
+    ...Array.from({ length: 999 }, () => rows[0]),
+    ...Array.from({ length: 999 }, () => ({ ...rows[0], date: '2026-12-02' })),
+  ]
   const { payloads } = buildPayloads(many, { kind: 'daily-room-data' }, new Date('2026-12-09T00:00:00Z'))
-  assert.deepEqual(payloads.map((p) => p.rowCount), [1000, 500])
+  assert.deepEqual(payloads.map((p) => p.rowCount), [999, 999])
   assert.equal(payloads[0].kind, 'daily-room-data')
+  for (const payload of payloads) {
+    const dates = new Set(/** @type {Array<{ date: string }>} */ (payload.body.rows).map((row) => row.date))
+    assert.equal(dates.size, 1)
+  }
+  assert.throws(
+    () => buildPayloads(Array.from({ length: 1001 }, () => rows[0]), { kind: 'daily-room-data' }, new Date('2026-12-09T00:00:00Z')),
+    /1回に送れる 1000 行を超えています/
+  )
 })
 
 test('部屋タイプ別の実績は行が短く終わった任意列を送らず、末尾カンマは null にする', () => {

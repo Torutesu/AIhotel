@@ -166,6 +166,35 @@ function chunk(list, size) {
 }
 
 /**
+ * 同じ宿泊日を別の送信に分けない。部屋タイプ別の実績は、サーバーが保存済みを含めた日付合計で室数を検証するため、
+ * 1日の修正が別々に届くと増やす側だけ先に確かめられてしまう
+ * @param {Record<string, unknown>[]} rows @param {number} size @param {string} label
+ */
+function chunkByDate(rows, size, label) {
+  /** @type {Map<string, Record<string, unknown>[]>} */
+  const groups = new Map()
+  for (const row of rows) {
+    const date = /** @type {string} */ (row.date)
+    const group = groups.get(date) ?? []
+    group.push(row)
+    groups.set(date, group)
+    if (group.length > size) throw new Error(`${label}の ${date} は ${group.length} 行あり、1回に送れる ${size} 行を超えています`)
+  }
+  const out = []
+  /** @type {Record<string, unknown>[]} */
+  let current = []
+  for (const group of groups.values()) {
+    if (current.length + group.length > size) {
+      out.push(current)
+      current = []
+    }
+    current.push(...group)
+  }
+  if (current.length > 0) out.push(current)
+  return out
+}
+
+/**
  * 予約が範囲 [from, to] の泊にかかるか
  * @param {Record<string, unknown>} row @param {string} from @param {string} to
  */
@@ -272,8 +301,9 @@ export function buildPayloads(rows, opts, now = new Date()) {
   /** @type {Record<string, unknown>} */
   const extra = {}
   if (opts.kind === 'otb') extra.capturedDate = opts.capturedDate ?? today
+  const parts = opts.kind === 'daily-room-data' ? chunkByDate(rows, def.maxRows, def.label) : chunk(rows, def.maxRows)
   return {
-    payloads: chunk(rows, def.maxRows).map((part, i, all) => ({
+    payloads: parts.map((part, i, all) => ({
       kind: opts.kind,
       body: { ...extra, rows: part },
       rowCount: part.length,
