@@ -191,6 +191,20 @@ test('回線が切れたままでも、期限を過ぎた未送信データは�
   await rm(root, { recursive: true, force: true })
 })
 
+test('前日の実績が無くて中断するときも、期限を過ぎた未送信データは消す', async () => {
+  const { root, config } = await setup()
+  await writeFile(join(config.workDir, 'daily_1209.csv'), '日付,販売室数,室料\n2026/12/08,120,0\n')
+  const outbox = createOutbox(join(config.stateDir, 'outbox'), 'rsk_test')
+  await outbox.put({ kind: 'daily-data', path: '/api/v1/integrations/imports/daily-data', body: { rows: [{ date: '2026-11-20' }] }, rowCount: 1, note: '', createdAt: '2026-11-20T00:00:00.000Z' })
+  const { api, calls } = fakeServer()
+  const result = await runAgent(config, { api, outbox, logger: createLogger(join(root, 'logs'), { quiet: true }), now: NOW })
+  assert.equal(result.code, EXIT.ABORTED)
+  assert.equal((await outbox.list()).length, 0)
+  assert.deepEqual(calls.map((c) => c.path), ['/api/v1/integrations/runs'])
+  assert.equal(calls[0].body.status, 'ABORTED')
+  await rm(root, { recursive: true, force: true })
+})
+
 test('データの誤り（400）はためずに失敗として報告し、CSV は残す', async () => {
   const { root, config } = await setup()
   const outbox = createOutbox(join(config.stateDir, 'outbox'), 'rsk_test')

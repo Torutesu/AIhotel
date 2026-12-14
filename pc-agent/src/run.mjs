@@ -111,6 +111,25 @@ export async function runAgent(config, deps) {
     }
   }
 
+  // 期限切れの未送信データは、業務日付の確認や回線の確認で中断する前に消す。
+  // 中断が続いても、端末にデータを残さない約束（最大 outboxMaxDays 日）を守るため
+  /** @type {string[]} */
+  const pendingOutbox = []
+  if (!deps.serverDryRun) {
+    const expiry = now.getTime() - config.outboxMaxDays * 86_400_000
+    for (const file of await outbox.list()) {
+      const created = createdAtOf(file)
+      if (created && created.getTime() < expiry) {
+        await outbox.remove(file)
+        const message = `${config.outboxMaxDays}日を過ぎて送れなかったデータを消しました（${file}）`
+        failures.push(message)
+        logger.warn(message)
+      } else {
+        pendingOutbox.push(file)
+      }
+    }
+  }
+
   // 2. CSV を読んで変換する
   /** @type {{ ds: DatasetConfig, files: string[], payloads: Payload[] }[]} */
   const prepared = []
@@ -174,25 +193,9 @@ export async function runAgent(config, deps) {
     logger.warn(`レブストに接続できません。今回の分は暗号化してためます（${error instanceof Error ? error.message : String(error)}）`)
   }
 
-  // 5. ためていたデータを古い順に送る（順番を守るため、1つ送れなければそこで止める）。
-  // 期限切れの削除は回線が戻るまで待たない。オフラインが続くほど残し続けると、
-  // 端末にデータを残さない約束（最大 outboxMaxDays 日）に反するため
-  /** @type {string[]} */
-  const pendingOutbox = []
-  if (!deps.serverDryRun) {
-    const expiry = now.getTime() - config.outboxMaxDays * 86_400_000
-    const completedBatches = new Set()
-    for (const file of await outbox.list()) {
-      const created = createdAtOf(file)
-      if (created && created.getTime() < expiry) {
-        await outbox.remove(file)
-        failures.push(`${config.outboxMaxDays}日を過ぎて送れなかったデータを消しました（${file}）`)
-      } else {
-        pendingOutbox.push(file)
-      }
-    }
-  }
+  // 5. ためていたデータを古い順に送る（順番を守るため、1つ送れなければそこで止める）
   if (!offline && !deps.serverDryRun) {
+    const completedBatches = new Set()
     for (const file of pendingOutbox) {
       let entry
       try {
