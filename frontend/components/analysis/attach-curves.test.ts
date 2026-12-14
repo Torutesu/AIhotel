@@ -47,6 +47,7 @@ describe("attachCurves", () => {
 
   it("予約明細のカーブがある区分は、月間販売室数が不明でも選べる", () => {
     const withCurve = { ...row("売上だけ", null), curve: curve(4) }
-    expect(segmentCurveCandidates([withCurve, row("実績なし", 0)])).toEqual([withCurve])
+    const zeroCurve = { ...row("明細なし", null), curve: curve(0) }
+    expect(segmentCurveCandidates([withCurve, zeroCurve, row("実績なし", 0)])).toEqual([withCurve])
   })
 })
