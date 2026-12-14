@@ -255,6 +255,33 @@ describeIntegration('部屋タイプ別の日次実績の取り込み（R-4-4）
     )
   })
 
+  it('別々の取り込みでも、保存済みを含めた日付の合計が客室数を超えると止める', async () => {
+    const first = await post(tokens.manager, {
+      hotelId: HOTEL_A,
+      rows: [
+        { date: '2026-08-07', roomTypeCode: 'STD', soldRooms: 60 },
+        { date: '2026-08-07', roomTypeCode: 'TWIN', soldRooms: 40 },
+      ],
+    })
+    expect(first.status, JSON.stringify(first.body)).toBe(200)
+
+    const second = await post(tokens.manager, {
+      hotelId: HOTEL_A,
+      rows: [{ date: '2026-08-07', roomTypeCode: 'OLD', soldRooms: 20 }],
+    })
+    expect(second.status).toBe(400)
+    expect(second.body.errors).toEqual(
+      expect.arrayContaining([
+        { field: 'rows.0.soldRooms', message: '日付 2026-08-07 の販売室数の合計 120 がホテルの客室数 100 を超えています' },
+      ])
+    )
+    expect(
+      await prisma.dailyRoomData.count({
+        where: { tenantId: TENANT_A, roomType: { code: 'OLD' }, dailyData: { hotelId: HOTEL_A, date: new Date('2026-08-07T00:00:00Z') } },
+      })
+    ).toBe(0)
+  })
+
   it('現在は無効な部屋タイプでも、登録済みなら過去の実績を取り込める', async () => {
     const res = await post(tokens.manager, {
       hotelId: HOTEL_A,

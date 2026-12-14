@@ -177,22 +177,26 @@ export async function importDailyRoomDataService(input: ImportDailyRoomDataInput
     date: toDate(row.date),
     roomTypeId: roomTypeByCode.get(row.roomTypeCode.toUpperCase())?.id as string,
   }))
+  // optional 項目の「送らなければ残す」を決めるため、同じキーの既存の値を先に読む。
+  // 室数の上限は部屋タイプごとではなく日付の合計で見るので、対象日の保存済みの行はほかの部屋タイプも読む
+  const inputDates = [...new Set(rows.map(({ date }) => date))]
   const existingRows = await prisma.dailyRoomData.findMany({
     where: {
       tenantId: hotel.tenantId,
-      OR: rows.map(({ date, roomTypeId }) => ({ roomTypeId, dailyData: { hotelId: hotel.id, date } })),
+      dailyData: { hotelId: hotel.id, date: { in: inputDates } },
     },
     select: { roomTypeId: true, soldRooms: true, revenue: true, dailyData: { select: { date: true } } },
   })
 
   // optional 項目は「送らなければ残す」ため、送った値だけでなく保存後の組合せでも矛盾を見る。
   // 例: 既存が soldRooms=10/revenue=100000 のとき soldRooms=0 だけを直すと、0室なのに売上が残る
+  const keyOf = (date: Date, roomTypeId: string) => `${date.toISOString().slice(0, 10)}:${roomTypeId}`
   const existingByKey = new Map(
-    existingRows.map((existing) => [`${existing.dailyData.date.toISOString().slice(0, 10)}:${existing.roomTypeId}`, existing])
+    existingRows.map((existing) => [keyOf(existing.dailyData.date, existing.roomTypeId), existing])
   )
   const mergedErrors = new RowErrors()
-  for (const { row, index, roomTypeId } of rows) {
-    const existing = existingByKey.get(`${row.date}:${roomTypeId}`)
+  for (const { row, index, date, roomTypeId } of rows) {
+    const existing = existingByKey.get(keyOf(date, roomTypeId))
     const soldRooms = row.soldRooms !== undefined ? row.soldRooms : existing?.soldRooms
     const revenue = row.revenue !== undefined ? row.revenue : existing?.revenue
     if (soldRooms == null && revenue == null) {
@@ -202,6 +206,26 @@ export async function importDailyRoomDataService(input: ImportDailyRoomDataInput
       mergedErrors.add(index, 'revenue', '販売室数が0なのに室料売上があります')
     }
   }
+  // 既存の値に今回の差分を足した、取り込み後の日付ごとの合計で確かめる。
+  // 1部屋タイプだけの修正でも、保存済みのほかの部屋タイプを数え漏らさないようにする
+  const soldByDate = new Map<string, number>()
+  for (const existing of existingRows) {
+    const dateKey = existing.dailyData.date.toISOString().slice(0, 10)
+    soldByDate.set(dateKey, (soldByDate.get(dateKey) ?? 0) + (existing.soldRooms ?? 0))
+  }
+  for (const { row, date, roomTypeId } of rows) {
+    const key = keyOf(date, roomTypeId)
+    const beforeRooms = existingByKey.get(key)?.soldRooms ?? null
+    const afterRooms = row.soldRooms !== undefined ? row.soldRooms : beforeRooms
+    const dateKey = date.toISOString().slice(0, 10)
+    soldByDate.set(dateKey, (soldByDate.get(dateKey) ?? 0) + (afterRooms ?? 0) - (beforeRooms ?? 0))
+  }
+  for (const [date, total] of soldByDate) {
+    if (total > hotel.totalRooms) {
+      const first = rows.find((r) => r.row.date === date)
+      if (first) mergedErrors.add(first.index, 'soldRooms', `日付 ${date} の販売室数の合計 ${total} がホテルの客室数 ${hotel.totalRooms} を超えています`)
+    }
+  }
   rejectRows(mergedErrors.list)
 
   return commitImport({
@@ -209,7 +233,7 @@ export async function importDailyRoomDataService(input: ImportDailyRoomDataInput
     dryRun: input.dryRun,
     dates: input.rows.map((row) => row.date),
     extra: { roomTypes: new Set(input.rows.map((row) => row.roomTypeCode.toUpperCase())).size },
-    existing: existingRows.length,
+    existing: rows.filter(({ date, roomTypeId }) => existingByKey.has(keyOf(date, roomTypeId))).length,
     write: async (tx) => {
       for (const { row, date, roomTypeId } of rows) {
         const dailyData = await tx.dailyData.upsert({
@@ -218,7 +242,7 @@ export async function importDailyRoomDataService(input: ImportDailyRoomDataInput
           update: {},
           create: { tenantId: hotel.tenantId, hotelId: hotel.id, date },
         })
-        const values = dailyRoomImportValues(row, existingByKey.get(`${row.date}:${roomTypeId}`))
+        const values = dailyRoomImportValues(row, existingByKey.get(keyOf(date, roomTypeId)))
         await tx.dailyRoomData.upsert({
           where: { dailyDataId_roomTypeId: { dailyDataId: dailyData.id, roomTypeId } },
           update: values,
