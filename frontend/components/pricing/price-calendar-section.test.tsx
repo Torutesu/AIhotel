@@ -3,7 +3,7 @@ import { fireEvent, render, screen, within } from "@testing-library/react"
 
 import { ALL_ROOM_TYPES, PriceCalendarSection, summarizeCalendar, type RoomTypeSwitch } from "./price-calendar-section"
 import { toOnHandRows } from "./on-hand-chart"
-import { saleOpenStatus } from "./pricing-constants"
+import { formatEventDate, saleOpenStatus } from "./pricing-constants"
 import type { PricingCalendarDay } from "@/lib/api"
 
 // 日別価格カレンダー（2026-10 の画面修正 DP02 / DP04）
@@ -227,6 +227,13 @@ describe("PriceCalendarSection", () => {
     fireEvent.click(screen.getByRole("button", { name: "再試行" }))
     expect(onRetry).toHaveBeenCalled()
     expect(screen.queryByText("月計")).toBeNull()
+  })
+})
+
+describe("formatEventDate", () => {
+  it("UTC 0時のイベント日付をブラウザの時間帯でずらさない", () => {
+    expect(formatEventDate("2026-12-05T00:00:00.000Z")).toBe("12/5")
+    expect(formatEventDate(new Date("2026-12-05T00:00:00.000Z"))).toBe("12/5")
   })
 })
 

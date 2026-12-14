@@ -37,7 +37,9 @@ export function impactLabel(impact?: string | null): string {
 }
 
 export function formatEventDate(d: Date | string): string {
-  return new Date(d).toLocaleDateString("ja-JP", { month: "numeric", day: "numeric" })
+  const key = (typeof d === "string" ? d : d.toISOString()).slice(0, 10)
+  const [, month, day] = key.split("-").map(Number)
+  return `${month}/${day}`
 }
 
 export function formatEventRange(start: Date | string, end: Date | string): string {
