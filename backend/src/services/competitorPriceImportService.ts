@@ -2,7 +2,7 @@ import type { Prisma } from '@prisma/client'
 import { prisma } from '../lib/prisma.js'
 import { BadRequestError, NotFoundError } from '../middlewares/errorHandler.js'
 import type { ImportCompetitorPricesInput } from '../lib/validators.js'
-import { planRepresentatives, rebuildRepresentatives } from './competitorRates/representative.js'
+import { lockCompetitorRatesForHotel, planRepresentatives, rebuildRepresentatives } from './competitorRates/representative.js'
 import { raisePriceMoveAlerts } from './competitorRates/monitoring.js'
 
 // 競合価格の取り込み（#9）。CSV の手動取り込みの入口。自前の取得（jobs/competitor-prices.ts）と同じく、
@@ -180,8 +180,8 @@ export async function importCompetitorPricesService(
 
   const result = await prisma.$transaction(
     async (tx) => {
-      // 再送と同時実行で同じ観測を二重に入れないよう、同じホテルの取り込みを直列にする
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${hotel.id}))`
+      // 再送・同時実行・定期取得で同じ観測を二重に入れたり古い代表値で上書きしたりしないよう、同じホテルの処理を直列にする
+      await lockCompetitorRatesForHotel(tx, hotel.id)
       const already = await findExistingObservationKeys(tx, hotel.tenantId, observations)
       const fresh = observations.filter((o) => !already.has(observationKey(o)))
       if (fresh.length > 0) await tx.competitorRateObservation.createMany({ data: fresh })

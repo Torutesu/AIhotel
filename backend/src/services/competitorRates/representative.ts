@@ -10,6 +10,11 @@ import type { Prisma } from '@prisma/client'
 
 export const REPRESENTATIVE_WINDOW_HOURS = 48
 
+/** 同じホテルの観測値追加と代表値の作り直しを直列にする。取り込みと定期取得の両方で同じ鍵を使う */
+export async function lockCompetitorRatesForHotel(tx: Prisma.TransactionClient, hotelId: string): Promise<void> {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${hotelId}))`
+}
+
 export interface ObservationLike {
   source: string
   price1P: number | null
