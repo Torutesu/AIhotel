@@ -179,14 +179,15 @@ export async function recordPlatformAccess(
 }
 
 /**
- * ホテル一覧のように1回の応答がテナント全体に及ぶ閲覧を残す。
- * キーをホテル単位の記録と分け、一覧を見たあとのホテル詳細・業務画面の記録まで
- * 1時間の間引きで消えないようにする。
+ * ホテル一覧やテナント単位の記録のように、1回の応答がホテル単位に留まらない閲覧を残す。
+ * scope は呼び出し側の単位（hotel-list・audit-logs など）。キーをホテル単位の記録と分け、
+ * 一覧を見たあとのホテル詳細・業務画面の記録まで1時間の間引きで消えないようにする。
+ * tenantId が null のときは運営・テナント外の記録の閲覧として残す
  */
 export async function recordPlatformTenantAccess(
   input: {
     userId: string
-    tenantId: string
+    tenantId: string | null
     method: string
     path: string
     scope: string
@@ -197,7 +198,7 @@ export async function recordPlatformTenantAccess(
   now: number = Date.now()
 ): Promise<boolean> {
   const area = apiAreaOf(input.path)
-  if (!rememberPlatformView(`${input.userId}|tenant:${input.tenantId}|${area}|${input.scope}`, now)) return false
+  if (!rememberPlatformView(`${input.userId}|tenant:${input.tenantId ?? '-'}|${area}|${input.scope}`, now)) return false
   await writeAuditLog({
     tenantId: input.tenantId,
     userId: input.userId,
