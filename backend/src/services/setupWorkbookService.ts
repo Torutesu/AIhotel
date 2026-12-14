@@ -6,6 +6,7 @@ import { MAX_COMPETITORS } from './settingsService.js'
 import { MAX_PRICE_RANKS } from '@hotel-revenue-system/shared/validation'
 import { getStrategyService, type StrategyUpdate } from './pricingService.js'
 import { updateStrategySchema } from '../lib/validators.js'
+import { IMPORT_TX_TIMEOUT_MS, loadImportHotel, rejectRows } from './imports/importKit.js'
 
 // 初期設定の一括投入（#13）。1ホテル分の設定を1つの Excel ファイル（ヒアリングシート）でやり取りする。
 //
@@ -615,8 +616,7 @@ export async function importSetupWorkbookService(input: {
   /** 価格戦略の更新者（監査・画面の「最終更新」） */
   userId?: string
 }): Promise<SetupImportResult> {
-  const hotel = await prisma.hotel.findFirst({ where: { id: input.hotelId, isActive: true } })
-  if (!hotel) throw new NotFoundError('ホテル')
+  const hotel = await loadImportHotel(input.hotelId)
 
   const wb = new ExcelJS.Workbook()
   try {
@@ -681,9 +681,7 @@ export async function importSetupWorkbookService(input: {
       message: `取り込むと競合が ${afterImport.size} 社になります（最大${MAX_COMPETITORS}社）。不要な競合を設定タブで削除してください`,
     })
   }
-  if (errors.length > 0) {
-    throw new BadRequestError('取り込めない箇所があります。何も取り込んでいません', errors)
-  }
+  rejectRows(errors, '取り込めない箇所があります。何も取り込んでいません')
 
   const count = <T>(items: T[], exists: (item: T) => boolean): Counts => {
     const updated = items.filter(exists).length
@@ -768,7 +766,7 @@ export async function importSetupWorkbookService(input: {
         })
       }
     },
-    { timeout: 60_000 }
+    { timeout: IMPORT_TX_TIMEOUT_MS }
   )
   return { ...result, strategyChange }
 }
