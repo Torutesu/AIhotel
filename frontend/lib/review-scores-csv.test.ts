@@ -37,6 +37,15 @@ describe("parseReviewScoresCsv（R-4-4）", () => {
     ])
   })
 
+  it("引用符の無い桁区切りは1件として保存せず、引用符で囲んだ桁区切りは読める", () => {
+    const bad = parseReviewScoresCsv("取得日,取得元,評価点,口コミ件数\n2026-09-01,rakuten,4.2,1,234\n")
+    expect(bad.rows).toEqual([])
+    expect(bad.errors[0].message).toContain("引用符で囲んでください")
+    const good = parseReviewScoresCsv('取得日,取得元,評価点,口コミ件数\n2026-09-01,rakuten,4.2,"1,234"\n')
+    expect(good.errors).toEqual([])
+    expect(good.rows[0].reviewCount).toBe(1234)
+  })
+
   it("形式の誤りはファイル上の行番号つきで返す", () => {
     const text = "取得日,取得元,評価点,口コミ件数\n2026-09-01,rakuten,4.2,120\n9月2日,,abc,-1\n"
     const { rows, errors } = parseReviewScoresCsv(text)

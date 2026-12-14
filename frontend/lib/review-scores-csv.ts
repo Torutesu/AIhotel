@@ -40,6 +40,10 @@ export function parseReviewScoresCsv(text: string): { rows: ReviewScoreCsvRow[];
     const reviewCount = reviewCountPresent ? parseNumber(cells[index.reviewCount] ?? "") : null
 
     const problems: string[] = []
+    // 引用符の無い "1,234" は CSV では2つのセルになる。1件として保存しないよう、見出しより右の余分な値を止める
+    if (cells.slice(table.width).some((cell) => cell.trim() !== "")) {
+      problems.push('余分なセルがあります。桁区切りの数値は "1,234" のように引用符で囲んでください')
+    }
     if (!capturedDate) problems.push("取得日は YYYY-MM-DD または YYYY/M/D 形式で入力してください")
     if (!source) problems.push("取得元を入力してください")
     if (score === null || Number.isNaN(score)) problems.push("評価点を数値で入力してください")
