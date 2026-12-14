@@ -115,7 +115,7 @@ describeIntegration('AI 解説の生成（D-13）', () => {
 
     const stale = await buildHotelFacts(STALE_HOTEL, today)
     expect(stale.staleData).toMatchObject({ bookingAgeDays: 5, staleBooking: true, staleActuals: false, latestActualDate: null })
-    expect(stale.staleData?.latestBookingAt).toMatch(/^\d{4}-\d{2}-\d{2} 09:00$/)
+    expect(stale.staleData?.latestBookingDate).toBe(addUtcDays(today, -5).toISOString().slice(0, 10))
     expect(stale.staleData?.reasons[0]).toContain('予約の取り込みが 5 日前で止まっています')
 
     const staleAnalysis = await analysis.buildAnalysisFacts(STALE_HOTEL, today.getUTCFullYear(), today.getUTCMonth() + 1, today)
