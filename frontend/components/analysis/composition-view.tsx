@@ -211,9 +211,14 @@ function sampleProgress(lead: number, earliness: number): number {
   return Math.pow(1 - lead / SAMPLE_CURVE_SPAN, 1.2 + earliness * 1.4)
 }
 
+/** 今年か前年に予約のある実カーブか。0件で埋めただけの線は出さない */
+export function hasMeaningfulCurve(curve: CompositionRow["curve"]): boolean {
+  return (curve ?? []).some((p) => p.rooms > 0 || (p.lastYear ?? 0) > 0)
+}
+
 /** 実カーブがあれば最終の実績室数が分からなくても出せる。サンプルにする行だけ最終室数を要する */
 export function segmentCurveCandidates(rows: CompositionRow[]): CompositionRow[] {
-  return rows.filter((r) => r.key !== "__others" && ((r.soldRooms ?? 0) > 0 || (r.curve ?? []).some((p) => p.rooms > 0)))
+  return rows.filter((r) => r.key !== "__others" && ((r.soldRooms ?? 0) > 0 || hasMeaningfulCurve(r.curve)))
 }
 
 /**
