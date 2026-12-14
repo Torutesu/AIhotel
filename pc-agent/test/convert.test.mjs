@@ -208,6 +208,16 @@ test('過去の予約積上: 未来の取得日・残日数と取得日の両方
   )
 })
 
+test('未来の日付の実績は送らない（当日は夜間処理の可能性があるため警告だけ）', () => {
+  const now = new Date('2026-12-09T00:00:00Z')
+  assert.throws(
+    () => buildPayloads([{ date: '2026-12-10', soldRooms: 1, totalRevenue: 1 }], { kind: 'daily-data' }, now),
+    /今日（2026-12-09）より後/
+  )
+  const sameDay = buildPayloads([{ date: '2026-12-09', soldRooms: 1, totalRevenue: 1 }], { kind: 'daily-data' }, now)
+  assert.equal(sameDay.warnings[0], '当日の実績 1 件があります（前日までの実績を送る想定です）')
+})
+
 test('実績は1,000行ずつ、OTB は取得日を付け、故障部屋は0件でも範囲を送る', () => {
   const now = new Date('2026-12-09T00:00:00Z')
   const daily = Array.from({ length: 1500 }, (_, i) => ({ date: '2026-12-01', soldRooms: i, totalRevenue: 0 }))
