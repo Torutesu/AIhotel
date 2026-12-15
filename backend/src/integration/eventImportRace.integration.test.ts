@@ -15,10 +15,13 @@ describeIntegration('イベント取り込みの同時実行と編集の保護',
   let prisma: PrismaClient
   let importEvents: typeof import('../services/eventsService.js').importEventsService
   let updateEvent: typeof import('../services/eventsService.js').updateEventService
+  let importNewHotels: typeof import('../services/newHotelsService.js').importNewHotelsService
+  let updateNewHotel: typeof import('../services/newHotelsService.js').updateNewHotelService
 
   beforeAll(async () => {
     prisma = new PrismaClient()
     ;({ importEventsService: importEvents, updateEventService: updateEvent } = await import('../services/eventsService.js'))
+    ;({ importNewHotelsService: importNewHotels, updateNewHotelService: updateNewHotel } = await import('../services/newHotelsService.js'))
     await prisma.tenant.deleteMany({ where: { id: { startsWith: PREFIX } } })
     await prisma.tenant.create({ data: { id: TENANT, code: TENANT, name: TENANT } })
     await prisma.hotel.create({ data: { id: HOTEL, tenantId: TENANT, name: HOTEL, totalRooms: 50 } })
@@ -96,6 +99,46 @@ describeIntegration('イベント取り込みの同時実行と編集の保護',
       source: 'manual',
       sourceUrl: null,
       endDate: new Date('2030-06-02T00:00:00Z'),
+    })
+  })
+
+  it('AI収集の新規ホテルを人が編集すると、人が管理する行になる', async () => {
+    const row = await prisma.newHotelOpening.create({
+      data: {
+        tenantId: TENANT,
+        hotelId: HOTEL,
+        name: 'AI収集を編集するホテル',
+        openingDate: new Date('2030-07-01T00:00:00Z'),
+        source: 'agent',
+        sourceUrl: 'https://example.com/hotel',
+      },
+    })
+
+    const { after } = await updateNewHotel(row.id, HOTEL, { notes: '人が修正した内容' })
+    expect(after).toMatchObject({ source: 'manual', sourceUrl: null, notes: '人が修正した内容' })
+  })
+
+  it('AI収集の新規ホテルをCSVで上書きすると、人が管理する行になる', async () => {
+    await prisma.newHotelOpening.create({
+      data: {
+        tenantId: TENANT,
+        hotelId: HOTEL,
+        name: 'AI収集をCSVで直すホテル',
+        openingDate: new Date('2030-08-01T00:00:00Z'),
+        source: 'agent',
+        sourceUrl: 'https://example.com/csv-hotel',
+      },
+    })
+
+    await importNewHotels({
+      hotelId: HOTEL,
+      rows: [{ name: 'AI収集をCSVで直すホテル', openingDate: '2030-08-01', rooms: 120 }],
+    }, 'test-user')
+
+    expect(await prisma.newHotelOpening.findFirstOrThrow({ where: { hotelId: HOTEL, name: 'AI収集をCSVで直すホテル' } })).toMatchObject({
+      source: 'manual',
+      sourceUrl: null,
+      rooms: 120,
     })
   })
 })

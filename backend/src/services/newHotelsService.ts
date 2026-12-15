@@ -35,7 +35,11 @@ export async function createNewHotelService(input: CreateNewHotelInput, createdB
 export async function updateNewHotelService(id: string, hotelId: string, data: UpdateNewHotelInput) {
   const before = await prisma.newHotelOpening.findFirst({ where: { id, hotelId } })
   if (!before) throw new NotFoundError('新規ホテル')
-  const result = await withDuplicateCheck(() => prisma.newHotelOpening.updateMany({ where: { id, hotelId }, data }))
+  const result = await withDuplicateCheck(() => prisma.newHotelOpening.updateMany({
+    where: { id, hotelId },
+    // 人が編集した時点で人が管理する行にする。agent のままだと次回の収集で人の修正が上書きされる
+    data: { ...data, ...(before.source === 'agent' ? { source: 'manual', sourceUrl: null } : {}) },
+  }))
   if (result.count === 0) throw new NotFoundError('新規ホテル')
   const after = await prisma.newHotelOpening.findUnique({ where: { id } })
   return { before, after }
@@ -92,6 +96,9 @@ export async function importNewHotelsService(input: ImportNewHotelsInput, userId
           distanceKm: row.distanceKm ?? null,
           expectedImpact: row.expectedImpact ?? null,
           notes: row.notes ?? null,
+          // CSVで人が上書きした行は人が管理する行にする。agent のままだと次回の収集で上書きされる
+          source: 'manual',
+          sourceUrl: null,
         }
         await tx.newHotelOpening.upsert({
           where: { hotelId_name_openingDate: { hotelId: hotel.id, name: row.name, openingDate } },
