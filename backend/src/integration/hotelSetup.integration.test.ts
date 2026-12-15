@@ -298,6 +298,17 @@ describeIntegration('初期設定（#13）', () => {
       expect(await prisma.competitor.count({ where: { hotelId: NEW_HOTEL } })).toBe(before)
     })
 
+    it('dryRun の綴り違いを黙って捨てず、実書き込みせず 400 にする', async () => {
+      const wb = await download(NEW_HOTEL)
+      wb.getWorksheet('料金ランク')!.addRow([88, 'R88', 30000, 54000])
+      const res = await request(app)
+        .post(`/api/v1/hotels/${NEW_HOTEL}/setup-workbook`)
+        .set(auth('admin'))
+        .send({ dryrun: true, fileBase64: Buffer.from(await wb.xlsx.writeBuffer()).toString('base64') })
+      expect(res.status).toBe(400)
+      expect(await prisma.priceRank.count({ where: { hotelId: NEW_HOTEL, rank: 88 } })).toBe(0)
+    })
+
     it('Excel でないファイルは 400', async () => {
       const res = await request(app)
         .post(`/api/v1/hotels/${HOTEL}/setup-workbook`)
