@@ -110,6 +110,22 @@ describeIntegration('チャネル別の日次実績の取り込み（R-4-4）', 
     expect(await rowsInDb()).toHaveLength(0)
   })
 
+  it('dryRun の綴り違いや行の知らない項目を黙って無視しない', async () => {
+    const outer = await post(tokens.manager, {
+      hotelId: HOTEL_A,
+      rows: [{ date: '2026-08-10', channel: 'RAKUTEN', roomsSold: 1, revenue: 20_000 }],
+      dryrun: true,
+    })
+    expect(outer.status, JSON.stringify(outer.body)).toBe(400)
+
+    const row = await post(tokens.manager, {
+      hotelId: HOTEL_A,
+      rows: [{ date: '2026-08-10', channel: 'RAKUTEN', roomsSold: 1, revenue: 20_000, roomSold: 1 }],
+    })
+    expect(row.status, JSON.stringify(row.body)).toBe(400)
+    expect(await prisma.otaChannelData.count({ where: { hotelId: HOTEL_A, date: dateOnly('2026-08-10') } })).toBe(0)
+  })
+
   it('コード・表示名をコードへ正規化して保存し、ADR を算出する', async () => {
     const res = await post(tokens.manager, {
       hotelId: HOTEL_A,

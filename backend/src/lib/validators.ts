@@ -458,11 +458,11 @@ export const importOtaChannelDataSchema = z.object({
         roomsSold: z.number({ error: '販売室数は数値で入力してください' }).int('販売室数は整数で入力してください').min(0, '販売室数は0以上で入力してください').nullable().optional(),
         revenue: z.number({ error: '室料売上は数値で入力してください' }).min(0, '室料売上は0以上で入力してください').nullable().optional(),
         campaignFlag: z.boolean().optional(),
-      })
+      }).strict()
     )
     .min(1, '取り込む行がありません')
     .max(MAX_CHANNEL_IMPORT_ROWS, `1回に取り込めるのは${MAX_CHANNEL_IMPORT_ROWS}行までです`),
-})
+}).strict()
 
 // 日の区分の手動指定（休前日・休日・平日）。dayClass を null にすると指定を外して自動に戻す
 export const setDayClassSchema = z.object({
