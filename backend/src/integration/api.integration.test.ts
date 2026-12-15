@@ -349,6 +349,20 @@ describeIntegration('API 統合テスト', () => {
       }
     })
 
+    it('同時登録では片方だけを通常の重複エラーにし、500にしない', async () => {
+      const email = `${PREFIX}-register-race@example.com`
+      const register = () =>
+        request(app)
+          .post('/api/v1/auth/register')
+          .set('Authorization', `Bearer ${tokens.manager}`)
+          .send({ email, password: 'Created1234!', name: '同時登録', role: 'OPERATOR', hotelId: HOTEL_A })
+
+      const results = await Promise.all([register(), register()])
+      expect(results.map((r) => r.status).sort()).toEqual([201, 409])
+      expect(results.find((r) => r.status === 409)?.body).toEqual({ success: false, error: 'このメールアドレスは登録できません' })
+      expect(await prisma.user.count({ where: { email } })).toBe(1)
+    })
+
     it('リフレッシュトークンを Bearer に使うと 401（S-1）', async () => {
       const res = await request(app)
         .get('/api/v1/auth/me')
