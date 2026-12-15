@@ -46,11 +46,13 @@ export function parseNumber(value: string): number | null {
   return Number.isFinite(n) ? n : NaN
 }
 
-/** "2026/9/1" や "2026-09-01" を "2026-09-01" にする。形式が違えば null */
+/** "2026/9/1" や "2026-09-01" を "2026-09-01" にする。形式が違う・暦に無い日付なら null */
 export function normalizeDate(value: string): string | null {
   const m = value.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/)
   if (!m) return null
-  return `${m[1]}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}`
+  const iso = `${m[1]}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}`
+  const date = new Date(`${iso}T00:00:00Z`)
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === iso ? iso : null
 }
 
 /**
