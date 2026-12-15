@@ -117,6 +117,36 @@ describeIntegration('在庫表', () => {
     expect(channels.body.data.channels.find((c: { channel: string }) => c.channel === '楽天トラベル')).toMatchObject({ roomsSold: 3, revenue: 20000 })
   })
 
+  it('予約明細から出す月でも、前年の日次実績があれば前年比に使う', async () => {
+    const target = day(1)
+    const year = target.getUTCFullYear()
+    const month = target.getUTCMonth() + 1
+    const twn = await prisma.roomType.findFirstOrThrow({ where: { hotelId: HOTEL, code: 'TWN' } })
+    const previous = await prisma.dailyData.create({
+      data: {
+        tenantId: TENANT,
+        hotelId: HOTEL,
+        date: new Date(Date.UTC(year - 1, month - 1, 5)),
+        soldRooms: 20,
+        totalRevenue: 400_000,
+      },
+    })
+    await prisma.dailyRoomData.create({
+      data: { tenantId: TENANT, dailyDataId: previous.id, roomTypeId: twn.id, soldRooms: 12, revenue: 240_000 },
+    })
+
+    const res = await request(app)
+      .get('/api/v1/analysis/room-types')
+      .query({ hotelId: HOTEL, year, month })
+      .set('Authorization', `Bearer ${token}`)
+    expect(res.status, JSON.stringify(res.body)).toBe(200)
+    expect(res.body.data.source).toBe('reservations')
+    expect(res.body.data.roomTypes.find((t: { code: string }) => t.code === 'TWN')).toMatchObject({
+      lastYearSoldRooms: 12,
+      lastYearRevenue: 240_000,
+    })
+  })
+
   it('価格カレンダーのタイプ別は、先の日の予約を予約明細から出す', async () => {
     const target = day(1)
     const types = await prisma.roomType.findMany({ where: { hotelId: HOTEL }, select: { id: true, code: true } })
