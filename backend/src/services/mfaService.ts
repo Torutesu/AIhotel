@@ -114,18 +114,16 @@ export async function enableMfaService(userId: string, code: string): Promise<{ 
   return { recoveryCodes }
 }
 
-/**
- * コード（6桁）か回復コードを確かめ、使ったものは二度と使えないようにする。
- * 同時に同じコードが届いても、条件つきの更新で1回だけ通す
- */
-export async function consumeMfaCode(userId: string, code: string, now: number = Date.now()): Promise<'totp' | 'recovery' | null> {
+type MfaDb = Prisma.TransactionClient | typeof prisma
+
+async function consumeMfaCodeWith(db: MfaDb, userId: string, code: string, now: number): Promise<'totp' | 'recovery' | null> {
   // 鍵の設定漏れ・取り違えは利用者の誤りではない。失敗として数えて（ロック・不正ログインの通知）しまわないよう、503 で止める
   if (!config.MFA_ENCRYPTION_KEY) {
     logger.error({ userId }, '多要素認証が有効な利用者がいますが MFA_ENCRYPTION_KEY が未設定です。ログインできません')
     throw new ApiError(503, MFA_UNAVAILABLE_MESSAGE)
   }
   const key = config.MFA_ENCRYPTION_KEY
-  const user = await prisma.user.findUnique({
+  const user = await db.user.findUnique({
     where: { id: userId },
     select: { mfaEnabled: true, mfaSecret: true, mfaLastUsedStep: true, mfaRecoveryCodes: true },
   })
@@ -141,7 +139,7 @@ export async function consumeMfaCode(userId: string, code: string, now: number =
 
   const step = verifyTotp(secret, code, now, user.mfaLastUsedStep)
   if (step !== null) {
-    const { count } = await prisma.user.updateMany({
+    const { count } = await db.user.updateMany({
       where: { id: userId, OR: [{ mfaLastUsedStep: null }, { mfaLastUsedStep: { lt: step } }] },
       data: { mfaLastUsedStep: step },
     })
@@ -151,11 +149,19 @@ export async function consumeMfaCode(userId: string, code: string, now: number =
   const hash = hashRecoveryCode(code, key)
   if (!user.mfaRecoveryCodes.includes(hash)) return null
   // 読んだときと一覧が変わっていないときだけ書く。別の回復コードが同時に使われても、使った方を書き戻さない
-  const { count } = await prisma.user.updateMany({
+  const { count } = await db.user.updateMany({
     where: { id: userId, mfaRecoveryCodes: { equals: user.mfaRecoveryCodes } },
     data: { mfaRecoveryCodes: user.mfaRecoveryCodes.filter((h) => h !== hash) },
   })
   return count === 1 ? 'recovery' : null
+}
+
+/**
+ * コード（6桁）か回復コードを確かめ、使ったものは二度と使えないようにする。
+ * 同時に同じコードが届いても、条件つきの更新で1回だけ通す
+ */
+export async function consumeMfaCode(userId: string, code: string, now: number = Date.now()): Promise<'totp' | 'recovery' | null> {
+  return consumeMfaCodeWith(prisma, userId, code, now)
 }
 
 const CLEARED: Prisma.UserUpdateInput = {
@@ -192,30 +198,49 @@ export async function disableMfaService(userId: string, password: string, code: 
 /** 回復コードを作り直す（残りが少なくなったとき）。コードを求める。古いものは使えなくなる */
 export async function regenerateRecoveryCodesService(userId: string, code: string, ctx?: RequestContext): Promise<{ recoveryCodes: string[] }> {
   const key = encryptionKey()
-  const user = await prisma.user.findUnique({ where: { id: userId }, select: { ...LOCK_FIELDS, mfaEnabled: true } })
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { ...LOCK_FIELDS, mfaEnabled: true, mfaRecoveryCodes: true },
+  })
   if (!user) throw new NotFoundError('ユーザー')
   if (!user.mfaEnabled) throw new BadRequestError('多要素認証は有効になっていません')
   if (isLocked(user)) throw new ApiError(429, LOCKED_MESSAGE)
-  if (!(await consumeMfaCode(userId, code))) {
+
+  const result = await prisma.$transaction(async (tx): Promise<{ ok: true; recoveryCodes: string[] } | { ok: false }> => {
+    // 使ったコードの消費と新しいコードへの入れ替えを1つのトランザクションにする。
+    // 競合で入れ替えられなかったときに、使った回復コードだけが消えないようにする
+    const locked = await tx.$queryRaw<{ id: string }[]>`
+      SELECT "id" FROM "User" WHERE "id" = ${userId} FOR UPDATE
+    `
+    if (!locked[0]) throw new NotFoundError('ユーザー')
+    const current = await tx.user.findUniqueOrThrow({
+      where: { id: userId },
+      select: { mfaEnabled: true, mfaRecoveryCodes: true, lockedUntil: true },
+    })
+    if (!current.mfaEnabled) {
+      throw new ConflictError('別の操作で多要素認証の状態が変わりました。画面を開き直して確認してください')
+    }
+    if (isLocked(current)) throw new ApiError(429, LOCKED_MESSAGE)
+    const sameCodes = current.mfaRecoveryCodes.length === user.mfaRecoveryCodes.length
+      && current.mfaRecoveryCodes.every((hash, index) => hash === user.mfaRecoveryCodes[index])
+    if (!sameCodes) {
+      throw new ConflictError('別の操作で回復コードが変わりました。画面を開き直して確認してください')
+    }
+
+    if (!(await consumeMfaCodeWith(tx, userId, code, Date.now()))) return { ok: false }
+    const recoveryCodes = generateRecoveryCodes()
+    await tx.user.update({
+      where: { id: userId },
+      data: { mfaRecoveryCodes: recoveryCodes.map((c) => hashRecoveryCode(c, key)) },
+    })
+    return { ok: true, recoveryCodes }
+  })
+
+  if (!result.ok) {
     await registerFailedAttempt(user, ctx)
     throw new ApiError(400, MFA_CODE_INVALID_MESSAGE, [{ field: 'code', message: MFA_CODE_INVALID_MESSAGE }])
   }
-  const current = await prisma.user.findUnique({
-    where: { id: userId },
-    select: { mfaEnabled: true, mfaRecoveryCodes: true },
-  })
-  if (!current?.mfaEnabled) {
-    throw new ConflictError('別の操作で多要素認証の状態が変わりました。画面を開き直して確認してください')
-  }
-  const recoveryCodes = generateRecoveryCodes()
-  const regenerated = await prisma.user.updateMany({
-    where: { id: userId, mfaEnabled: true, mfaRecoveryCodes: { equals: current.mfaRecoveryCodes } },
-    data: { mfaRecoveryCodes: recoveryCodes.map((c) => hashRecoveryCode(c, key)) },
-  })
-  if (regenerated.count === 0) {
-    throw new ConflictError('別の操作で回復コードが変わりました。画面を開き直して確認してください')
-  }
-  return { recoveryCodes }
+  return { recoveryCodes: result.recoveryCodes }
 }
 
 /**

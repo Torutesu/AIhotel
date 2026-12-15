@@ -246,52 +246,24 @@ describeIntegration('多要素認証（21-3・23-2）', () => {
     })
     const step = totpStep()
     const { regenerateRecoveryCodesService } = await import('../services/mfaService.js')
-    const servicePrisma = (await import('../lib/prisma.js')).prisma
-
-    // 1件目が最後の書き込みに入ったところで止め、2件目も同じ読み出しで進む状態を確実に作る。
-    // TOTP の消費は mfaLastUsedStep の更新なので、回復コードの書き込みだけを止める
-    const mutableUser = servicePrisma.user as unknown as { update: unknown; updateMany: unknown }
-    const originalUpdate = mutableUser.update
-    const originalUpdateMany = mutableUser.updateMany
-    const callOriginalUpdate = originalUpdate as (this: unknown, args: unknown) => Promise<unknown>
-    const callOriginalUpdateMany = originalUpdateMany as (this: unknown, args: unknown) => Promise<unknown>
-    let releaseFirst!: () => void
-    let firstPaused!: () => void
-    let secondStarted!: () => void
-    const paused = new Promise<void>((resolve) => { firstPaused = resolve })
-    const hold = new Promise<void>((resolve) => { releaseFirst = resolve })
-    const second = new Promise<void>((resolve) => { secondStarted = resolve })
-    let calls = 0
-    const isRecoveryWrite = (args: unknown) => {
-      const data = (args as { data?: unknown } | null)?.data
-      return typeof data === 'object' && data !== null && 'mfaRecoveryCodes' in data
-    }
-    const pauseRecoveryWrite = async (args: unknown) => {
-      if (!isRecoveryWrite(args)) return
-      calls += 1
-      if (calls === 1) {
-        firstPaused()
-        await hold
-      } else {
-        secondStarted()
-      }
-    }
-    mutableUser.update = async (args: unknown) => {
-      await pauseRecoveryWrite(args)
-      return callOriginalUpdate.call(servicePrisma.user, args)
-    }
-    mutableUser.updateMany = async (args: unknown) => {
-      await pauseRecoveryWrite(args)
-      return callOriginalUpdateMany.call(servicePrisma.user, args)
-    }
+    let releaseLock!: () => void
+    let lockAcquired!: () => void
+    const acquired = new Promise<void>((resolve) => { lockAcquired = resolve })
+    const release = new Promise<void>((resolve) => { releaseLock = resolve })
+    const lockTx = prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`UPDATE "User" SET "updatedAt" = "updatedAt" WHERE "id" = ${user.id}`
+      lockAcquired()
+      await release
+    })
+    await acquired
 
     try {
       const first = regenerateRecoveryCodesService(user.id, totpCode(secret, step))
-      await paused
       const later = regenerateRecoveryCodesService(user.id, totpCode(secret, step + 1))
-      await second
-      releaseFirst()
+      await new Promise((resolve) => setTimeout(resolve, 200))
+      releaseLock()
       const results = await Promise.allSettled([first, later])
+      await lockTx
 
       const fulfilled = results.filter((r): r is PromiseFulfilledResult<{ recoveryCodes: string[] }> => r.status === 'fulfilled')
       const rejected = results.filter((r): r is PromiseRejectedResult => r.status === 'rejected')
@@ -305,9 +277,67 @@ describeIntegration('多要素認証（21-3・23-2）', () => {
       })
       expect(stored.mfaRecoveryCodes).toEqual(fulfilled[0].value.recoveryCodes.map((c) => hashRecoveryCode(c, key)))
     } finally {
-      releaseFirst()
-      mutableUser.update = originalUpdate
-      mutableUser.updateMany = originalUpdateMany
+      releaseLock()
+      await lockTx.catch(() => undefined)
+    }
+  })
+
+  it('再発行が競合で止まったときは、使おうとした回復コードを消費しない', async () => {
+    const key = process.env.MFA_ENCRYPTION_KEY as string
+    const email = `${PREFIX}-recovery-rollback@example.com`
+    const user = await prisma.user.create({
+      data: {
+        email,
+        password: await bcrypt.hash(PASSWORD, 10),
+        name: '回復コード競合',
+        role: 'OPERATOR',
+        tenantId: TENANT_A,
+      },
+    })
+    const secret = generateTotpSecret()
+    const regenerateCode = 'aaaa-bbbb'
+    const loginCode = 'cccc-dddd'
+    const regenerateHash = hashRecoveryCode(regenerateCode, key)
+    await prisma.user.update({
+      where: { id: user.id },
+      data: {
+        mfaEnabled: true,
+        mfaEnabledAt: new Date(),
+        mfaSecret: encryptSecret(secret, key),
+        mfaRecoveryCodes: [regenerateHash, hashRecoveryCode(loginCode, key)],
+      },
+    })
+
+    const { regenerateRecoveryCodesService, consumeMfaCode } = await import('../services/mfaService.js')
+    const servicePrisma = (await import('../lib/prisma.js')).prisma
+    type TxCallback = (tx: Prisma.TransactionClient) => Promise<unknown>
+    const mutablePrisma = servicePrisma as unknown as { $transaction: unknown }
+    const originalTransaction = mutablePrisma.$transaction
+    const callOriginalTransaction = originalTransaction as (fn: TxCallback) => Promise<unknown>
+    let insertedConsumption = false
+    mutablePrisma.$transaction = async (fn: TxCallback) => {
+      if (!insertedConsumption) {
+        insertedConsumption = true
+        // 再発行が最初の状態を読んだあと、トランザクションに入る前に別の回復コードが使われた状態を作る
+        expect(await consumeMfaCode(user.id, loginCode)).toBe('recovery')
+      }
+      return callOriginalTransaction.call(servicePrisma, fn)
+    }
+
+    try {
+      const status = await regenerateRecoveryCodesService(user.id, regenerateCode).then(
+        () => 200,
+        (error: { statusCode?: number }) => error.statusCode ?? 500
+      )
+      expect(insertedConsumption).toBe(true)
+      expect(status).toBe(409)
+      const stored = await prisma.user.findUniqueOrThrow({
+        where: { id: user.id },
+        select: { mfaRecoveryCodes: true },
+      })
+      expect(stored.mfaRecoveryCodes).toEqual([regenerateHash])
+    } finally {
+      mutablePrisma.$transaction = originalTransaction
     }
   })
 
