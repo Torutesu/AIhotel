@@ -175,11 +175,11 @@ describeIntegration('販売可能室数・年度の起算月・先の日の予�
     const key = (
       await request(app).post('/api/v1/settings/integration-keys').set('Authorization', `Bearer ${tokens.admin}`).send({ hotelId: HOTEL, name: '取得PC' })
     ).body.data.key as string
-    const send = (rows: unknown[]) =>
+    const send = (rows: unknown[], dryRun = false) =>
       request(app)
         .post('/api/v1/integrations/imports/room-closures')
         .set('Authorization', `Bearer ${key}`)
-        .send({ replaceFrom: '2026-12-01', replaceTo: '2026-12-31', rows })
+        .send({ replaceFrom: '2026-12-01', replaceTo: '2026-12-31', rows, dryRun })
     const first = await send([
       { externalCode: '301', roomTypeCode: 'twn', startDate: '2026-12-01', endDate: '2026-12-10', rooms: 1 },
       { externalCode: '302', startDate: '2026-12-05', endDate: '2026-12-06', rooms: 1 },
@@ -199,6 +199,16 @@ describeIntegration('販売可能室数・年度の起算月・先の日の予�
       .query({ hotelId: HOTEL })
       .set('Authorization', `Bearer ${tokens.manager}`)
     expect(del.status).toBe(400)
+
+    const preview = await send([], true)
+    expect(preview.status, JSON.stringify(preview.body)).toBe(200)
+    expect(preview.body.data).toMatchObject({ created: 0, updated: 0, removed: 1 })
+    expect((await closures()).body.data.filter((c: { fromPms: boolean }) => c.fromPms)).toHaveLength(1)
+
+    const cleared = await send([])
+    expect(cleared.status, JSON.stringify(cleared.body)).toBe(200)
+    expect(cleared.body.data).toMatchObject({ created: 0, updated: 0, removed: 1 })
+    expect((await closures()).body.data.filter((c: { fromPms: boolean }) => c.fromPms)).toHaveLength(0)
 
     // 登録の無い部屋タイプは行のエラー
     const bad = await send([{ externalCode: '303', roomTypeCode: 'NOPE', startDate: '2026-12-01', endDate: '2026-12-01', rooms: 1 }])

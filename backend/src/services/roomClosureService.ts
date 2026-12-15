@@ -193,25 +193,31 @@ export async function importRoomClosuresService(input: ImportRoomClosuresInput) 
 
   const from = toDate(input.replaceFrom)
   const to = toDate(input.replaceTo)
-  const existing = await prisma.roomClosure.findMany({
-    where: { hotelId: hotel.id, externalCode: { not: null } },
-    select: { id: true, externalCode: true, startDate: true, endDate: true },
-  })
   const sent = new Set(input.rows.map((r) => r.externalCode))
-  const removed = existing.filter((e) => !sent.has(e.externalCode as string) && e.startDate <= to && e.endDate >= from)
-  const known = new Set(existing.map((e) => e.externalCode))
-  const summary = {
-    tenantId: hotel.tenantId,
-    dryRun: input.dryRun ?? false,
-    created: input.rows.filter((r) => !known.has(r.externalCode)).length,
-    updated: input.rows.filter((r) => known.has(r.externalCode)).length,
-    removed: removed.length,
-    rows: input.rows,
+  const replacementState = async (db: ClosureDb) => {
+    const existing = await db.roomClosure.findMany({
+      where: { hotelId: hotel.id, externalCode: { not: null } },
+      select: { id: true, externalCode: true, startDate: true, endDate: true },
+    })
+    const removed = existing.filter((e) => !sent.has(e.externalCode as string) && e.startDate <= to && e.endDate >= from)
+    const known = new Set(existing.map((e) => e.externalCode))
+    return {
+      removed,
+      summary: {
+        tenantId: hotel.tenantId,
+        dryRun: input.dryRun ?? false,
+        created: input.rows.filter((r) => !known.has(r.externalCode)).length,
+        updated: input.rows.filter((r) => known.has(r.externalCode)).length,
+        removed: removed.length,
+        rows: input.rows,
+      },
+    }
   }
-  if (input.dryRun) return summary
-  await prisma.$transaction(async (tx) => {
-    // 画面からの登録・更新と同じ鍵で直列化し、上限判定と書き込みの間に PMS 取り込みが入らないようにする
+  if (input.dryRun) return (await replacementState(prisma)).summary
+  return prisma.$transaction(async (tx) => {
+    // 画面からの登録・更新と同じ鍵で直列化し、消す対象を読んでから書き込むまでに別の PMS 取り込みが入らないようにする
     await lockRoomClosures(tx, hotel.id)
+    const { removed, summary } = await replacementState(tx)
     if (removed.length > 0) await tx.roomClosure.deleteMany({ where: { id: { in: removed.map((r) => r.id) } } })
     for (const row of input.rows) {
       const data = {
@@ -228,6 +234,6 @@ export async function importRoomClosuresService(input: ImportRoomClosuresInput) 
         create: { tenantId: hotel.tenantId, hotelId: hotel.id, externalCode: row.externalCode, ...data },
       })
     }
+    return summary
   })
-  return summary
 }
