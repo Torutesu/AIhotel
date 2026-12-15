@@ -122,6 +122,12 @@ describeIntegration('日次実績の取り込み（#82）', () => {
     expect(await rowsInDb()).toHaveLength(0)
   })
 
+  it('dryRun の綴り違いを黙って無視して書き込まない', async () => {
+    const res = await post(tokens.manager, { hotelId: HOTEL_A, rows: [{ date: '2026-08-10', soldRooms: 1, totalRevenue: 1000 }], dryrun: true })
+    expect(res.status, JSON.stringify(res.body)).toBe(400)
+    expect(await rowsInDb()).toHaveLength(0)
+  })
+
   it('取り込むと KPI を算出して保存し、同じ内容を2回取り込んでも結果が変わらない', async () => {
     const first = await post(tokens.manager, { hotelId: HOTEL_A, rows: ROWS })
     expect(first.status, JSON.stringify(first.body)).toBe(200)
