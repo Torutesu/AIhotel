@@ -127,8 +127,8 @@ export async function importEventsService(input: ImportEventsInput, userId: stri
     endDates: input.rows.map((r) => r.endDate),
     existing: updated,
     write: async (tx) => {
-      // 同時の取り込みが「無い」を見て同じイベントを2件作らないよう、ホテルごとに直列化する
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('event-import-write'), hashtext(${hotel.id}))`
+      // イベントを書く処理同士で重複を作らないよう、ホテルごとに直列化する
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('event-write'), hashtext(${hotel.id}))`
       // 確認のあとに別の取り込み・登録が入っていても上書きの対象を取り違えないよう、書く直前に照合し直す
       const current = await tx.event.findMany({
         where: { hotelId: hotel.id, OR: input.rows.map((r) => ({ name: r.name, startDate: toDate(r.startDate) })) },
