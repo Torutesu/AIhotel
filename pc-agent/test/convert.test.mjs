@@ -56,6 +56,23 @@ test('列番号で個人情報の列を指しても設定の誤りにする', ()
   assert.ok(problems.some((p) => p.includes('個人情報') && p.includes('#14') && p.includes('宿泊者氏名')))
 })
 
+test('同じ見出しが複数ある列を名前で指したら設定の誤りにする', () => {
+  const duplicated = toTable(parseCsv('受付日,受付日,到着日,泊数,室数\n2026/12/01,2026/12/01,2026/12/02,1,1\n'), 1)
+  const problems = checkMapping({ bookedDate: '受付日', checkInDate: '到着日', nights: '泊数', rooms: '室数' }, duplicated.headers, fields)
+  assert.ok(problems.some((p) => p.includes('受付日') && p.includes('複数')))
+  assert.deepEqual(checkMapping({ bookedDate: '#1', checkInDate: '到着日', nights: '泊数', rooms: '室数' }, duplicated.headers, fields), [])
+})
+
+test('送らない条件の列が無ければ設定の誤りにする', () => {
+  const withoutStatus = toTable(parseCsv('受付日,到着日,泊数,室数\n2026/12/01,2026/12/02,1,1\n'), 1)
+  const mapping = { bookedDate: '受付日', checkInDate: '到着日', nights: '泊数', rooms: '室数' }
+  const problems = checkMapping(mapping, withoutStatus.headers, fields, [{ column: '状態', equals: ['仮'] }])
+  assert.ok(problems.some((p) => p.includes('送らない条件') && p.includes('状態') && p.includes('ありません')))
+  assert.deepEqual(checkMapping(mapping, table.headers, fields, [{ column: '状態', equals: ['仮'] }]), [])
+  // 送らない条件に使うだけで送信項目にはしない列は、個人情報の見出しでも列の存在だけ確かめる
+  assert.deepEqual(checkMapping(mapping, table.headers, fields, [{ column: '宿泊者氏名', equals: ['テスト'] }]), [])
+})
+
 test('読めない値は行番号と項目だけを返す（値は出さない）', () => {
   const bad = toTable(parseCsv('受付日,到着日,泊数,室数\n2026/13/01,2026/12/01,1,a\n'), 1)
   const { rows, errors } = convertRows(bad, { bookedDate: '受付日', checkInDate: '到着日', nights: '泊数', rooms: '室数' }, fields)

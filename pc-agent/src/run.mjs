@@ -51,7 +51,7 @@ export async function loadDataset(ds, files) {
     const decoded = decodeBytes(await readFile(file), ds.encoding ?? 'auto')
     encodings.add(decoded.encoding)
     const table = toTable(parseCsv(decoded.text, ds.delimiter ?? ','), ds.headerRow ?? 1)
-    const mappingProblems = checkMapping(ds.columns, table.headers, def.fields)
+    const mappingProblems = checkMapping(ds.columns, table.headers, def.fields, ds.skip)
     if (mappingProblems.length > 0) {
       problems.push(...mappingProblems.map((p) => `${file}: ${p}`))
       continue
