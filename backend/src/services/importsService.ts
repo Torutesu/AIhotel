@@ -340,28 +340,41 @@ export function otaChannelImportValues(
   return values
 }
 
-/**
- * チャネル別の日次実績の取り込み（R-4-4）。1行は「宿泊日 × チャネル」。
- * チャネルは販売チャネルのマスタのコード・表示名のどちらでも受け付け、コードに正規化して保存する。
- * optional な実績項目は送らなければ既存値を残し、null を送れば消す。
- * 新しい行は販売室数・室料売上のどちらかが要る（実績の無い行だけがあると、分析が予約明細への補完を止めるため）。
- * 既存の実績がある行は販促フラグだけの修正も送れる。
- */
-export async function importOtaChannelDataService(input: ImportOtaChannelDataInput): Promise<ImportSummary> {
-  const hotel = await loadImportHotel(input.hotelId)
-  const masters = await prisma.salesChannel.findMany({
-    where: { hotelId: hotel.id, tenantId: hotel.tenantId },
-    select: { code: true, name: true, category: true, commissionRate: true },
-  })
-  if (masters.length === 0) {
-    rejectRows([{ field: 'rows', message: '販売チャネルのマスタを登録してから取り込んでください' }])
-  }
-  const lookup = channelLookup(masters)
+type OtaChannelMaster = { code: string; name: string; category: string | null; commissionRate: number | null }
+type ExistingOtaChannelRow = { date: Date; channel: string; roomsSold: number | null; revenue: number | null }
+type PlannedOtaChannelRow = { row: OtaChannelImportRow; index: number; date: Date; channel: string }
+type OtaChannelImportHotel = { id: string; tenantId: string; totalRooms: number }
 
+const otaChannelKeyOf = (date: Date, channel: string) => `${date.toISOString().slice(0, 10)}:${channel}`
+
+/** マスタと保存済み実績を同じ時点の値として検証し、書き込み対象へ正規化する */
+function planOtaChannelImport(params: {
+  inputRows: ImportOtaChannelDataInput['rows']
+  masters: OtaChannelMaster[]
+  existingRows: ExistingOtaChannelRow[]
+  totalRooms: number
+  today: string
+}): {
+  errors: RowError[]
+  rows: PlannedOtaChannelRow[]
+  existingByKey: Map<string, ExistingOtaChannelRow>
+  existingCount: number
+} {
+  const { inputRows, masters, existingRows, totalRooms, today } = params
+  const rows: PlannedOtaChannelRow[] = []
+  const existingByKey = new Map(existingRows.map((existing) => [otaChannelKeyOf(existing.date, existing.channel), existing]))
+  if (masters.length === 0) {
+    return {
+      errors: [{ field: 'rows', message: '販売チャネルのマスタを登録してから取り込んでください' }],
+      rows,
+      existingByKey,
+      existingCount: 0,
+    }
+  }
+
+  const lookup = channelLookup(masters)
   const errors = new RowErrors()
-  const rows: Array<{ row: OtaChannelImportRow; index: number; date: Date; channel: string }> = []
-  const today = todayJst().toISOString().slice(0, 10)
-  input.rows.forEach((row, index) => {
+  inputRows.forEach((row, index) => {
     if (row.date > today) errors.add(index, 'date', `日付 ${row.date} は今日 ${today} より後です（実績は今日まで）`)
     const master = lookup(row.channel)
     if (!master) {
@@ -372,23 +385,10 @@ export async function importOtaChannelDataService(input: ImportOtaChannelDataInp
     errors.duplicate(index, 'channel', `${row.date}:${master.code}`, `日付 ${row.date}・チャネル「${master.code}」`, 'date-channel')
     rows.push({ row, index, date, channel: master.code })
   })
-  // optional 項目の「送らなければ残す」を決めるため、同じキーの既存の値を先に読む。
-  // 室数の上限はチャネルごとではなく日付の合計で見るので、対象日の保存済みの行はほかのチャネルも読む
-  const inputDates = [...new Set(rows.map(({ date }) => date))]
-  const existingRows = await prisma.otaChannelData.findMany({
-    where: {
-      tenantId: hotel.tenantId,
-      hotelId: hotel.id,
-      date: { in: inputDates },
-    },
-    select: { date: true, channel: true, roomsSold: true, revenue: true },
-  })
-  const keyOf = (date: Date, channel: string) => `${date.toISOString().slice(0, 10)}:${channel}`
-  const existingByKey = new Map(existingRows.map((existing) => [keyOf(existing.date, existing.channel), existing]))
 
   const mergedErrors = new RowErrors()
   for (const { row, index, date, channel } of rows) {
-    const existing = existingByKey.get(keyOf(date, channel))
+    const existing = existingByKey.get(otaChannelKeyOf(date, channel))
     if (row.roomsSold === undefined && row.revenue === undefined && row.campaignFlag === undefined) {
       mergedErrors.add(index, 'roomsSold', '販売室数・室料売上・販促フラグのどれかは入力してください')
       continue
@@ -398,8 +398,8 @@ export async function importOtaChannelDataService(input: ImportOtaChannelDataInp
     if (roomsSold == null && revenue == null) {
       mergedErrors.add(index, 'roomsSold', '販売室数・室料売上のどちらかは入力してください')
     }
-    if (roomsSold != null && roomsSold > hotel.totalRooms) {
-      mergedErrors.add(index, 'roomsSold', `販売室数 ${roomsSold} がホテルの客室数 ${hotel.totalRooms} を超えています`)
+    if (roomsSold != null && roomsSold > totalRooms) {
+      mergedErrors.add(index, 'roomsSold', `販売室数 ${roomsSold} がホテルの客室数 ${totalRooms} を超えています`)
     }
     if (roomsSold === 0 && revenue != null && revenue > 0) {
       mergedErrors.add(index, 'revenue', '販売室数が0なのに室料売上があります')
@@ -414,35 +414,86 @@ export async function importOtaChannelDataService(input: ImportOtaChannelDataInp
     roomsByDate.set(date, (roomsByDate.get(date) ?? 0) + (existing.roomsSold ?? 0))
   }
   for (const { row, date, channel } of rows) {
-    const key = keyOf(date, channel)
+    const key = otaChannelKeyOf(date, channel)
     const beforeRooms = existingByKey.get(key)?.roomsSold ?? null
     const afterRooms = row.roomsSold !== undefined ? row.roomsSold : beforeRooms
     const dateKey = date.toISOString().slice(0, 10)
     roomsByDate.set(dateKey, (roomsByDate.get(dateKey) ?? 0) + (afterRooms ?? 0) - (beforeRooms ?? 0))
   }
   for (const [date, total] of roomsByDate) {
-    if (total > hotel.totalRooms) {
+    if (total > totalRooms) {
       const first = rows.find((r) => r.row.date === date)
-      if (first) mergedErrors.add(first.index, 'roomsSold', `日付 ${date} の販売室数の合計 ${total} がホテルの客室数 ${hotel.totalRooms} を超えています`)
+      if (first) mergedErrors.add(first.index, 'roomsSold', `日付 ${date} の販売室数の合計 ${total} がホテルの客室数 ${totalRooms} を超えています`)
     }
   }
-  rejectRows([...errors.list, ...mergedErrors.list])
 
-  const dates = rows.map(({ date }) => date)
+  return {
+    errors: [...errors.list, ...mergedErrors.list],
+    rows,
+    existingByKey,
+    existingCount: rows.filter(({ date, channel }) => existingByKey.has(otaChannelKeyOf(date, channel))).length,
+  }
+}
+
+async function loadOtaChannelImportPlan(
+  db: Prisma.TransactionClient | typeof prisma,
+  hotel: OtaChannelImportHotel,
+  input: ImportOtaChannelDataInput,
+  today: string
+) {
+  const masters = await db.salesChannel.findMany({
+    where: { hotelId: hotel.id, tenantId: hotel.tenantId },
+    select: { code: true, name: true, category: true, commissionRate: true },
+  })
+  const inputDates = [...new Set(input.rows.map((row) => toDate(row.date)))]
+  const existingRows = await db.otaChannelData.findMany({
+    where: {
+      tenantId: hotel.tenantId,
+      hotelId: hotel.id,
+      date: { in: inputDates },
+    },
+    select: { date: true, channel: true, roomsSold: true, revenue: true },
+  })
+  return planOtaChannelImport({ inputRows: input.rows, masters, existingRows, totalRooms: hotel.totalRooms, today })
+}
+
+/** 同じホテルのチャネル別実績取り込みを直列化する鍵 */
+async function lockOtaChannelImport(tx: Prisma.TransactionClient, hotelId: string): Promise<void> {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('ota-channel-data-write'), hashtext(${hotelId}))`
+}
+
+/**
+ * チャネル別の日次実績の取り込み（R-4-4）。1行は「宿泊日 × チャネル」。
+ * チャネルは販売チャネルのマスタのコード・表示名のどちらでも受け付け、コードに正規化して保存する。
+ * optional な実績項目は送らなければ既存値を残し、null を送れば消す。
+ * 新しい行は販売室数・室料売上のどちらかが要る（実績の無い行だけがあると、分析が予約明細への補完を止めるため）。
+ * 既存の実績がある行は販促フラグだけの修正も送れる。
+ */
+export async function importOtaChannelDataService(input: ImportOtaChannelDataInput): Promise<ImportSummary> {
+  const hotel = await loadImportHotel(input.hotelId)
+  const today = todayJst().toISOString().slice(0, 10)
+  const preliminary = await loadOtaChannelImportPlan(prisma, hotel, input, today)
+  rejectRows(preliminary.errors)
+
   return commitImport({
     hotel,
     dryRun: input.dryRun,
-    dates: rows.map(({ row }) => row.date),
-    existing: rows.filter(({ date, channel }) => existingByKey.has(keyOf(date, channel))).length,
+    dates: input.rows.map((row) => row.date),
+    existing: preliminary.existingCount,
     write: async (tx) => {
-      for (const [index, { row, date, channel }] of rows.entries()) {
-        const values = otaChannelImportValues(row, existingByKey.get(keyOf(date, channel)))
+      // 検証で読んだマスタ・既存実績が書き込みまでに変わらないように、同じホテルの取り込みを直列化する
+      await lockOtaChannelImport(tx, hotel.id)
+      const lockedPlan = await loadOtaChannelImportPlan(tx, hotel, input, today)
+      rejectRows(lockedPlan.errors)
+      for (const { row, date, channel } of lockedPlan.rows) {
+        const values = otaChannelImportValues(row, lockedPlan.existingByKey.get(otaChannelKeyOf(date, channel)))
         await tx.otaChannelData.upsert({
-          where: { hotelId_date_channel: { hotelId: hotel.id, date: dates[index], channel } },
+          where: { hotelId_date_channel: { hotelId: hotel.id, date, channel } },
           update: values,
-          create: { hotelId: hotel.id, tenantId: hotel.tenantId, date: dates[index], channel, ...values },
+          create: { hotelId: hotel.id, tenantId: hotel.tenantId, date, channel, ...values },
         })
       }
+      return { existing: lockedPlan.existingCount }
     },
   })
 }

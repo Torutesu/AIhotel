@@ -216,6 +216,62 @@ describeIntegration('チャネル別の日次実績の取り込み（R-4-4）', 
     expect(saved.roomsSold).toBe(30)
   })
 
+  it('同時取り込みでも日付の販売室数の合計が客室数を超えない', async () => {
+    const date = dateOnly('2026-08-08')
+    const lockedRow = await prisma.otaChannelData.create({
+      data: { tenantId: TENANT_A, hotelId: HOTEL_A, date, channel: 'RAKUTEN', roomsSold: 1, revenue: 20_000, adr: 20_000 },
+    })
+
+    // 1件目の更新が既存行のロックで待っている間に2件目を検証させる。
+    // 検証と書き込みが分かれていると、両方が「合計81」を見て通り、最後は160になる
+    let releaseLock!: () => void
+    let lockAcquired!: () => void
+    const acquired = new Promise<void>((resolve) => { lockAcquired = resolve })
+    const release = new Promise<void>((resolve) => { releaseLock = resolve })
+    const lockTx = prisma.$transaction(async (tx) => {
+      const locked = await tx.$executeRaw`
+        UPDATE "OtaChannelData" SET "roomsSold" = "roomsSold"
+        WHERE "id" = ${lockedRow.id}
+      `
+      if (locked !== 1) throw new Error(`行ロックの対象が ${locked} 件でした`)
+      lockAcquired()
+      await release
+    })
+    await Promise.race([acquired, lockTx])
+
+    try {
+      const first = post(tokens.manager, {
+        hotelId: HOTEL_A,
+        rows: [{ date: '2026-08-08', channel: 'RAKUTEN', roomsSold: 80, revenue: 1_600_000 }],
+      }).then((res) => res)
+      // 1件目が既存行のロックを待ち始めてから2件目を読ませる。寝かすだけだと、
+      // 検証前に解放されて直列に成功し、この競合を再現できない
+      for (let attempt = 0; attempt < 100; attempt += 1) {
+        const waiting = await prisma.$queryRaw<Array<{ count: number }>>`
+          SELECT COUNT(*)::int AS count FROM pg_stat_activity
+          WHERE wait_event_type = 'Lock' AND state = 'active' AND query LIKE '%OtaChannelData%'
+        `
+        if ((waiting[0]?.count ?? 0) > 0) break
+        if (attempt === 99) throw new Error('1件目の取り込みが行ロックを待ちませんでした')
+        await new Promise((resolve) => setTimeout(resolve, 20))
+      }
+      const second = post(tokens.manager, {
+        hotelId: HOTEL_A,
+        rows: [{ date: '2026-08-08', channel: 'JALAN', roomsSold: 80, revenue: 1_600_000 }],
+      }).then((res) => res)
+      await new Promise((resolve) => setTimeout(resolve, 200))
+      releaseLock()
+
+      const [firstRes, secondRes] = await Promise.all([first, second])
+      await lockTx
+      expect([firstRes.status, secondRes.status].sort()).toEqual([200, 400])
+      const saved = await prisma.otaChannelData.findMany({ where: { hotelId: HOTEL_A, date } })
+      expect(saved.reduce((sum, row) => sum + (row.roomsSold ?? 0), 0)).toBeLessThanOrEqual(100)
+    } finally {
+      releaseLock()
+    }
+  })
+
   it('同じ表示名のチャネルは名前では取り込まず、一意なコードでは取り込める', async () => {
     await prisma.salesChannel.createMany({
       data: [
