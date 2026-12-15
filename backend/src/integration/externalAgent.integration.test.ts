@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
-import { PrismaClient } from '@prisma/client'
+import { PrismaClient, type Prisma } from '@prisma/client'
 import request from 'supertest'
 import type { Express } from 'express'
 import bcrypt from 'bcryptjs'
@@ -187,6 +187,74 @@ describeIntegration('外部要因エージェント（D-13）', () => {
       Promise.all(Array.from({ length: 5 }, () => saveAgentFindings({ id: HOTEL_RACE, tenantId: TENANT }, raceFindings)))
     ).resolves.toHaveLength(5)
     expect(await prisma.event.count({ where: { hotelId: HOTEL_RACE, name: '同時保存テストコンサート' } })).toBe(1)
+  })
+
+  it('新規ホテルの人の登録が間に入っても、エージェント保存で上書きしない', async () => {
+    const { saveAgentFindings } = await import('../services/externalSignals/agent/save.js')
+    const servicePrisma = (await import('../lib/prisma.js')).prisma
+    const openingDate = addUtcDays(today, 210)
+    const name = '同時登録の新ホテル'
+    const raceFindings = {
+      events: [],
+      newHotelOpenings: [{
+        name,
+        openingDate: iso(openingDate),
+        rooms: 250,
+        category: 'ビジネス',
+        location: '駅前',
+        distanceKm: 0.8,
+        expectedImpact: 'medium' as const,
+        notes: 'エージェントの値',
+        sourceUrl: null,
+      }],
+      marketSignals: [],
+    }
+
+    type TxCallback = (tx: Prisma.TransactionClient) => Promise<unknown>
+    const mutablePrisma = servicePrisma as unknown as { $transaction: unknown }
+    const originalTransaction = mutablePrisma.$transaction
+    const callOriginalTransaction = originalTransaction as (fn: TxCallback) => Promise<unknown>
+    let insertedManual = false
+    const insertManual = async () => {
+      if (insertedManual) return
+      insertedManual = true
+      await prisma.newHotelOpening.create({
+        data: {
+          tenantId: TENANT,
+          hotelId: HOTEL_RACE,
+          name,
+          openingDate,
+          rooms: 100,
+          notes: '人の値',
+        },
+      })
+    }
+    mutablePrisma.$transaction = async (fn: TxCallback) => callOriginalTransaction.call(servicePrisma, async (tx) => {
+      const mutableNewHotel = tx.newHotelOpening as unknown as { create: unknown; upsert: unknown }
+      const originalCreate = mutableNewHotel.create
+      const originalUpsert = mutableNewHotel.upsert
+      const callOriginalCreate = originalCreate as (this: unknown, args: unknown) => Promise<unknown>
+      const callOriginalUpsert = originalUpsert as (this: unknown, args: unknown) => Promise<unknown>
+      mutableNewHotel.create = async (args: unknown) => {
+        await insertManual()
+        return callOriginalCreate.call(tx.newHotelOpening, args)
+      }
+      mutableNewHotel.upsert = async (args: unknown) => {
+        await insertManual()
+        return callOriginalUpsert.call(tx.newHotelOpening, args)
+      }
+      return fn(tx)
+    })
+
+    try {
+      const result = await saveAgentFindings({ id: HOTEL_RACE, tenantId: TENANT }, raceFindings)
+      expect(insertedManual).toBe(true)
+      expect(result).toMatchObject({ openings: 0, skippedManual: 1 })
+      const stored = await prisma.newHotelOpening.findFirstOrThrow({ where: { hotelId: HOTEL_RACE, name } })
+      expect(stored).toMatchObject({ rooms: 100, notes: '人の値', source: 'manual' })
+    } finally {
+      mutablePrisma.$transaction = originalTransaction
+    }
   })
 
   it('同時に実行を開始しても Claude API への実行は1件だけにする', async () => {

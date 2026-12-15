@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client'
 import { prisma } from '../../../lib/prisma.js'
 import type { AgentFindings } from './findings.js'
 
@@ -87,12 +88,7 @@ export async function saveAgentFindings(hotel: { id: string; tenantId: string },
 
     for (const o of findings.newHotelOpenings) {
       const openingDate = date(o.openingDate)
-      const key = { hotelId_name_openingDate: { hotelId: hotel.id, name: o.name, openingDate } }
-      const existing = await tx.newHotelOpening.findUnique({ where: key, select: { source: true } })
-      if (existing && existing.source !== 'agent') {
-        result.skippedManual++
-        continue
-      }
+      const key = { hotelId: hotel.id, name: o.name, openingDate }
       const data = {
         rooms: o.rooms,
         category: o.category,
@@ -102,24 +98,52 @@ export async function saveAgentFindings(hotel: { id: string; tenantId: string },
         notes: o.notes,
         sourceUrl: o.sourceUrl,
       }
+      // 既存のエージェント行は条件つきで更新する。最初に行が無くても upsert は使わず、
+      // 作成の一意制約に負けたら source を確かめ直す（間に入った人の登録を update で上書きしない）
+      const updated = await tx.newHotelOpening.updateMany({
+        where: { ...key, source: 'agent' },
+        data,
+      })
+      if (updated.count === 1) {
+        result.openings++
+        continue
+      }
+      const existing = await tx.newHotelOpening.findUnique({
+        where: { hotelId_name_openingDate: key },
+        select: { source: true },
+      })
       if (existing) {
-        // 人の編集が先に確定していたら上書きしない（イベントと同じく、行ロックを待ったあとの WHERE 再評価に任せる）
-        const updated = await tx.newHotelOpening.updateMany({
-          where: { hotelId: hotel.id, name: o.name, openingDate, source: 'agent' },
-          data,
+        result.skippedManual++
+        continue
+      }
+      // PostgreSQL は一意制約の違反でトランザクションを中断状態にする。savepoint へ戻してから、
+      // 間に入った行が人の登録かを確かめる
+      await tx.$executeRaw`SAVEPOINT agent_opening_create`
+      try {
+        await tx.newHotelOpening.create({
+          data: { ...data, tenantId: hotel.tenantId, hotelId: hotel.id, name: o.name, openingDate, source: 'agent' },
         })
-        if (updated.count === 0) {
+        await tx.$executeRaw`RELEASE SAVEPOINT agent_opening_create`
+        result.openings++
+      } catch (error) {
+        if (!(error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002')) throw error
+        await tx.$executeRaw`ROLLBACK TO SAVEPOINT agent_opening_create`
+        await tx.$executeRaw`RELEASE SAVEPOINT agent_opening_create`
+        const concurrent = await tx.newHotelOpening.findUnique({
+          where: { hotelId_name_openingDate: key },
+          select: { source: true },
+        })
+        if (concurrent?.source !== 'agent') {
           result.skippedManual++
           continue
         }
-      } else {
-        await tx.newHotelOpening.upsert({
-          where: key,
-          create: { ...data, tenantId: hotel.tenantId, hotelId: hotel.id, name: o.name, openingDate, source: 'agent' },
-          update: data,
+        const retried = await tx.newHotelOpening.updateMany({
+          where: { ...key, source: 'agent' },
+          data,
         })
+        if (retried.count === 1) result.openings++
+        else result.skippedManual++
       }
-      result.openings++
     }
 
     for (const s of findings.marketSignals) {
