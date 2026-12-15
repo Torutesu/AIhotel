@@ -192,6 +192,22 @@ test('受付日が今日より後なら送らない', () => {
   )
 })
 
+test('過去の予約積上: 未来の取得日・残日数と取得日の両方指定は送らない', () => {
+  const now = new Date('2026-12-09T00:00:00Z')
+  assert.throws(
+    () => buildPayloads([{ stayDate: '2026-12-20', daysBefore: 5, roomsBooked: 1 }], { kind: 'booking-curve' }, now),
+    /取得日が今日（2026-12-09）より後/
+  )
+  assert.throws(
+    () => buildPayloads([{ stayDate: '2026-12-20', daysBefore: 20, capturedDate: '2026-11-30', roomsBooked: 1 }], { kind: 'booking-curve' }, now),
+    /残日数と取得日の両方/
+  )
+  assert.equal(
+    buildPayloads([{ stayDate: '2026-12-20', capturedDate: '2026-12-09', roomsBooked: 1 }], { kind: 'booking-curve' }, now).payloads.length,
+    1
+  )
+})
+
 test('実績は1,000行ずつ、OTB は取得日を付け、故障部屋は0件でも範囲を送る', () => {
   const now = new Date('2026-12-09T00:00:00Z')
   const daily = Array.from({ length: 1500 }, (_, i) => ({ date: '2026-12-01', soldRooms: i, totalRevenue: 0 }))

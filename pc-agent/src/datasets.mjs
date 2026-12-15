@@ -399,6 +399,42 @@ export function buildPayloads(rows, opts, now = new Date()) {
     if (sameDayOrFuture.length > 0) warnings.push(`今日以降の日付の実績 ${sameDayOrFuture.length} 件があります（前日までの実績を送る想定です）`)
   }
 
+  if (opts.kind === 'booking-curve') {
+    let both = 0
+    let missing = 0
+    let afterStay = 0
+    let tooFar = 0
+    let future = 0
+    for (const row of rows) {
+      const stayDate = /** @type {string} */ (row.stayDate)
+      const hasDaysBefore = row.daysBefore != null
+      const capturedDate = typeof row.capturedDate === 'string' && row.capturedDate !== '' ? row.capturedDate : null
+      if (hasDaysBefore && capturedDate) {
+        both++
+        continue
+      }
+      if (!hasDaysBefore && !capturedDate) {
+        missing++
+        continue
+      }
+      /** @type {number} */
+      let daysBefore
+      if (hasDaysBefore) daysBefore = Number(row.daysBefore)
+      else if (capturedDate) daysBefore = diffDays(capturedDate, stayDate)
+      else continue
+      if (daysBefore < 0) afterStay++
+      if (daysBefore > 540) tooFar++
+      if (daysBefore >= 0 && addDays(stayDate, -daysBefore) > today) future++
+    }
+    const problems = []
+    if (both > 0) problems.push(`残日数と取得日の両方がある行が ${both} 件`)
+    if (missing > 0) problems.push(`残日数も取得日も無い行が ${missing} 件`)
+    if (afterStay > 0) problems.push(`取得日が宿泊日より後の行が ${afterStay} 件`)
+    if (tooFar > 0) problems.push(`残日数が540日を超える行が ${tooFar} 件`)
+    if (future > 0) problems.push(`取得日が今日（${today}）より後になる行が ${future} 件`)
+    if (problems.length > 0) throw new Error(`過去の予約積上が正しくありません: ${problems.join('、')}。CSV の列を確かめてください`)
+  }
+
   /** @type {Record<string, unknown>} */
   const extra = {}
   if (opts.kind === 'otb') extra.capturedDate = opts.capturedDate ?? today
