@@ -559,6 +559,15 @@ export async function refreshTokenService(refreshToken: string, clientIp?: strin
   }
 
   const tokens = await prisma.$transaction(async (tx) => {
+    // 無効化・パスワード変更・MFAリセットは User を書き換えてから RefreshToken を消す。
+    // ここでも先に User 行をロックして同じ順序にし、削除と回転が重なって新しいトークンだけ残るのを防ぐ
+    const lockedUsers = await tx.$queryRaw<{ isActive: boolean }[]>`
+      SELECT "isActive" FROM "User" WHERE "id" = ${storedToken.userId} FOR UPDATE
+    `
+    if (!lockedUsers[0]?.isActive) {
+      throw new ApiError(401, 'このアカウントは無効化されています')
+    }
+
     // revokedAt: null を条件に含めることで、同時に届いた2本目のリフレッシュ要求は
     // count 0 になり、トークンが二重に発行されない（更新は行ロックで直列化される）。
     const revoked = await tx.refreshToken.updateMany({
