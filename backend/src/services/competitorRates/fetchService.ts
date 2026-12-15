@@ -15,6 +15,8 @@ import { config } from '../../lib/config.js'
 
 /** 取得する宿泊日の範囲（今日から何日先まで — #9 §2） */
 export const FETCH_DAYS_AHEAD = 90
+/** running のまま残った取得を、プロセス中断とみなして失敗に戻すまでの時間 */
+export const COMPETITOR_FETCH_RUN_STALE_MS = 2 * 3_600_000
 
 export interface HotelFetchResult {
   hotelId: string
@@ -63,9 +65,37 @@ export async function fetchCompetitorRatesForHotel(
       continue
     }
 
-    const run = await prisma.competitorFetchRun.create({
-      data: { tenantId: hotel.tenantId, hotelId, source: source.key, startedAt: now },
+    // 実行行の作成だけをホテル×取得元で直列化し、複数コンテナの日次ジョブが
+    // 同じサイトへの取得を重複して始めないようにする。長い取得そのものはトランザクションに入れない
+    const lockKey = `${hotelId}:${source.key}`
+    const run = await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('competitor-fetch-run'), hashtext(${lockKey}))`
+      const staleBefore = new Date(now.getTime() - COMPETITOR_FETCH_RUN_STALE_MS)
+      await tx.competitorFetchRun.updateMany({
+        where: { hotelId, source: source.key, status: 'running', startedAt: { lt: staleBefore } },
+        data: { status: 'failed', finishedAt: now, errorMessage: '実行が中断されたため失敗として記録しました' },
+      })
+      const active = await tx.competitorFetchRun.findFirst({
+        where: { hotelId, source: source.key, status: 'running', startedAt: { gte: staleBefore } },
+        select: { id: true },
+      })
+      if (active) return null
+      return tx.competitorFetchRun.create({
+        data: { tenantId: hotel.tenantId, hotelId, source: source.key, startedAt: now },
+      })
     })
+    if (!run) {
+      results.push({
+        hotelId,
+        source: source.key,
+        status: 'skipped',
+        observations: 0,
+        alerts: 0,
+        consecutiveFailure: false,
+        errorMessage: 'この取得元の取得が既に動いています',
+      })
+      continue
+    }
     try {
       const rows: Array<{ competitorId: string; rates: Awaited<ReturnType<CompetitorRateSource['fetch']>> }> = []
       // 1社の失敗で他社の結果を捨てない。止められた兆候・robots.txt の禁止だけは、その取得元をすぐやめる

@@ -179,6 +179,59 @@ describeIntegration('競合価格の定期取得（#9 段階B）', () => {
     await prisma.competitorFetchRun.deleteMany({ where: { source: 'official', hotelId: HOTEL } })
   })
 
+  it('同じ取得元の取得が動いている間は2件目を始めない', async () => {
+    await prisma.competitor.updateMany({ where: { id: competitorA }, data: { otaUrls: { rakuten: 'https://example.com/a-race' } } })
+    await prisma.competitorFetchRun.deleteMany({ where: { hotelId: HOTEL, source: 'rakuten' } })
+    let startFetching!: () => void
+    let finishFetching!: () => void
+    const started = new Promise<void>((resolve) => { startFetching = resolve })
+    const finish = new Promise<void>((resolve) => { finishFetching = resolve })
+    let calls = 0
+    const slow: CompetitorRateSource = {
+      key: 'rakuten',
+      fetch: async (_target, dates) => {
+        calls++
+        startFetching()
+        await finish
+        return [{ stayDate: dates[0], price1P: 15000, price2P: null, price3P: null, soldOut: false }]
+      },
+    }
+
+    const firstPromise = fetchCompetitorRatesForHotel(HOTEL, [slow])
+    await started
+    const second = await fetchCompetitorRatesForHotel(HOTEL, [slow])
+    expect(second[0]).toMatchObject({ status: 'skipped', observations: 0 })
+    expect(second[0].errorMessage).toContain('既に動いています')
+    expect(calls).toBe(1)
+    finishFetching()
+    const first = await firstPromise
+    expect(first[0]).toMatchObject({ status: 'succeeded', observations: 1 })
+    expect(await prisma.competitorFetchRun.count({ where: { hotelId: HOTEL, source: 'rakuten' } })).toBe(1)
+  })
+
+  it('running のまま古い取得は失敗に戻して再取得できる', async () => {
+    const now = new Date()
+    const stale = await prisma.competitorFetchRun.create({
+      data: {
+        tenantId: TENANT,
+        hotelId: HOTEL,
+        source: 'rakuten',
+        status: 'running',
+        startedAt: new Date(now.getTime() - 3 * 3_600_000),
+      },
+    })
+    const fast: CompetitorRateSource = {
+      key: 'rakuten',
+      fetch: async (_target, dates) => [{ stayDate: dates[0], price1P: 15000, price2P: null, price3P: null, soldOut: false }],
+    }
+    const [result] = await fetchCompetitorRatesForHotel(HOTEL, [fast], now)
+    expect(result).toMatchObject({ status: 'succeeded' })
+    const staleAfter = await prisma.competitorFetchRun.findUniqueOrThrow({ where: { id: stale.id } })
+    expect(staleAfter.status).toBe('failed')
+    expect(staleAfter.errorMessage).toContain('中断')
+    await prisma.competitorFetchRun.deleteMany({ where: { hotelId: HOTEL, source: 'rakuten' } })
+  })
+
   // ジョブ全体（全ホテルが対象）は、他のテナントのデータに実行記録を作らないよう、取得元が空の場合だけを確かめる
   it('取得元が登録されていなければ何もしない', async () => {
     expect(await runCompetitorPricesJob([])).toEqual({ succeeded: 0, failed: 0 })
