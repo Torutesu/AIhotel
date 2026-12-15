@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client'
 import { prisma } from '../../../lib/prisma.js'
+import { compareNewHotelOpeningKeys } from '../../newHotelsService.js'
 import type { AgentFindings } from './findings.js'
 
 // 外部要因エージェントの結果を保存する（D-13）。
@@ -90,7 +91,9 @@ export async function saveAgentFindings(
       result.events++
     }
 
-    for (const o of findings.newHotelOpenings) {
+    // CSV取り込みと同じ固定順で複数行を書く。逆順の入力同士が行ロックを逆の順番で取って
+    // デッドロックしないようにする
+    for (const o of [...findings.newHotelOpenings].sort(compareNewHotelOpeningKeys)) {
       const openingDate = date(o.openingDate)
       const key = { hotelId: hotel.id, name: o.name, openingDate }
       const data = {

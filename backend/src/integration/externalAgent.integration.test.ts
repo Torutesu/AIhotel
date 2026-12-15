@@ -257,6 +257,48 @@ describeIntegration('外部要因エージェント（D-13）', () => {
     }
   })
 
+  it('複数の新規ホテル保存は、入力が逆順でもCSV取り込みと同じ開業日・名前順で書く', async () => {
+    const { saveAgentFindings } = await import('../services/externalSignals/agent/save.js')
+    const servicePrisma = (await import('../lib/prisma.js')).prisma
+    type TxCallback = (tx: Prisma.TransactionClient) => Promise<unknown>
+    const mutablePrisma = servicePrisma as unknown as { $transaction: unknown }
+    const originalTransaction = mutablePrisma.$transaction
+    const callOriginalTransaction = originalTransaction as (fn: TxCallback) => Promise<unknown>
+    const written: string[] = []
+    mutablePrisma.$transaction = async (fn: TxCallback) => callOriginalTransaction.call(servicePrisma, async (tx) => {
+      const mutableNewHotel = tx.newHotelOpening as unknown as { updateMany: unknown }
+      const originalUpdateMany = mutableNewHotel.updateMany
+      const callOriginalUpdateMany = originalUpdateMany as (this: unknown, args: { where: { name: string } }) => Promise<unknown>
+      mutableNewHotel.updateMany = async (args: { where: { name: string } }) => {
+        written.push(args.where.name)
+        return callOriginalUpdateMany.call(tx.newHotelOpening, args)
+      }
+      return fn(tx)
+    })
+
+    const opening = (name: string, openingDate: string) => ({
+      name,
+      openingDate,
+      rooms: null,
+      category: null,
+      location: null,
+      distanceKm: null,
+      expectedImpact: 'low' as const,
+      notes: '',
+      sourceUrl: null,
+    })
+    try {
+      await saveAgentFindings({ id: HOTEL_RACE, tenantId: TENANT }, {
+        events: [],
+        newHotelOpenings: [opening('エージェント順序ホテルB', '2030-10-02'), opening('エージェント順序ホテルA', '2030-10-01')],
+        marketSignals: [],
+      })
+      expect(written).toEqual(['エージェント順序ホテルA', 'エージェント順序ホテルB'])
+    } finally {
+      mutablePrisma.$transaction = originalTransaction
+    }
+  })
+
   it('同時に実行を開始しても Claude API への実行は1件だけにする', async () => {
     await prisma.externalAgentRun.deleteMany({ where: { hotelId: HOTEL_RACE } })
     const hotel = (await listActiveHotelsForJobService()).find((h) => h.id === HOTEL_RACE)!
