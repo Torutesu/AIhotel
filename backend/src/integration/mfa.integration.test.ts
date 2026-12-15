@@ -341,6 +341,67 @@ describeIntegration('多要素認証（21-3・23-2）', () => {
     }
   })
 
+  it('無効化の最後の更新に失敗しても、使った回復コードを消費しない', async () => {
+    const key = process.env.MFA_ENCRYPTION_KEY as string
+    const email = `${PREFIX}-disable-rollback@example.com`
+    const user = await prisma.user.create({
+      data: {
+        email,
+        password: await bcrypt.hash(PASSWORD, 10),
+        name: '無効化の失敗',
+        role: 'OPERATOR',
+        tenantId: TENANT_A,
+      },
+    })
+    const secret = generateTotpSecret()
+    const recoveryCode = 'eeee-ffff'
+    const recoveryHash = hashRecoveryCode(recoveryCode, key)
+    await prisma.user.update({
+      where: { id: user.id },
+      data: {
+        mfaEnabled: true,
+        mfaEnabledAt: new Date(),
+        mfaSecret: encryptSecret(secret, key),
+        mfaRecoveryCodes: [recoveryHash],
+      },
+    })
+
+    const { disableMfaService } = await import('../services/mfaService.js')
+    const servicePrisma = (await import('../lib/prisma.js')).prisma
+    type TxCallback = (tx: Prisma.TransactionClient) => Promise<unknown>
+    const mutablePrisma = servicePrisma as unknown as { $transaction: unknown }
+    const originalTransaction = mutablePrisma.$transaction
+    const callOriginalTransaction = originalTransaction as (fn: TxCallback) => Promise<unknown>
+    let intercepted = false
+    mutablePrisma.$transaction = async (fn: TxCallback) => callOriginalTransaction.call(servicePrisma, async (tx) => {
+      const mutableUser = tx.user as unknown as { update: unknown }
+      const originalUpdate = mutableUser.update
+      const callOriginalUpdate = originalUpdate as (this: unknown, args: unknown) => Promise<unknown>
+      mutableUser.update = async (args: unknown) => {
+        const data = (args as { data?: unknown } | null)?.data
+        if (typeof data === 'object' && data !== null && 'mfaEnabled' in data) {
+          intercepted = true
+          throw new Error('無効化の書き込みを強制的に失敗させる')
+        }
+        return callOriginalUpdate.call(tx.user, args)
+      }
+      return fn(tx)
+    })
+
+    try {
+      await expect(disableMfaService(user.id, PASSWORD, recoveryCode)).rejects.toThrow('無効化の書き込みを強制的に失敗させる')
+      expect(intercepted).toBe(true)
+      const stored = await prisma.user.findUniqueOrThrow({
+        where: { id: user.id },
+        select: { mfaEnabled: true, mfaRecoveryCodes: true },
+      })
+      expect(stored.mfaEnabled).toBe(true)
+      expect(stored.mfaRecoveryCodes).toEqual([recoveryHash])
+    } finally {
+      mutablePrisma.$transaction = originalTransaction
+    }
+  })
+
   describe('有効にした利用者のログイン', () => {
     let secret: string
     let step: number

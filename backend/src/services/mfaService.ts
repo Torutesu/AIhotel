@@ -180,19 +180,39 @@ const LOCK_FIELDS = { id: true, tenantId: true, email: true, lockedUntil: true }
  * どちらの誤りもログインの失敗と同じく数えてロックする（セッションを盗んだ人に、ここで総当たりさせない）
  */
 export async function disableMfaService(userId: string, password: string, code: string, ctx?: RequestContext): Promise<void> {
-  const user = await prisma.user.findUnique({ where: { id: userId }, select: { ...LOCK_FIELDS, password: true, mfaEnabled: true } })
+  const user = await prisma.user.findUnique({ where: { id: userId }, select: { ...LOCK_FIELDS, mfaEnabled: true } })
   if (!user) throw new NotFoundError('ユーザー')
   if (!user.mfaEnabled) throw new BadRequestError('多要素認証は有効になっていません')
   if (isLocked(user)) throw new ApiError(429, LOCKED_MESSAGE)
-  if (!(await verifyPassword(password, user.password))) {
+
+  const result = await prisma.$transaction(async (tx): Promise<{ ok: true } | { ok: false; reason: 'password' | 'code' }> => {
+    // コードの消費と無効化は1つのトランザクションにする。最後の更新に失敗したとき、
+    // 使った回復コードだけが消えて再試行できない状態を残さない
+    const locked = await tx.$queryRaw<{ id: string }[]>`
+      SELECT "id" FROM "User" WHERE "id" = ${userId} FOR UPDATE
+    `
+    if (!locked[0]) throw new NotFoundError('ユーザー')
+    const current = await tx.user.findUniqueOrThrow({
+      where: { id: userId },
+      select: { password: true, mfaEnabled: true, lockedUntil: true },
+    })
+    if (!current.mfaEnabled) {
+      throw new ConflictError('別の操作で多要素認証の状態が変わりました。画面を開き直して確認してください')
+    }
+    if (isLocked(current)) throw new ApiError(429, LOCKED_MESSAGE)
+    if (!(await verifyPassword(password, current.password))) return { ok: false, reason: 'password' }
+    if (!(await consumeMfaCodeWith(tx, userId, code, Date.now()))) return { ok: false, reason: 'code' }
+    await tx.user.update({ where: { id: userId }, data: CLEARED })
+    return { ok: true }
+  })
+
+  if (!result.ok) {
     await registerFailedAttempt(user, ctx)
-    throw new ApiError(400, 'パスワードが正しくありません', [{ field: 'password', message: 'パスワードが正しくありません' }])
-  }
-  if (!(await consumeMfaCode(userId, code))) {
-    await registerFailedAttempt(user, ctx)
+    if (result.reason === 'password') {
+      throw new ApiError(400, 'パスワードが正しくありません', [{ field: 'password', message: 'パスワードが正しくありません' }])
+    }
     throw new ApiError(400, MFA_CODE_INVALID_MESSAGE, [{ field: 'code', message: MFA_CODE_INVALID_MESSAGE }])
   }
-  await prisma.user.update({ where: { id: userId }, data: CLEARED })
 }
 
 /** 回復コードを作り直す（残りが少なくなったとき）。コードを求める。古いものは使えなくなる */
