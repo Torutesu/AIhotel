@@ -1,4 +1,4 @@
-import type { AlertSeverity, IntegrationRunStatus } from '@prisma/client'
+import { Prisma, type AlertSeverity, type IntegrationRunStatus } from '@prisma/client'
 import { prisma } from '../lib/prisma.js'
 import { config } from '../lib/config.js'
 import { todayJst } from '../lib/date.js'
@@ -88,20 +88,31 @@ export async function openIntegrationAlert(
     await prisma.alert.update({ where: { id: existing.id }, data: { title, message, severity } })
     return false
   }
-  await prisma.alert.create({
-    data: {
-      tenantId: hotel.tenantId,
-      hotelId: hotel.id,
-      severity,
-      // ダッシュボードに出るのはレベル5・4だけ（F-DASH-05）。データが止まると数字が信用できないので最上位
-      level: 5,
-      title,
-      message,
-      linkTab: 'settings',
-      ruleKey,
-    },
-  })
-  return true
+  try {
+    await prisma.alert.create({
+      data: {
+        tenantId: hotel.tenantId,
+        hotelId: hotel.id,
+        severity,
+        // ダッシュボードに出るのはレベル5・4だけ（F-DASH-05）。データが止まると数字が信用できないので最上位
+        level: 5,
+        title,
+        message,
+        linkTab: 'settings',
+        ruleKey,
+      },
+    })
+    return true
+  } catch (error) {
+    // 同じ ruleKey の未解決アラートには部分ユニーク索引がある。同時に届いた失敗では、
+    // 先に作られた1件を残して通知も1回にする（読んでから作るだけでは競合で2件できた）
+    if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2002') throw error
+    await prisma.alert.updateMany({
+      where: { hotelId: hotel.id, ruleKey, status: { in: ['OPEN', 'ACKNOWLEDGED'] } },
+      data: { title, message, severity },
+    })
+    return false
+  }
 }
 
 export async function resolveIntegrationAlerts(

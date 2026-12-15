@@ -148,6 +148,22 @@ describeIntegration('受信の記録と通知（#141・#144）', () => {
       await prisma.alert.deleteMany({ where: { hotelId: HOTEL_REPORT, ruleKey: { startsWith: 'INTEGRATION_FAILED:reservations' } } })
     })
 
+    it('同じ ruleKey のアラートを同時に開いても1件だけになる', async () => {
+      const { openIntegrationAlert } = await import('../services/integrationRunService.js')
+      const ruleKey = `INTEGRATION_RACE_TEST:${Date.now()}`
+      const results = await Promise.all(
+        Array.from({ length: 12 }, () =>
+          openIntegrationAlert({ id: HOTEL_REPORT, tenantId: TENANT }, ruleKey, 'YELLOW', '同時の失敗', '同時に届いた失敗')
+        )
+      )
+      expect(results.filter(Boolean)).toHaveLength(1)
+      expect(
+        await prisma.alert.count({
+          where: { hotelId: HOTEL_REPORT, ruleKey, status: { in: ['OPEN', 'ACKNOWLEDGED'] } },
+        })
+      ).toBe(1)
+    })
+
     it('失敗のアラートは同じ種類が成功したら解決し、そのあとの失敗はまたアラートになる', async () => {
       const { key } = keys[HOTEL_INGEST]
       // 別の種類（PC の報告）の成功では解決しない
