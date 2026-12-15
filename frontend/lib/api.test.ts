@@ -219,8 +219,11 @@ describe("アクセストークンのリフレッシュ（single-flight — F-2�
       return fail(401)
     })
 
-    await expect(api.hotels()).rejects.toBeInstanceOf(ApiClientError)
+    const err = await api.hotels().catch((e) => e)
 
+    expect(err).toBeInstanceOf(ApiClientError)
+    expect(err.status).toBe(0)
+    expect(err.isBackendUnreachable).toBe(true)
     expect(onExpired).not.toHaveBeenCalled()
     expect(getRefreshToken()).toBe("valid-refresh")
     window.removeEventListener(AUTH_EXPIRED_EVENT, onExpired)
@@ -233,9 +236,48 @@ describe("アクセストークンのリフレッシュ（single-flight — F-2�
       url.includes("/auth/refresh") ? proxyUnreachable() : fail(401)
     )
 
-    await expect(api.hotels()).rejects.toBeInstanceOf(ApiClientError)
+    const err = await api.hotels().catch((e) => e)
 
+    expect(err).toBeInstanceOf(ApiClientError)
+    expect(err.status).toBe(0)
+    expect(err.isBackendUnreachable).toBe(true)
     expect(onExpired).not.toHaveBeenCalled()
+    expect(getRefreshToken()).toBe("valid-refresh")
+    window.removeEventListener(AUTH_EXPIRED_EVENT, onExpired)
+  })
+
+  it("リフレッシュが一時的なサーバーエラーなら 401 に見せかけずトークンを残す", async () => {
+    const onExpired = vi.fn()
+    window.addEventListener(AUTH_EXPIRED_EVENT, onExpired)
+    fetchMock.mockImplementation(async (url: string) =>
+      url.includes("/auth/refresh") ? fail(503, "認証サービスが一時的に利用できません") : fail(401)
+    )
+
+    const err = await api.hotels().catch((e) => e)
+
+    expect(err).toBeInstanceOf(ApiClientError)
+    expect(err.status).toBe(503)
+    expect(err.message).toBe("認証サービスが一時的に利用できません")
+    expect(onExpired).not.toHaveBeenCalled()
+    expect(getAccessToken()).toBe("expired-access")
+    expect(getRefreshToken()).toBe("valid-refresh")
+    window.removeEventListener(AUTH_EXPIRED_EVENT, onExpired)
+  })
+
+  it("リフレッシュの403はトークン失効と混同せずトークンを残す", async () => {
+    const onExpired = vi.fn()
+    window.addEventListener(AUTH_EXPIRED_EVENT, onExpired)
+    fetchMock.mockImplementation(async (url: string) =>
+      url.includes("/auth/refresh") ? fail(403, "このIPアドレスからは利用できません") : fail(401)
+    )
+
+    const err = await api.hotels().catch((e) => e)
+
+    expect(err).toBeInstanceOf(ApiClientError)
+    expect(err.status).toBe(403)
+    expect(err.message).toBe("このIPアドレスからは利用できません")
+    expect(onExpired).not.toHaveBeenCalled()
+    expect(getAccessToken()).toBe("expired-access")
     expect(getRefreshToken()).toBe("valid-refresh")
     window.removeEventListener(AUTH_EXPIRED_EVENT, onExpired)
   })
