@@ -360,7 +360,9 @@ export async function importOtaChannelDataService(input: ImportOtaChannelDataInp
 
   const errors = new RowErrors()
   const rows: Array<{ row: OtaChannelImportRow; index: number; date: Date; channel: string }> = []
+  const today = todayJst().toISOString().slice(0, 10)
   input.rows.forEach((row, index) => {
+    if (row.date > today) errors.add(index, 'date', `日付 ${row.date} は今日 ${today} より後です（実績は今日まで）`)
     const master = lookup(row.channel)
     if (!master) {
       errors.add(index, 'channel', `販売チャネルのマスタに「${row.channel}」がありません。設定タブで登録するか、登録済みのコード・表示名に直してください`)

@@ -305,9 +305,14 @@ export function buildPayloads(rows, opts, now = new Date()) {
     if (sameDay.length > 0) warnings.push(`当日の部屋タイプ別実績 ${sameDay.length} 件があります（前日までの実績を送る想定です）`)
   }
 
+  if (opts.kind === 'ota-channel-data') {
+    const future = rows.filter((r) => /** @type {string} */ (r.date) > today)
+    if (future.length > 0) throw new Error(`日付が今日（${today}）より後のチャネル別実績が ${future.length} 件あります。PC の日付か CSV の列を確かめてください`)
+  }
+
   if (opts.kind === 'daily-data' || opts.kind === 'ota-channel-data') {
-    const future = rows.filter((r) => /** @type {string} */ (r.date) >= today)
-    if (future.length > 0) warnings.push(`今日以降の日付の実績 ${future.length} 件があります（前日までの実績を送る想定です）`)
+    const sameDayOrFuture = rows.filter((r) => /** @type {string} */ (r.date) >= today)
+    if (sameDayOrFuture.length > 0) warnings.push(`今日以降の日付の実績 ${sameDayOrFuture.length} 件があります（前日までの実績を送る想定です）`)
   }
 
   /** @type {Record<string, unknown>} */

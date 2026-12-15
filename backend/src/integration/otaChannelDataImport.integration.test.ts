@@ -148,6 +148,17 @@ describeIntegration('チャネル別の日次実績の取り込み（R-4-4）', 
     expect(saved).toMatchObject({ roomsSold: 50, revenue: 800_000, adr: 16_000 })
   })
 
+  it('未来の日付は実績として取り込まない', async () => {
+    const before = await rowsInDb()
+    const res = await post(tokens.manager, {
+      hotelId: HOTEL_A,
+      rows: [{ date: '2099-01-01', channel: 'RAKUTEN', roomsSold: 10, revenue: 100_000 }],
+    })
+    expect(res.status).toBe(400)
+    expect(res.body.errors).toEqual(expect.arrayContaining([expect.objectContaining({ field: 'rows.0.date' })]))
+    expect(await rowsInDb()).toEqual(before)
+  })
+
   it('未登録のチャネル・重複・実績の無い新規行・矛盾は1行も書き込まない', async () => {
     const before = await rowsInDb()
     const res = await post(tokens.manager, {

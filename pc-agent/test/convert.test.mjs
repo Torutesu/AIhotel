@@ -217,6 +217,13 @@ test('チャネル別の実績は行が短く終わった任意列を送らず�
   assert.equal(objectMapped.rows[1].revenue, null)
 })
 
+test('チャネル別の実績で未来の日付は送らない', () => {
+  assert.throws(
+    () => buildPayloads([{ date: '2026-12-10', channel: 'RAKUTEN', roomsSold: 10 }], { kind: 'ota-channel-data' }, new Date('2026-12-09T00:00:00Z')),
+    /今日（2026-12-09）より後/
+  )
+})
+
 test('チャネル別の実績は販促だけの修正を送れ、実績項目が無い行は止める', () => {
   const { payloads } = buildPayloads([{ date: '2026-12-01', channel: 'RAKUTEN', campaignFlag: false }], { kind: 'ota-channel-data' }, new Date('2026-12-09T00:00:00Z'))
   assert.equal(payloads.length, 1)
