@@ -1,4 +1,5 @@
 import { Prisma } from '@prisma/client'
+import { hasChangedFields } from '../lib/objectChanges.js'
 import { prisma } from '../lib/prisma.js'
 import { ConflictError, NotFoundError } from '../middlewares/errorHandler.js'
 import type { CreateNewHotelInput, ImportNewHotelsInput, UpdateNewHotelInput } from '../lib/validators.js'
@@ -37,8 +38,9 @@ export async function updateNewHotelService(id: string, hotelId: string, data: U
   if (!before) throw new NotFoundError('新規ホテル')
   const result = await withDuplicateCheck(() => prisma.newHotelOpening.updateMany({
     where: { id, hotelId },
-    // 人が編集した時点で人が管理する行にする。agent のままだと次回の収集で人の修正が上書きされる
-    data: { ...data, ...(before.source === 'agent' ? { source: 'manual', sourceUrl: null } : {}) },
+    // 実際に値を変えたときだけ人が管理する行にする。agent のままだと次回の収集で人の修正が上書きされる。
+    // 内容を変えずに保存しただけでは manual にしない（AI収集の更新を止めない）
+    data: { ...data, ...(before.source === 'agent' && hasChangedFields(before, data) ? { source: 'manual', sourceUrl: null } : {}) },
   }))
   if (result.count === 0) throw new NotFoundError('新規ホテル')
   const after = await prisma.newHotelOpening.findUnique({ where: { id } })

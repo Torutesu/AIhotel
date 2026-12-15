@@ -92,6 +92,31 @@ describeIntegration('イベント取り込みの同時実行と編集の保護',
     expect(after).toMatchObject({ source: 'manual', sourceUrl: null, description: '人が修正した内容' })
   })
 
+  it('AI収集のイベントを内容を変えずに保存しても、AI収集の行のままにする', async () => {
+    const event = await prisma.event.create({
+      data: {
+        tenantId: TENANT,
+        hotelId: HOTEL,
+        name: '内容を変えずに保存するイベント',
+        type: 'festival',
+        startDate: new Date('2030-05-10T00:00:00Z'),
+        endDate: new Date('2030-05-11T00:00:00Z'),
+        expectedImpact: 'medium',
+        source: 'agent',
+        sourceUrl: 'https://example.com/unchanged-event',
+      },
+    })
+
+    const { after } = await updateEvent(event.id, HOTEL, {
+      name: '内容を変えずに保存するイベント',
+      type: 'festival',
+      startDate: new Date('2030-05-10T00:00:00Z'),
+      endDate: new Date('2030-05-11T00:00:00Z'),
+      expectedImpact: 'medium',
+    })
+    expect(after).toMatchObject({ source: 'agent', sourceUrl: 'https://example.com/unchanged-event' })
+  })
+
   it('人の編集とエージェント保存が同時でも、人が直したイベントを上書きしない', async () => {
     const event = await prisma.event.create({
       data: {
@@ -197,6 +222,27 @@ describeIntegration('イベント取り込みの同時実行と編集の保護',
 
     const { after } = await updateNewHotel(row.id, HOTEL, { notes: '人が修正した内容' })
     expect(after).toMatchObject({ source: 'manual', sourceUrl: null, notes: '人が修正した内容' })
+  })
+
+  it('AI収集の新規ホテルを内容を変えずに保存しても、AI収集の行のままにする', async () => {
+    const row = await prisma.newHotelOpening.create({
+      data: {
+        tenantId: TENANT,
+        hotelId: HOTEL,
+        name: '内容を変えずに保存するホテル',
+        openingDate: new Date('2030-07-01T00:00:00Z'),
+        rooms: 100,
+        source: 'agent',
+        sourceUrl: 'https://example.com/unchanged-hotel',
+      },
+    })
+
+    const { after } = await updateNewHotel(row.id, HOTEL, {
+      name: '内容を変えずに保存するホテル',
+      openingDate: new Date('2030-07-01T00:00:00Z'),
+      rooms: 100,
+    })
+    expect(after).toMatchObject({ source: 'agent', sourceUrl: 'https://example.com/unchanged-hotel' })
   })
 
   it('人の編集とエージェント保存が同時でも、人が直した新規ホテルを上書きしない', async () => {

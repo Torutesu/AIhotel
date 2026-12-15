@@ -1,3 +1,4 @@
+import { hasChangedFields } from '../lib/objectChanges.js'
 import { prisma } from '../lib/prisma.js'
 import { NotFoundError, BadRequestError } from '../middlewares/errorHandler.js'
 import type { CreateEventInput, ImportEventsInput, UpdateEventInput } from '../lib/validators.js'
@@ -70,9 +71,10 @@ export async function updateEventService(id: string, hotelId: string, data: Upda
 
     const result = await tx.event.updateMany({
       where: { id, hotelId },
-      // 人が編集した時点で、そのイベントは人が管理する行になる。source を agent のまま残すと、
-      // 次の外部要因エージェント実行で人の修正が上書きされ、「AI収集」の表示だけが残る
-      data: { ...data, ...(existing.source === 'agent' ? { source: 'manual', sourceUrl: null } : {}) },
+      // 実際に値を変えたときだけ、そのイベントは人が管理する行になる。source を agent のまま残すと、
+      // 次の外部要因エージェント実行で人の修正が上書きされ、「AI収集」の表示だけが残る。
+      // 内容を変えずに保存しただけでは manual にしない（AI収集の更新を止めない）
+      data: { ...data, ...(existing.source === 'agent' && hasChangedFields(existing, data) ? { source: 'manual', sourceUrl: null } : {}) },
     })
     if (result.count === 0) throw new NotFoundError('イベント')
     const updated = await tx.event.findUnique({ where: { id } })
