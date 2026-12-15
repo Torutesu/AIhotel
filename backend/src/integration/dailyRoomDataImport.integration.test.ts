@@ -107,6 +107,22 @@ describeIntegration('部屋タイプ別の日次実績の取り込み（R-4-4）
     expect(await roomRowsInDb()).toHaveLength(0)
   })
 
+  it('dryRun の綴り違いや行の知らない項目を黙って無視しない', async () => {
+    const outer = await post(tokens.manager, {
+      hotelId: HOTEL_A,
+      rows: [{ date: '2026-08-10', roomTypeCode: 'STD', soldRooms: 1, revenue: 20_000 }],
+      dryrun: true,
+    })
+    expect(outer.status, JSON.stringify(outer.body)).toBe(400)
+
+    const row = await post(tokens.manager, {
+      hotelId: HOTEL_A,
+      rows: [{ date: '2026-08-10', roomTypeCode: 'STD', soldRooms: 1, revenue: 20_000, roomType: 'STD' }],
+    })
+    expect(row.status, JSON.stringify(row.body)).toBe(400)
+    expect(await prisma.dailyData.count({ where: { hotelId: HOTEL_A, date: new Date('2026-08-10T00:00:00Z') } })).toBe(0)
+  })
+
   it('取り込むと親の日次実績を実績値なしで作り、部屋タイプ別の値を保存する', async () => {
     const first = await post(tokens.manager, { hotelId: HOTEL_A, rows: ROWS })
     expect(first.status, JSON.stringify(first.body)).toBe(200)

@@ -436,11 +436,11 @@ export const importDailyRoomDataSchema = z.object({
         price3P: nullableImportInt,
         soldRooms: nullableImportInt,
         revenue: z.number().min(0, '室料売上は0以上で入力してください').nullable().optional(),
-      })
+      }).strict()
     )
     .min(1, '取り込む行がありません')
     .max(MAX_IMPORT_ROWS, `1回に取り込めるのは${MAX_IMPORT_ROWS}行までです`),
-})
+}).strict()
 
 // 日の区分の手動指定（休前日・休日・平日）。dayClass を null にすると指定を外して自動に戻す
 export const setDayClassSchema = z.object({
