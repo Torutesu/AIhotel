@@ -145,6 +145,52 @@ describeIntegration('リフレッシュトークンの回転と再利用検知�
     expect(await prisma.refreshToken.count({ where: { userId, revokedAt: null } })).toBe(1)
   })
 
+  it('盗用検知と別トークンの回転が重なっても、新しいトークンを残さない', async () => {
+    await prisma.refreshToken.deleteMany({ where: { userId } })
+    const session = await login()
+    const rotated = await refresh(session.refreshToken)
+    expect(rotated.status).toBe(200)
+    const validToken = rotated.body.data.tokens.refreshToken as string
+
+    // 盗用として扱うには猶予時間を過ぎている必要があるため、回転済みの時刻を古くする
+    await prisma.refreshToken.updateMany({
+      where: { userId, revokedAt: { not: null } },
+      data: { revokedAt: new Date(Date.now() - 60_000) },
+    })
+    const liveRow = await prisma.refreshToken.findFirstOrThrow({
+      where: { userId, revokedAt: null },
+      orderBy: { createdAt: 'desc' },
+    })
+
+    let releaseLock!: () => void
+    let lockAcquired!: () => void
+    const acquired = new Promise<void>((resolve) => { lockAcquired = resolve })
+    const release = new Promise<void>((resolve) => { releaseLock = resolve })
+    const lockTx = prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`UPDATE "RefreshToken" SET "createdAt" = "createdAt" WHERE "id" = ${liveRow.id}`
+      lockAcquired()
+      await release
+    })
+    await acquired
+
+    try {
+      const rotateValid = refresh(validToken)
+      await new Promise((resolve) => setTimeout(resolve, 200))
+      const detectReuse = refresh(session.refreshToken)
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      releaseLock()
+
+      const [rotatedResult, reuseResult] = await Promise.all([rotateValid, detectReuse])
+      await lockTx
+
+      expect(rotatedResult.status).toBe(200)
+      expect(reuseResult.status).toBe(401)
+      expect(await prisma.refreshToken.count({ where: { userId, revokedAt: null } })).toBe(0)
+    } finally {
+      releaseLock()
+    }
+  })
+
   it('回転直後の再提示（タブ競合）では他端末のセッションを切らない', async () => {
     await prisma.refreshToken.deleteMany({ where: { userId } })
     // 直前のテストが残した再利用検知ログと区別するため、ここで一度消す
