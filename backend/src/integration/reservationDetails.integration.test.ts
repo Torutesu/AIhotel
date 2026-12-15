@@ -198,6 +198,11 @@ describeIntegration('予約明細の項目と予約番号での更新', () => {
     expect(first.body.data.receivedChunks).toBe(1)
     expect(await prisma.reservation.count({ where: { hotelId: HOTEL_BATCH_HUMAN } })).toBe(0)
 
+    // ネットワーク断からの同じ内容の再送はそのまま受け付け、重複して数えない
+    const retryFirst = await post(firstBody)
+    expect(retryFirst.status, JSON.stringify(retryFirst.body)).toBe(202)
+    expect(retryFirst.body.data.receivedChunks).toBe(1)
+
     // 同じID・同じ番号の再送で内容を差し替えられない。直すときは別IDの論理取り込みとして送る
     const changedFirst = await post({
       ...firstBody,
