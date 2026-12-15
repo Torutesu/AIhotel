@@ -22,8 +22,8 @@ const DEFAULT_FORECAST_DAYS = 90
  * @@unique([hotelId, date, roomTypeId]) は roomTypeId が NULL の場合、
  * SQL の仕様上 NULL 同士は等しいとみなされないため upsert が使えない
  * （Prisma が "Argument roomTypeId must not be null" で拒否する）。
- * 対象期間を一度消してから入れ直すことで、並行実行で生じた重複行も同時に解消する。
- * NULL 同士の重複を DB 側で止める部分ユニーク索引は C-4 のマイグレーションで追加している。
+ * 対象期間を一度消してから入れ直す。並行実行はホテル単位の advisory lock で直列化し、
+ * NULL 同士の重複そのものは C-4 のマイグレーションで追加した部分ユニーク索引が防ぐ。
  */
 async function replaceHotelWideRecommendations(
   hotelId: string,
@@ -37,12 +37,16 @@ async function replaceHotelWideRecommendations(
 
   const computedAt = new Date()
 
-  await prisma.$transaction([
-    prisma.aiPriceRecommendation.deleteMany({
+  await prisma.$transaction(async (tx) => {
+    // 日次バッチと画面からの再計算、複数コンテナの日次バッチが同時に動いても、
+    // 削除→作成をホテルごとに直列化する。直列化しないと、部分ユニーク索引に当たった側の
+    // 再計算だけが失敗しうる（重複自体は索引が防ぐ）
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('forecast-replace'), hashtext(${hotelId}))`
+    await tx.aiPriceRecommendation.deleteMany({
       // 固定期間（#17）の日は消さない＝前回の推奨を残す
       where: { hotelId, roomTypeId: null, date: { gte: start, lte: end, notIn: lockedDates } },
-    }),
-    prisma.aiPriceRecommendation.createMany({
+    })
+    await tx.aiPriceRecommendation.createMany({
       data: forecasts.map((forecast) => ({
         hotelId,
         tenantId,
@@ -58,8 +62,8 @@ async function replaceHotelWideRecommendations(
         rationale: forecast.rationale ? (forecast.rationale as unknown as Prisma.InputJsonValue) : Prisma.JsonNull,
         computedAt,
       })),
-    }),
-  ])
+    })
+  })
 }
 
 export interface RecomputeForecastResult {
