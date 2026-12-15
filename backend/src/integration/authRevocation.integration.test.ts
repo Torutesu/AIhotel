@@ -1,9 +1,10 @@
-import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest'
+import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest'
 import request from 'supertest'
 import type { Express } from 'express'
 import bcrypt from 'bcryptjs'
 import { PrismaClient } from '@prisma/client'
 import { generateAccessToken, hashToken } from '../lib/auth.js'
+import { registerFailedAttempt } from '../services/accountLockout.js'
 
 // 無効化・降格・テナント停止の即時反映と、アカウント単位のロックアウト（#78）の統合テスト。
 // DATABASE_URL が無ければスキップし、専用テナント（プレフィクス rvtest）で検証する。
@@ -463,6 +464,47 @@ describeIntegration('無効化・降格・テナント停止の即時反映（#7
         where: { userId: user.id, action: 'ACCOUNT_LOCKED' },
       })
       expect(locked).not.toBeNull()
+    })
+
+    it('上限に同時に届いた失敗でもロックの監査は1件だけにする', async () => {
+      const user = await prisma.user.findUniqueOrThrow({ where: { email: MANAGER_EMAIL } })
+      await prisma.user.update({ where: { id: user.id }, data: { failedLoginCount: 4, lockedUntil: null } })
+      const before = await prisma.auditLog.count({ where: { userId: user.id, action: 'ACCOUNT_LOCKED' } })
+
+      // 1件目が失敗回数を足してからロックを書くまでの間に、2件目の失敗を必ず入れる
+      const servicePrisma = (await import('../lib/prisma.js')).prisma
+      const update = servicePrisma.user.update
+      let entered!: () => void
+      let release!: () => void
+      const counting = new Promise<void>((resolve) => {
+        entered = resolve
+      })
+      const gate = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      const updateSpy = vi.spyOn(servicePrisma.user, 'update')
+      updateSpy.mockImplementationOnce((async (args: unknown) => {
+        const result = await update.call(servicePrisma.user, args as never)
+        entered()
+        await gate
+        return result
+      }) as never)
+
+      try {
+        const first = registerFailedAttempt({ id: user.id, tenantId: user.tenantId, email: user.email })
+        await counting
+        await registerFailedAttempt({ id: user.id, tenantId: user.tenantId, email: user.email })
+        release()
+        await first
+
+        const after = await prisma.user.findUniqueOrThrow({ where: { id: user.id } })
+        expect(after.failedLoginCount).toBe(0)
+        expect(after.lockedUntil!.getTime()).toBeGreaterThan(Date.now())
+        expect(await prisma.auditLog.count({ where: { userId: user.id, action: 'ACCOUNT_LOCKED' } })).toBe(before + 1)
+      } finally {
+        release()
+        updateSpy.mockRestore()
+      }
     })
 
     it('上限未満の失敗は成功ログインで数え直しになる', async () => {

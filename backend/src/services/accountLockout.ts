@@ -36,10 +36,13 @@ export async function registerFailedAttempt(
   if (updated.failedLoginCount < MAX_FAILED_LOGIN_ATTEMPTS) return
 
   const lockedUntil = new Date(Date.now() + ACCOUNT_LOCK_MINUTES * 60_000)
-  await prisma.user.update({
-    where: { id: user.id },
+  // 上限に届いたあとの回数リセットは1回だけにする。PostgreSQL は行ロック待ちのあと WHERE を評価し直すので、
+  // 同時に上限へ届いた失敗のうち後ろのものは、先にリセットされた回数を見てここでは何もしない
+  const locked = await prisma.user.updateMany({
+    where: { id: user.id, failedLoginCount: { gte: MAX_FAILED_LOGIN_ATTEMPTS } },
     data: { failedLoginCount: 0, lockedUntil },
   })
+  if (locked.count !== 1) return
   await writeAuditLog({
     tenantId: user.tenantId,
     userId: user.id,
