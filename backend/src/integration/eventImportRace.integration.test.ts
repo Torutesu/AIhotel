@@ -16,13 +16,14 @@ describeIntegration('イベント取り込みの同時実行と編集の保護',
   let importEvents: typeof import('../services/eventsService.js').importEventsService
   let createEvent: typeof import('../services/eventsService.js').createEventService
   let updateEvent: typeof import('../services/eventsService.js').updateEventService
+  let deleteEvent: typeof import('../services/eventsService.js').deleteEventService
   let importNewHotels: typeof import('../services/newHotelsService.js').importNewHotelsService
   let updateNewHotel: typeof import('../services/newHotelsService.js').updateNewHotelService
   let saveAgentFindings: typeof import('../services/externalSignals/agent/save.js').saveAgentFindings
 
   beforeAll(async () => {
     prisma = new PrismaClient()
-    ;({ importEventsService: importEvents, createEventService: createEvent, updateEventService: updateEvent } = await import('../services/eventsService.js'))
+    ;({ importEventsService: importEvents, createEventService: createEvent, updateEventService: updateEvent, deleteEventService: deleteEvent } = await import('../services/eventsService.js'))
     ;({ importNewHotelsService: importNewHotels, updateNewHotelService: updateNewHotel } = await import('../services/newHotelsService.js'))
     ;({ saveAgentFindings } = await import('../services/externalSignals/agent/save.js'))
     await prisma.tenant.deleteMany({ where: { id: { startsWith: PREFIX } } })
@@ -122,6 +123,47 @@ describeIntegration('イベント取り込みの同時実行と編集の保護',
     }, 'test-user')).rejects.toMatchObject({ statusCode: 400 })
     expect(await prisma.event.count({ where: { hotelId: HOTEL, name: '既存が重複しているイベント', description: '取り込みの内容' } })).toBe(0)
     expect(await prisma.event.count({ where: { hotelId: HOTEL, name: '既存が重複しているイベント' } })).toBe(2)
+  })
+
+  it('削除も登録・取り込みと同じ鍵で直列化する', async () => {
+    const event = await prisma.event.create({
+      data: {
+        tenantId: TENANT,
+        hotelId: HOTEL,
+        name: '直列化して削除するイベント',
+        type: 'festival',
+        startDate: new Date('2030-05-05T00:00:00Z'),
+        endDate: new Date('2030-05-05T00:00:00Z'),
+      },
+    })
+
+    let releaseLock!: () => void
+    let lockAcquired!: () => void
+    const acquired = new Promise<void>((resolve) => { lockAcquired = resolve })
+    const release = new Promise<void>((resolve) => { releaseLock = resolve })
+    const lockTx = prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('event-write'), hashtext(${HOTEL}))`
+      lockAcquired()
+      await release
+    })
+    await acquired
+
+    try {
+      let settled = false
+      const deleting = deleteEvent(event.id, HOTEL).then((result) => {
+        settled = true
+        return result
+      })
+      await new Promise((resolve) => setTimeout(resolve, 200))
+      expect(settled).toBe(false)
+      releaseLock()
+      await deleting
+      await lockTx
+      expect(await prisma.event.count({ where: { id: event.id } })).toBe(0)
+    } finally {
+      releaseLock()
+      await prisma.event.deleteMany({ where: { id: event.id } })
+    }
   })
 
   it('開始日と終了日を同時に更新しても期間が逆転しない', async () => {

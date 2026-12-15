@@ -128,12 +128,16 @@ export async function updateEventService(id: string, hotelId: string, data: Upda
  * 削除した行を返し、呼び出し側が監査ログの oldValue / tenantId に使う（S-6）
  */
 export async function deleteEventService(id: string, hotelId: string) {
-  const existing = await prisma.event.findFirst({ where: { id, hotelId } })
-  if (!existing) throw new NotFoundError('イベント')
+  return prisma.$transaction(async (tx) => {
+    // 登録・更新・CSV取り込みと同じ鍵に載せ、取り込みが更新しようとしている行を途中で消さない
+    await lockEvents(tx, hotelId)
+    const existing = await tx.event.findFirst({ where: { id, hotelId } })
+    if (!existing) throw new NotFoundError('イベント')
 
-  const result = await prisma.event.deleteMany({ where: { id, hotelId } })
-  if (result.count === 0) throw new NotFoundError('イベント')
-  return existing
+    const result = await tx.event.deleteMany({ where: { id, hotelId } })
+    if (result.count === 0) throw new NotFoundError('イベント')
+    return existing
+  })
 }
 
 // ======================================
