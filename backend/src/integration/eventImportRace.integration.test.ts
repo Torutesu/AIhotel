@@ -17,11 +17,13 @@ describeIntegration('イベント取り込みの同時実行と編集の保護',
   let updateEvent: typeof import('../services/eventsService.js').updateEventService
   let importNewHotels: typeof import('../services/newHotelsService.js').importNewHotelsService
   let updateNewHotel: typeof import('../services/newHotelsService.js').updateNewHotelService
+  let saveAgentFindings: typeof import('../services/externalSignals/agent/save.js').saveAgentFindings
 
   beforeAll(async () => {
     prisma = new PrismaClient()
     ;({ importEventsService: importEvents, updateEventService: updateEvent } = await import('../services/eventsService.js'))
     ;({ importNewHotelsService: importNewHotels, updateNewHotelService: updateNewHotel } = await import('../services/newHotelsService.js'))
+    ;({ saveAgentFindings } = await import('../services/externalSignals/agent/save.js'))
     await prisma.tenant.deleteMany({ where: { id: { startsWith: PREFIX } } })
     await prisma.tenant.create({ data: { id: TENANT, code: TENANT, name: TENANT } })
     await prisma.hotel.create({ data: { id: HOTEL, tenantId: TENANT, name: HOTEL, totalRooms: 50 } })
@@ -90,6 +92,63 @@ describeIntegration('イベント取り込みの同時実行と編集の保護',
     expect(after).toMatchObject({ source: 'manual', sourceUrl: null, description: '人が修正した内容' })
   })
 
+  it('人の編集とエージェント保存が同時でも、人が直したイベントを上書きしない', async () => {
+    const event = await prisma.event.create({
+      data: {
+        tenantId: TENANT,
+        hotelId: HOTEL,
+        name: '同時に人が直すイベント',
+        type: 'festival',
+        startDate: new Date('2030-05-10T00:00:00Z'),
+        endDate: new Date('2030-05-11T00:00:00Z'),
+        description: 'エージェントの古い内容',
+        source: 'agent',
+        sourceUrl: 'https://example.com/race-event',
+      },
+    })
+
+    // 人の更新→エージェントの更新の順に行ロックを待たせ、エージェントが読んだ source=agent が途中で manual に変わる順序を作る
+    let releaseLock!: () => void
+    let lockAcquired!: () => void
+    const acquired = new Promise<void>((resolve) => { lockAcquired = resolve })
+    const release = new Promise<void>((resolve) => { releaseLock = resolve })
+    const lockTx = prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`UPDATE "Event" SET "updatedAt" = "updatedAt" WHERE "id" = ${event.id}`
+      lockAcquired()
+      await release
+    })
+    await acquired
+
+    const human = updateEvent(event.id, HOTEL, { description: '人が修正した内容' })
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    const agent = saveAgentFindings({ id: HOTEL, tenantId: TENANT }, {
+      events: [{
+        name: '同時に人が直すイベント',
+        type: 'festival',
+        startDate: '2030-05-10',
+        endDate: '2030-05-11',
+        location: null,
+        expectedImpact: 'medium',
+        description: 'エージェントの新しい内容',
+        sourceUrl: 'https://example.com/race-event',
+        excludeFromHistory: false,
+      }],
+      newHotelOpenings: [],
+      marketSignals: [],
+    })
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    releaseLock()
+    await human
+    await agent
+    await lockTx
+
+    expect(await prisma.event.findUniqueOrThrow({ where: { id: event.id } })).toMatchObject({
+      description: '人が修正した内容',
+      source: 'manual',
+      sourceUrl: null,
+    })
+  })
+
   it('AI収集のイベントをCSVで上書きすると、人が管理する行になる', async () => {
     await prisma.event.create({
       data: {
@@ -138,6 +197,62 @@ describeIntegration('イベント取り込みの同時実行と編集の保護',
 
     const { after } = await updateNewHotel(row.id, HOTEL, { notes: '人が修正した内容' })
     expect(after).toMatchObject({ source: 'manual', sourceUrl: null, notes: '人が修正した内容' })
+  })
+
+  it('人の編集とエージェント保存が同時でも、人が直した新規ホテルを上書きしない', async () => {
+    const row = await prisma.newHotelOpening.create({
+      data: {
+        tenantId: TENANT,
+        hotelId: HOTEL,
+        name: '同時に人が直すホテル',
+        openingDate: new Date('2030-07-01T00:00:00Z'),
+        rooms: 100,
+        notes: 'エージェントの古い内容',
+        source: 'agent',
+        sourceUrl: 'https://example.com/race-hotel',
+      },
+    })
+
+    let releaseLock!: () => void
+    let lockAcquired!: () => void
+    const acquired = new Promise<void>((resolve) => { lockAcquired = resolve })
+    const release = new Promise<void>((resolve) => { releaseLock = resolve })
+    const lockTx = prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`UPDATE "NewHotelOpening" SET "updatedAt" = "updatedAt" WHERE "id" = ${row.id}`
+      lockAcquired()
+      await release
+    })
+    await acquired
+
+    const human = updateNewHotel(row.id, HOTEL, { notes: '人が修正した内容' })
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    const agent = saveAgentFindings({ id: HOTEL, tenantId: TENANT }, {
+      events: [],
+      newHotelOpenings: [{
+        name: '同時に人が直すホテル',
+        openingDate: '2030-07-01',
+        rooms: 120,
+        category: null,
+        location: null,
+        distanceKm: null,
+        expectedImpact: 'medium',
+        notes: 'エージェントの新しい内容',
+        sourceUrl: 'https://example.com/race-hotel',
+      }],
+      marketSignals: [],
+    })
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    releaseLock()
+    await human
+    await agent
+    await lockTx
+
+    expect(await prisma.newHotelOpening.findUniqueOrThrow({ where: { id: row.id } })).toMatchObject({
+      rooms: 100,
+      notes: '人が修正した内容',
+      source: 'manual',
+      sourceUrl: null,
+    })
   })
 
   it('AI収集の新規ホテルをCSVで上書きすると、人が管理する行になる', async () => {

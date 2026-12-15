@@ -65,8 +65,16 @@ export async function saveAgentFindings(hotel: { id: string; tenantId: string },
       excludeFromHistory: e.excludeFromHistory,
       sourceUrl: e.sourceUrl,
     }
-    if (existing) await prisma.event.update({ where: { id: existing.id }, data })
-    else {
+    if (existing) {
+      // 人の編集と update が行ロックで前後したとき、PostgreSQL は待ったあとで WHERE をもう一度評価する。
+      // source が manual に変わっていたら、この保存では触らない（読んだ時点の source=agent を信用して上書きしない）
+      const updated = await prisma.event.updateMany({ where: { id: existing.id, source: 'agent' }, data })
+      if (updated.count === 0) {
+        existing.source = 'manual'
+        result.skippedManual++
+        continue
+      }
+    } else {
       const created = await prisma.event.create({ data: { ...data, tenantId: hotel.tenantId, hotelId: hotel.id, source: 'agent' }, select: { id: true } })
       known.push({ id: created.id, source: 'agent', name: e.name, startDate, endDate })
     }
@@ -90,11 +98,23 @@ export async function saveAgentFindings(hotel: { id: string; tenantId: string },
       notes: o.notes,
       sourceUrl: o.sourceUrl,
     }
-    await prisma.newHotelOpening.upsert({
-      where: key,
-      create: { ...data, tenantId: hotel.tenantId, hotelId: hotel.id, name: o.name, openingDate, source: 'agent' },
-      update: data,
-    })
+    if (existing) {
+      // 人の編集が先に確定していたら上書きしない（イベントと同じく、行ロックを待ったあとの WHERE 再評価に任せる）
+      const updated = await prisma.newHotelOpening.updateMany({
+        where: { hotelId: hotel.id, name: o.name, openingDate, source: 'agent' },
+        data,
+      })
+      if (updated.count === 0) {
+        result.skippedManual++
+        continue
+      }
+    } else {
+      await prisma.newHotelOpening.upsert({
+        where: key,
+        create: { ...data, tenantId: hotel.tenantId, hotelId: hotel.id, name: o.name, openingDate, source: 'agent' },
+        update: data,
+      })
+    }
     result.openings++
   }
 
