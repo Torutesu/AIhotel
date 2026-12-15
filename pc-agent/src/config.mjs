@@ -95,6 +95,9 @@ export function validateConfig(raw, configPath) {
   if (!((cred.type === 'windows' && typeof cred.target === 'string') || (cred.type === 'env' && typeof cred.name === 'string'))) {
     problems.push('credential は { "type": "windows", "target": "revst-integration" } か { "type": "env", "name": "REVST_INTEGRATION_KEY" } にしてください')
   }
+  if (c.afterSend !== undefined && !['delete', 'keep'].includes(c.afterSend)) {
+    problems.push('afterSend は delete（送った CSV を消す）か keep（残す）にしてください')
+  }
   const bd = c.businessDate ?? { type: 'none' }
   if (!['none', 'file', 'daily-data'].includes(bd.type) || (bd.type === 'file' && typeof bd.path !== 'string')) {
     problems.push('businessDate は none・file（path が要る）・daily-data のどれかにしてください')

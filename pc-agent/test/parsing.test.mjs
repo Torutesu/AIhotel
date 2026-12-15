@@ -69,6 +69,15 @@ test('設定: http の接続先は localhost だけにする', () => {
   }
 })
 
+test('設定: afterSend の誤字では送った CSV を消さない', () => {
+  const datasets = [{ kind: 'daily-data', file: 'd.csv', columns: {} }]
+  assert.throws(
+    () => validateConfig({ apiBaseUrl: 'https://stg.example.com', datasets, afterSend: 'kep' }, '/tmp/config.json'),
+    /afterSend/
+  )
+  assert.equal(validateConfig({ apiBaseUrl: 'https://stg.example.com', datasets, afterSend: 'keep' }, '/tmp/config.json').afterSend, 'keep')
+})
+
 test('設定: 日数と時間は読める正の数だけにする', () => {
   const datasets = [{ kind: 'daily-data', file: 'd.csv', columns: {} }]
   for (const extra of [{ maxSourceAgeHours: 'abc' }, { outboxMaxDays: 0 }, { logRetentionDays: -1 }]) {
