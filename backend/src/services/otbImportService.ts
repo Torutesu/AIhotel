@@ -5,6 +5,7 @@ import type { ImportBookingCurveInput, ImportOtbInput, ImportReservationsInput }
 import { countsAsSold, overlapsStayRange, reservationsToCurve } from './imports/reservationCurve.js'
 import {
   commitImport,
+  IMPORT_TX_TIMEOUT_MS,
   loadImportHotel,
   rejectRows,
   RowErrors,
@@ -198,10 +199,26 @@ const RESERVATION_SELECT = {
 
 const iso = (d: Date) => d.toISOString().slice(0, 10)
 
+type ImportReservationsResult = ImportSummary & { reservations: number; outOfRange: number; updatedReservations: number; unknownRoomTypeCodes: string[] }
+
 export async function importReservationsService(
   input: ImportReservationsInput,
   tx?: Prisma.TransactionClient
-): Promise<ImportSummary & { reservations: number; outOfRange: number; updatedReservations: number; unknownRoomTypeCodes: string[] }> {
+): Promise<ImportReservationsResult> {
+  if (tx || input.dryRun) return importReservationsWithTx(input, tx)
+  // 予約と推移の読み込みから書き込みまでを1本の transaction に入れ、ホテル単位で直列化する。
+  // upsert が既存の明細を読んで推移を作るまでの間に別の取り込みが入ると、後から書いた側の推移に
+  // 先に終わった側の予約が抜ける。replace 同士でも、削除→作成が組み合わさると両方の明細が残りうる
+  return prisma.$transaction((lockedTx) => importReservationsWithTx(input, lockedTx), { timeout: IMPORT_TX_TIMEOUT_MS })
+}
+
+async function importReservationsWithTx(
+  input: ImportReservationsInput,
+  tx?: Prisma.TransactionClient
+): Promise<ImportReservationsResult> {
+  if (tx && !input.dryRun) {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('reservation-import'), hashtext(${input.hotelId}))`
+  }
   const hotel = await loadImportHotel(input.hotelId)
   const db = tx ?? prisma
   const today = todayJst().toISOString().slice(0, 10)
