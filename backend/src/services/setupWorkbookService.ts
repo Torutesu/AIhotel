@@ -1,7 +1,7 @@
 import ExcelJS from 'exceljs'
-import type { HotelType, RevenueBasis } from '@prisma/client'
+import type { HotelType, Prisma, RevenueBasis } from '@prisma/client'
 import { prisma } from '../lib/prisma.js'
-import { BadRequestError, NotFoundError } from '../middlewares/errorHandler.js'
+import { BadRequestError, ConflictError, NotFoundError } from '../middlewares/errorHandler.js'
 import { MAX_COMPETITORS } from './settingsService.js'
 import { MAX_PRICE_RANKS } from '@hotel-revenue-system/shared/validation'
 import { getStrategyService, type StrategyUpdate } from './pricingService.js'
@@ -761,11 +761,25 @@ export async function importSetupWorkbookService(input: {
       }
       if (result.strategyUpdated) {
         const updatedByUserId = input.userId ?? null
-        await tx.pricingStrategyConfig.upsert({
-          where: { hotelId },
-          update: { ...strategy, updatedByUserId },
-          create: { tenantId, hotelId, ...strategy, updatedByUserId },
+        // 画面の保存と同じく、下限・上限の片方だけを書くときは書き込み時点のもう片方と逆転しないことを条件にする。
+        // 2つのシート取り込み（または画面の保存）が同時でも、下限8と上限5のような組合せを残さない
+        await tx.pricingStrategyConfig.createMany({ data: [{ tenantId, hotelId }], skipDuplicates: true })
+        const minRank = strategy.minRank !== undefined ? strategy.minRank : currentStrategy.minRank
+        const maxRank = strategy.maxRank !== undefined ? strategy.maxRank : currentStrategy.maxRank
+        const invariantWheres: Prisma.PricingStrategyConfigWhereInput[] = []
+        if (strategy.minRank !== undefined && strategy.maxRank === undefined && minRank != null) {
+          invariantWheres.push({ OR: [{ maxRank: null }, { maxRank: { gte: minRank } }] })
+        }
+        if (strategy.maxRank !== undefined && strategy.minRank === undefined && maxRank != null) {
+          invariantWheres.push({ OR: [{ minRank: null }, { minRank: { lte: maxRank } }] })
+        }
+        const updated = await tx.pricingStrategyConfig.updateMany({
+          where: { hotelId, ...(invariantWheres.length > 0 ? { AND: invariantWheres } : {}) },
+          data: { ...strategy, updatedByUserId },
         })
+        if (updated.count !== 1) {
+          throw new ConflictError('ほかの操作で推奨ランクの下限・上限が変わりました。画面を読み込み直してからやり直してください')
+        }
       }
     },
     { timeout: 60_000 }
