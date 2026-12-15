@@ -3,7 +3,7 @@ import request from 'supertest'
 import type { Express } from 'express'
 import bcrypt from 'bcryptjs'
 import { PrismaClient, type Prisma } from '@prisma/client'
-import { hashRecoveryCode, totpCode, totpStep } from '../lib/totp.js'
+import { decryptSecret, hashRecoveryCode, totpCode, totpStep } from '../lib/totp.js'
 
 // 多要素認証（TOTP — クラウドチェック 21-3・23-2）の統合テスト。
 // - 設定 → コードで有効化 → 回復コードは1回だけ返る
@@ -172,6 +172,55 @@ describeIntegration('多要素認証（21-3・23-2）', () => {
       expect(stored.mfaEnabled).toBe(true)
       const key = process.env.MFA_ENCRYPTION_KEY as string
       expect(stored.mfaRecoveryCodes).toEqual(fulfilled[0].value.recoveryCodes.map((c) => hashRecoveryCode(c, key)))
+    } finally {
+      releaseLock()
+      await lockTx.catch(() => undefined)
+    }
+  })
+
+  it('同時に設定を始めても片方だけが成功し、返したQRの鍵だけが残る', async () => {
+    const email = `${PREFIX}-setup-race@example.com`
+    const user = await prisma.user.create({
+      data: {
+        email,
+        password: await bcrypt.hash(PASSWORD, 10),
+        name: '同時設定',
+        role: 'OPERATOR',
+        tenantId: TENANT_A,
+      },
+    })
+    const { startMfaSetupService } = await import('../services/mfaService.js')
+
+    let releaseLock!: () => void
+    let lockAcquired!: () => void
+    const acquired = new Promise<void>((resolve) => { lockAcquired = resolve })
+    const release = new Promise<void>((resolve) => { releaseLock = resolve })
+    const lockTx = prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`UPDATE "User" SET "updatedAt" = "updatedAt" WHERE "id" = ${user.id}`
+      lockAcquired()
+      await release
+    })
+    await acquired
+
+    try {
+      const first = startMfaSetupService(user.id)
+      const second = startMfaSetupService(user.id)
+      await new Promise((resolve) => setTimeout(resolve, 200))
+      releaseLock()
+      const results = await Promise.allSettled([first, second])
+      await lockTx
+
+      const fulfilled = results.filter((r): r is PromiseFulfilledResult<{ secret: string; otpauthUri: string }> => r.status === 'fulfilled')
+      expect(fulfilled).toHaveLength(1)
+      expect(results.filter((r) => r.status === 'rejected')).toHaveLength(1)
+
+      const stored = await prisma.user.findUniqueOrThrow({
+        where: { id: user.id },
+        select: { mfaPendingSecret: true },
+      })
+      const key = process.env.MFA_ENCRYPTION_KEY as string
+      expect(stored.mfaPendingSecret).not.toBeNull()
+      expect(decryptSecret(stored.mfaPendingSecret as string, key)).toBe(fulfilled[0].value.secret)
     } finally {
       releaseLock()
       await lockTx.catch(() => undefined)

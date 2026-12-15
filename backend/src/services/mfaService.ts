@@ -64,11 +64,20 @@ export async function getMfaStatusService(userId: string): Promise<MfaStatus> {
 /** 設定を始める。新しい秘密鍵を作り、確認が済むまでは「途中」の鍵として持つ（やり直すたびに作り直す） */
 export async function startMfaSetupService(userId: string): Promise<{ secret: string; otpauthUri: string }> {
   const key = encryptionKey()
-  const user = await prisma.user.findUnique({ where: { id: userId }, select: { email: true, mfaEnabled: true } })
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { email: true, mfaEnabled: true, mfaPendingSecret: true },
+  })
   if (!user) throw new NotFoundError('ユーザー')
   if (user.mfaEnabled) throw new ApiError(409, '多要素認証は既に有効です。設定し直すときは、いったん無効にしてください')
   const secret = generateTotpSecret()
-  await prisma.user.update({ where: { id: userId }, data: { mfaPendingSecret: encryptSecret(secret, key) } })
+  const started = await prisma.user.updateMany({
+    where: { id: userId, mfaEnabled: false, mfaPendingSecret: user.mfaPendingSecret },
+    data: { mfaPendingSecret: encryptSecret(secret, key) },
+  })
+  if (started.count === 0) {
+    throw new ConflictError('別の操作で多要素認証の設定が変わりました。画面を開き直して確認してください')
+  }
   return { secret, otpauthUri: otpauthUri(secret, user.email, APP_NAME) }
 }
 
