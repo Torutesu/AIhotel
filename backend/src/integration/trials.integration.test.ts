@@ -175,7 +175,10 @@ describeIntegration('トライアル（デモ）アカウント', () => {
   })
 
   it('削除するとテナントとデモデータが消え、期限から30日たったものは日次の掃除で消える', async () => {
-    const a = (await createTrial({ name: `${PREFIX} 削除D`, kind: 'DEALER' })).body.data.trial
+    const created = (await createTrial({ name: `${PREFIX} 削除D`, kind: 'DEALER' })).body.data
+    const a = created.trial
+    // ログイン中（リフレッシュトークンがある）のトライアルも消せる。User 削除の連鎖で消える順序を通す
+    expect((await login(a.loginEmail, created.password)).status).toBe(200)
     const del = await request(app).delete(`/api/v1/platform/trials/${a.id}`).set(auth(tokens.platform))
     expect(del.status).toBe(200)
     expect(await prisma.tenant.findUnique({ where: { id: a.id } })).toBeNull()

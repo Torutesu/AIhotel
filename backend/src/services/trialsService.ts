@@ -243,14 +243,17 @@ export async function resetTrialPasswordService(id: string): Promise<{ trial: Tr
 }
 
 /**
- * テナントとその中身をすべて消す。ユーザー・リフレッシュトークン・監査ログはテナントの削除に連動しないため先に消し、
- * 残り（ホテル・実績・予測など）はテナントの削除に連動して消える（onDelete: Cascade）
+ * テナントとその中身をすべて消す。ユーザー・監査ログはテナントの削除に連動しないため先に消し、
+ * 残り（ホテル・実績・予測など）はテナントの削除に連動して消える（onDelete: Cascade）。
+ * リフレッシュトークンはユーザーの削除に連動する。先にユーザーを消し、回転と同じ User → RefreshToken の
+ * ロック順にしておかないと、トークンを持った削除がユーザーを待ち、ユーザーを持った回転がトークンを待って行き詰まる
  */
 async function deleteTenantCompletely(tenantId: string): Promise<void> {
   await prisma.$transaction([
+    prisma.user.deleteMany({ where: { tenantId } }),
+    // ユーザーの削除で消えるのが正筋だが、tenantId だけが残る不整合データがあっても確実に消す
     prisma.refreshToken.deleteMany({ where: { tenantId } }),
     prisma.auditLog.deleteMany({ where: { tenantId } }),
-    prisma.user.deleteMany({ where: { tenantId } }),
     prisma.tenant.delete({ where: { id: tenantId } }),
   ])
 }
