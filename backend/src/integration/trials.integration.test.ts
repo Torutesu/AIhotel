@@ -174,6 +174,55 @@ describeIntegration('トライアル（デモ）アカウント', () => {
     expect(JSON.stringify(logs)).not.toContain(reset.body.data.password)
   })
 
+  it('削除とリフレッシュが重なってもデッドロックしない', async () => {
+    const created = (await createTrial({ name: `${PREFIX} 削除競合`, kind: 'DEALER' })).body.data
+    const trial = created.trial
+    const loggedIn = await login(trial.loginEmail, created.password)
+    expect(loggedIn.status).toBe(200)
+    const refreshToken = loggedIn.body.data.tokens.refreshToken as string
+    const user = await prisma.user.findFirstOrThrow({ where: { tenantId: trial.id } })
+    const stored = await prisma.refreshToken.findFirstOrThrow({
+      where: { userId: user.id, revokedAt: null },
+      orderBy: { createdAt: 'desc' },
+    })
+
+    // 回転が User 行を持って旧トークンで待つ間に削除を始める。
+    // 削除が Tenant を持って User を待つ形になると、回転の insert が参照整合性で Tenant を待ち行き詰まる
+    let releaseLock!: () => void
+    let lockAcquired!: () => void
+    const acquired = new Promise<void>((resolve) => { lockAcquired = resolve })
+    const release = new Promise<void>((resolve) => { releaseLock = resolve })
+    const lockTx = prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`UPDATE "RefreshToken" SET "createdAt" = "createdAt" WHERE "id" = ${stored.id}`
+      lockAcquired()
+      await release
+    })
+    await acquired
+
+    try {
+      const { refreshTokenService } = await import('../services/authService.js')
+      const { deleteTrialService } = await import('../services/trialsService.js')
+      const refreshPromise = refreshTokenService(refreshToken)
+      await new Promise((resolve) => setTimeout(resolve, 200))
+      const deletePromise = deleteTrialService(trial.id)
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      releaseLock()
+
+      const [refreshResult, deleteResult] = await Promise.allSettled([refreshPromise, deletePromise])
+      await lockTx
+
+      expect(deleteResult.status).toBe('fulfilled')
+      for (const result of [refreshResult, deleteResult]) {
+        if (result.status === 'rejected') {
+          expect(String(result.reason)).not.toMatch(/deadlock/i)
+        }
+      }
+      expect(await prisma.tenant.findUnique({ where: { id: trial.id } })).toBeNull()
+    } finally {
+      releaseLock()
+    }
+  })
+
   it('削除するとテナントとデモデータが消え、期限から30日たったものは日次の掃除で消える', async () => {
     const created = (await createTrial({ name: `${PREFIX} 削除D`, kind: 'DEALER' })).body.data
     const a = created.trial
