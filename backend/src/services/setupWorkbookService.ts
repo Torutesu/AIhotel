@@ -749,6 +749,13 @@ export async function importSetupWorkbookService(input: {
       }
       const lockedCompetitorByName = new Map(lockedCompetitors.map((c) => [c.name, c]))
       const lockedChannelByCode = new Map(lockedSalesChannels.map((c) => [c.code.toLowerCase(), c]))
+      // 取り込み前には無かった行が直列化後に現れたときは、手動登録をシートの値で上書きせず競合として止める
+      if (content.competitors.some((c) => !competitorByName.has(c.name) && lockedCompetitorByName.has(c.name))) {
+        throw new ConflictError('ほかの操作で同じ競合ホテルが登録されました。画面を読み込み直してからやり直してください')
+      }
+      if (content.salesChannels.some((c) => !channelByCode.has(c.code.toLowerCase()) && lockedChannelByCode.has(c.code.toLowerCase()))) {
+        throw new ConflictError('ほかの操作で同じ販売チャネルが登録されました。画面を読み込み直してからやり直してください')
+      }
 
       if (result.basicUpdated) await tx.hotel.update({ where: { id: hotelId }, data: content.basic })
       for (const r of content.roomTypes) {

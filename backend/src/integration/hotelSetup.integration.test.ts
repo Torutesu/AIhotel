@@ -224,6 +224,32 @@ describeIntegration('初期設定（#13）', () => {
       }
     }
 
+    async function holdAdvisoryLock(key: string, hotelId: string) {
+      let releaseLock!: () => void
+      let lockAcquired!: () => void
+      const acquired = new Promise<void>((resolve) => { lockAcquired = resolve })
+      const release = new Promise<void>((resolve) => { releaseLock = resolve })
+      const lockTx = prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${key}), hashtext(${hotelId}))`
+        lockAcquired()
+        await release
+      })
+      await Promise.race([acquired, lockTx])
+      return { lockTx, releaseLock }
+    }
+
+    async function waitForAdvisoryLockWaiter() {
+      for (let attempt = 0; attempt < 100; attempt += 1) {
+        const waiting = await prisma.$queryRaw<Array<{ count: number }>>`
+          SELECT COUNT(*)::int AS count FROM pg_stat_activity
+          WHERE wait_event_type = 'Lock' AND state = 'active' AND query LIKE '%pg_advisory_xact_lock%'
+        `
+        if ((waiting[0]?.count ?? 0) > 0) return
+        if (attempt === 99) throw new Error('取り込みが advisory lock を待ちませんでした')
+        await new Promise((resolve) => setTimeout(resolve, 20))
+      }
+    }
+
     it('現在の設定が埋まったシートを出力し、書き換えて取り込むと差分が反映される', async () => {
       const wb = await download(HOTEL)
       expect(wb.getWorksheet('部屋タイプ')!.rowCount).toBe(3) // 見出し + 2件
@@ -460,6 +486,32 @@ describeIntegration('初期設定（#13）', () => {
         await lockTx
         expect([importRes.status, manualRes.status].sort()).toEqual([200, 400])
         expect(await prisma.salesChannel.count({ where: { hotelId: NEW_HOTEL, code: 'RACE_CH' } })).toBe(1)
+      } finally {
+        releaseLock()
+      }
+    })
+
+    it('取り込み中に登録された同じ販売チャネルをシートで上書きしない', async () => {
+      await prisma.competitor.deleteMany({ where: { hotelId: NEW_HOTEL } })
+      await prisma.salesChannel.deleteMany({ where: { hotelId: NEW_HOTEL, code: 'RACE_CH' } })
+      const wb = await download(NEW_HOTEL)
+      wb.getWorksheet('販売チャネル')!.addRow(['RACE_CH', 'シートのチャネル', 'OTA', 10])
+
+      const { lockTx, releaseLock } = await holdAdvisoryLock('sales-channel-write', NEW_HOTEL)
+      try {
+        const imported = upload(NEW_HOTEL, wb).then((res) => res)
+        await waitForAdvisoryLockWaiter()
+        // 取り込み前の確認のあとに行ができる状態を再現し、読み直しで検出できることを確かめる
+        await prisma.salesChannel.create({
+          data: { tenantId: TENANT, hotelId: NEW_HOTEL, code: 'RACE_CH', name: '手動のチャネル', category: '直販', commissionRate: null },
+        })
+        releaseLock()
+
+        const importRes = await imported
+        await lockTx
+        expect(importRes.status).toBe(409)
+        const saved = await prisma.salesChannel.findFirstOrThrow({ where: { hotelId: NEW_HOTEL, code: 'RACE_CH' } })
+        expect(saved).toMatchObject({ name: '手動のチャネル', category: '直販' })
       } finally {
         releaseLock()
       }
