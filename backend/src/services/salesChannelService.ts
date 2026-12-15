@@ -19,7 +19,11 @@ async function loadHotel(hotelId: string) {
 }
 
 async function ensureCodeFree(hotelId: string, code: string, excludeId?: string) {
-  const dup = await prisma.salesChannel.findFirst({ where: { hotelId, code, ...(excludeId ? { id: { not: excludeId } } : {}) }, select: { id: true } })
+  // 予約明細・実績の channel は大文字小文字を区別せずに引くので、Rakuten/RAKUTEN のような重複も作らない
+  const dup = await prisma.salesChannel.findFirst({
+    where: { hotelId, code: { equals: code, mode: 'insensitive' }, ...(excludeId ? { id: { not: excludeId } } : {}) },
+    select: { id: true },
+  })
   if (dup) throw new BadRequestError('同じチャネルが登録されています', [{ field: 'code', message: `${code} は登録済みです` }])
 }
 
@@ -58,16 +62,26 @@ export async function deleteSalesChannelService(id: string, hotelId: string) {
 
 /** channel の値 → マスタ（code と表示名のどちらでも当てる。大文字小文字は区別しない。code を表示名より先に当てる） */
 export function channelLookup(channels: Array<{ code: string; name: string; category: string | null; commissionRate: number | null }>) {
-  const codes = new Map<string, (typeof channels)[number]>()
-  const names = new Map<string, (typeof channels)[number]>()
+  type Entry = { channel: (typeof channels)[number]; ambiguous: boolean }
+  const codes = new Map<string, Entry>()
+  const names = new Map<string, Entry>()
+  const add = (map: Map<string, Entry>, key: string, channel: (typeof channels)[number]) => {
+    const existing = map.get(key)
+    if (existing) existing.ambiguous = true
+    else map.set(key, { channel, ambiguous: false })
+  }
   for (const c of channels) {
-    codes.set(c.code.trim().toUpperCase(), c)
-    names.set(c.name.trim().toUpperCase(), c)
+    add(codes, c.code.trim().toUpperCase(), c)
+    add(names, c.name.trim().toUpperCase(), c)
   }
   // 表示名が別チャネルの code と同じでも、code を書いた行が code 側へ行くようにする。
-  // 同じ文字を表示名に持つ側は、そのチャネルの code で指定する（曖昧な1語を後勝ちで別チャネルにしない）
+  // 大文字小文字だけの違いで重複した code・同じ表示名は後勝ちで別チャネルにしない
+  // （曖昧な指定はエラーにし、マスタを直すか一意な code で指定してもらう）
   return (value: string) => {
     const key = value.trim().toUpperCase()
-    return codes.get(key) ?? names.get(key)
+    const byCode = codes.get(key)
+    if (byCode) return byCode.ambiguous ? undefined : byCode.channel
+    const byName = names.get(key)
+    return byName && !byName.ambiguous ? byName.channel : undefined
   }
 }

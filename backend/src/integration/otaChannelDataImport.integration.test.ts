@@ -216,6 +216,32 @@ describeIntegration('チャネル別の日次実績の取り込み（R-4-4）', 
     expect(saved.roomsSold).toBe(30)
   })
 
+  it('同じ表示名のチャネルは名前では取り込まず、一意なコードでは取り込める', async () => {
+    await prisma.salesChannel.createMany({
+      data: [
+        { tenantId: TENANT_A, hotelId: HOTEL_A, code: 'AGT_A', name: '代理店', category: 'リアルAGT' },
+        { tenantId: TENANT_A, hotelId: HOTEL_A, code: 'AGT_B', name: '代理店', category: 'リアルAGT' },
+      ],
+    })
+
+    const byName = await post(tokens.manager, {
+      hotelId: HOTEL_A,
+      rows: [{ date: '2026-08-07', channel: '代理店', roomsSold: 10, revenue: 100_000 }],
+    })
+    expect(byName.status).toBe(400)
+    expect(byName.body.errors).toEqual(expect.arrayContaining([expect.objectContaining({ field: 'rows.0.channel' })]))
+    expect(await prisma.otaChannelData.count({ where: { hotelId: HOTEL_A, date: dateOnly('2026-08-07') } })).toBe(0)
+
+    const byCode = await post(tokens.manager, {
+      hotelId: HOTEL_A,
+      rows: [{ date: '2026-08-07', channel: 'agt_a', roomsSold: 10, revenue: 100_000 }],
+    })
+    expect(byCode.status, JSON.stringify(byCode.body)).toBe(200)
+    expect(await prisma.otaChannelData.findFirstOrThrow({ where: { hotelId: HOTEL_A, date: dateOnly('2026-08-07') } })).toMatchObject({ channel: 'AGT_A' })
+
+    await prisma.salesChannel.deleteMany({ where: { hotelId: HOTEL_A, code: { in: ['AGT_A', 'AGT_B'] } } })
+  })
+
   it('連携キーの受け口でも同じ契約で取り込み、受信記録と監査ログに残る', async () => {
     const res = await request(app)
       .post('/api/v1/integrations/imports/ota-channel-data')

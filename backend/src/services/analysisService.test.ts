@@ -163,6 +163,20 @@ describe('ネット ADR・区分（販売チャネルのマスタ — A-06）', 
     expect(lookup('direct_plus')?.code).toBe('DIRECT_PLUS')
   })
 
+  it('大文字小文字だけの違いで重なった code・同じ表示名は曖昧な指定にしない', async () => {
+    const { channelLookup } = await import('./salesChannelService.js')
+    const lookup = channelLookup([
+      { code: 'RAKUTEN', name: '楽天トラベル', category: 'OTA', commissionRate: 0.1 },
+      { code: 'rakuten', name: '楽天（旧）', category: 'OTA', commissionRate: 0.1 },
+      { code: 'JTB', name: '代理店', category: 'リアルAGT', commissionRate: 0.15 },
+      { code: 'AGT', name: '代理店', category: 'リアルAGT', commissionRate: 0.12 },
+    ])
+    expect(lookup('RAKUTEN')).toBeUndefined()
+    expect(lookup('代理店')).toBeUndefined()
+    expect(lookup('JTB')?.code).toBe('JTB')
+    expect(lookup('AGT')?.code).toBe('AGT')
+  })
+
   it('売上の定義が税込みなら、税を外してから手数料を引く（A-05）', async () => {
     const { aggregateChannelCategories } = await import('./analysisService.js')
     const { channelLookup } = await import('./salesChannelService.js')

@@ -115,6 +115,7 @@ describeIntegration('団体・販売チャネル', () => {
       request(app).post('/api/v1/settings/sales-channels').set('Authorization', `Bearer ${tokens.manager}`).send({ hotelId: HOTEL, code, name, category, commissionRate })
     expect((await add('RAKUTEN', '楽天トラベル', 'OTA', 0.1)).status).toBe(201)
     expect((await add('RAKUTEN', '楽天', 'OTA', 0.1)).status).toBe(400)
+    expect((await add('rakuten', '楽天', 'OTA', 0.1)).status).toBe(400)
     const denied = await request(app).post('/api/v1/settings/sales-channels').set('Authorization', `Bearer ${tokens.operator}`).send({ hotelId: HOTEL, code: 'A', name: 'A' })
     expect(denied.status).toBe(403)
 
