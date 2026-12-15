@@ -18,7 +18,7 @@ export function closedRoomsOn(closures: ClosureSpan[], date: Date, roomTypeId?: 
   const t = date.getTime()
   return closures
     .filter((c) => c.startDate.getTime() <= t && t <= c.endDate.getTime())
-    .filter((c) => roomTypeId === undefined || c.roomTypeId === roomTypeId)
+    .filter((c) => roomTypeId === undefined || c.roomTypeId === roomTypeId || c.roomTypeId == null)
     .reduce((sum, c) => sum + c.rooms, 0)
 }
 

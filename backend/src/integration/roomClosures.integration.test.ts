@@ -101,6 +101,12 @@ describeIntegration('販売可能室数・年度の起算月・先の日の予�
       .set('Authorization', `Bearer ${tokens.manager}`)
       .send({ hotelId: HOTEL, roomTypeId, startDate: '2026-11-02', endDate: '2026-11-02', rooms: 21 })
     expect(tooMany.status).toBe(400)
+    // ホテル全体の停止もそのタイプで使える室数から引く（20 - 10 = 10 まで）
+    const typeOverlap = await request(app)
+      .post('/api/v1/settings/room-closures')
+      .set('Authorization', `Bearer ${tokens.manager}`)
+      .send({ hotelId: HOTEL, roomTypeId, startDate: '2026-11-02', endDate: '2026-11-02', rooms: 11 })
+    expect(typeOverlap.status).toBe(400)
     // 重なる日の合計が客室数を超えても止められない
     const overlap = await request(app)
       .post('/api/v1/settings/room-closures')
