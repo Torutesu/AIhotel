@@ -11,25 +11,46 @@ import { saveAgentFindings } from './save.js'
 // 実行ごとに ExternalAgentRun を残す（検索回数・トークン数・保存件数・失敗の理由）。
 
 const DAY_MS = 86_400_000
+/** running のまま残った実行を、プロセス中断とみなして失敗に戻すまでの時間 */
+export const EXTERNAL_AGENT_RUN_STALE_MS = 2 * 3_600_000
 
 export async function runAgentForHotel(
   client: MessagesClient,
   hotel: HotelForSignals,
   now: Date = new Date()
 ): Promise<'skipped' | 'succeeded' | 'failed'> {
-  const recent = await prisma.externalAgentRun.findFirst({
-    where: {
-      hotelId: hotel.id,
-      status: 'succeeded',
-      startedAt: { gte: new Date(now.getTime() - config.EXTERNAL_AGENT_INTERVAL_DAYS * DAY_MS) },
-    },
-    select: { id: true },
+  // Claude API を呼ぶ前の確認と実行行の作成だけをホテル単位で直列化する。
+  // 直列化しないと、日次バッチの多重起動や手動再実行が同時に動いたとき、
+  // 同じ収集に対して複数の実行行と API 費用が発生しうる
+  const run = await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('external-agent-run'), hashtext(${hotel.id}))`
+    const staleBefore = new Date(now.getTime() - EXTERNAL_AGENT_RUN_STALE_MS)
+    await tx.externalAgentRun.updateMany({
+      where: { hotelId: hotel.id, status: 'running', startedAt: { lt: staleBefore } },
+      data: { status: 'failed', finishedAt: now, errorMessage: '実行が中断されたため失敗として記録しました' },
+    })
+    // running→succeeded の更新が2回の読み取りの間に入ると、どちらの条件にも当たらない瞬間がある。
+    // その隙間で重複起動しないよう、成功済みと実行中の確認は1クエリにする
+    const existing = await tx.externalAgentRun.findFirst({
+      where: {
+        hotelId: hotel.id,
+        OR: [
+          {
+            status: 'succeeded',
+            startedAt: { gte: new Date(now.getTime() - config.EXTERNAL_AGENT_INTERVAL_DAYS * DAY_MS) },
+          },
+          { status: 'running', startedAt: { gte: staleBefore } },
+        ],
+      },
+      select: { id: true },
+    })
+    if (existing) return null
+    return tx.externalAgentRun.create({
+      data: { tenantId: hotel.tenantId, hotelId: hotel.id, model: config.EXTERNAL_AGENT_MODEL, startedAt: now },
+    })
   })
-  if (recent) return 'skipped'
+  if (!run) return 'skipped'
 
-  const run = await prisma.externalAgentRun.create({
-    data: { tenantId: hotel.tenantId, hotelId: hotel.id, model: config.EXTERNAL_AGENT_MODEL, startedAt: now },
-  })
   try {
     const collected = await collectExternalFactors(client, hotel, todayJst(now))
     const saved = await saveAgentFindings(hotel, collected.findings)

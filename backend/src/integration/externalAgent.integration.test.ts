@@ -189,6 +189,41 @@ describeIntegration('外部要因エージェント（D-13）', () => {
     expect(await prisma.event.count({ where: { hotelId: HOTEL_RACE, name: '同時保存テストコンサート' } })).toBe(1)
   })
 
+  it('同時に実行を開始しても Claude API への実行は1件だけにする', async () => {
+    await prisma.externalAgentRun.deleteMany({ where: { hotelId: HOTEL_RACE } })
+    const hotel = (await listActiveHotelsForJobService()).find((h) => h.id === HOTEL_RACE)!
+    const emptyFindings = { events: [], newHotelOpenings: [], marketSignals: [] }
+    const calls: unknown[] = []
+    const results = await Promise.all(
+      Array.from({ length: 5 }, () => runAgentForHotel(fakeClient(emptyFindings, calls), hotel))
+    )
+    expect(results.filter((r) => r === 'succeeded')).toHaveLength(1)
+    expect(results.filter((r) => r === 'skipped')).toHaveLength(4)
+    expect(calls).toHaveLength(2)
+    expect(await prisma.externalAgentRun.count({ where: { hotelId: HOTEL_RACE } })).toBe(1)
+  })
+
+  it('running のまま古い実行は失敗に戻して再実行できる', async () => {
+    await prisma.externalAgentRun.deleteMany({ where: { hotelId: HOTEL_RACE } })
+    const hotel = (await listActiveHotelsForJobService()).find((h) => h.id === HOTEL_RACE)!
+    const now = new Date()
+    const stale = await prisma.externalAgentRun.create({
+      data: {
+        tenantId: TENANT,
+        hotelId: HOTEL_RACE,
+        model: 'claude-opus-5-5',
+        status: 'running',
+        startedAt: new Date(now.getTime() - 3 * 3_600_000),
+      },
+    })
+    const emptyFindings = { events: [], newHotelOpenings: [], marketSignals: [] }
+    expect(await runAgentForHotel(fakeClient(emptyFindings), hotel, now)).toBe('succeeded')
+    const staleAfter = await prisma.externalAgentRun.findUniqueOrThrow({ where: { id: stale.id } })
+    expect(staleAfter.status).toBe('failed')
+    expect(staleAfter.errorMessage).toContain('中断')
+    expect(await prisma.externalAgentRun.count({ where: { hotelId: HOTEL_RACE } })).toBe(2)
+  })
+
   it('検索の一時停止を続けさせ、提出された結果を保存する。人の登録は上書きせず、形の違う行は捨てる', async () => {
     const hotel = (await listActiveHotelsForJobService()).find((h) => h.id === HOTEL)!
     const calls: unknown[] = []
