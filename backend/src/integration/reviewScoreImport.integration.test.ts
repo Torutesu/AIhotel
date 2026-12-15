@@ -104,6 +104,22 @@ describeIntegration('口コミ評価点の取り込み（R-4-4）', () => {
     expect(await rowsInDb()).toHaveLength(0)
   })
 
+  it('dryRun の綴り違いや行の知らない項目を黙って無視しない', async () => {
+    const outer = await post(tokens.manager, {
+      hotelId: HOTEL_A,
+      rows: [{ capturedDate: '2026-08-10', source: 'rakuten', score: 4.2 }],
+      dryrun: true,
+    })
+    expect(outer.status, JSON.stringify(outer.body)).toBe(400)
+
+    const row = await post(tokens.manager, {
+      hotelId: HOTEL_A,
+      rows: [{ capturedDate: '2026-08-10', source: 'rakuten', score: 4.2, reviewsCount: 100 }],
+    })
+    expect(row.status, JSON.stringify(row.body)).toBe(400)
+    expect(await prisma.reviewScore.count({ where: { hotelId: HOTEL_A, capturedAt: dateOnly('2026-08-01') } })).toBe(0)
+  })
+
   it('取得日を月初にそろえ、取得元の大小文字をそろえて上書きする', async () => {
     const first = await post(tokens.manager, {
       hotelId: HOTEL_A,

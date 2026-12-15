@@ -737,11 +737,11 @@ export const importReviewScoresSchema = z.object({
         source: z.string().trim().min(1, '取得元は必須です').max(100, '取得元は100文字以内で入力してください'),
         score: z.number({ error: '評価点は数値で入力してください' }).min(1, '評価点は1以上で入力してください').max(5, '評価点は5以下で入力してください'),
         reviewCount: z.number({ error: '口コミ件数は数値で入力してください' }).int('口コミ件数は整数で入力してください').min(0, '口コミ件数は0以上で入力してください').nullable().optional(),
-      })
+      }).strict()
     )
     .min(1, '取り込む行がありません')
     .max(MAX_IMPORT_ROWS, `1回に取り込めるのは${MAX_IMPORT_ROWS}行までです`),
-})
+}).strict()
 
 /**
  * 予約明細の取り込み（D-13 — 過去の予約の推移を作る推奨の方法）。stayFrom〜stayTo の泊にかかる予約をすべて含めて送る
