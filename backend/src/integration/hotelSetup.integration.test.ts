@@ -517,6 +517,64 @@ describeIntegration('初期設定（#13）', () => {
       }
     })
 
+    it('初期設定シートと手動登録が同時でも同じ部屋タイプを二重に作らない', async () => {
+      await prisma.roomType.deleteMany({ where: { hotelId: NEW_HOTEL, code: 'RACE_RT' } })
+      const wb = await download(NEW_HOTEL)
+      wb.getWorksheet('部屋タイプ')!.addRow(['RACE_RT', 'シートの部屋タイプ', 2, 4])
+
+      const { lockTx, releaseLock } = await holdHotelLock(NEW_HOTEL)
+      try {
+        const imported = upload(NEW_HOTEL, wb).then((res) => res)
+        await waitForHotelLockWaiter()
+        const manual = request(app)
+          .post('/api/v1/settings/room-types')
+          .set(auth('admin'))
+          .send({ hotelId: NEW_HOTEL, code: 'RACE_RT', name: '手動の部屋タイプ', capacity: 1, count: 2 })
+          .then((res) => res)
+        await new Promise((resolve) => setTimeout(resolve, 200))
+        releaseLock()
+
+        const [importRes, manualRes] = await Promise.all([imported, manual])
+        await lockTx
+        expect([importRes.status, manualRes.status].sort()).toEqual([200, 409])
+        expect(await prisma.roomType.count({ where: { hotelId: NEW_HOTEL, code: 'RACE_RT' } })).toBe(1)
+        const saved = await prisma.roomType.findFirstOrThrow({ where: { hotelId: NEW_HOTEL, code: 'RACE_RT' } })
+        expect(saved).toMatchObject({ name: 'シートの部屋タイプ', capacity: 2, count: 4 })
+      } finally {
+        releaseLock()
+        await prisma.roomType.deleteMany({ where: { hotelId: NEW_HOTEL, code: 'RACE_RT' } })
+      }
+    })
+
+    it('初期設定シートと手動登録が同時でも同じ料金ランクを二重に作らない', async () => {
+      await prisma.priceRank.deleteMany({ where: { hotelId: NEW_HOTEL, rank: 99 } })
+      const wb = await download(NEW_HOTEL)
+      wb.getWorksheet('料金ランク')!.addRow([99, 'シート', 30_000, 50_000])
+
+      const { lockTx, releaseLock } = await holdHotelLock(NEW_HOTEL)
+      try {
+        const imported = upload(NEW_HOTEL, wb).then((res) => res)
+        await waitForHotelLockWaiter()
+        const manual = request(app)
+          .post('/api/v1/settings/price-ranks')
+          .set(auth('admin'))
+          .send({ hotelId: NEW_HOTEL, rank: 99, label: '手動', price1P: 20_000, price2P: 40_000 })
+          .then((res) => res)
+        await new Promise((resolve) => setTimeout(resolve, 200))
+        releaseLock()
+
+        const [importRes, manualRes] = await Promise.all([imported, manual])
+        await lockTx
+        expect([importRes.status, manualRes.status].sort()).toEqual([200, 409])
+        expect(await prisma.priceRank.count({ where: { hotelId: NEW_HOTEL, rank: 99 } })).toBe(1)
+        const saved = await prisma.priceRank.findFirstOrThrow({ where: { hotelId: NEW_HOTEL, rank: 99 } })
+        expect(saved).toMatchObject({ label: 'シート', price1P: 30_000, price2P: 50_000 })
+      } finally {
+        releaseLock()
+        await prisma.priceRank.deleteMany({ where: { hotelId: NEW_HOTEL, rank: 99 } })
+      }
+    })
+
     it('不正な行があればシート名と行番号つきで 400 になり、何も書き込まない', async () => {
       await prisma.competitor.deleteMany({ where: { hotelId: NEW_HOTEL } })
       const wb = await download(NEW_HOTEL)

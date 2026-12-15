@@ -721,7 +721,13 @@ export async function importSetupWorkbookService(input: {
   const hotelId = hotel.id
   const committedCounts = await prisma.$transaction(
     async (tx) => {
-      // 手動登録と同じ鍵で直列化し、取り込み前に確認した競合数・チャネルが書き込みまでに変わらないようにする
+      // 手動登録と同じ鍵で直列化し、取り込み前に確認した設定が書き込みまでに変わらないようにする
+      if (content.roomTypes.length > 0) {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('room-type-create'), hashtext(${hotelId}))`
+      }
+      if (content.priceRanks.length > 0) {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('price-rank-create'), hashtext(${hotelId}))`
+      }
       if (content.competitors.length > 0) {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('competitor-create'), hashtext(${hotelId}))`
       }
@@ -729,7 +735,9 @@ export async function importSetupWorkbookService(input: {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('sales-channel-write'), hashtext(${hotelId}))`
       }
 
-      const [lockedCompetitors, lockedSalesChannels] = await Promise.all([
+      const [lockedRoomTypes, lockedPriceRanks, lockedCompetitors, lockedSalesChannels] = await Promise.all([
+        content.roomTypes.length > 0 ? tx.roomType.findMany({ where: { hotelId }, select: { code: true } }) : [],
+        content.priceRanks.length > 0 ? tx.priceRank.findMany({ where: { hotelId }, select: { rank: true } }) : [],
         content.competitors.length > 0
           ? tx.competitor.findMany({ where: { hotelId }, select: { id: true, name: true, isActive: true } })
           : [],
@@ -747,9 +755,17 @@ export async function importSetupWorkbookService(input: {
           ])
         }
       }
+      const lockedRoomCodes = new Set(lockedRoomTypes.map((r) => r.code))
+      const lockedRankSet = new Set(lockedPriceRanks.map((r) => r.rank))
       const lockedCompetitorByName = new Map(lockedCompetitors.map((c) => [c.name, c]))
       const lockedChannelByCode = new Map(lockedSalesChannels.map((c) => [c.code.toLowerCase(), c]))
       // 取り込み前には無かった行が直列化後に現れたときは、手動登録をシートの値で上書きせず競合として止める
+      if (content.roomTypes.some((r) => !roomCodes.has(r.code) && lockedRoomCodes.has(r.code))) {
+        throw new ConflictError('ほかの操作で同じ部屋タイプが登録されました。画面を読み込み直してからやり直してください')
+      }
+      if (content.priceRanks.some((r) => !rankSet.has(r.rank) && lockedRankSet.has(r.rank))) {
+        throw new ConflictError('ほかの操作で同じ料金ランクが登録されました。画面を読み込み直してからやり直してください')
+      }
       if (content.competitors.some((c) => !competitorByName.has(c.name) && lockedCompetitorByName.has(c.name))) {
         throw new ConflictError('ほかの操作で同じ競合ホテルが登録されました。画面を読み込み直してからやり直してください')
       }
@@ -824,6 +840,8 @@ export async function importSetupWorkbookService(input: {
         }
       }
       return {
+        roomTypes: count(content.roomTypes, (r) => lockedRoomCodes.has(r.code)),
+        priceRanks: count(content.priceRanks, (r) => lockedRankSet.has(r.rank)),
         competitors: count(content.competitors, (c) => lockedCompetitorByName.has(c.name)),
         salesChannels: count(content.salesChannels, (c) => lockedChannelByCode.has(c.code.toLowerCase())),
       }
