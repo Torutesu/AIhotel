@@ -88,8 +88,8 @@ export async function enableMfaService(userId: string, code: string): Promise<{ 
     throw new ApiError(400, MFA_CODE_INVALID_MESSAGE, [{ field: 'code', message: '認証アプリに出ている6桁のコードを入力してください（時計がずれていると合いません）' }])
   }
   const recoveryCodes = generateRecoveryCodes()
-  await prisma.user.update({
-    where: { id: userId },
+  const enabled = await prisma.user.updateMany({
+    where: { id: userId, mfaEnabled: false, mfaPendingSecret: user.mfaPendingSecret },
     data: {
       mfaEnabled: true,
       mfaEnabledAt: new Date(),
@@ -99,6 +99,9 @@ export async function enableMfaService(userId: string, code: string): Promise<{ 
       mfaRecoveryCodes: recoveryCodes.map((c) => hashRecoveryCode(c, key)),
     },
   })
+  if (enabled.count === 0) {
+    throw new ConflictError('別の操作で多要素認証の設定が変わりました。画面を開き直して確認してください')
+  }
   return { recoveryCodes }
 }
 

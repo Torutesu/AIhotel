@@ -3,7 +3,7 @@ import request from 'supertest'
 import type { Express } from 'express'
 import bcrypt from 'bcryptjs'
 import { PrismaClient, type Prisma } from '@prisma/client'
-import { totpCode, totpStep } from '../lib/totp.js'
+import { hashRecoveryCode, totpCode, totpStep } from '../lib/totp.js'
 
 // 多要素認証（TOTP — クラウドチェック 21-3・23-2）の統合テスト。
 // - 設定 → コードで有効化 → 回復コードは1回だけ返る
@@ -125,6 +125,57 @@ describeIntegration('多要素認証（21-3・23-2）', () => {
     const wrong = await request(app).post('/api/v1/auth/mfa/enable').set('Authorization', `Bearer ${token}`).send({ code: totpCode(setup.body.data.secret, totpStep() + 5) })
     expect(wrong.status).toBe(400)
     expect((await prisma.user.findUniqueOrThrow({ where: { id: ids[OPERATOR_A] } })).mfaEnabled).toBe(false)
+  })
+
+  it('同時に有効化されても片方だけが成功し、返した回復コードだけが残る', async () => {
+    const email = `${PREFIX}-enable-race@example.com`
+    const user = await prisma.user.create({
+      data: {
+        email,
+        password: await bcrypt.hash(PASSWORD, 10),
+        name: '同時有効化',
+        role: 'OPERATOR',
+        tenantId: TENANT_A,
+      },
+    })
+    const { startMfaSetupService, enableMfaService } = await import('../services/mfaService.js')
+    const setup = await startMfaSetupService(user.id)
+    const code = totpCode(setup.secret, totpStep())
+
+    let releaseLock!: () => void
+    let lockAcquired!: () => void
+    const acquired = new Promise<void>((resolve) => { lockAcquired = resolve })
+    const release = new Promise<void>((resolve) => { releaseLock = resolve })
+    const lockTx = prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`UPDATE "User" SET "updatedAt" = "updatedAt" WHERE "id" = ${user.id}`
+      lockAcquired()
+      await release
+    })
+    await acquired
+
+    try {
+      const first = enableMfaService(user.id, code)
+      const second = enableMfaService(user.id, code)
+      await new Promise((resolve) => setTimeout(resolve, 200))
+      releaseLock()
+      const results = await Promise.allSettled([first, second])
+      await lockTx
+
+      const fulfilled = results.filter((r): r is PromiseFulfilledResult<{ recoveryCodes: string[] }> => r.status === 'fulfilled')
+      expect(fulfilled).toHaveLength(1)
+      expect(results.filter((r) => r.status === 'rejected')).toHaveLength(1)
+
+      const stored = await prisma.user.findUniqueOrThrow({
+        where: { id: user.id },
+        select: { mfaEnabled: true, mfaRecoveryCodes: true },
+      })
+      expect(stored.mfaEnabled).toBe(true)
+      const key = process.env.MFA_ENCRYPTION_KEY as string
+      expect(stored.mfaRecoveryCodes).toEqual(fulfilled[0].value.recoveryCodes.map((c) => hashRecoveryCode(c, key)))
+    } finally {
+      releaseLock()
+      await lockTx.catch(() => undefined)
+    }
   })
 
   describe('有効にした利用者のログイン', () => {
