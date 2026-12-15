@@ -55,6 +55,19 @@ export async function deleteNewHotelService(id: string, hotelId: string) {
 
 const keyOf = (name: string, openingDate: string) => `${name}\u0000${openingDate}`
 
+/**
+ * 複数行を書く処理が同じ順序で行をロックするための比較。
+ * CSV取り込みと外部要因エージェントが逆順の入力でもデッドロックしないよう、開業日→名前の固定順にする
+ */
+export function compareNewHotelOpeningKeys(
+  a: { name: string; openingDate: string },
+  b: { name: string; openingDate: string }
+): number {
+  if (a.openingDate !== b.openingDate) return a.openingDate < b.openingDate ? -1 : 1
+  if (a.name !== b.name) return a.name < b.name ? -1 : 1
+  return 0
+}
+
 /** 取り込む行の検証（純関数）: ファイル内で同じ名前・同じ開業日の行が重なっていないか */
 export function findNewHotelImportRowErrors(rows: ImportNewHotelsInput['rows']): Array<{ field: string; message: string }> {
   const errors = new RowErrors()
@@ -74,20 +87,21 @@ export async function importNewHotelsService(input: ImportNewHotelsInput, userId
   const hotel = await loadImportHotel(input.hotelId)
   rejectRows(findNewHotelImportRowErrors(input.rows))
 
+  const orderedRows = [...input.rows].sort(compareNewHotelOpeningKeys)
   const existing = await prisma.newHotelOpening.findMany({
-    where: { hotelId: hotel.id, OR: input.rows.map((r) => ({ name: r.name, openingDate: toDate(r.openingDate) })) },
+    where: { hotelId: hotel.id, OR: orderedRows.map((r) => ({ name: r.name, openingDate: toDate(r.openingDate) })) },
     select: { id: true, name: true, openingDate: true },
   })
   const existingByKey = new Map(existing.map((e) => [keyOf(e.name, e.openingDate.toISOString().slice(0, 10)), e.id]))
-  const updated = input.rows.filter((r) => existingByKey.has(keyOf(r.name, r.openingDate))).length
+  const updated = orderedRows.filter((r) => existingByKey.has(keyOf(r.name, r.openingDate))).length
 
   return commitImport({
     hotel,
     dryRun: input.dryRun,
-    dates: input.rows.map((r) => r.openingDate),
+    dates: orderedRows.map((r) => r.openingDate),
     existing: updated,
     write: async (tx) => {
-      for (const row of input.rows) {
+      for (const row of orderedRows) {
         const openingDate = toDate(row.openingDate)
         const fields = {
           rooms: row.rooms ?? null,

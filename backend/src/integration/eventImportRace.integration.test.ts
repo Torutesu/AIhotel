@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
-import { PrismaClient } from '@prisma/client'
+import { PrismaClient, type Prisma } from '@prisma/client'
 
 // イベント取り込みの同時実行と、人が編集したイベントの出どころ（D-13）の統合テスト。
 // DATABASE_URL が無ければスキップする。データはプレフィクス eirace で作って消す。
@@ -277,5 +277,41 @@ describeIntegration('イベント取り込みの同時実行と編集の保護',
       sourceUrl: null,
       rooms: 120,
     })
+  })
+
+  it('複数行の新規ホテル取り込みは、入力が逆順でも開業日・名前の順に書く', async () => {
+    const servicePrisma = (await import('../lib/prisma.js')).prisma
+    type TxCallback = (tx: Prisma.TransactionClient) => Promise<unknown>
+    const mutablePrisma = servicePrisma as unknown as { $transaction: unknown }
+    const originalTransaction = mutablePrisma.$transaction
+    const callOriginalTransaction = originalTransaction as (fn: TxCallback, options?: unknown) => Promise<unknown>
+    const written: string[] = []
+    mutablePrisma.$transaction = async (fn: TxCallback, options?: unknown) => callOriginalTransaction.call(servicePrisma, async (tx) => {
+      const mutableNewHotel = tx.newHotelOpening as unknown as { upsert: unknown }
+      const originalUpsert = mutableNewHotel.upsert
+      const callOriginalUpsert = originalUpsert as (this: unknown, args: {
+        where: { hotelId_name_openingDate: { name: string } }
+      }) => Promise<unknown>
+      mutableNewHotel.upsert = async (args: {
+        where: { hotelId_name_openingDate: { name: string } }
+      }) => {
+        written.push(args.where.hotelId_name_openingDate.name)
+        return callOriginalUpsert.call(tx.newHotelOpening, args)
+      }
+      return fn(tx)
+    }, options)
+
+    try {
+      await importNewHotels({
+        hotelId: HOTEL,
+        rows: [
+          { name: '順序ホテルB', openingDate: '2030-09-02' },
+          { name: '順序ホテルA', openingDate: '2030-09-01' },
+        ],
+      }, 'test-user')
+      expect(written).toEqual(['順序ホテルA', '順序ホテルB'])
+    } finally {
+      mutablePrisma.$transaction = originalTransaction
+    }
   })
 })
