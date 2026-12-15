@@ -71,11 +71,14 @@ const OBSERVED_AT_FUTURE_TOLERANCE_MS = 5 * 60_000
 export function findCompetitorPriceRowErrors(
   rows: Row[],
   competitorIdByName: Map<string, string>,
-  now: Date = new Date()
+  now: Date = new Date(),
+  duplicateCompetitorNames: ReadonlySet<string> = new Set()
 ): Array<{ field: string; message: string }> {
   const errors = new RowErrors()
   rows.forEach((row, index) => {
-    if (!competitorIdByName.has(row.competitorName)) {
+    if (duplicateCompetitorNames.has(row.competitorName)) {
+      errors.add(index, 'competitorName', `競合ホテル「${row.competitorName}」が同じ名前で複数登録されています。設定タブで名前を変えてください`)
+    } else if (!competitorIdByName.has(row.competitorName)) {
       errors.add(index, 'competitorName', `競合ホテル「${row.competitorName}」が登録されていません（設定タブの競合ホテル名と一致させてください）`)
     }
     const hasPrice = row.price1P != null || row.price2P != null || row.price3P != null
@@ -118,8 +121,14 @@ export async function importCompetitorPricesService(
     select: { id: true, name: true },
   })
   const competitorIdByName = new Map(competitors.map((c) => [c.name, c.id]))
+  const seenNames = new Set<string>()
+  const duplicateCompetitorNames = new Set<string>()
+  for (const competitor of competitors) {
+    if (seenNames.has(competitor.name)) duplicateCompetitorNames.add(competitor.name)
+    seenNames.add(competitor.name)
+  }
 
-  rejectRows(findCompetitorPriceRowErrors(input.rows, competitorIdByName, now))
+  rejectRows(findCompetitorPriceRowErrors(input.rows, competitorIdByName, now, duplicateCompetitorNames))
 
   const keys = [...new Map(
     input.rows.map((r) => {
