@@ -1,3 +1,4 @@
+import type { Prisma } from '@prisma/client'
 import { prisma } from '../lib/prisma.js'
 import { todayJst } from '../lib/date.js'
 import { commitImport, loadImportHotel, rejectRows, RowErrors, toDate, type ImportSummary, type RowError } from './imports/importKit.js'
@@ -160,47 +161,50 @@ export function findDailyRoomImportRowErrors(
 
 export type ImportDailyRoomDataResult = ImportSummary & { roomTypes: number }
 
-/**
- * 部屋タイプ別の日次実績を取り込む（R-4-4）。
- * 親の日次実績（DailyData）が無い日は、実績値を入れずに親行だけ作る（部屋タイプの行の外部キー用）。
- * 既存の日次実績・イベント情報・メモは上書きしない。optional の項目は、送らなければ既存の値を残し、null を送れば消す
- */
-export async function importDailyRoomDataService(input: ImportDailyRoomDataInput): Promise<ImportDailyRoomDataResult> {
-  const hotel = await loadImportHotel(input.hotelId)
-  const roomTypes = await prisma.roomType.findMany({
-    where: { tenantId: hotel.tenantId, hotelId: hotel.id },
-    select: { id: true, code: true, count: true },
-  })
-  const today = todayJst().toISOString().slice(0, 10)
-  rejectRows(findDailyRoomImportRowErrors(input.rows, hotel.totalRooms, roomTypes, today))
+type ExistingDailyRoomImportRow = {
+  roomTypeId: string
+  soldRooms: number | null
+  revenue: number | null
+  dailyData: { date: Date }
+}
+type PlannedDailyRoomImportRow = { row: DailyRoomImportRow; index: number; date: Date; roomTypeId: string }
 
+const dailyRoomKeyOf = (date: Date, roomTypeId: string) => `${date.toISOString().slice(0, 10)}:${roomTypeId}`
+
+/** 部屋タイプと保存済み実績を同じ時点の値として検証し、書き込み対象へ正規化する */
+function planDailyRoomImport(params: {
+  inputRows: ImportDailyRoomDataInput['rows']
+  roomTypes: RoomTypeForImport[]
+  existingRows: ExistingDailyRoomImportRow[]
+  totalRooms: number
+  today: string
+}): {
+  errors: RowError[]
+  rows: PlannedDailyRoomImportRow[]
+  existingByKey: Map<string, ExistingDailyRoomImportRow>
+  existingCount: number
+} {
+  const { inputRows, roomTypes, existingRows, totalRooms, today } = params
+  const errors = findDailyRoomImportRowErrors(inputRows, totalRooms, roomTypes, today)
   const roomTypeByCode = new Map(roomTypes.map((roomType) => [roomType.code.toUpperCase(), roomType]))
-  const rows = input.rows.map((row, index) => ({
+  const rows = inputRows.map((row, index) => ({
     row,
     index,
     date: toDate(row.date),
     roomTypeId: roomTypeByCode.get(row.roomTypeCode.toUpperCase())?.id as string,
   }))
-  // optional 項目の「送らなければ残す」を決めるため、同じキーの既存の値を先に読む。
+
+  // optional 項目の「送らなければ残す」を決めるため、同じキーの既存の値を読む。
   // 室数の上限は部屋タイプごとではなく日付の合計で見るので、対象日の保存済みの行はほかの部屋タイプも読む
-  const inputDates = [...new Set(rows.map(({ date }) => date))]
-  const existingRows = await prisma.dailyRoomData.findMany({
-    where: {
-      tenantId: hotel.tenantId,
-      dailyData: { hotelId: hotel.id, date: { in: inputDates } },
-    },
-    select: { roomTypeId: true, soldRooms: true, revenue: true, dailyData: { select: { date: true } } },
-  })
+  const existingByKey = new Map(
+    existingRows.map((existing) => [dailyRoomKeyOf(existing.dailyData.date, existing.roomTypeId), existing])
+  )
 
   // optional 項目は「送らなければ残す」ため、送った値だけでなく保存後の組合せでも矛盾を見る。
   // 例: 既存が soldRooms=10/revenue=100000 のとき soldRooms=0 だけを直すと、0室なのに売上が残る
-  const keyOf = (date: Date, roomTypeId: string) => `${date.toISOString().slice(0, 10)}:${roomTypeId}`
-  const existingByKey = new Map(
-    existingRows.map((existing) => [keyOf(existing.dailyData.date, existing.roomTypeId), existing])
-  )
   const mergedErrors = new RowErrors()
   for (const { row, index, date, roomTypeId } of rows) {
-    const existing = existingByKey.get(keyOf(date, roomTypeId))
+    const existing = existingByKey.get(dailyRoomKeyOf(date, roomTypeId))
     const soldRooms = row.soldRooms !== undefined ? row.soldRooms : existing?.soldRooms
     const revenue = row.revenue !== undefined ? row.revenue : existing?.revenue
     if (soldRooms == null && revenue == null) {
@@ -218,41 +222,90 @@ export async function importDailyRoomDataService(input: ImportDailyRoomDataInput
     soldByDate.set(dateKey, (soldByDate.get(dateKey) ?? 0) + (existing.soldRooms ?? 0))
   }
   for (const { row, date, roomTypeId } of rows) {
-    const key = keyOf(date, roomTypeId)
+    const key = dailyRoomKeyOf(date, roomTypeId)
     const beforeRooms = existingByKey.get(key)?.soldRooms ?? null
     const afterRooms = row.soldRooms !== undefined ? row.soldRooms : beforeRooms
     const dateKey = date.toISOString().slice(0, 10)
     soldByDate.set(dateKey, (soldByDate.get(dateKey) ?? 0) + (afterRooms ?? 0) - (beforeRooms ?? 0))
   }
   for (const [date, total] of soldByDate) {
-    if (total > hotel.totalRooms) {
+    if (total > totalRooms) {
       const first = rows.find((r) => r.row.date === date)
-      if (first) mergedErrors.add(first.index, 'soldRooms', `日付 ${date} の販売室数の合計 ${total} がホテルの客室数 ${hotel.totalRooms} を超えています`)
+      if (first) mergedErrors.add(first.index, 'soldRooms', `日付 ${date} の販売室数の合計 ${total} がホテルの客室数 ${totalRooms} を超えています`)
     }
   }
-  rejectRows(mergedErrors.list)
+
+  return {
+    errors: [...errors, ...mergedErrors.list],
+    rows,
+    existingByKey,
+    existingCount: rows.filter(({ date, roomTypeId }) => existingByKey.has(dailyRoomKeyOf(date, roomTypeId))).length,
+  }
+}
+
+async function loadDailyRoomImportPlan(
+  db: Prisma.TransactionClient | typeof prisma,
+  hotel: { id: string; tenantId: string; totalRooms: number },
+  input: ImportDailyRoomDataInput,
+  today: string
+) {
+  const roomTypes = await db.roomType.findMany({
+    where: { tenantId: hotel.tenantId, hotelId: hotel.id },
+    select: { id: true, code: true, count: true },
+  })
+  const inputDates = [...new Set(input.rows.map((row) => toDate(row.date)))]
+  const existingRows = await db.dailyRoomData.findMany({
+    where: {
+      tenantId: hotel.tenantId,
+      dailyData: { hotelId: hotel.id, date: { in: inputDates } },
+    },
+    select: { roomTypeId: true, soldRooms: true, revenue: true, dailyData: { select: { date: true } } },
+  })
+  return planDailyRoomImport({ inputRows: input.rows, roomTypes, existingRows, totalRooms: hotel.totalRooms, today })
+}
+
+/** 同じホテルの部屋タイプ別実績取り込みを直列化する鍵 */
+async function lockDailyRoomImport(tx: Prisma.TransactionClient, hotelId: string): Promise<void> {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('daily-room-data-write'), hashtext(${hotelId}))`
+}
+
+/**
+ * 部屋タイプ別の日次実績を取り込む（R-4-4）。
+ * 親の日次実績（DailyData）が無い日は、実績値を入れずに親行だけ作る（部屋タイプの行の外部キー用）。
+ * 既存の日次実績・イベント情報・メモは上書きしない。optional の項目は、送らなければ既存の値を残し、null を送れば消す
+ */
+export async function importDailyRoomDataService(input: ImportDailyRoomDataInput): Promise<ImportDailyRoomDataResult> {
+  const hotel = await loadImportHotel(input.hotelId)
+  const today = todayJst().toISOString().slice(0, 10)
+  const preliminary = await loadDailyRoomImportPlan(prisma, hotel, input, today)
+  rejectRows(preliminary.errors)
 
   return commitImport({
     hotel,
     dryRun: input.dryRun,
     dates: input.rows.map((row) => row.date),
     extra: { roomTypes: new Set(input.rows.map((row) => row.roomTypeCode.toUpperCase())).size },
-    existing: rows.filter(({ date, roomTypeId }) => existingByKey.has(keyOf(date, roomTypeId))).length,
+    existing: preliminary.existingCount,
     write: async (tx) => {
-      for (const { row, date, roomTypeId } of rows) {
+      // 検証で読んだ部屋タイプ・既存実績が書き込みまでに変わらないように、同じホテルの取り込みを直列化する
+      await lockDailyRoomImport(tx, hotel.id)
+      const lockedPlan = await loadDailyRoomImportPlan(tx, hotel, input, today)
+      rejectRows(lockedPlan.errors)
+      for (const { row, date, roomTypeId } of lockedPlan.rows) {
         const dailyData = await tx.dailyData.upsert({
           where: { hotelId_date: { hotelId: hotel.id, date } },
           // 実績の合計・イベント情報・メモはここでは上書きしない（部屋タイプの内訳だけを取り込む）
           update: {},
           create: { tenantId: hotel.tenantId, hotelId: hotel.id, date },
         })
-        const values = dailyRoomImportValues(row, existingByKey.get(keyOf(date, roomTypeId)))
+        const values = dailyRoomImportValues(row, lockedPlan.existingByKey.get(dailyRoomKeyOf(date, roomTypeId)))
         await tx.dailyRoomData.upsert({
           where: { dailyDataId_roomTypeId: { dailyDataId: dailyData.id, roomTypeId } },
           update: values,
           create: { tenantId: hotel.tenantId, dailyDataId: dailyData.id, roomTypeId, ...values },
         })
       }
+      return { existing: lockedPlan.existingCount }
     },
   })
 }

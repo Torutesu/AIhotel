@@ -308,6 +308,69 @@ describeIntegration('部屋タイプ別の日次実績の取り込み（R-4-4）
     ).toBe(0)
   })
 
+  it('同時取り込みでも日付の販売室数の合計が客室数を超えない', async () => {
+    const date = new Date('2026-08-08T00:00:00Z')
+    const std = await prisma.roomType.findFirstOrThrow({ where: { hotelId: HOTEL_A, code: 'STD' } })
+    const twin = await prisma.roomType.findFirstOrThrow({ where: { hotelId: HOTEL_A, code: 'TWIN' } })
+    const old = await prisma.roomType.findFirstOrThrow({ where: { hotelId: HOTEL_A, code: 'OLD' } })
+    const dailyData = await prisma.dailyData.create({ data: { tenantId: TENANT_A, hotelId: HOTEL_A, date } })
+    const lockedRow = await prisma.dailyRoomData.create({
+      data: { tenantId: TENANT_A, dailyDataId: dailyData.id, roomTypeId: std.id, soldRooms: 1, revenue: 20_000 },
+    })
+    await prisma.dailyRoomData.create({
+      data: { tenantId: TENANT_A, dailyDataId: dailyData.id, roomTypeId: old.id, soldRooms: 1, revenue: 20_000 },
+    })
+
+    // 1件目の更新が既存行のロックで待っている間に2件目を検証させる。
+    // 検証と書き込みが分かれていると、両方が「合計は100以内」を見て通り、最後は101になる
+    let releaseLock!: () => void
+    let lockAcquired!: () => void
+    const acquired = new Promise<void>((resolve) => { lockAcquired = resolve })
+    const release = new Promise<void>((resolve) => { releaseLock = resolve })
+    const lockTx = prisma.$transaction(async (tx) => {
+      const locked = await tx.$executeRaw`
+        UPDATE "DailyRoomData" SET "soldRooms" = "soldRooms"
+        WHERE "id" = ${lockedRow.id}
+      `
+      if (locked !== 1) throw new Error(`行ロックの対象が ${locked} 件でした`)
+      lockAcquired()
+      await release
+    })
+    await Promise.race([acquired, lockTx])
+
+    try {
+      const first = post(tokens.manager, {
+        hotelId: HOTEL_A,
+        rows: [{ date: '2026-08-08', roomTypeCode: 'STD', soldRooms: 60, revenue: 1_200_000 }],
+      }).then((res) => res)
+      for (let attempt = 0; attempt < 100; attempt += 1) {
+        const waiting = await prisma.$queryRaw<Array<{ count: number }>>`
+          SELECT COUNT(*)::int AS count FROM pg_stat_activity
+          WHERE wait_event_type = 'Lock' AND state = 'active' AND query LIKE '%DailyRoomData%'
+        `
+        if ((waiting[0]?.count ?? 0) > 0) break
+        if (attempt === 99) throw new Error('1件目の取り込みが行ロックを待ちませんでした')
+        await new Promise((resolve) => setTimeout(resolve, 20))
+      }
+      const second = post(tokens.manager, {
+        hotelId: HOTEL_A,
+        rows: [{ date: '2026-08-08', roomTypeCode: 'TWIN', soldRooms: 40, revenue: 800_000 }],
+      }).then((res) => res)
+      await new Promise((resolve) => setTimeout(resolve, 200))
+      releaseLock()
+
+      const [firstRes, secondRes] = await Promise.all([first, second])
+      await lockTx
+      expect([firstRes.status, secondRes.status].sort()).toEqual([200, 400])
+      const saved = await prisma.dailyRoomData.findMany({
+        where: { tenantId: TENANT_A, roomTypeId: { in: [std.id, twin.id, old.id] }, dailyData: { hotelId: HOTEL_A, date } },
+      })
+      expect(saved.reduce((sum, row) => sum + (row.soldRooms ?? 0), 0)).toBeLessThanOrEqual(100)
+    } finally {
+      releaseLock()
+    }
+  })
+
   it('現在は無効な部屋タイプでも、登録済みなら過去の実績を取り込める', async () => {
     const res = await post(tokens.manager, {
       hotelId: HOTEL_A,

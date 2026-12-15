@@ -75,7 +75,7 @@ export interface ImportSummary {
   tenantId: string
 }
 
-/** 件数と期間をまとめ、dryRun でなければ1トランザクションで書く */
+/** 件数と期間をまとめ、dryRun でなければ1トランザクションで書く。write が既存件数を返したら、直列化後の値を summary に使う */
 export async function commitImport<E extends object>(params: {
   hotel: ImportHotel
   dryRun?: boolean
@@ -83,21 +83,22 @@ export async function commitImport<E extends object>(params: {
   dates: string[]
   existing: number
   extra?: E
-  write: (tx: Prisma.TransactionClient) => Promise<void>
+  write: (tx: Prisma.TransactionClient) => Promise<void | { existing: number }>
 }): Promise<ImportSummary & E> {
   const sorted = [...params.dates].sort()
-  const summary = {
+  const buildSummary = (existing: number) => ({
     dryRun: Boolean(params.dryRun),
     ...(params.extra ?? ({} as E)),
     total: params.dates.length,
-    created: params.dates.length - params.existing,
-    updated: params.existing,
+    created: params.dates.length - existing,
+    updated: existing,
     startDate: sorted[0],
     endDate: sorted[sorted.length - 1],
     tenantId: params.hotel.tenantId,
-  }
-  if (!params.dryRun) await prisma.$transaction(params.write, { timeout: IMPORT_TX_TIMEOUT_MS })
-  return summary
+  })
+  if (params.dryRun) return buildSummary(params.existing)
+  const writeResult = await prisma.$transaction(params.write, { timeout: IMPORT_TX_TIMEOUT_MS })
+  return buildSummary(writeResult && typeof writeResult.existing === 'number' ? writeResult.existing : params.existing)
 }
 
 /** "YYYY-MM-DD" を UTC 0時の Date に */
