@@ -163,7 +163,7 @@ describe('ネット ADR・区分（販売チャネルのマスタ — A-06）', 
     expect(lookup('direct_plus')?.code).toBe('DIRECT_PLUS')
   })
 
-  it('大文字小文字だけの違いで重なった code・同じ表示名は曖昧な指定にしない', async () => {
+  it('大文字小文字だけの違いで重なった code でも完全一致は当て、曖昧な表記だけ外す', async () => {
     const { channelLookup } = await import('./salesChannelService.js')
     const lookup = channelLookup([
       { code: 'RAKUTEN', name: '楽天トラベル', category: 'OTA', commissionRate: 0.1 },
@@ -171,7 +171,10 @@ describe('ネット ADR・区分（販売チャネルのマスタ — A-06）', 
       { code: 'JTB', name: '代理店', category: 'リアルAGT', commissionRate: 0.15 },
       { code: 'AGT', name: '代理店', category: 'リアルAGT', commissionRate: 0.12 },
     ])
-    expect(lookup('RAKUTEN')).toBeUndefined()
+    expect(lookup('RAKUTEN')?.code).toBe('RAKUTEN')
+    expect(lookup('rakuten')?.code).toBe('rakuten')
+    expect(lookup('Rakuten')).toBeUndefined()
+    expect(lookup('楽天（旧）')?.code).toBe('rakuten')
     expect(lookup('代理店')).toBeUndefined()
     expect(lookup('JTB')?.code).toBe('JTB')
     expect(lookup('AGT')?.code).toBe('AGT')

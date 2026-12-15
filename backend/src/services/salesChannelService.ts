@@ -79,12 +79,18 @@ export function channelLookup(channels: Array<{ code: string; name: string; cate
     add(names, c.name.trim().toUpperCase(), c)
   }
   // 表示名が別チャネルの code と同じでも、code を書いた行が code 側へ行くようにする。
-  // 大文字小文字だけの違いで重複した code・同じ表示名は後勝ちで別チャネルにしない
+  // 大文字小文字だけの違いで重複していても、完全一致した code・表示名は一意に当てる。
+  // 完全一致しない大小違いや同じ表示名は後勝ちで別チャネルにしない
   // （曖昧な指定はエラーにし、マスタを直すか一意な code で指定してもらう）
   return (value: string) => {
-    const key = value.trim().toUpperCase()
+    const trimmed = value.trim()
+    const exactCodes = channels.filter((c) => c.code.trim() === trimmed)
+    if (exactCodes.length === 1) return exactCodes[0]
+    const key = trimmed.toUpperCase()
     const byCode = codes.get(key)
     if (byCode) return byCode.ambiguous ? undefined : byCode.channel
+    const exactNames = channels.filter((c) => c.name.trim() === trimmed)
+    if (exactNames.length === 1) return exactNames[0]
     const byName = names.get(key)
     return byName && !byName.ambiguous ? byName.channel : undefined
   }
