@@ -201,7 +201,7 @@ export async function evaluateAlertsService(
   if (!hotel) throw new NotFoundError('ホテル')
 
   const anomalyEnd = addUtcDays(today, ANOMALY_LOOKAHEAD_DAYS)
-  const [simulations, budgets, recommendations, active, lastYearDaily, specialEvents] = await Promise.all([
+  const [simulations, budgets, recommendations, lastYearDaily, specialEvents] = await Promise.all([
     prisma.monthlyLandingSimulation.findMany({
       where: { hotelId, OR: months.map((m) => ({ year: m.year, month: m.month })) },
       select: { year: true, month: true, projectedRevenue: true },
@@ -217,9 +217,6 @@ export async function evaluateAlertsService(
         date: { gte: today, lt: anomalyEnd },
       },
       select: { date: true, demandLevel: true, predictedAdr: true, predictedOccupancy: true },
-    }),
-    prisma.alert.findMany({
-      where: { hotelId, ruleKey: { not: null }, status: { in: ['OPEN', 'ACKNOWLEDGED'] } },
     }),
     // 前年同曜日（364日前）の実績ADR（D-11）
     prisma.dailyData.findMany({
@@ -316,6 +313,12 @@ export async function evaluateAlertsService(
   let resolved = 0
 
   await prisma.$transaction(async (tx) => {
+    // 日次バッチと手動の再計算、複数コンテナの日次バッチが同時に動いても、
+    // 未解決アラートを読む前にホテルごとへ直列化する。読んでから作るだけでは重複しうる
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('alert-rules'), hashtext(${hotelId}))`
+    const active = await tx.alert.findMany({
+      where: { hotelId, ruleKey: { not: null }, status: { in: ['OPEN', 'ACKNOWLEDGED'] } },
+    })
     const activeByKey = new Map(active.map((a) => [a.ruleKey as string, a]))
 
     for (const alert of desired.values()) {
