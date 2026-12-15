@@ -526,12 +526,22 @@ export async function refreshTokenService(refreshToken: string, clientIp?: strin
   // 猶予を過ぎてからの再提示は盗用として扱い、正規利用者ごとセッションを切る
   // （どちらが提示したか区別できない以上、攻撃者だけを切ることはできない）。
   if (storedToken.revokedAt) {
-    if (Date.now() - storedToken.revokedAt.getTime() <= REFRESH_REUSE_GRACE_MS) {
+    const revokedAt = storedToken.revokedAt
+    if (Date.now() - revokedAt.getTime() <= REFRESH_REUSE_GRACE_MS) {
       throw new ApiError(401, '無効なリフレッシュトークンです')
     }
 
     await prisma.$transaction(async (tx) => {
       await lockUserForSessionMutation(tx, storedToken.userId)
+      // 読み出しからロック取得までにパスワード変更などが全消去と再発行を済ませた場合は、
+      // その新しい世代まで消さない。消えていない証拠の行があるときだけ全失効に進む
+      const evidence = await tx.refreshToken.findUnique({
+        where: { id: storedToken.id },
+        select: { revokedAt: true },
+      })
+      if (!evidence?.revokedAt || evidence.revokedAt.getTime() !== revokedAt.getTime()) {
+        throw new ApiError(401, '無効なリフレッシュトークンです')
+      }
       await tx.refreshToken.deleteMany({ where: { userId: storedToken.userId } })
     })
     await writeAuditLog({

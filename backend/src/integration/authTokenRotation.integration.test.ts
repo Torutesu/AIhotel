@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import request from 'supertest'
 import type { Express } from 'express'
 import bcrypt from 'bcryptjs'
-import { PrismaClient } from '@prisma/client'
+import { PrismaClient, type Prisma } from '@prisma/client'
 
 // リフレッシュトークンの回転・再利用検知の統合テスト（#49-4）。
 //
@@ -188,6 +188,61 @@ describeIntegration('リフレッシュトークンの回転と再利用検知�
       expect(await prisma.refreshToken.count({ where: { userId, revokedAt: null } })).toBe(0)
     } finally {
       releaseLock()
+    }
+  })
+
+  it('パスワード変更と重なった古い再提示で、変更後の端末を切らない', async () => {
+    await prisma.refreshToken.deleteMany({ where: { userId } })
+    const session = await login()
+    const rotated = await refresh(session.refreshToken)
+    expect(rotated.status).toBe(200)
+    await prisma.refreshToken.updateMany({
+      where: { userId, revokedAt: { not: null } },
+      data: { revokedAt: new Date(Date.now() - 60_000) },
+    })
+
+    // 再提示側が証拠の行を読み、消去の transaction に入る直前にパスワード変更を確定させる。
+    // 変更で消えた証拠をもとに、変更後に発行したトークンまで消さないことを確かめる
+    const { changePasswordService, refreshTokenService } = await import('../services/authService.js')
+    const servicePrisma = (await import('../lib/prisma.js')).prisma
+    type TxCallback = (tx: Prisma.TransactionClient) => Promise<unknown>
+    const originalTransaction = servicePrisma.$transaction as unknown as (fn: TxCallback) => Promise<unknown>
+    const mutablePrisma = servicePrisma as unknown as { $transaction: (fn: TxCallback) => Promise<unknown> }
+    let changed!: Awaited<ReturnType<typeof changePasswordService>>
+    let inserted = false
+    mutablePrisma.$transaction = async (fn) => {
+      if (!inserted) {
+        inserted = true
+        mutablePrisma.$transaction = originalTransaction
+        changed = await changePasswordService(userId, { currentPassword: PASSWORD, newPassword: 'NewPass123!' })
+      }
+      return originalTransaction.call(servicePrisma, fn)
+    }
+
+    try {
+      const replayStatus = await refreshTokenService(session.refreshToken).then(
+        () => 200,
+        (error: { statusCode?: number }) => error.statusCode ?? 500
+      )
+
+      expect(inserted).toBe(true)
+      expect(replayStatus).toBe(401)
+      const rows = await prisma.refreshToken.findMany({ where: { userId, revokedAt: null } })
+      expect(rows).toHaveLength(1)
+      const { hashToken } = await import('../lib/auth.js')
+      expect(rows[0].tokenHash).toBe(hashToken(changed.tokens.refreshToken))
+    } finally {
+      mutablePrisma.$transaction = originalTransaction
+      // 共有ユーザーの以後のテストは初期パスワードでログインする
+      await prisma.passwordHistory.deleteMany({ where: { userId } })
+      await prisma.user.update({
+        where: { id: userId },
+        data: {
+          password: await bcrypt.hash(PASSWORD, 10),
+          passwordChangedAt: new Date(),
+          mustChangePassword: false,
+        },
+      })
     }
   })
 
