@@ -65,7 +65,9 @@ export async function updateEventService(id: string, hotelId: string, data: Upda
 
   const result = await prisma.event.updateMany({
     where: { id, hotelId },
-    data,
+    // 人が編集した時点で、そのイベントは人が管理する行になる。source を agent のまま残すと、
+    // 次の外部要因エージェント実行で人の修正が上書きされ、「AI収集」の表示だけが残る
+    data: { ...data, ...(existing.source === 'agent' ? { source: 'manual', sourceUrl: null } : {}) },
   })
   if (result.count === 0) throw new NotFoundError('イベント')
   const updated = await prisma.event.findUnique({ where: { id } })
@@ -143,6 +145,9 @@ export async function importEventsService(input: ImportEventsInput, userId: stri
           expectedImpact: row.expectedImpact ?? null,
           description: row.description ?? null,
           excludeFromHistory: row.excludeFromHistory ?? false,
+          // CSVで人が上書きした行は人が管理する行にする。agent のままだと次回の収集で上書きされる
+          source: 'manual',
+          sourceUrl: null,
         }
         const id = currentByKey.get(`${row.name}\u0000${row.startDate}`)
         if (id) {
