@@ -52,6 +52,17 @@ export function parseObservedAt(value: string): string | null | undefined {
   if (v === "") return undefined
   const m = v.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})[ T](\d{1,2}):(\d{2})(?::(\d{2}))?(Z|[+-]\d{2}:\d{2})?$/)
   if (!m) return null
+  const [year, month, day, hour, minute, second] = [m[1], m[2], m[3], m[4], m[5], m[6] ?? "0"].map(Number)
+  const calendar = new Date(Date.UTC(year, month - 1, day))
+  if (
+    calendar.getUTCFullYear() !== year || calendar.getUTCMonth() !== month - 1 || calendar.getUTCDate() !== day
+    || hour > 23 || minute > 59 || second > 59
+  ) return null
+  if (m[7] && m[7] !== "Z") {
+    const offsetHour = Number(m[7].slice(1, 3))
+    const offsetMinute = Number(m[7].slice(4, 6))
+    if (offsetHour > 23 || offsetMinute > 59) return null
+  }
   const pad = (s: string) => s.padStart(2, "0")
   const iso = `${m[1]}-${pad(m[2])}-${pad(m[3])}T${pad(m[4])}:${m[5]}:${m[6] ?? "00"}${m[7] ?? "+09:00"}`
   return Number.isNaN(new Date(iso).getTime()) ? null : iso

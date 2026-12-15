@@ -53,6 +53,8 @@ describe("parseObservedAt", () => {
     expect(parseObservedAt("2026-09-03T07:05:10Z")).toBe("2026-09-03T07:05:10Z")
     expect(parseObservedAt("")).toBeUndefined()
     expect(parseObservedAt("昨日")).toBeNull()
+    expect(parseObservedAt("2026/2/30 7:05")).toBeNull()
+    expect(parseObservedAt("2026-02-28T24:00:00+09:00")).toBeNull()
   })
 })
 
