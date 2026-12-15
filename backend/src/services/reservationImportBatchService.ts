@@ -141,6 +141,10 @@ export async function importReservationsBatchService(input: ImportReservationsWi
     const locked = lockedRows[0]
     if (!locked) throw batchMismatch()
 
+    // 完了済みでも先に照合する。同じIDで別の範囲・方式を送ったときに、
+    // 保存済みの結果を新しい入力へ適用したように見せない
+    assertBatchMeta(batch, input, batchInput)
+
     if (locked.status === 'COMPLETED') {
       if (!locked.result || typeof locked.result !== 'object') throw new BadRequestError('完了した分割取り込みの結果を読めません')
       return {
@@ -150,8 +154,6 @@ export async function importReservationsBatchService(input: ImportReservationsWi
         deduplicated: true,
       }
     }
-
-    assertBatchMeta(batch, input, batchInput)
 
     const existingChunk = await tx.integrationImportChunk.findUnique({
       where: { batchId_chunkIndex: { batchId: batch.id, chunkIndex: batchInput.chunkIndex }, tenantId: hotel.tenantId },

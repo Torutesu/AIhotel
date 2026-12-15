@@ -213,6 +213,17 @@ describeIntegration('予約明細の項目と予約番号での更新', () => {
     expect(retry.status, JSON.stringify(retry.body)).toBe(200)
     expect(retry.body.data.deduplicated).toBe(true)
     expect(await prisma.reservation.count({ where: { hotelId: HOTEL_BATCH_HUMAN } })).toBe(2)
+
+    // 完了したIDを別の論理範囲で再送したら、保存済みの結果で受け付けたことにせず拒否する
+    const wrongRange = await post({
+      ...secondBody,
+      stayFrom: '2026-12-01',
+      stayTo: '2026-12-01',
+      rows: [],
+      batch: { ...secondBody.batch, stayFrom: '2026-12-01', stayTo: '2026-12-31' },
+    })
+    expect(wrongRange.status, JSON.stringify(wrongRange.body)).toBe(400)
+    expect(await prisma.reservation.count({ where: { hotelId: HOTEL_BATCH_HUMAN } })).toBe(2)
     // 確定は1回だけ監査ログに残し、途中の chunk や再送では増やさない
     expect(await prisma.auditLog.count({ where: { tenantId: TENANT, entity: 'BookingCurveData', entityId: HOTEL_BATCH_HUMAN } })).toBe(1)
   })
