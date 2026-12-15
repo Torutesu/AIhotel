@@ -328,6 +328,9 @@ export async function pendingOtaRefreshChannels(hotelId: string): Promise<string
  * accounts は OTA ごとの取得の結果。最後の取得・失敗の理由・パスワードの期限を残し、取り直しの依頼を消す
  */
 export async function importOtaPromotionsService(input: ImportOtaPromotionsInput) {
+  // 取り込み要求を受けた時点を先に押さえる。ホテルや既存販促を読んでいる間に押された「更新」は、
+  // このデータには反映されていないので消さない
+  const now = new Date()
   const hotel = await loadImportHotel(input.hotelId)
   const errors = new RowErrors()
   input.rows.forEach((row, index) =>
@@ -357,7 +360,6 @@ export async function importOtaPromotionsService(input: ImportOtaPromotionsInput
   }
   if (input.dryRun) return summary
 
-  const now = new Date()
   await prisma.$transaction(
     async (tx) => {
       for (const row of input.rows) {

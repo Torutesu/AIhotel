@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest'
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
 import request from 'supertest'
 import type { Express } from 'express'
 import bcrypt from 'bcryptjs'
@@ -164,6 +164,32 @@ describeIntegration('OTA 販促', () => {
     expect(again.status, JSON.stringify(again.body)).toBe(200)
     const requested = await prisma.otaAccount.findUniqueOrThrow({ where: { hotelId_channel: { hotelId: HOTEL, channel: 'じゃらん' } }, select: { refreshRequestedAt: true } })
     expect(requested.refreshRequestedAt?.toISOString()).toBe(duringImport.toISOString())
+
+    // 取り込み要求を受けてから既存データを読んでいる間に押された「更新」も消さない
+    await prisma.otaAccount.update({ where: { hotelId_channel: { hotelId: HOTEL, channel: 'じゃらん' } }, data: { refreshRequestedAt: null } })
+    const servicePrisma = (await import('../lib/prisma.js')).prisma
+    const findMany = servicePrisma.campaign.findMany
+    let enteredRead!: () => void
+    const reading = new Promise<void>((resolve) => {
+      enteredRead = resolve
+    })
+    const findManySpy = vi.spyOn(servicePrisma.campaign, 'findMany').mockImplementationOnce((async (args?: unknown) => {
+      enteredRead()
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      return findMany.call(servicePrisma.campaign, args as never)
+    }) as typeof servicePrisma.campaign.findMany)
+    try {
+      const importing = send({ rows: [], accounts: [{ channel: 'じゃらん', status: 'OK' }] }).then((response) => response)
+      await reading
+      const pressed = await request(app).post(`/api/v1/settings/ota-accounts/${account.body.data.id}/refresh`).query({ hotelId: HOTEL }).set(auth('manager'))
+      expect(pressed.status, JSON.stringify(pressed.body)).toBe(200)
+      const importedWhileReading = await importing
+      expect(importedWhileReading.status, JSON.stringify(importedWhileReading.body)).toBe(200)
+      const kept = await prisma.otaAccount.findUniqueOrThrow({ where: { hotelId_channel: { hotelId: HOTEL, channel: 'じゃらん' } }, select: { refreshRequestedAt: true } })
+      expect(kept.refreshRequestedAt).not.toBeNull()
+    } finally {
+      findManySpy.mockRestore()
+    }
   })
 
   it('他のテナントの販促・アカウントは見えない', async () => {
