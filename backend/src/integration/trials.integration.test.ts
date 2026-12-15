@@ -246,4 +246,29 @@ describeIntegration('トライアル（デモ）アカウント', () => {
     expect(await prisma.tenant.findUnique({ where: { id: b.id } })).toBeNull()
     expect(await prisma.tenant.findUnique({ where: { id: c.id } })).not.toBeNull()
   })
+
+  it('掃除と延長が重なっても、延長済みのトライアルを消さない', async () => {
+    const { trial } = (await createTrial({ name: `${PREFIX} 掃除競合`, kind: 'DEALER' })).body.data
+    await prisma.tenant.update({ where: { id: trial.id }, data: { trialExpiresAt: new Date(Date.now() - 31 * DAY_MS) } })
+
+    // 延長側が先に Tenant 行を持っている間に掃除を始める。掃除は古い一覧を読んでいても、
+    // 行を取れたあとの期限を見直さなければならない
+    let lockAcquired!: () => void
+    const acquired = new Promise<void>((resolve) => { lockAcquired = resolve })
+    const extending = prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT 1 FROM "Tenant" WHERE "id" = ${trial.id} FOR UPDATE`
+      lockAcquired()
+      await new Promise((resolve) => setTimeout(resolve, 200))
+      await tx.tenant.update({ where: { id: trial.id }, data: { trialExpiresAt: new Date(Date.now() + 30 * DAY_MS) } })
+    })
+    await acquired
+
+    const { purgeExpiredTrialsService } = await import('../services/trialsService.js')
+    const [purgeResult] = await Promise.all([purgeExpiredTrialsService(), extending])
+
+    expect(purgeResult.deleted).toBe(0)
+    expect(await prisma.tenant.findUnique({ where: { id: trial.id } })).not.toBeNull()
+    expect(await prisma.user.count({ where: { tenantId: trial.id } })).toBe(1)
+    expect(await prisma.hotel.count({ where: { tenantId: trial.id } })).toBe(1)
+  })
 })

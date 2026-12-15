@@ -252,15 +252,31 @@ export async function resetTrialPasswordService(id: string): Promise<{ trial: Tr
  * リフレッシュトークンはユーザーの削除に連動する。先にユーザーを消し、回転と同じ User → RefreshToken の
  * ロック順にしておかないと、トークンを持った削除がユーザーを待ち、ユーザーを持った回転がトークンを待って行き詰まる
  */
-async function deleteTenantCompletely(tenantId: string): Promise<void> {
-  await prisma.$transaction(async (tx) => {
+async function deleteTenantCompletely(tenantId: string, options: { onlyIfExpiredBefore?: Date } = {}): Promise<boolean> {
+  return prisma.$transaction(async (tx) => {
     // 停止処理は Tenant → User の順でロックする。削除も最初に Tenant を押さえ、互いに待ち合わないようにする
-    await tx.$executeRaw`SELECT 1 FROM "Tenant" WHERE "id" = ${tenantId} FOR UPDATE`
+    const rows = await tx.$queryRaw<Array<{ trialKind: TrialKind | null; trialExpiresAt: Date | null }>>`
+      SELECT "trialKind", "trialExpiresAt" FROM "Tenant" WHERE "id" = ${tenantId} FOR UPDATE
+    `
+    const tenant = rows[0]
+    if (!tenant) {
+      if (options.onlyIfExpiredBefore) return false
+      throw new NotFoundError('テナント')
+    }
+    // 自動掃除では、候補を読んでから行を取れるまでに延長されていることがある。
+    // 延長と行ロックで直列化し、取れた時点の期限がまだ掃除対象のときだけ消す
+    if (
+      options.onlyIfExpiredBefore &&
+      (!tenant.trialKind || !tenant.trialExpiresAt || tenant.trialExpiresAt >= options.onlyIfExpiredBefore)
+    ) {
+      return false
+    }
     await tx.user.deleteMany({ where: { tenantId } })
     // ユーザーの削除で消えるのが正筋だが、tenantId だけが残る不整合データがあっても確実に消す
     await tx.refreshToken.deleteMany({ where: { tenantId } })
     await tx.auditLog.deleteMany({ where: { tenantId } })
     await tx.tenant.delete({ where: { id: tenantId } })
+    return true
   })
 }
 
@@ -277,6 +293,9 @@ export async function purgeExpiredTrialsService(now: Date = new Date()): Promise
     where: { trialKind: { not: null }, trialExpiresAt: { lt: threshold } },
     select: { id: true },
   })
-  for (const { id } of stale) await deleteTenantCompletely(id)
-  return { deleted: stale.length }
+  let deleted = 0
+  for (const { id } of stale) {
+    if (await deleteTenantCompletely(id, { onlyIfExpiredBefore: threshold })) deleted += 1
+  }
+  return { deleted }
 }
