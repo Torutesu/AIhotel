@@ -40,6 +40,40 @@ describe('aggregatePerformance', () => {
     expect(row).toMatchObject({ soldRooms: 140, revenue: 3_050_000, occupancy: Math.round((140 / 190) * 1000) / 1000, adr: Math.round(3_050_000 / 130), revPar: Math.round(3_050_000 / 190) })
   })
 
+  it('実績の室料が無い日は ADR・REV-Per の分母から外す', () => {
+    const row = aggregatePerformance(
+      [
+        // 販売室数だけ分かり、室料は未取り込みの日。稼働率には入るが、室料の単価・1室あたり売上の分母には入らない
+        { date: d(2026, 10, 2), soldRooms: 90, revenue: null, onHandRooms: null, availableRooms: 90 },
+        { date: d(2026, 10, 9), soldRooms: 50, revenue: 1_000_000, onHandRooms: null, availableRooms: 100 },
+      ],
+      new Map(),
+      100
+    )
+    expect(row).toMatchObject({
+      soldRooms: 140,
+      revenue: 1_000_000,
+      occupancy: Math.round((140 / 190) * 1000) / 1000,
+      adr: 20_000,
+      revPar: 10_000,
+    })
+  })
+
+  it('前年の室料が無い日も前年ADRの分母から外す', () => {
+    const row = aggregatePerformance(
+      [
+        { date: d(2026, 10, 2), soldRooms: 80, revenue: 1_600_000, onHandRooms: null },
+        { date: d(2026, 10, 9), soldRooms: 60, revenue: 1_200_000, onHandRooms: null },
+      ],
+      new Map<number, PerformanceLastYear>([
+        [d(2025, 10, 3).getTime(), { date: d(2025, 10, 3), soldRooms: 80, revenue: null }],
+        [d(2025, 10, 10).getTime(), { date: d(2025, 10, 10), soldRooms: 50, revenue: 1_000_000 }],
+      ]),
+      100
+    )
+    expect(row.lastYear).toMatchObject({ soldRooms: 130, revenue: 1_000_000, adr: 20_000 })
+  })
+
   it('記録が1日も無ければ稼働・ADR は null', () => {
     expect(aggregatePerformance([], new Map(), 100)).toMatchObject({ days: 0, occupancy: null, adr: null, revPar: null, lastYear: null })
   })
