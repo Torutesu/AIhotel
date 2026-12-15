@@ -45,7 +45,7 @@ export interface AuditLogEntry {
  */
 export type AuditAction = AuditLogEntry['action']
 
-export async function writeAuditLog(entry: AuditLogEntry, transaction?: Prisma.TransactionClient): Promise<void> {
+export async function writeAuditLog(entry: AuditLogEntry, transaction?: Prisma.TransactionClient): Promise<boolean> {
   try {
     await (transaction ?? prisma).auditLog.create({
       data: {
@@ -60,6 +60,7 @@ export async function writeAuditLog(entry: AuditLogEntry, transaction?: Prisma.T
         userAgent: entry.userAgent,
       },
     })
+    return true
   } catch (error) {
     if (transaction) throw error
     // 監査ログの失敗で本処理を失敗させないが、握り潰さず必ず warn として残す（S-6）
@@ -76,6 +77,7 @@ export async function writeAuditLog(entry: AuditLogEntry, transaction?: Prisma.T
       },
       '監査ログの書き込みに失敗しました'
     )
+    return false
   }
 }
 
@@ -178,6 +180,10 @@ function rememberPlatformView(key: string, now: number): boolean {
   return true
 }
 
+function forgetPlatformView(key: string, now: number): void {
+  if (recentPlatformViews.get(key) === now) recentPlatformViews.delete(key)
+}
+
 /**
  * 運営（PLATFORM_ADMIN）がテナントのホテルのデータにアクセスしたことを監査ログに残す。
  * 1時間・領域ごとに1回（コンテナごとの記憶なので、複数台では台数分まで重なる）。
@@ -188,8 +194,9 @@ export async function recordPlatformAccess(
   now: number = Date.now()
 ): Promise<boolean> {
   const area = apiAreaOf(input.path)
-  if (!rememberPlatformView(`${input.userId}|${input.hotelId}|${area}`, now)) return false
-  await writeAuditLog({
+  const key = `${input.userId}|${input.hotelId}|${area}`
+  if (!rememberPlatformView(key, now)) return false
+  const written = await writeAuditLog({
     tenantId: input.tenantId,
     userId: input.userId,
     action: 'VIEW',
@@ -199,7 +206,8 @@ export async function recordPlatformAccess(
     ipAddress: input.ipAddress,
     userAgent: input.userAgent,
   })
-  return true
+  if (!written) forgetPlatformView(key, now)
+  return written
 }
 
 /**
@@ -222,8 +230,9 @@ export async function recordPlatformTenantAccess(
   now: number = Date.now()
 ): Promise<boolean> {
   const area = apiAreaOf(input.path)
-  if (!rememberPlatformView(`${input.userId}|tenant:${input.tenantId ?? '-'}|${area}|${input.scope}`, now)) return false
-  await writeAuditLog({
+  const key = `${input.userId}|tenant:${input.tenantId ?? '-'}|${area}|${input.scope}`
+  if (!rememberPlatformView(key, now)) return false
+  const written = await writeAuditLog({
     tenantId: input.tenantId,
     userId: input.userId,
     action: 'VIEW',
@@ -239,7 +248,8 @@ export async function recordPlatformTenantAccess(
     ipAddress: input.ipAddress,
     userAgent: input.userAgent,
   })
-  return true
+  if (!written) forgetPlatformView(key, now)
+  return written
 }
 
 /** テスト用: 記憶を消す */
