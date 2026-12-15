@@ -257,6 +257,28 @@ export async function getCompetitorsService(hotelId: string) {
   })
 }
 
+async function lockCompetitors(tx: Prisma.TransactionClient, hotelId: string): Promise<void> {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('competitor-create'), hashtext(${hotelId}))`
+}
+
+/** 有効な競合の名前は、価格取り込みと初期設定シートのキーなので重複させない */
+async function ensureCompetitorNameFree(
+  tx: Prisma.TransactionClient,
+  hotelId: string,
+  name: string,
+  excludeId?: string
+): Promise<void> {
+  const duplicate = await tx.competitor.findFirst({
+    where: { hotelId, name, isActive: true, ...(excludeId ? { id: { not: excludeId } } : {}) },
+    select: { id: true },
+  })
+  if (duplicate) {
+    throw new BadRequestError('同じ名前の競合ホテルが登録されています', [
+      { field: 'name', message: `競合ホテル「${name}」は既に登録されています` },
+    ])
+  }
+}
+
 /**
  * 競合ホテル作成（N-2）。
  * 有効な競合が上限（5社）に達している場合は 400 を返す。
@@ -269,7 +291,8 @@ export async function createCompetitorService(input: CreateCompetitorInput) {
   // Serializable でも上限超過は防げるが、負けた側が serialization failure（500）になる。
   // ホテル単位の advisory lock で直列化し、後から来た側は通常の上限エラー（400）を返す（R-3）
   return prisma.$transaction(async (tx) => {
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('competitor-create'), hashtext(${input.hotelId}))`
+    await lockCompetitors(tx, input.hotelId)
+    await ensureCompetitorNameFree(tx, input.hotelId, input.name)
     const count = await tx.competitor.count({
       where: { hotelId: input.hotelId, isActive: true },
     })
@@ -301,23 +324,30 @@ export async function updateCompetitorService(
   hotelId: string,
   input: UpdateCompetitorInput
 ) {
-  const before = await prisma.competitor.findFirst({ where: { id, hotelId, isActive: true } })
-  if (!before) throw new NotFoundError('競合ホテル')
+  return prisma.$transaction(async (tx) => {
+    // 名前の重複確認を作成と同じ鍵に載せ、作成・改名が同時でも有効な同名競合を残さない
+    await lockCompetitors(tx, hotelId)
+    const before = await tx.competitor.findFirst({ where: { id, hotelId, isActive: true } })
+    if (!before) throw new NotFoundError('競合ホテル')
+    if (input.name !== undefined && input.name !== before.name) {
+      await ensureCompetitorNameFree(tx, hotelId, input.name, id)
+    }
 
-  const result = await prisma.competitor.updateMany({
-    where: { id, hotelId, isActive: true },
-    data: {
-      ...(input.name !== undefined && { name: input.name }),
-      ...(input.address !== undefined && { address: input.address }),
-      ...(input.category !== undefined && { category: input.category }),
-      ...(input.otaUrls !== undefined && { otaUrls: input.otaUrls ?? Prisma.DbNull }),
-    },
+    const result = await tx.competitor.updateMany({
+      where: { id, hotelId, isActive: true },
+      data: {
+        ...(input.name !== undefined && { name: input.name }),
+        ...(input.address !== undefined && { address: input.address }),
+        ...(input.category !== undefined && { category: input.category }),
+        ...(input.otaUrls !== undefined && { otaUrls: input.otaUrls ?? Prisma.DbNull }),
+      },
+    })
+    if (result.count === 0) throw new NotFoundError('競合ホテル')
+
+    const after = await tx.competitor.findUnique({ where: { id } })
+    if (!after) throw new NotFoundError('競合ホテル')
+    return { before, after }
   })
-  if (result.count === 0) throw new NotFoundError('競合ホテル')
-
-  const after = await prisma.competitor.findUnique({ where: { id } })
-  if (!after) throw new NotFoundError('競合ホテル')
-  return { before, after }
 }
 
 /**
