@@ -377,12 +377,17 @@ export async function importOtaPromotionsService(input: ImportOtaPromotionsInput
           ...(ok ? { lastFetchedAt: now } : {}),
           ...(a.facilityId !== undefined ? { facilityId: a.facilityId } : {}),
           ...(a.passwordExpiresOn !== undefined ? { passwordExpiresOn: a.passwordExpiresOn ? toDate(a.passwordExpiresOn) : null } : {}),
-          refreshRequestedAt: null,
         }
         await tx.otaAccount.upsert({
           where: { hotelId_channel: { hotelId: hotel.id, channel: a.channel } },
           update: data,
           create: { tenantId: hotel.tenantId, hotelId: hotel.id, channel: a.channel, ...data },
+        })
+        // この取り込みが始まる前の「更新」依頼だけを消す。取り込み中に押し直された依頼は、
+        // まだその分を取得していないので残す（update の行ロックで、書き込み中の再押しは確定後に入る）
+        await tx.otaAccount.updateMany({
+          where: { hotelId: hotel.id, channel: a.channel, refreshRequestedAt: { lte: now } },
+          data: { refreshRequestedAt: null },
         })
       }
     },

@@ -155,6 +155,15 @@ describeIntegration('OTA 販促', () => {
     expect(edit.status).toBe(400)
     const runs = await prisma.integrationRun.findMany({ where: { hotelId: HOTEL, kind: 'ota-promotions' } })
     expect(runs.length).toBeGreaterThanOrEqual(2)
+
+    // 取り込みの途中で押し直した「更新」は、その取り込みでは消さない。
+    // 未来の時刻は「この取り込みが始まったあとの依頼」を簡単に再現するためのもの
+    const duringImport = new Date(Date.now() + 60_000)
+    await prisma.otaAccount.update({ where: { hotelId_channel: { hotelId: HOTEL, channel: 'じゃらん' } }, data: { refreshRequestedAt: duringImport } })
+    const again = await send({ rows: [], accounts: [{ channel: 'じゃらん', status: 'OK' }] })
+    expect(again.status, JSON.stringify(again.body)).toBe(200)
+    const requested = await prisma.otaAccount.findUniqueOrThrow({ where: { hotelId_channel: { hotelId: HOTEL, channel: 'じゃらん' } }, select: { refreshRequestedAt: true } })
+    expect(requested.refreshRequestedAt?.toISOString()).toBe(duringImport.toISOString())
   })
 
   it('他のテナントの販促・アカウントは見えない', async () => {
