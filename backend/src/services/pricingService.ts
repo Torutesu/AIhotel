@@ -10,7 +10,7 @@ import { leadDaysBetween, otbAtLead } from './forecast/pace.js'
 import { loadDayTypeModel } from './dayTypeService.js'
 import { loadDayClassOverrides } from './dayClassService.js'
 import { specialDayName } from './forecast/specialDays.js'
-import { highestDemandAlert, kpiRatio, roomTypeMixFrom, roundRate, roundYen, toRoomTypeDay } from '@hotel-revenue-system/shared/pricing'
+import { highestDemandAlert, kpiRatio, roomTypeMixFrom, roomTypeTotalsFrom, roundRate, roundYen, toRoomTypeDay } from '@hotel-revenue-system/shared/pricing'
 
 /** タイプ別の AI 想定値に使う、過去の販売構成を見る日数 */
 export const ROOM_TYPE_MIX_DAYS = 90
@@ -23,11 +23,10 @@ function loadRoomTypeQueries(hotelId: string, roomTypeId: string | undefined, st
       where: { roomTypeId, dailyData: { hotelId, date: { gte: start, lt: end } } },
       select: { soldRooms: true, revenue: true, dailyData: { select: { date: true } } },
     }) : Promise.resolve([]),
-    prisma.dailyRoomData.groupBy({
-      by: ['roomTypeId'],
+    prisma.dailyRoomData.findMany({
       where: { roomType: { hotelId, isActive: true }, dailyData: { hotelId, date: { gte: mixFrom, lt: today } } },
-      _sum: { soldRooms: true, revenue: true },
-    }),
+      select: { roomTypeId: true, soldRooms: true, revenue: true },
+    }).then(roomTypeTotalsFrom),
     prisma.roomType.findMany({ where: { hotelId, isActive: true }, select: { id: true, count: true } }),
   ])
 }
@@ -193,7 +192,7 @@ export async function getPricingCalendarService(hotelId: string, year: number, m
     const count = types.reduce((sum, t) => sum + t.count, 0)
     const mixes = types.filter(t => t.count > 0).map(t => ({
       count: t.count, hotelRooms: totalRooms, actual: null,
-      mix: roomTypeMixFrom(totals.map(v => ({roomTypeId:v.roomTypeId,soldRooms:v._sum.soldRooms ?? 0,revenue:v._sum.revenue ?? 0})), t.id, count > 0 ? t.count / count : 0),
+      mix: roomTypeMixFrom(totals, t.id, count > 0 ? t.count / count : 0),
     }))
     return { hotelId, year, month, totalRooms, maxRank, roomType: null,
       calendar: calendar.map(day => ({ ...day, demandLevel: highestDemandAlert(mixes.map(ctx => toRoomTypeDay(day, ctx).demandLevel)) })) }
@@ -202,7 +201,7 @@ export async function getPricingCalendarService(hotelId: string, year: number, m
   const [typeActuals, mixTotals, activeTypes] = typeQueries
   const activeCount = activeTypes.reduce((a, t) => a + t.count, 0)
   const mix = roomTypeMixFrom(
-    mixTotals.map((t) => ({ roomTypeId: t.roomTypeId, soldRooms: t._sum.soldRooms ?? 0, revenue: t._sum.revenue ?? 0 })),
+    mixTotals,
     roomType.id,
     activeCount > 0 ? roomType.count / activeCount : 0
   )

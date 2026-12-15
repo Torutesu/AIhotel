@@ -10,25 +10,58 @@ export interface RoomTypeMix {
   adrRatio: number
 }
 
+/** タイプ別の販売実績の合計。室料が分かる行だけの室数を ADR の分母に使う */
+export interface RoomTypeTotal {
+  roomTypeId: string
+  /** 室料の有無に関係ない販売室数（部屋の構成比用） */
+  soldRooms: number
+  /** 室料が分かる行だけの売上 */
+  revenue: number
+  /** 室料が分かる行だけの販売室数（ADR用） */
+  revenueSoldRooms: number
+}
+
+/** 日別のタイプ別実績を、配分の比に使う合計にする（純関数） */
+export function roomTypeTotalsFrom(
+  rows: Array<{ roomTypeId: string; soldRooms: number | null; revenue: number | null }>
+): RoomTypeTotal[] {
+  const byType = new Map<string, RoomTypeTotal>()
+  for (const row of rows) {
+    const total = byType.get(row.roomTypeId) ?? { roomTypeId: row.roomTypeId, soldRooms: 0, revenue: 0, revenueSoldRooms: 0 }
+    const soldRooms = row.soldRooms ?? 0
+    total.soldRooms += soldRooms
+    if (row.revenue != null) {
+      total.revenue += row.revenue
+      total.revenueSoldRooms += soldRooms
+    }
+    byType.set(row.roomTypeId, total)
+  }
+  return [...byType.values()]
+}
+
 /**
  * タイプ別の販売実績の合計から配分の比を出す（純関数）。
- * 実績が無いホテル（取り込み前など）は客室数の比・単価は同じとみなす（fallbackShare）
+ * 実績が無いホテル（取り込み前など）は客室数の比・単価は同じとみなす（fallbackShare）。
+ * 部屋の構成比は全部の販売室数、ADR比は室料の分かる販売室数だけで出す
  */
 export function roomTypeMixFrom(
-  totals: Array<{ roomTypeId: string; soldRooms: number; revenue: number }>,
+  totals: RoomTypeTotal[],
   roomTypeId: string,
   fallbackShare: number
 ): RoomTypeMix {
   const allSold = totals.reduce((a, t) => a + t.soldRooms, 0)
   const allRevenue = totals.reduce((a, t) => a + t.revenue, 0)
+  const allRevenueSold = totals.reduce((a, t) => a + t.revenueSoldRooms, 0)
   if (allSold <= 0) return { roomShare: fallbackShare, adrRatio: 1 }
   const type = totals.find((t) => t.roomTypeId === roomTypeId)
   const typeSold = type?.soldRooms ?? 0
   const typeRevenue = type?.revenue ?? 0
-  const allAdr = allRevenue / allSold
+  const typeRevenueSold = type?.revenueSoldRooms ?? 0
+  const allAdr = allRevenueSold > 0 ? allRevenue / allRevenueSold : 0
+  const typeAdr = typeRevenueSold > 0 ? typeRevenue / typeRevenueSold : 0
   return {
     roomShare: typeSold / allSold,
-    adrRatio: typeSold > 0 && allAdr > 0 ? typeRevenue / typeSold / allAdr : 1,
+    adrRatio: typeRevenueSold > 0 && allAdr > 0 ? typeAdr / allAdr : 1,
   }
 }
 

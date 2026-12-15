@@ -1,4 +1,4 @@
-import { toRoomTypeDay, roomTypeMixFrom } from '@hotel-revenue-system/shared/pricing'
+import { toRoomTypeDay, roomTypeMixFrom, roomTypeTotalsFrom } from '@hotel-revenue-system/shared/pricing'
 import type { AlertSeverity } from '@prisma/client'
 import { prisma } from '../lib/prisma.js'
 import { NotFoundError } from '../middlewares/errorHandler.js'
@@ -282,13 +282,14 @@ export async function evaluateAlertsService(
   // タイプ別の需要注意。カレンダーと同じ販売構成・予測稼働率で評価する。
   const [types, totals] = await Promise.all([
     prisma.roomType.findMany({ where: { hotelId, tenantId: hotel.tenantId, isActive: true, count: { gt: 0 } } }),
-    prisma.dailyRoomData.groupBy({ by: ['roomTypeId'],
+    prisma.dailyRoomData.findMany({
       where: { roomType: { hotelId, tenantId: hotel.tenantId, isActive: true }, dailyData: { hotelId, date: { gte: addUtcDays(today, -90), lt: today } } },
-      _sum: { soldRooms: true, revenue: true } }),
+      select: { roomTypeId: true, soldRooms: true, revenue: true },
+    }).then(roomTypeTotalsFrom),
   ])
   const totalCount = types.reduce((sum, type) => sum + type.count, 0)
   for (const type of types) {
-    const mix = roomTypeMixFrom(totals.map(t => ({ roomTypeId: t.roomTypeId, soldRooms: t._sum.soldRooms ?? 0, revenue: t._sum.revenue ?? 0 })), type.id, type.count / totalCount)
+    const mix = roomTypeMixFrom(totals, type.id, type.count / totalCount)
     const alert = evaluateHighDemand(recommendations.map(day => toRoomTypeDay({ ...day, recommendedPrice: null }, { count: type.count, hotelRooms: hotel.totalRooms, mix, actual: null })), today)
     if (alert) {
       const scoped = { ...alert, roomTypeId: type.id, ruleKey: `${RULE_HIGH_DEMAND}:TYPE:${type.id}` }

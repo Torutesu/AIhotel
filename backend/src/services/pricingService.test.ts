@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { roomTypeMixFrom, toRoomTypeDay } from '@hotel-revenue-system/shared/pricing'
+import { roomTypeMixFrom, roomTypeTotalsFrom, toRoomTypeDay } from '@hotel-revenue-system/shared/pricing'
 import { computeLandingProjection } from './pricingService.js'
 
 // 着地シミュレーションの積み上げ計算（N-5）。DB に触れない純関数として検証する。
@@ -77,18 +77,41 @@ describe('computeLandingProjection', () => {
 })
 
 // 日別価格カレンダーのタイプ切り替え（2026-10-24 の画面修正）
+describe('roomTypeTotalsFrom', () => {
+  it('部屋の構成比は全部の販売室数、ADR用の室数は室料のある行だけで集計する', () => {
+    expect(roomTypeTotalsFrom([
+      { roomTypeId: 'a', soldRooms: 10, revenue: 100_000 },
+      { roomTypeId: 'a', soldRooms: 10, revenue: null },
+      { roomTypeId: 'a', soldRooms: null, revenue: null },
+      { roomTypeId: 'b', soldRooms: 10, revenue: 0 },
+    ])).toEqual([
+      { roomTypeId: 'a', soldRooms: 20, revenue: 100_000, revenueSoldRooms: 10 },
+      { roomTypeId: 'b', soldRooms: 10, revenue: 0, revenueSoldRooms: 10 },
+    ])
+  })
+})
+
 describe('roomTypeMixFrom', () => {
   it('過去の販売室数の比と、ADR の比（このタイプ ÷ 全タイプ）を出す', () => {
     const totals = [
-      { roomTypeId: 'a', soldRooms: 40, revenue: 440_000 }, // ADR 11,000
-      { roomTypeId: 'b', soldRooms: 20, revenue: 280_000 }, // ADR 14,000
+      { roomTypeId: 'a', soldRooms: 40, revenue: 440_000, revenueSoldRooms: 40 }, // ADR 11,000
+      { roomTypeId: 'b', soldRooms: 20, revenue: 280_000, revenueSoldRooms: 20 }, // ADR 14,000
     ]
     expect(roomTypeMixFrom(totals, 'b', 0.4)).toEqual({ roomShare: 20 / 60, adrRatio: 14_000 / 12_000 })
   })
 
   it('実績が無ければ客室数の比・単価は同じとみなし、売れていないタイプは 0 にする', () => {
     expect(roomTypeMixFrom([], 'b', 0.4)).toEqual({ roomShare: 0.4, adrRatio: 1 })
-    expect(roomTypeMixFrom([{ roomTypeId: 'a', soldRooms: 10, revenue: 100_000 }], 'b', 0.4)).toEqual({ roomShare: 0, adrRatio: 1 })
+    expect(roomTypeMixFrom([{ roomTypeId: 'a', soldRooms: 10, revenue: 100_000, revenueSoldRooms: 10 }], 'b', 0.4)).toEqual({ roomShare: 0, adrRatio: 1 })
+  })
+
+  it('室料が無い日の販売室数は ADR の比の分母に入れない', () => {
+    const totals = [
+      // 20室売れているが、室料が分かるのは10室だけ。部屋の構成比は20室で、ADR比は10室で出す
+      { roomTypeId: 'a', soldRooms: 20, revenue: 100_000, revenueSoldRooms: 10 }, // 室料の分かる分のADR 10,000
+      { roomTypeId: 'b', soldRooms: 10, revenue: 200_000, revenueSoldRooms: 10 }, // ADR 20,000
+    ]
+    expect(roomTypeMixFrom(totals, 'a', 0.5)).toEqual({ roomShare: 20 / 30, adrRatio: 10_000 / 15_000 })
   })
 })
 
