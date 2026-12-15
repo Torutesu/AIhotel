@@ -292,6 +292,56 @@ describeIntegration('外部要因エージェント（D-13）', () => {
     expect(await prisma.externalAgentRun.count({ where: { hotelId: HOTEL_RACE } })).toBe(2)
   })
 
+  it('中断扱いで再実行へ譲った古い実行は、後から終わっても結果を保存しない', async () => {
+    await prisma.externalAgentRun.deleteMany({ where: { hotelId: HOTEL_RACE } })
+    await prisma.event.deleteMany({ where: { hotelId: HOTEL_RACE, name: { in: ['古い実行のイベント', '再実行のイベント'] } } })
+    const hotel = (await listActiveHotelsForJobService()).find((h) => h.id === HOTEL_RACE)!
+    const day = iso(addUtcDays(today, 60))
+    const event = (name: string) => ({
+      name,
+      type: 'other',
+      startDate: day,
+      endDate: day,
+      location: null,
+      expectedImpact: 'low',
+      description: '',
+      sourceUrl: 'https://example.com/tour',
+      excludeFromHistory: false,
+    })
+    let releaseOriginal!: () => void
+    let secondCallStarted!: () => void
+    const originalGate = new Promise<void>((resolve) => { releaseOriginal = resolve })
+    const secondCall = new Promise<void>((resolve) => { secondCallStarted = resolve })
+    let calls = 0
+    const originalClient: MessagesClient = {
+      create: (async () => {
+        calls++
+        if (calls === 1) return { model: 'claude-opus-5-5', stop_reason: 'pause_turn', content: [{ type: 'text', text: '検索中' }, searchResult], usage }
+        secondCallStarted()
+        await originalGate
+        return {
+          model: 'claude-opus-5-5',
+          stop_reason: 'tool_use',
+          content: [{ type: 'tool_use', id: 'tu_old', name: 'submit_findings', input: { events: [event('古い実行のイベント')], newHotelOpenings: [], marketSignals: [] } }],
+          usage,
+        }
+      }) as unknown as MessagesClient['create'],
+    }
+
+    const staleStartedAt = new Date(Date.now() - 3 * 3_600_000)
+    const original = runAgentForHotel(originalClient, hotel, staleStartedAt)
+    await secondCall
+    const retryFindings = { events: [event('再実行のイベント')], newHotelOpenings: [], marketSignals: [] }
+    expect(await runAgentForHotel(fakeClient(retryFindings), hotel, new Date())).toBe('succeeded')
+    releaseOriginal()
+    expect(await original).toBe('skipped')
+
+    expect(await prisma.event.count({ where: { hotelId: HOTEL_RACE, name: '古い実行のイベント' } })).toBe(0)
+    expect(await prisma.event.count({ where: { hotelId: HOTEL_RACE, name: '再実行のイベント' } })).toBe(1)
+    const runs = await prisma.externalAgentRun.findMany({ where: { hotelId: HOTEL_RACE }, orderBy: { startedAt: 'asc' } })
+    expect(runs.map((r) => r.status)).toEqual(['failed', 'succeeded'])
+  })
+
   it('検索の一時停止を続けさせ、提出された結果を保存する。人の登録は上書きせず、形の違う行は捨てる', async () => {
     const hotel = (await listActiveHotelsForJobService()).find((h) => h.id === HOTEL)!
     const calls: unknown[] = []

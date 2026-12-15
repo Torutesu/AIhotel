@@ -53,21 +53,34 @@ export async function runAgentForHotel(
 
   try {
     const collected = await collectExternalFactors(client, hotel, todayJst(now))
-    const saved = await saveAgentFindings(hotel, collected.findings)
-    await prisma.externalAgentRun.update({
-      where: { id: run.id },
-      data: {
-        status: 'succeeded',
-        finishedAt: new Date(),
-        model: collected.model,
-        webSearches: collected.webSearches,
-        inputTokens: collected.inputTokens,
-        outputTokens: collected.outputTokens,
-        eventsSaved: saved.events,
-        openingsSaved: saved.openings,
-        signalsSaved: saved.signals,
-      },
+    const saved = await prisma.$transaction(async (tx) => {
+      // 古い running を中断とみなした再実行が先に入ったときは、この収集結果を保存しない。
+      // 実行行を保存の完了までロックし、状態の確認と結果の保存を切り離さない
+      const locked = await tx.$queryRaw<Array<{ status: string }>>`
+        SELECT "status" FROM "ExternalAgentRun" WHERE "id" = ${run.id} FOR UPDATE
+      `
+      if (locked[0]?.status !== 'running') return null
+      const savedFindings = await saveAgentFindings(hotel, collected.findings, tx)
+      await tx.externalAgentRun.update({
+        where: { id: run.id },
+        data: {
+          status: 'succeeded',
+          finishedAt: new Date(),
+          model: collected.model,
+          webSearches: collected.webSearches,
+          inputTokens: collected.inputTokens,
+          outputTokens: collected.outputTokens,
+          eventsSaved: savedFindings.events,
+          openingsSaved: savedFindings.openings,
+          signalsSaved: savedFindings.signals,
+        },
+      })
+      return savedFindings
     })
+    if (!saved) {
+      logger.info({ hotelId: hotel.id }, '外部要因エージェント: 再実行へ譲ったため結果を保存しませんでした')
+      return 'skipped'
+    }
     logger.info({ hotelId: hotel.id, ...saved, dropped: collected.dropped, webSearches: collected.webSearches }, '外部要因エージェント: 保存しました')
     return 'succeeded'
   } catch (error) {

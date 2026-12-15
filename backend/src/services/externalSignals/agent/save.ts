@@ -28,8 +28,12 @@ export interface SaveResult {
   skippedManual: number
 }
 
-export async function saveAgentFindings(hotel: { id: string; tenantId: string }, findings: AgentFindings): Promise<SaveResult> {
-  return prisma.$transaction(async (tx) => {
+export async function saveAgentFindings(
+  hotel: { id: string; tenantId: string },
+  findings: AgentFindings,
+  existingTx?: Prisma.TransactionClient
+): Promise<SaveResult> {
+  const write = async (tx: Prisma.TransactionClient) => {
     // イベントを書く処理と同じ鍵で直列化する。直列化しないと、
     // 「同じイベントを探す→無ければ作る」が同時に走り、一意制約を持たない Event だけ重複して作られる
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('event-write'), hashtext(${hotel.id}))`
@@ -163,5 +167,7 @@ export async function saveAgentFindings(hotel: { id: string; tenantId: string },
       result.signals++
     }
     return result
-  })
+  }
+  if (existingTx) return write(existingTx)
+  return prisma.$transaction(write)
 }
