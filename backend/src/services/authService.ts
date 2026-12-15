@@ -118,14 +118,12 @@ export async function flagExpiredPassword(user: {
     data: { mustChangePassword: true },
   })
   if (count !== 1) {
-    // 同時実行が先に変更待ちへしていた場合はその結果を使う。パスワード変更で日付が進んだ場合だけ期限切れではない
+    // 先に確定した現在の状態を使う。本人の変更なら false、同時の期限切れ判定や一時パスワード発行なら true になっている
     const current = await prisma.user.findUnique({
       where: { id: user.id },
-      select: { mustChangePassword: true, passwordChangedAt: true },
+      select: { mustChangePassword: true },
     })
-    return Boolean(
-      current?.mustChangePassword && current.passwordChangedAt.getTime() === user.passwordChangedAt.getTime()
-    )
+    return current?.mustChangePassword ?? false
   }
   await writeAuditLog({
     tenantId: user.tenantId,
