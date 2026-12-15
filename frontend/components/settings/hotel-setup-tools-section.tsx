@@ -139,6 +139,8 @@ function SetupWorkbookPanel() {
         setPending(null)
         setErrors(err.fieldErrors)
       } else {
+        // 409 のあとに古い確認結果を再送すると、直列化中に登録された行をシートの値で上書きしてしまう
+        if (err instanceof ApiClientError && err.status === 409) reset()
         toast.error(err instanceof ApiClientError ? err.message : "取り込みに失敗しました")
       }
     } finally {

@@ -109,4 +109,28 @@ describe("HotelSetupToolsSection（#13）", () => {
     fireEvent.click(screen.getByRole("button", { name: "取り込む" }))
     await waitFor(() => expect(mocks.importSetupWorkbook).toHaveBeenLastCalledWith("h1", expect.any(String), false))
   })
+
+  it("本取り込みが競合したら古い確認結果から再送できないようにする", async () => {
+    const { ApiClientError } = await import("@/lib/api")
+    mocks.importSetupWorkbook.mockResolvedValueOnce({
+      dryRun: true,
+      basicUpdated: false,
+      roomTypes: { created: 0, updated: 0 },
+      priceRanks: { created: 0, updated: 0 },
+      competitors: { created: 1, updated: 0 },
+      budgets: { created: 0, updated: 0 },
+      salesChannels: { created: 1, updated: 0 },
+      strategyUpdated: false,
+    })
+    render(<HotelSetupToolsSection />)
+    const input = await screen.findByLabelText("初期設定シートのファイル") as HTMLInputElement
+    fireEvent.change(input, { target: { files: [new File(["x"], "setup.xlsx")] } })
+    expect(await screen.findByText("販売チャネル：新規 1・更新 0")).toBeTruthy()
+
+    mocks.importSetupWorkbook.mockRejectedValueOnce(new ApiClientError(409, "ほかの操作で同じ販売チャネルが登録されました", false, []))
+    fireEvent.click(screen.getByRole("button", { name: "取り込む" }))
+    await waitFor(() => expect(screen.queryByText("販売チャネル：新規 1・更新 0")).toBeNull())
+    expect(screen.queryByRole("button", { name: "取り込む" })).toBeNull()
+    expect(input.value).toBe("")
+  })
 })
