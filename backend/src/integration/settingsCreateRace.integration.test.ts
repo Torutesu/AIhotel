@@ -11,11 +11,12 @@ describeIntegration('設定マスタの同時作成', () => {
   let prisma: PrismaClient
   let createPriceRankService: typeof import('../services/settingsService.js').createPriceRankService
   let createRoomTypeService: typeof import('../services/settingsService.js').createRoomTypeService
+  let updateRoomTypeService: typeof import('../services/settingsService.js').updateRoomTypeService
   let createSalesChannelService: typeof import('../services/salesChannelService.js').createSalesChannelService
   let updateSalesChannelService: typeof import('../services/salesChannelService.js').updateSalesChannelService
 
   beforeAll(async () => {
-    ;({ createPriceRankService, createRoomTypeService } = await import('../services/settingsService.js'))
+    ;({ createPriceRankService, createRoomTypeService, updateRoomTypeService } = await import('../services/settingsService.js'))
     ;({ createSalesChannelService, updateSalesChannelService } = await import('../services/salesChannelService.js'))
     prisma = new PrismaClient()
     await prisma.tenant.deleteMany({ where: { id: TENANT } })
@@ -30,6 +31,34 @@ describeIntegration('設定マスタの同時作成', () => {
     await prisma.tenant.deleteMany({ where: { id: TENANT } })
     await prisma.$disconnect()
   })
+
+
+  async function holdRoomTypeLock(id: string) {
+    let releaseLock!: () => void
+    let lockAcquired!: () => void
+    const acquired = new Promise<void>((resolve) => { lockAcquired = resolve })
+    const release = new Promise<void>((resolve) => { releaseLock = resolve })
+    const lockTx = prisma.$transaction(async (tx) => {
+      const locked = await tx.$executeRaw`UPDATE "RoomType" SET "name" = "name" WHERE "id" = ${id}`
+      if (locked !== 1) throw new Error(`行ロックの対象が ${locked} 件でした`)
+      lockAcquired()
+      await release
+    })
+    await Promise.race([acquired, lockTx])
+    return { lockTx, releaseLock }
+  }
+
+  async function waitForRoomTypeLockWaiter() {
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      const waiting = await prisma.$queryRaw<Array<{ count: number }>>`
+        SELECT COUNT(*)::int AS count FROM pg_stat_activity
+        WHERE wait_event_type = 'Lock' AND state = 'active' AND query LIKE '%RoomType%'
+      `
+      if ((waiting[0]?.count ?? 0) > 0) return
+      if (attempt === 99) throw new Error('部屋タイプ更新が行ロックを待ちませんでした')
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    }
+  }
 
   it('同じ料金ランクを同時に作っても1件だけ成功し、残りは500ではなく重複エラーになる', async () => {
     const results = await Promise.allSettled(
@@ -83,5 +112,35 @@ describeIntegration('設定マスタの同時作成', () => {
     expect(rejected).toHaveLength(1)
     expect((rejected[0].reason as { statusCode?: number }).statusCode).toBe(400)
     expect(await prisma.salesChannel.count({ where: { hotelId: HOTEL, code: 'UPDNEW' } })).toBe(1)
+  })
+
+  it('部屋タイプの別行を同じコードへ同時変更しても1件だけ成功し、残りは500ではなく重複エラーになる', async () => {
+    await prisma.roomType.deleteMany({ where: { hotelId: HOTEL, code: { in: ['RUA', 'RUB', 'RUC'] } } })
+    const firstRow = await prisma.roomType.create({
+      data: { tenantId: TENANT, hotelId: HOTEL, code: 'RUA', name: '変更前A', capacity: 1, count: 1 },
+    })
+    const secondRow = await prisma.roomType.create({
+      data: { tenantId: TENANT, hotelId: HOTEL, code: 'RUB', name: '変更前B', capacity: 1, count: 1 },
+    })
+
+    const { lockTx, releaseLock } = await holdRoomTypeLock(firstRow.id)
+    try {
+      const first = updateRoomTypeService(firstRow.id, HOTEL, { code: 'RUC' }).then((value) => value)
+      await waitForRoomTypeLockWaiter()
+      const second = updateRoomTypeService(secondRow.id, HOTEL, { code: 'RUC' }).then((value) => value)
+      await new Promise((resolve) => setTimeout(resolve, 200))
+      releaseLock()
+
+      const results = await Promise.allSettled([first, second])
+      await lockTx
+      expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1)
+      const rejected = results.filter((r): r is PromiseRejectedResult => r.status === 'rejected')
+      expect(rejected).toHaveLength(1)
+      expect((rejected[0].reason as { statusCode?: number }).statusCode).toBe(409)
+      expect(await prisma.roomType.count({ where: { hotelId: HOTEL, code: 'RUC' } })).toBe(1)
+    } finally {
+      releaseLock()
+      await prisma.roomType.deleteMany({ where: { hotelId: HOTEL, code: { in: ['RUA', 'RUB', 'RUC'] } } })
+    }
   })
 })

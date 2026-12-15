@@ -393,37 +393,45 @@ export async function createRoomTypeService(input: CreateRoomTypeInput) {
  * 部屋タイプ更新。hotelId 条件を必ず含めてテナント越えを防ぐ
  */
 export async function updateRoomTypeService(id: string, hotelId: string, input: UpdateRoomTypeInput) {
-  const before = await prisma.roomType.findFirst({ where: { id, hotelId, isActive: true } })
-  if (!before) throw new NotFoundError('部屋タイプ')
+  // 作成・復活と同じ鍵で直列化し、別行の同時変更が一意制約違反（500）にならないようにする
+  return prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('room-type-create'), hashtext(${hotelId}))`
+    const before = await tx.roomType.findFirst({ where: { id, hotelId, isActive: true } })
+    if (!before) throw new NotFoundError('部屋タイプ')
 
-  if (input.code !== undefined && input.code !== before.code) {
-    const clash = await prisma.roomType.findUnique({
-      where: { hotelId_code: { hotelId, code: input.code } },
-    })
-    if (clash) {
-      throw new ConflictError(`コード「${input.code}」の部屋タイプは既に登録されています（削除済みを含む）`)
+    if (input.code !== undefined && input.code !== before.code) {
+      const clash = await tx.roomType.findUnique({
+        where: { hotelId_code: { hotelId, code: input.code } },
+      })
+      if (clash) {
+        throw new ConflictError(`コード「${input.code}」の部屋タイプは既に登録されています（削除済みを含む）`)
+      }
     }
-  }
 
-  const result = await prisma.roomType.updateMany({ where: { id, hotelId, isActive: true }, data: input })
-  if (result.count === 0) throw new NotFoundError('部屋タイプ')
+    const result = await tx.roomType.updateMany({ where: { id, hotelId, isActive: true }, data: input })
+    if (result.count === 0) throw new NotFoundError('部屋タイプ')
 
-  const after = await prisma.roomType.findUnique({ where: { id } })
-  if (!after) throw new NotFoundError('部屋タイプ')
-  return { before, after }
+    const after = await tx.roomType.findUnique({ where: { id } })
+    if (!after) throw new NotFoundError('部屋タイプ')
+    return { before, after }
+  })
 }
 
 /**
  * 部屋タイプ削除（論理削除。部屋タイプ別の実績・推奨の履歴を残すため）
  */
 export async function deleteRoomTypeService(id: string, hotelId: string) {
-  const before = await prisma.roomType.findFirst({ where: { id, hotelId, isActive: true } })
-  if (!before) throw new NotFoundError('部屋タイプ')
+  // 削除済み行の復活やコード変更と直列化し、確認だけが古い状態で行われないようにする
+  return prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('room-type-create'), hashtext(${hotelId}))`
+    const before = await tx.roomType.findFirst({ where: { id, hotelId, isActive: true } })
+    if (!before) throw new NotFoundError('部屋タイプ')
 
-  const result = await prisma.roomType.updateMany({
-    where: { id, hotelId, isActive: true },
-    data: { isActive: false },
+    const result = await tx.roomType.updateMany({
+      where: { id, hotelId, isActive: true },
+      data: { isActive: false },
+    })
+    if (result.count === 0) throw new NotFoundError('部屋タイプ')
+    return before
   })
-  if (result.count === 0) throw new NotFoundError('部屋タイプ')
-  return before
 }
