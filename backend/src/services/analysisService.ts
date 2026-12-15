@@ -169,16 +169,35 @@ export interface ChannelCategoryRow {
   revenueShare: number
 }
 
+interface ChannelRevenueBasis {
+  /** 室料の分かる販売室数（ADRの分母） */
+  revenueRoomsSold: number
+  /** 室料の分かる行の室料（ADRの分子） */
+  revenueForAdr: number
+  /** revenueForAdr に対応するネット売上。手数料率が無ければ null */
+  netRevenueForAdr: number | null
+}
+
 /** 区分ごとの集計（純関数）。区分の無いチャネルは「未分類」 */
-export function aggregateChannelCategories(rows: ChannelRow[], includesTax = false): ChannelCategoryRow[] {
-  const sum = new Map<string, { roomsSold: number; revenue: number; netRevenue: number }>()
+export function aggregateChannelCategories(
+  rows: ChannelRow[],
+  includesTax = false,
+  revenueBasis?: Map<string, ChannelRevenueBasis>
+): ChannelCategoryRow[] {
+  const sum = new Map<string, { roomsSold: number; revenue: number; netRevenue: number; revenueRoomsSold: number; revenueForAdr: number; netRevenueForAdr: number }>()
   for (const r of rows) {
     const key = r.category ?? '未分類'
-    const acc = sum.get(key) ?? { roomsSold: 0, revenue: 0, netRevenue: 0 }
+    const acc = sum.get(key) ?? { roomsSold: 0, revenue: 0, netRevenue: 0, revenueRoomsSold: 0, revenueForAdr: 0, netRevenueForAdr: 0 }
+    const basis = revenueBasis?.get(r.channel)
+    const revenueRoomsSold = basis?.revenueRoomsSold ?? r.roomsSold
+    const revenueForAdr = basis?.revenueForAdr ?? r.revenue
     acc.roomsSold += r.roomsSold
     acc.revenue += r.revenue
+    acc.revenueRoomsSold += revenueRoomsSold
+    acc.revenueForAdr += revenueForAdr
     // 手数料率の無いチャネルは手数料を引かずに足す（画面に注記）。税込みの定義なら税は外す（A-05）
     acc.netRevenue += r.netRevenue ?? taxExcludedRevenue(r.revenue, includesTax)
+    acc.netRevenueForAdr += basis?.netRevenueForAdr ?? (r.netRevenue != null && r.revenue !== 0 ? (r.netRevenue * revenueForAdr) / r.revenue : taxExcludedRevenue(revenueForAdr, includesTax))
     sum.set(key, acc)
   }
   const total = [...sum.values()].reduce((a, b) => a + b.revenue, 0)
@@ -187,29 +206,33 @@ export function aggregateChannelCategories(rows: ChannelRow[], includesTax = fal
       category,
       roomsSold: v.roomsSold,
       revenue: v.revenue,
-      adr: v.roomsSold > 0 ? Math.round(v.revenue / v.roomsSold) : null,
+      adr: v.revenueRoomsSold > 0 ? Math.round(v.revenueForAdr / v.revenueRoomsSold) : null,
       netRevenue: Math.round(v.netRevenue),
-      netAdr: v.roomsSold > 0 ? Math.round(v.netRevenue / v.roomsSold) : null,
+      netAdr: v.revenueRoomsSold > 0 ? Math.round(v.netRevenueForAdr / v.revenueRoomsSold) : null,
       revenueShare: sharePercent(v.revenue, total),
     }))
     .sort((a, b) => b.revenue - a.revenue)
 }
 
-/** チャネル別の集計（純関数）。capacity = 客室数 × 実績のある日数 */
-export function aggregateChannels(
-  current: Array<{ channel: string; roomsSold: number | null; revenue: number | null }>,
+/** チャネル別の集計（純関数）。capacity = 客室数 × 実績のある日数。revenueBasis は区分ADRを同じ分母で出すための内部情報 */
+export function aggregateChannelsDetailed(
+  current: Array<{ channel: string; roomsSold: number | null; revenue: number | null; revenueRoomsSold?: number | null }>,
   lastYear: Array<{ channel: string; roomsSold: number | null; revenue: number | null }>,
   capacity: number,
   master: (channel: string) => ChannelMaster | undefined = () => undefined,
   /** 売上の定義（P1-2）が税込みか。ネット売上は税抜売上 ×（1 − 手数料率）（A-05） */
   includesTax = false
-): ChannelRow[] {
+): { rows: ChannelRow[]; revenueBasis: Map<string, ChannelRevenueBasis> } {
   const sumBy = (rows: typeof current) => {
-    const sum = new Map<string, { roomsSold: number; revenue: number }>()
+    const sum = new Map<string, { roomsSold: number; revenue: number; revenueRoomsSold: number; revenueForAdr: number }>()
     for (const row of rows) {
-      const acc = sum.get(row.channel) ?? { roomsSold: 0, revenue: 0 }
+      const acc = sum.get(row.channel) ?? { roomsSold: 0, revenue: 0, revenueRoomsSold: 0, revenueForAdr: 0 }
       acc.roomsSold += row.roomsSold ?? 0
       acc.revenue += row.revenue ?? 0
+      if (row.revenue != null) {
+        acc.revenueRoomsSold += row.revenueRoomsSold ?? row.roomsSold ?? 0
+        acc.revenueForAdr += row.revenue
+      }
       sum.set(row.channel, acc)
     }
     return sum
@@ -218,17 +241,20 @@ export function aggregateChannels(
   const ly = sumBy(lastYear)
   const totalRevenue = [...sum.values()].reduce((a, b) => a + b.revenue, 0)
   const totalRooms = [...sum.values()].reduce((a, b) => a + b.roomsSold, 0)
-  return [...sum.entries()]
+  const revenueBasis = new Map<string, ChannelRevenueBasis>()
+  const rows = [...sum.entries()]
     .map(([channel, v]) => {
       const before = ly.get(channel)
       const m = master(channel)
       const rate = m?.commissionRate ?? null
       const netRevenue = rate != null ? Math.round(taxExcludedRevenue(v.revenue, includesTax) * (1 - rate)) : null
+      const netRevenueForAdr = rate != null ? Math.round(taxExcludedRevenue(v.revenueForAdr, includesTax) * (1 - rate)) : null
+      revenueBasis.set(channel, { revenueRoomsSold: v.revenueRoomsSold, revenueForAdr: v.revenueForAdr, netRevenueForAdr })
       return {
         channel,
         roomsSold: v.roomsSold,
         revenue: Math.round(v.revenue),
-        adr: v.roomsSold > 0 ? Math.round(v.revenue / v.roomsSold) : null,
+        adr: v.revenueRoomsSold > 0 ? Math.round(v.revenueForAdr / v.revenueRoomsSold) : null,
         occupancy: capacity > 0 ? Math.round((v.roomsSold / capacity) * 1000) / 1000 : null,
         revenueShare: sharePercent(v.revenue, totalRevenue),
         roomsShare: sharePercent(v.roomsSold, totalRooms),
@@ -239,10 +265,22 @@ export function aggregateChannels(
         category: m?.category ?? null,
         commissionRate: rate,
         netRevenue,
-        netAdr: netRevenue != null && v.roomsSold > 0 ? Math.round(netRevenue / v.roomsSold) : null,
+        netAdr: netRevenueForAdr != null && v.revenueRoomsSold > 0 ? Math.round(netRevenueForAdr / v.revenueRoomsSold) : null,
       }
     })
     .sort((a, b) => b.revenue - a.revenue)
+  return { rows, revenueBasis }
+}
+
+/** チャネル別の集計（純関数）。capacity = 客室数 × 実績のある日数 */
+export function aggregateChannels(
+  current: Array<{ channel: string; roomsSold: number | null; revenue: number | null; revenueRoomsSold?: number | null }>,
+  lastYear: Array<{ channel: string; roomsSold: number | null; revenue: number | null }>,
+  capacity: number,
+  master: (channel: string) => ChannelMaster | undefined = () => undefined,
+  includesTax = false
+): ChannelRow[] {
+  return aggregateChannelsDetailed(current, lastYear, capacity, master, includesTax).rows
 }
 
 export async function getChannelBreakdownService(hotelId: string, year: number, month: number) {
@@ -270,23 +308,25 @@ export async function getChannelBreakdownService(hotelId: string, year: number, 
     // 稼働率の分母は販売可能室数（表示ルール A-01）
     const sellableOf = await loadSellableRooms(hotelId, hotel.totalRooms, start, new Date(end.getTime() - 86_400_000))
     const capacity = dates.reduce((sum, t) => sum + sellableOf(new Date(t)), 0)
-    const rows = aggregateChannels(current, lastYear, capacity, lookup, includesTax)
-    return { hotelId, year, month, totalRooms: hotel.totalRooms, days, source: 'daily' as const, channels: rows, categories: aggregateChannelCategories(rows, includesTax), hasChannelMaster: channels.length > 0 }
+    const channelSummary = aggregateChannelsDetailed(current, lastYear, capacity, lookup, includesTax)
+    const rows = channelSummary.rows
+    return { hotelId, year, month, totalRooms: hotel.totalRooms, days, source: 'daily' as const, channels: rows, categories: aggregateChannelCategories(rows, includesTax, channelSummary.revenueBasis), hasChannelMaster: channels.length > 0 }
   }
   // チャネル別の日次実績が無い月は、予約明細（チャネルつき）から作る。先の日は予約済みの室数（オンハンド）
   const fromReservations = await getSegmentCurvesService(hotelId, year, month, 'channel')
   const lastYearReservations = lastYear.length > 0 ? null : await getSegmentCurvesService(hotelId, year - 1, month, 'channel')
   const toRows = (segments: typeof fromReservations.segments) =>
-    segments.map((seg) => ({ channel: seg.key, roomsSold: seg.roomNights, revenue: seg.revenue }))
+    segments.map((seg) => ({ channel: seg.key, roomsSold: seg.roomNights, revenue: seg.revenue, revenueRoomsSold: seg.revenueRoomNights }))
   const days = fromReservations.reservations > 0 ? Math.round((end.getTime() - start.getTime()) / 86_400_000) : 0
   const sellableOf = await loadSellableRooms(hotelId, hotel.totalRooms, start, new Date(end.getTime() - 86_400_000))
-  const rows = aggregateChannels(
+  const channelSummary = aggregateChannelsDetailed(
     toRows(fromReservations.segments),
     lastYearReservations ? toRows(lastYearReservations.segments) : lastYear,
     sellableRoomNights(sellableOf, start, days),
     lookup,
     includesTax
   )
+  const rows = channelSummary.rows
   return {
     hotelId,
     year,
@@ -295,7 +335,7 @@ export async function getChannelBreakdownService(hotelId: string, year: number, 
     days,
     source: fromReservations.reservations > 0 ? ('reservations' as const) : ('daily' as const),
     channels: rows,
-    categories: aggregateChannelCategories(rows, includesTax),
+    categories: aggregateChannelCategories(rows, includesTax, channelSummary.revenueBasis),
     hasChannelMaster: channels.length > 0,
   }
 }

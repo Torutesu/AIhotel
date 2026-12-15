@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { aggregateChannels, aggregateRoomTypes, onHandMetrics } from './analysisService.js'
+import { aggregateChannels, aggregateChannelsDetailed, aggregateRoomTypes, onHandMetrics } from './analysisService.js'
 
 const d = (y: number, m: number, day: number) => new Date(Date.UTC(y, m - 1, day))
 
@@ -53,6 +53,20 @@ describe('aggregateChannels（#88。2026-10: 前年同月比・構成比・稼�
         netAdr: null,
       },
     ])
+  })
+
+  it('室料の無い日はADRの分母から外す', () => {
+    const rows = aggregateChannels(
+      [
+        { channel: '楽天', roomsSold: 10, revenue: 150_000 },
+        { channel: '楽天', roomsSold: 10, revenue: null },
+      ],
+      [],
+      100
+    )
+    expect(rows[0]).toMatchObject({ roomsSold: 20, revenue: 150_000, adr: 15_000 })
+    const fromReservations = aggregateChannels([{ channel: '楽天', roomsSold: 20, revenue: 150_000, revenueRoomsSold: 10 }], [], 100)
+    expect(fromReservations[0]).toMatchObject({ adr: 15_000 })
   })
 })
 
@@ -151,6 +165,23 @@ describe('ネット ADR・区分（販売チャネルのマスタ — A-06）', 
     const cats = aggregateChannelCategories(rows)
     expect(cats.find((c) => c.category === 'リアルAGT')).toMatchObject({ netRevenue: 85000, netAdr: 17000 })
     expect(cats.find((c) => c.category === '未分類')).toMatchObject({ netRevenue: 120000 })
+  })
+
+  it('室料の無い日はネットADRと区分ADRの分母からも外す', async () => {
+    const { aggregateChannelCategories } = await import('./analysisService.js')
+    const { channelLookup } = await import('./salesChannelService.js')
+    const lookup = channelLookup([{ code: 'RAKUTEN', name: '楽天トラベル', category: 'OTA', commissionRate: 0.1 }])
+    const detailed = aggregateChannelsDetailed(
+      [
+        { channel: '楽天トラベル', roomsSold: 10, revenue: 200000 },
+        { channel: '楽天トラベル', roomsSold: 10, revenue: null },
+      ],
+      [],
+      100,
+      lookup
+    )
+    expect(detailed.rows[0]).toMatchObject({ adr: 20000, netAdr: 18000 })
+    expect(aggregateChannelCategories(detailed.rows, false, detailed.revenueBasis)[0]).toMatchObject({ adr: 20000, netAdr: 18000 })
   })
 
   it('売上の定義が税込みなら、税を外してから手数料を引く（A-05）', async () => {
