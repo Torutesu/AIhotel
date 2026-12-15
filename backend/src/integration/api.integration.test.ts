@@ -1222,6 +1222,74 @@ describeIntegration('API 統合テスト', () => {
       expect(res.status).toBe(400)
     })
 
+    it('解決と確認済みが競合しても、解決済みを確認済みに戻さない', async () => {
+      const raceAlertId = `${PREFIX}-alert-race`
+      const resolvedAt = new Date('2026-12-08T01:00:00Z')
+      await prisma.alert.create({
+        data: {
+          id: raceAlertId,
+          tenantId: TENANT_A,
+          hotelId: HOTEL_A,
+          severity: 'YELLOW',
+          level: 4,
+          title: '競合テスト用アラート',
+          message: '競合テスト用のメッセージ',
+        },
+      })
+
+      // 別の操作が解決を書き終えていない行に対して確認済みの更新を待たせ、
+      // コミット後に古い読み込み結果で上書きしないことを確かめる
+      let waitForAck: Promise<{ status: number }> | undefined
+      await prisma.$transaction(async (tx) => {
+        await tx.alert.update({ where: { id: raceAlertId }, data: { status: 'RESOLVED', resolvedAt } })
+        waitForAck = request(app)
+          .patch(`/api/v1/dashboard/alerts/${raceAlertId}`)
+          .set('Authorization', `Bearer ${tokens.manager}`)
+          .send({ hotelId: HOTEL_A, status: 'ACKNOWLEDGED' })
+          .then((res) => ({ status: res.status }))
+        await new Promise((resolve) => setTimeout(resolve, 700))
+      })
+
+      const ack = await waitForAck
+      expect(ack?.status).toBe(400)
+      const after = await prisma.alert.findUniqueOrThrow({ where: { id: raceAlertId } })
+      expect(after.status).toBe('RESOLVED')
+      expect(after.resolvedAt?.toISOString()).toBe(resolvedAt.toISOString())
+    })
+
+    it('同時の解決では、最初に入った解決日時を残す', async () => {
+      const raceAlertId = `${PREFIX}-alert-resolve-race`
+      const firstResolvedAt = new Date('2026-12-08T01:00:00Z')
+      await prisma.alert.create({
+        data: {
+          id: raceAlertId,
+          tenantId: TENANT_A,
+          hotelId: HOTEL_A,
+          severity: 'YELLOW',
+          level: 4,
+          title: '同時解決テスト用アラート',
+          message: '同時解決テスト用のメッセージ',
+        },
+      })
+
+      let waitForResolve: Promise<{ status: number; resolvedAt: string | null }> | undefined
+      await prisma.$transaction(async (tx) => {
+        await tx.alert.update({ where: { id: raceAlertId }, data: { status: 'RESOLVED', resolvedAt: firstResolvedAt } })
+        waitForResolve = request(app)
+          .patch(`/api/v1/dashboard/alerts/${raceAlertId}`)
+          .set('Authorization', `Bearer ${tokens.manager}`)
+          .send({ hotelId: HOTEL_A, status: 'RESOLVED' })
+          .then((res) => ({ status: res.status, resolvedAt: res.body.data?.resolvedAt ?? null }))
+        await new Promise((resolve) => setTimeout(resolve, 700))
+      })
+
+      const resolved = await waitForResolve
+      expect(resolved?.status).toBe(200)
+      expect(resolved?.resolvedAt).toBe(firstResolvedAt.toISOString())
+      const after = await prisma.alert.findUniqueOrThrow({ where: { id: raceAlertId } })
+      expect(after.resolvedAt?.toISOString()).toBe(firstResolvedAt.toISOString())
+    })
+
     it('未知のステータスは 400', async () => {
       const res = await request(app)
         .patch(`/api/v1/dashboard/alerts/${ALERT_ID}`)

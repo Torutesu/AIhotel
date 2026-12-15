@@ -521,15 +521,29 @@ export async function updateAlertStatusService(
     throw new BadRequestError('解決済みのアラートを確認済みに戻すことはできません')
   }
 
+  // 読んでから書くまでに別の操作が解決しても、確認済みへ戻さない・解決日時を上書きしないよう、
+  // 状態の条件も UPDATE に入れる（PostgreSQL は行のロック待ちのあと条件を評価し直す）
   const result = await prisma.alert.updateMany({
-    where: { id, hotelId },
+    where:
+      status === 'ACKNOWLEDGED'
+        ? { id, hotelId, status: { not: 'RESOLVED' } }
+        : { id, hotelId, OR: [{ status: { not: 'RESOLVED' } }, { resolvedAt: null }] },
     data: {
       status,
       // 解決日時は最初に解決したときだけ記録する（再解決で上書きしない）
       resolvedAt: status === 'RESOLVED' ? (before.resolvedAt ?? new Date()) : null,
     },
   })
-  if (result.count === 0) throw new NotFoundError('アラート')
+  if (result.count === 0) {
+    const current = await prisma.alert.findFirst({ where: { id, hotelId } })
+    if (!current) throw new NotFoundError('アラート')
+    if (status === 'ACKNOWLEDGED') {
+      throw new BadRequestError('解決済みのアラートを確認済みに戻すことはできません')
+    }
+    // 同時に届いた別の解決が先に入っただけなので、最初の解決日時を残したまま成功にする
+    if (current.status !== 'RESOLVED') throw new NotFoundError('アラート')
+    return { before, after: current }
+  }
 
   const after = await prisma.alert.findUnique({ where: { id } })
   if (!after) throw new NotFoundError('アラート')
