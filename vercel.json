@@ -1,5 +1,6 @@
 {
   "buildCommand": "cd .. && pnpm --filter frontend build",
   "installCommand": "cd .. && pnpm install --frozen-lockfile",
-  "outputDirectory": ".next"
+  "outputDirectory": ".next",
+  "regions": ["hnd1"]
 }
