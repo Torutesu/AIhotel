@@ -60,6 +60,6 @@ test('設定: コメントを書け、足りない項目はまとめて知らせ
 })
 
 test('個人情報らしい見出しを見分ける', () => {
-  for (const h of ['宿泊者氏名', 'カナ氏名', '住所1', '電話番号', 'TEL', 'メールアドレス', 'OTA予約番号', '備考']) assert.ok(isPiiHeader(h), h)
+  for (const h of ['宿泊者氏名', 'カナ氏名', 'お客様名', '利用者名', 'ゲスト名', '住所1', '電話番号', 'TEL', 'メールアドレス', 'OTA予約番号', '会員No', '会員ナンバー', '備考']) assert.ok(isPiiHeader(h), h)
   for (const h of ['予約番号', '受付日', '室数', '部屋タイプ', '経路']) assert.ok(!isPiiHeader(h), h)
 })
