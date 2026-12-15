@@ -6,8 +6,8 @@ import { monthRange } from '../../lib/date.js'
 import { NotFoundError } from '../../middlewares/errorHandler.js'
 import type { MessagesClient } from '../externalSignals/agent/collect.js'
 import { getChannelBreakdownService, getRoomTypeBreakdownService } from '../analysisService.js'
-import { getBookingWindowsService, getGuestCountsService } from '../reservationAnalysis.js'
 import { replaceSameDayAiComments } from './replace.js'
+import { getBookingWindowsService, getGuestCountsService } from '../reservationAnalysis.js'
 
 // 分析タブのインサイトの文章（D-13）。日次バッチがホテルごとに1日1回、当月について作る。
 // generate.ts（ダッシュボード・価格・外部需要）とは別の呼び出しにして、片方の失敗がもう片方を止めないようにする。
