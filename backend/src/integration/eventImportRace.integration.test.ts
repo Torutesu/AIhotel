@@ -14,6 +14,7 @@ const HOTEL = `${PREFIX}-hotel`
 describeIntegration('イベント取り込みの同時実行と編集の保護', () => {
   let prisma: PrismaClient
   let importEvents: typeof import('../services/eventsService.js').importEventsService
+  let createEvent: typeof import('../services/eventsService.js').createEventService
   let updateEvent: typeof import('../services/eventsService.js').updateEventService
   let importNewHotels: typeof import('../services/newHotelsService.js').importNewHotelsService
   let updateNewHotel: typeof import('../services/newHotelsService.js').updateNewHotelService
@@ -21,7 +22,7 @@ describeIntegration('イベント取り込みの同時実行と編集の保護',
 
   beforeAll(async () => {
     prisma = new PrismaClient()
-    ;({ importEventsService: importEvents, updateEventService: updateEvent } = await import('../services/eventsService.js'))
+    ;({ importEventsService: importEvents, createEventService: createEvent, updateEventService: updateEvent } = await import('../services/eventsService.js'))
     ;({ importNewHotelsService: importNewHotels, updateNewHotelService: updateNewHotel } = await import('../services/newHotelsService.js'))
     ;({ saveAgentFindings } = await import('../services/externalSignals/agent/save.js'))
     await prisma.tenant.deleteMany({ where: { id: { startsWith: PREFIX } } })
@@ -50,6 +51,77 @@ describeIntegration('イベント取り込みの同時実行と編集の保護',
     }
     await Promise.all(Array.from({ length: 6 }, () => importEvents(input, 'test-user')))
     expect(await prisma.event.count({ where: { hotelId: HOTEL, name: '同時取込テストのイベント' } })).toBe(1)
+  })
+
+  it('同じ名前・同じ開始日のイベントは画面から重複登録できない', async () => {
+    await prisma.event.create({
+      data: {
+        tenantId: TENANT,
+        hotelId: HOTEL,
+        name: '重複登録を止めるイベント',
+        type: 'festival',
+        startDate: new Date('2030-05-01T00:00:00Z'),
+        endDate: new Date('2030-05-02T00:00:00Z'),
+      },
+    })
+
+    await expect(createEvent({
+      hotelId: HOTEL,
+      name: '重複登録を止めるイベント',
+      type: 'concert',
+      startDate: new Date('2030-05-01T00:00:00Z'),
+      endDate: new Date('2030-05-01T00:00:00Z'),
+    }, 'test-user')).rejects.toMatchObject({ statusCode: 400 })
+    expect(await prisma.event.count({ where: { hotelId: HOTEL, name: '重複登録を止めるイベント' } })).toBe(1)
+  })
+
+  it('別のイベントを同じ名前・同じ開始日へは変更できない', async () => {
+    const target = await prisma.event.create({
+      data: {
+        tenantId: TENANT,
+        hotelId: HOTEL,
+        name: '重複させない変更先',
+        type: 'festival',
+        startDate: new Date('2030-05-03T00:00:00Z'),
+        endDate: new Date('2030-05-03T00:00:00Z'),
+      },
+    })
+
+    await expect(updateEvent(target.id, HOTEL, {
+      name: '重複登録を止めるイベント',
+      startDate: new Date('2030-05-01T00:00:00Z'),
+    })).rejects.toMatchObject({ statusCode: 400 })
+    expect(await prisma.event.findUniqueOrThrow({ where: { id: target.id } })).toMatchObject({
+      name: '重複させない変更先',
+      startDate: new Date('2030-05-03T00:00:00Z'),
+    })
+  })
+
+  it('同じ名前・同じ開始日のイベントが既に複数あるときは取り込まない', async () => {
+    await prisma.event.createMany({
+      data: [1, 2].map((n) => ({
+        tenantId: TENANT,
+        hotelId: HOTEL,
+        name: '既存が重複しているイベント',
+        type: 'festival',
+        startDate: new Date('2030-05-04T00:00:00Z'),
+        endDate: new Date('2030-05-04T00:00:00Z'),
+        description: `残す${n}`,
+      })),
+    })
+
+    await expect(importEvents({
+      hotelId: HOTEL,
+      rows: [{
+        name: '既存が重複しているイベント',
+        type: 'festival',
+        startDate: '2030-05-04',
+        endDate: '2030-05-05',
+        description: '取り込みの内容',
+      }],
+    }, 'test-user')).rejects.toMatchObject({ statusCode: 400 })
+    expect(await prisma.event.count({ where: { hotelId: HOTEL, name: '既存が重複しているイベント', description: '取り込みの内容' } })).toBe(0)
+    expect(await prisma.event.count({ where: { hotelId: HOTEL, name: '既存が重複しているイベント' } })).toBe(2)
   })
 
   it('開始日と終了日を同時に更新しても期間が逆転しない', async () => {

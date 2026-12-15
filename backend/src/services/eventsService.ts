@@ -1,3 +1,4 @@
+import type { Prisma } from '@prisma/client'
 import { hasChangedFields } from '../lib/objectChanges.js'
 import { prisma } from '../lib/prisma.js'
 import { NotFoundError, BadRequestError } from '../middlewares/errorHandler.js'
@@ -24,6 +25,31 @@ export async function getEventsService(hotelId: string, startDate?: Date, endDat
   })
 }
 
+const eventKey = (name: string, startDate: Date) => `${name}\u0000${startDate.toISOString().slice(0, 10)}`
+
+async function lockEvents(tx: Prisma.TransactionClient, hotelId: string): Promise<void> {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('event-write'), hashtext(${hotelId}))`
+}
+
+/** 取り込みが上書きのキーに使う「同じ名前・同じ開始日」のイベントを1件に保つ */
+async function ensureEventKeyFree(
+  tx: Prisma.TransactionClient,
+  hotelId: string,
+  name: string,
+  startDate: Date,
+  excludeId?: string
+): Promise<void> {
+  const duplicate = await tx.event.findFirst({
+    where: { hotelId, name, startDate, ...(excludeId ? { id: { not: excludeId } } : {}) },
+    select: { id: true },
+  })
+  if (duplicate) {
+    throw new BadRequestError('同じ名前・同じ開始日のイベントが登録されています', [
+      { field: 'name', message: `「${name}」（${startDate.toISOString().slice(0, 10)}〜）は既に登録されています` },
+    ])
+  }
+}
+
 /**
  * イベント登録（オペレーターも登録可 — F-DP-07）
  */
@@ -31,8 +57,12 @@ export async function createEventService(input: CreateEventInput, createdByUserI
   const hotel = await prisma.hotel.findFirst({ where: { id: input.hotelId, isActive: true } })
   if (!hotel) throw new NotFoundError('ホテル')
 
-  return prisma.event.create({
-    data: { ...input, tenantId: hotel.tenantId, createdByUserId },
+  return prisma.$transaction(async (tx) => {
+    await lockEvents(tx, input.hotelId)
+    await ensureEventKeyFree(tx, input.hotelId, input.name, input.startDate)
+    return tx.event.create({
+      data: { ...input, tenantId: hotel.tenantId, createdByUserId },
+    })
   })
 }
 
@@ -63,7 +93,7 @@ export async function updateEventService(id: string, hotelId: string, data: Upda
     // イベントを書く処理と同じ鍵で直列化する。
     // 既存行を読んでから別トランザクションで書くと、同時編集がどちらも古い終了日/開始日と突き合わせて
     // 期間を逆転させたり、人の修正をエージェント保存が上書きしたりする
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('event-write'), hashtext(${hotelId}))`
+    await lockEvents(tx, hotelId)
     // 読んでから書くまで行をロックする。ロックしないと、AI収集の更新が間に入ったあとでも
     // 画面に残っていた古い値を「変更なし」と勘違いして書き戻し、sourceUrl だけ新しい状態を残す
     const locked = await tx.$queryRaw<Array<{ id: string }>>`
@@ -74,6 +104,11 @@ export async function updateEventService(id: string, hotelId: string, data: Upda
     if (!existing) throw new NotFoundError('イベント')
 
     assertEventDateRange(existing, data)
+    const nextName = data.name ?? existing.name
+    const nextStartDate = data.startDate ?? existing.startDate
+    if (nextName !== existing.name || nextStartDate.getTime() !== existing.startDate.getTime()) {
+      await ensureEventKeyFree(tx, hotelId, nextName, nextStartDate, id)
+    }
 
     const result = await tx.event.updateMany({
       where: { id, hotelId },
@@ -119,6 +154,17 @@ export function findEventImportRowErrors(rows: ImportEventsInput['rows']): Array
 
 export type ImportEventsResult = ImportSummary
 
+function duplicateExistingEventKeys(events: Array<{ name: string; startDate: Date }>): Array<{ name: string; startDate: string }> {
+  const seen = new Set<string>()
+  const duplicated = new Map<string, { name: string; startDate: string }>()
+  for (const event of events) {
+    const key = eventKey(event.name, event.startDate)
+    if (seen.has(key)) duplicated.set(key, { name: event.name, startDate: event.startDate.toISOString().slice(0, 10) })
+    seen.add(key)
+  }
+  return [...duplicated.values()]
+}
+
 /**
  * イベントをまとめて登録する。同じホテル・同じ名前・同じ開始日のイベントは上書きする（何度取り込んでも増えない）。
  * 全行を検証してから1トランザクションで書く（1行でも不正なら何も書かない — imports/importKit.ts の共通部品）
@@ -127,11 +173,21 @@ export async function importEventsService(input: ImportEventsInput, userId: stri
   const hotel = await loadImportHotel(input.hotelId)
   rejectRows(findEventImportRowErrors(input.rows))
 
+  const rejectDuplicateExisting = (events: Array<{ name: string; startDate: Date }>) => {
+    const duplicated = duplicateExistingEventKeys(events)
+    if (duplicated.length === 0) return
+    throw new BadRequestError('同じ名前・同じ開始日のイベントが複数登録されているため取り込めません。重複を削除してください', duplicated.map((d) => ({
+      field: `rows.${input.rows.findIndex((r) => r.name === d.name && r.startDate === d.startDate)}.name`,
+      message: `「${d.name}」（${d.startDate}〜）が複数登録されています`,
+    })))
+  }
+
   const existing = await prisma.event.findMany({
     where: { hotelId: hotel.id, OR: input.rows.map((r) => ({ name: r.name, startDate: toDate(r.startDate) })) },
     select: { id: true, name: true, startDate: true },
   })
-  const existingByKey = new Map(existing.map((e) => [`${e.name}\u0000${e.startDate.toISOString().slice(0, 10)}`, e.id]))
+  rejectDuplicateExisting(existing)
+  const existingByKey = new Map(existing.map((e) => [eventKey(e.name, e.startDate), e.id]))
   const updated = input.rows.filter((r) => existingByKey.has(`${r.name}\u0000${r.startDate}`)).length
 
   return commitImport({
@@ -142,13 +198,14 @@ export async function importEventsService(input: ImportEventsInput, userId: stri
     existing: updated,
     write: async (tx) => {
       // イベントを書く処理同士で重複を作らないよう、ホテルごとに直列化する
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('event-write'), hashtext(${hotel.id}))`
+      await lockEvents(tx, hotel.id)
       // 確認のあとに別の取り込み・登録が入っていても上書きの対象を取り違えないよう、書く直前に照合し直す
       const current = await tx.event.findMany({
         where: { hotelId: hotel.id, OR: input.rows.map((r) => ({ name: r.name, startDate: toDate(r.startDate) })) },
         select: { id: true, name: true, startDate: true },
       })
-      const currentByKey = new Map(current.map((e) => [`${e.name}\u0000${e.startDate.toISOString().slice(0, 10)}`, e.id]))
+      rejectDuplicateExisting(current)
+      const currentByKey = new Map(current.map((e) => [eventKey(e.name, e.startDate), e.id]))
       for (const row of input.rows) {
         const data = {
           name: row.name,
