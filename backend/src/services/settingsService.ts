@@ -36,30 +36,34 @@ export async function createPriceRankService(input: CreatePriceRankInput) {
   const hotel = await prisma.hotel.findFirst({ where: { id: input.hotelId, isActive: true } })
   if (!hotel) throw new NotFoundError('ホテル')
 
-  const count = await prisma.priceRank.count({
-    where: { hotelId: input.hotelId, isActive: true },
-  })
-  if (count >= MAX_PRICE_RANKS) {
-    throw new BadRequestError(`料金ランクは最大${MAX_PRICE_RANKS}段階までです`)
-  }
-
-  const existing = await prisma.priceRank.findUnique({
-    where: { hotelId_rank: { hotelId: input.hotelId, rank: input.rank } },
-  })
-
-  if (existing) {
-    // 有効な行が既にある場合だけ重複エラー。論理削除済みなら入力値で上書きして復活させる
-    if (existing.isActive) {
-      throw new ConflictError(`ランク${input.rank}は既に登録されています`)
-    }
-    return prisma.priceRank.update({
-      where: { id: existing.id },
-      data: { ...input, tenantId: hotel.tenantId, isActive: true },
+  // 既存確認と作成を直列化し、同じランクの同時作成が一意制約違反（500）にならないようにする
+  return prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('price-rank-create'), hashtext(${input.hotelId}))`
+    const count = await tx.priceRank.count({
+      where: { hotelId: input.hotelId, isActive: true },
     })
-  }
+    if (count >= MAX_PRICE_RANKS) {
+      throw new BadRequestError(`料金ランクは最大${MAX_PRICE_RANKS}段階までです`)
+    }
 
-  return prisma.priceRank.create({
-    data: { ...input, tenantId: hotel.tenantId },
+    const existing = await tx.priceRank.findUnique({
+      where: { hotelId_rank: { hotelId: input.hotelId, rank: input.rank } },
+    })
+
+    if (existing) {
+      // 有効な行が既にある場合だけ重複エラー。論理削除済みなら入力値で上書きして復活させる
+      if (existing.isActive) {
+        throw new ConflictError(`ランク${input.rank}は既に登録されています`)
+      }
+      return tx.priceRank.update({
+        where: { id: existing.id },
+        data: { ...input, tenantId: hotel.tenantId, isActive: true },
+      })
+    }
+
+    return tx.priceRank.create({
+      data: { ...input, tenantId: hotel.tenantId },
+    })
   })
 }
 
@@ -356,13 +360,6 @@ export async function createRoomTypeService(input: CreateRoomTypeInput) {
   const hotel = await prisma.hotel.findFirst({ where: { id: input.hotelId, isActive: true } })
   if (!hotel) throw new NotFoundError('ホテル')
 
-  const existing = await prisma.roomType.findUnique({
-    where: { hotelId_code: { hotelId: input.hotelId, code: input.code } },
-  })
-  if (existing?.isActive) {
-    throw new ConflictError(`コード「${input.code}」の部屋タイプは既に登録されています`)
-  }
-
   const data = {
     name: input.name,
     code: input.code,
@@ -370,14 +367,25 @@ export async function createRoomTypeService(input: CreateRoomTypeInput) {
     count: input.count,
     sortOrder: input.sortOrder ?? 0,
   }
-  if (existing) {
-    return prisma.roomType.update({
-      where: { id: existing.id },
-      data: { ...data, tenantId: hotel.tenantId, isActive: true },
+  // 既存確認と作成を直列化し、同じコードの同時作成が一意制約違反（500）にならないようにする
+  return prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('room-type-create'), hashtext(${input.hotelId}))`
+    const existing = await tx.roomType.findUnique({
+      where: { hotelId_code: { hotelId: input.hotelId, code: input.code } },
     })
-  }
-  return prisma.roomType.create({
-    data: { ...data, hotelId: input.hotelId, tenantId: hotel.tenantId },
+    if (existing?.isActive) {
+      throw new ConflictError(`コード「${input.code}」の部屋タイプは既に登録されています`)
+    }
+
+    if (existing) {
+      return tx.roomType.update({
+        where: { id: existing.id },
+        data: { ...data, tenantId: hotel.tenantId, isActive: true },
+      })
+    }
+    return tx.roomType.create({
+      data: { ...data, hotelId: input.hotelId, tenantId: hotel.tenantId },
+    })
   })
 }
 
