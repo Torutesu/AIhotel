@@ -50,6 +50,12 @@ test('個人情報の列・無い列・必須の抜けを設定の誤りにす�
   assert.ok(checkMapping(Object.fromEntries(Object.entries(columns).filter(([k]) => k !== 'nights')), table.headers, fields).some((p) => p.includes('nights')))
 })
 
+test('列番号で個人情報の列を指しても設定の誤りにする', () => {
+  assert.deepEqual(checkMapping({ ...columns, channel: '#10' }, table.headers, fields), [])
+  const problems = checkMapping({ ...columns, channel: '#14' }, table.headers, fields)
+  assert.ok(problems.some((p) => p.includes('個人情報') && p.includes('#14') && p.includes('宿泊者氏名')))
+})
+
 test('読めない値は行番号と項目だけを返す（値は出さない）', () => {
   const bad = toTable(parseCsv('受付日,到着日,泊数,室数\n2026/13/01,2026/12/01,1,a\n'), 1)
   const { rows, errors } = convertRows(bad, { bookedDate: '受付日', checkInDate: '到着日', nights: '泊数', rooms: '室数' }, fields)

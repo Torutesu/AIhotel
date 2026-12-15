@@ -44,8 +44,12 @@ export function checkMapping(columns, headers, fields) {
   for (const [target, spec] of Object.entries(columns)) {
     if (!fields[target]) problems.push(`「${target}」は送る項目にありません（${Object.keys(fields).join('・')}）`)
     for (const col of referencedColumns(spec)) {
-      if (isPiiHeader(col)) problems.push(`「${target}」が個人情報の列「${col}」を指しています。個人情報は送れません`)
-      if (columnIndex(col, headers) < 0) problems.push(`「${target}」の列「${col}」が CSV にありません`)
+      const index = columnIndex(col, headers)
+      // #5 のような列番号でも、見出しのある CSV では実際の見出しで個人情報か確かめる
+      const header = index >= 0 && /^#(\d+)$/.test(col) ? headers[index] : col
+      const label = header && header !== col ? `${col}（${header}）` : col
+      if (header && isPiiHeader(header)) problems.push(`「${target}」が個人情報の列「${label}」を指しています。個人情報は送れません`)
+      if (index < 0) problems.push(`「${target}」の列「${col}」が CSV にありません`)
     }
   }
   for (const [name, def] of Object.entries(fields)) {
