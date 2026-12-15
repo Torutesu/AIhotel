@@ -19,12 +19,16 @@ async function loadHotel(hotelId: string) {
 }
 
 async function ensureCodeFree(hotelId: string, code: string, excludeId?: string) {
-  // 予約明細・実績の channel は大文字小文字を区別せずに引くので、Rakuten/RAKUTEN のような重複も作らない
-  const dup = await prisma.salesChannel.findFirst({
-    where: { hotelId, code: { equals: code, mode: 'insensitive' }, ...(excludeId ? { id: { not: excludeId } } : {}) },
-    select: { id: true },
+  // 予約明細・実績の channel は大文字小文字を区別せずに引くので、Rakuten/RAKUTEN のような重複も作らない。
+  // Prisma の insensitive は PostgreSQL の ILIKE になり、_ や % をワイルドカードにするため JS で完全一致を比べる
+  const normalized = code.toUpperCase()
+  const existing = await prisma.salesChannel.findMany({
+    where: { hotelId, ...(excludeId ? { id: { not: excludeId } } : {}) },
+    select: { code: true },
   })
-  if (dup) throw new BadRequestError('同じチャネルが登録されています', [{ field: 'code', message: `${code} は登録済みです` }])
+  if (existing.some((channel) => channel.code.toUpperCase() === normalized)) {
+    throw new BadRequestError('同じチャネルが登録されています', [{ field: 'code', message: `${code} は登録済みです` }])
+  }
 }
 
 const data = (input: SalesChannelInput) => ({

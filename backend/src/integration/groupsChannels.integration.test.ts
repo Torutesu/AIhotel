@@ -137,4 +137,15 @@ describeIntegration('団体・販売チャネル', () => {
     const del = await request(app).delete(`/api/v1/settings/sales-channels/${list.body.data[0].id}`).query({ hotelId: HOTEL }).set('Authorization', `Bearer ${tokens.manager}`)
     expect(del.status).toBe(200)
   })
+
+  it('アンダースコアを含む別コードを重複と誤認しない', async () => {
+    const add = (code: string) =>
+      request(app).post('/api/v1/settings/sales-channels').set('Authorization', `Bearer ${tokens.manager}`).send({ hotelId: HOTEL, code, name: code })
+    expect((await add('AGT1A')).status).toBe(201)
+    // PostgreSQL の ILIKE では _ が1文字ワイルドカードなので、AGT_A が AGT1A に当たってはいけない
+    expect((await add('AGT_A')).status).toBe(201)
+    expect((await add('agt1a')).status).toBe(400)
+
+    await prisma.salesChannel.deleteMany({ where: { hotelId: HOTEL, code: { in: ['AGT1A', 'AGT_A'] } } })
+  })
 })
