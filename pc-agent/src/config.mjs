@@ -98,9 +98,14 @@ export function validateConfig(raw, configPath) {
   if (c.afterSend !== undefined && !['delete', 'keep'].includes(c.afterSend)) {
     problems.push('afterSend は delete（送った CSV を消す）か keep（残す）にしてください')
   }
+  for (const key of ['workDir', 'stateDir']) {
+    if (c[key] !== undefined && (typeof c[key] !== 'string' || c[key].trim() === '')) problems.push(`${key} はフォルダのパスを文字列で書いてください`)
+  }
   const bd = c.businessDate ?? { type: 'none' }
   if (!['none', 'file', 'daily-data'].includes(bd.type) || (bd.type === 'file' && typeof bd.path !== 'string')) {
     problems.push('businessDate は none・file（path が要る）・daily-data のどれかにしてください')
+  } else if (bd.expected !== undefined && !['today', 'yesterday'].includes(bd.expected)) {
+    problems.push('businessDate.expected は today か yesterday にしてください')
   }
   if (!Array.isArray(c.datasets) || c.datasets.length === 0) problems.push('datasets に送るデータを1つ以上書いてください')
 
@@ -130,6 +135,18 @@ export function validateConfig(raw, configPath) {
     if (!d?.columns || typeof d.columns !== 'object') problems.push(`${where}.columns（列の対応表）を書いてください`)
     if (d?.encoding && !['utf-8', 'shift_jis', 'auto'].includes(d.encoding)) problems.push(`${where}.encoding は utf-8・shift_jis・auto のどれかにしてください`)
     if (d?.mode && !['replace', 'upsert'].includes(d.mode)) problems.push(`${where}.mode は replace か upsert にしてください`)
+    if (d?.required !== undefined && typeof d.required !== 'boolean') problems.push(`${where}.required は true か false にしてください`)
+    if (d?.headerRow !== undefined && (!Number.isInteger(d.headerRow) || d.headerRow < 0)) problems.push(`${where}.headerRow は0以上の整数にしてください`)
+    if (d?.delimiter !== undefined && (typeof d.delimiter !== 'string' || d.delimiter.length !== 1)) problems.push(`${where}.delimiter は1文字にしてください`)
+    if (d?.window !== undefined) {
+      if (!d.window || typeof d.window !== 'object') {
+        problems.push(`${where}.window は { "pastDays": 7, "futureDays": 365 } の形にしてください`)
+      } else {
+        for (const key of ['pastDays', 'futureDays']) {
+          if (d.window[key] !== undefined && (!Number.isInteger(d.window[key]) || d.window[key] < 0)) problems.push(`${where}.window.${key} は0以上の整数にしてください`)
+        }
+      }
+    }
   }
   if (problems.length > 0) throw new Error(`設定ファイル（${configPath}）に誤りがあります:\n- ${problems.join('\n- ')}`)
 

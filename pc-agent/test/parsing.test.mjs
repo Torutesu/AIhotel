@@ -87,6 +87,35 @@ test('設定: 日数と時間は読める正の数だけにする', () => {
   assert.equal(ok.outboxMaxDays, 14)
 })
 
+test('設定: フォルダ・業務日付・CSVの形の誤りを起動前に止める', () => {
+  const base = { apiBaseUrl: 'https://stg.example.com', datasets: [{ kind: 'daily-data', file: 'd.csv', columns: {} }] }
+  for (const extra of [
+    { workDir: 0 },
+    { stateDir: '' },
+    { businessDate: { type: 'file', path: 'business-date.txt', expected: 'tomorrow' } },
+  ]) {
+    assert.throws(() => validateConfig({ ...base, ...extra }, '/tmp/config.json'), /workDir|stateDir|businessDate\.expected/)
+  }
+  for (const dataset of [
+    { kind: 'daily-data', file: 'd.csv', columns: {}, required: 'false' },
+    { kind: 'daily-data', file: 'd.csv', columns: {}, headerRow: 1.5 },
+    { kind: 'daily-data', file: 'd.csv', columns: {}, delimiter: '||' },
+    { kind: 'reservations', file: 'r.csv', columns: {}, window: { pastDays: -1 } },
+    { kind: 'reservations', file: 'r.csv', columns: {}, window: { futureDays: '365' } },
+  ]) {
+    assert.throws(() => validateConfig({ apiBaseUrl: 'https://stg.example.com', datasets: [dataset] }, '/tmp/config.json'), /required|headerRow|delimiter|window/)
+  }
+  const ok = validateConfig(
+    {
+      ...base,
+      businessDate: { type: 'file', path: 'business-date.txt', expected: 'yesterday' },
+      datasets: [{ kind: 'reservations', file: 'r.csv', columns: {}, required: false, headerRow: 0, delimiter: '\t', window: { pastDays: 0, futureDays: 180 } }],
+    },
+    '/tmp/config.json'
+  )
+  assert.equal(ok.datasets[0].window?.futureDays, 180)
+})
+
 test('個人情報らしい見出しを見分ける', () => {
   for (const h of ['宿泊者氏名', 'カナ氏名', '住所1', '電話番号', 'TEL', 'メールアドレス', 'OTA予約番号', '備考']) assert.ok(isPiiHeader(h), h)
   for (const h of ['予約番号', '受付日', '室数', '部屋タイプ', '経路']) assert.ok(!isPiiHeader(h), h)
