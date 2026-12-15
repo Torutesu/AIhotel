@@ -50,6 +50,25 @@ describeIntegration('データの古さのアラート', () => {
     expect(await openAlerts(hotelId)).toBe(1)
   })
 
+  it('古い範囲の予約明細を取り込み直しても、予約の取得が新しいことにしない', async () => {
+    const hotelId = await hotelWithOldBookings(`${PREFIX}-reimport`, null)
+    await prisma.reservation.create({
+      data: {
+        tenantId: `${PREFIX}-reimport`,
+        hotelId,
+        bookedDate: new Date('2026-12-01T00:00:00Z'),
+        checkInDate: new Date('2026-12-20T00:00:00Z'),
+        nights: 1,
+        rooms: 1,
+        updatedAt: new Date('2026-12-08T01:00:00Z'),
+      },
+    })
+
+    const result = await check(hotelId, TODAY)
+    expect(result.staleBooking).toBe(true)
+    expect(result.bookingAgeDays).toBe(7)
+  })
+
   it('トライアル（デモデータ）のホテルには出さない', async () => {
     const hotelId = await hotelWithOldBookings(`${PREFIX}-trial`, new Date('2027-01-31T00:00:00Z'))
     const result = await check(hotelId, TODAY)
