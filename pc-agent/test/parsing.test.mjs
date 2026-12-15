@@ -177,6 +177,23 @@ test('設定: 列の対応表の形の誤りを起動前に止める', () => {
   assert.equal(Object.keys(ok.datasets[0].columns).length, 5)
 })
 
+test('設定: 使えない項目や項目名の誤字を黙って無視しない', () => {
+  const dataset = { kind: 'reservations', file: 'r.csv', columns: { bookedDate: '受付日' } }
+  const base = { apiBaseUrl: 'https://stg.example.com', datasets: [dataset] }
+  for (const raw of [
+    { ...base, outboxMaxDay: 14 },
+    { ...base, businesDate: { type: 'none' } },
+    { ...base, credential: { type: 'env', name: 'REVST_INTEGRATION_KEY', targetName: 'revst-integration' } },
+    { ...base, businessDate: { type: 'file', path: 'business-date.txt', fileName: 'business-date.txt' } },
+    { ...base, datasets: [{ ...dataset, headerrow: 2 }] },
+    { ...base, datasets: [{ ...dataset, window: { pastDays: 7, futureDay: 365 } }] },
+    { ...base, datasets: [{ ...dataset, skip: [{ column: '状態', equals: ['仮'], equal: ['仮'] }] }] },
+    { ...base, datasets: [{ ...dataset, columns: { ...dataset.columns, bookingDate: '受付日' } }] },
+  ]) {
+    assert.throws(() => validateConfig(raw, '/tmp/config.json'), /使えない|送る項目にありません/)
+  }
+})
+
 test('個人情報らしい見出しを見分ける', () => {
   for (const h of ['宿泊者氏名', 'カナ氏名', '住所1', '電話番号', 'TEL', 'メールアドレス', 'OTA予約番号', '備考']) assert.ok(isPiiHeader(h), h)
   for (const h of ['予約番号', '受付日', '室数', '部屋タイプ', '経路']) assert.ok(!isPiiHeader(h), h)

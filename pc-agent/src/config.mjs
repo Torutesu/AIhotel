@@ -112,6 +112,19 @@ function validateColumnSpec(spec, label, problems) {
 }
 
 /**
+ * オブジェクトの使えない項目を返す。現地で書き換える設定なので、綴りの違う項目を黙って無視しない
+ * @param {unknown} value
+ * @param {string[]} allowed
+ */
+function extraKeys(value, allowed) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return []
+  return Object.keys(value).filter((key) => !allowed.includes(key))
+}
+
+const TOP_LEVEL_KEYS = ['apiBaseUrl', 'credential', 'workDir', 'stateDir', 'afterSend', 'maxSourceAgeHours', 'outboxMaxDays', 'logRetentionDays', 'businessDate', 'datasets']
+const DATASET_KEYS = ['kind', 'file', 'encoding', 'delimiter', 'headerRow', 'required', 'mode', 'window', 'columns', 'skip']
+
+/**
  * @param {unknown} raw
  * @param {string} configPath
  * @returns {AgentConfig}
@@ -119,6 +132,8 @@ function validateColumnSpec(spec, label, problems) {
 export function validateConfig(raw, configPath) {
   const problems = []
   const c = /** @type {Record<string, any>} */ (raw && typeof raw === 'object' ? raw : {})
+  const topExtra = extraKeys(c, TOP_LEVEL_KEYS)
+  if (topExtra.length > 0) problems.push(`使えない設定項目があります: ${topExtra.join('・')}`)
   const base = dirname(configPath)
   /** @param {unknown} p */
   const abs = (p) => (typeof p === 'string' ? (isAbsolute(p) ? p : resolve(base, p)) : '')
@@ -141,6 +156,8 @@ export function validateConfig(raw, configPath) {
   if (!((cred.type === 'windows' && typeof cred.target === 'string') || (cred.type === 'env' && typeof cred.name === 'string'))) {
     problems.push('credential は { "type": "windows", "target": "revst-integration" } か { "type": "env", "name": "REVST_INTEGRATION_KEY" } にしてください')
   }
+  const credExtra = extraKeys(cred, ['type', 'target', 'name'])
+  if (credExtra.length > 0) problems.push(`credential の ${credExtra.join('・')} は使えない項目です`)
   if (c.afterSend !== undefined && !['delete', 'keep'].includes(c.afterSend)) {
     problems.push('afterSend は delete（送った CSV を消す）か keep（残す）にしてください')
   }
@@ -153,6 +170,8 @@ export function validateConfig(raw, configPath) {
   } else if (bd.expected !== undefined && !['today', 'yesterday'].includes(bd.expected)) {
     problems.push('businessDate.expected は today か yesterday にしてください')
   }
+  const bdExtra = extraKeys(bd, ['type', 'path', 'expected'])
+  if (bdExtra.length > 0) problems.push(`businessDate の ${bdExtra.join('・')} は使えない項目です`)
   if (!Array.isArray(c.datasets) || c.datasets.length === 0) problems.push('datasets に送るデータを1つ以上書いてください')
 
   // 日数・時間を読めない値（"abc" など）のまま進めると、NaN との比較が全部 false になり、
@@ -174,6 +193,8 @@ export function validateConfig(raw, configPath) {
   const seen = new Set()
   for (const [i, d] of (Array.isArray(c.datasets) ? c.datasets : []).entries()) {
     const where = `datasets[${i}]`
+    const datasetExtra = extraKeys(d, DATASET_KEYS)
+    if (datasetExtra.length > 0) problems.push(`${where} の ${datasetExtra.join('・')} は使えない項目です`)
     if (!DATASETS[d?.kind]) problems.push(`${where}.kind は ${Object.keys(DATASETS).join('・')} のどれかにしてください`)
     if (seen.has(d?.kind)) problems.push(`${where}: ${d?.kind} が2回あります`)
     seen.add(d?.kind)
@@ -181,7 +202,10 @@ export function validateConfig(raw, configPath) {
     if (!d?.columns || typeof d.columns !== 'object' || Array.isArray(d.columns)) {
       problems.push(`${where}.columns（列の対応表）を書いてください`)
     } else {
-      for (const [target, spec] of Object.entries(d.columns)) validateColumnSpec(spec, `${where}.columns.${target}`, problems)
+      for (const [target, spec] of Object.entries(d.columns)) {
+        if (DATASETS[d?.kind] && !DATASETS[d.kind].fields[target]) problems.push(`${where}.columns.${target} は ${d.kind} の送る項目にありません`)
+        validateColumnSpec(spec, `${where}.columns.${target}`, problems)
+      }
     }
     if (d?.encoding && !['utf-8', 'shift_jis', 'auto'].includes(d.encoding)) problems.push(`${where}.encoding は utf-8・shift_jis・auto のどれかにしてください`)
     if (d?.mode && !['replace', 'upsert'].includes(d.mode)) problems.push(`${where}.mode は replace か upsert にしてください`)
@@ -204,6 +228,8 @@ export function validateConfig(raw, configPath) {
             problems.push(`${label}.equals は文字列の配列にしてください`)
           }
           if (r.empty !== undefined && typeof r.empty !== 'boolean') problems.push(`${label}.empty は true か false にしてください`)
+          const ruleExtra = extraKeys(r, ['column', 'equals', 'empty'])
+          if (ruleExtra.length > 0) problems.push(`${label} の ${ruleExtra.join('・')} は使えない項目です`)
           const hasEquals = Array.isArray(r.equals) && r.equals.length > 0
           if (!hasEquals && r.empty !== true) problems.push(`${label} には equals か empty: true を書いてください`)
         }
@@ -213,6 +239,8 @@ export function validateConfig(raw, configPath) {
       if (!d.window || typeof d.window !== 'object') {
         problems.push(`${where}.window は { "pastDays": 7, "futureDays": 365 } の形にしてください`)
       } else {
+        const windowExtra = extraKeys(d.window, ['pastDays', 'futureDays'])
+        if (windowExtra.length > 0) problems.push(`${where}.window の ${windowExtra.join('・')} は使えない項目です`)
         for (const key of ['pastDays', 'futureDays']) {
           if (d.window[key] !== undefined && (!Number.isInteger(d.window[key]) || d.window[key] < 0)) problems.push(`${where}.window.${key} は0以上の整数にしてください`)
         }
