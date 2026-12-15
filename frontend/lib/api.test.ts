@@ -148,6 +148,55 @@ describe("アクセストークンのリフレッシュ（single-flight — F-2�
     window.removeEventListener(AUTH_EXPIRED_EVENT, onExpired)
   })
 
+  it("別タブが先に回転させたトークンは、拒否されても新しいトークンを消さない", async () => {
+    const onExpired = vi.fn()
+    window.addEventListener(AUTH_EXPIRED_EVENT, onExpired)
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url.includes("/auth/refresh")) {
+        // このタブの更新がサーバーへ往復している間に、別タブの更新が先に成功した状態
+        storeTokens("other-access", "other-refresh")
+        return fail(401, "無効なリフレッシュトークンです")
+      }
+      const authorization = (init?.headers as Record<string, string>)?.Authorization
+      return authorization === "Bearer other-access" ? ok([{ id: "h1" }]) : fail(401)
+    })
+
+    await expect(api.hotels()).resolves.toEqual([{ id: "h1" }])
+
+    expect(onExpired).not.toHaveBeenCalled()
+    expect(getAccessToken()).toBe("other-access")
+    expect(getRefreshToken()).toBe("other-refresh")
+    window.removeEventListener(AUTH_EXPIRED_EVENT, onExpired)
+  })
+
+  it("タブ間ロックを取れた時点で別タブの新しいトークンがあれば再送しない", async () => {
+    const originalLocks = Object.getOwnPropertyDescriptor(window.navigator, "locks")
+    const requestLock = vi.fn(async (_name: string, callback: () => Promise<boolean>) => {
+      // ロック待ちの間に別タブが回転を終えた状態
+      storeTokens("other-access", "other-refresh")
+      return callback()
+    })
+    Object.defineProperty(window.navigator, "locks", { configurable: true, value: { request: requestLock } })
+    const refreshBodies: string[] = []
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url.includes("/auth/refresh")) {
+        refreshBodies.push(String(init?.body))
+        return fail(401)
+      }
+      const authorization = (init?.headers as Record<string, string>)?.Authorization
+      return authorization === "Bearer other-access" ? ok([{ id: "h1" }]) : fail(401)
+    })
+
+    try {
+      await expect(api.hotels()).resolves.toEqual([{ id: "h1" }])
+      expect(requestLock).toHaveBeenCalledWith("hrms.auth.refresh", expect.any(Function))
+      expect(refreshBodies).toHaveLength(0)
+    } finally {
+      if (originalLocks) Object.defineProperty(window.navigator, "locks", originalLocks)
+      else Reflect.deleteProperty(window.navigator, "locks")
+    }
+  })
+
   it("リフレッシュトークンが無い場合もその場で auth:expired を発火する", async () => {
     clearTokens()
     storeTokens("expired-access", "")

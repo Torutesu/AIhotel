@@ -336,6 +336,12 @@ export function notifyAuthExpired() {
  */
 export let refreshInFlight: Promise<boolean> | null = null
 
+/** 試したトークンとは別の新しいリフレッシュトークンが保存されているか（消えただけなら false） */
+function hasRotatedRefreshToken(refreshToken: string): boolean {
+  const current = getRefreshToken()
+  return current !== null && current !== refreshToken
+}
+
 export async function performRefresh(refreshToken: string): Promise<boolean> {
   try {
     const res = await fetch(`${BASE_URL}/api/v1/auth/refresh`, {
@@ -350,6 +356,9 @@ export async function performRefresh(refreshToken: string): Promise<boolean> {
       storeTokens(body.data.tokens.accessToken, body.data.tokens.refreshToken)
       return true
     }
+    // 別タブが先に回転させていたなら、拒否されたのはこのタブの古いトークンだけ。
+    // 新しいトークンまで消すと全タブがログアウトするため、そのまま再試行させる
+    if (hasRotatedRefreshToken(refreshToken)) return true
     // サーバーがリフレッシュを拒否した（期限切れ・失効済み）→ 認証終了
     notifyAuthExpired()
     return false
@@ -359,6 +368,20 @@ export async function performRefresh(refreshToken: string): Promise<boolean> {
   }
 }
 
+const REFRESH_LOCK_NAME = "hrms.auth.refresh"
+
+/** ブラウザの Web Locks があればタブをまたいで直列化する（無ければタブ内の single-flight だけに落ちる） */
+function withRefreshLock<T>(callback: () => Promise<T>): Promise<T> {
+  if (typeof navigator !== "undefined" && "locks" in navigator) {
+    try {
+      return (async () => await navigator.locks.request(REFRESH_LOCK_NAME, callback))()
+    } catch {
+      return callback()
+    }
+  }
+  return callback()
+}
+
 export async function tryRefresh(): Promise<boolean> {
   const refreshToken = getRefreshToken()
   if (!refreshToken) {
@@ -366,7 +389,11 @@ export async function tryRefresh(): Promise<boolean> {
     return false
   }
   if (!refreshInFlight) {
-    refreshInFlight = performRefresh(refreshToken).finally(() => {
+    refreshInFlight = withRefreshLock(async () => {
+      // 別タブのリフレッシュ完了を待って取れたロックなら、保存済みの新しいトークンで再試行できる
+      if (hasRotatedRefreshToken(refreshToken)) return true
+      return performRefresh(refreshToken)
+    }).finally(() => {
       refreshInFlight = null
     })
   }
