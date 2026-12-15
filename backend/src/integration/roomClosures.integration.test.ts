@@ -81,6 +81,20 @@ describeIntegration('販売可能室数・年度の起算月・先の日の予�
   const closures = (token = tokens.manager) =>
     request(app).get('/api/v1/settings/room-closures').query({ hotelId: HOTEL, from: '2026-01-01' }).set('Authorization', `Bearer ${token}`)
 
+  async function holdRoomClosureLock() {
+    let releaseLock!: () => void
+    let lockAcquired!: () => void
+    const acquired = new Promise<void>((resolve) => { lockAcquired = resolve })
+    const release = new Promise<void>((resolve) => { releaseLock = resolve })
+    const lockTx = prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('room-closure-write'), hashtext(${HOTEL}))`
+      lockAcquired()
+      await release
+    })
+    await Promise.race([acquired, lockTx])
+    return { lockTx, releaseLock }
+  }
+
   it('MANAGER が登録・更新・削除でき、OPERATOR は見るだけ。客室数は超えられない', async () => {
     const forbidden = await request(app)
       .post('/api/v1/settings/room-closures')
@@ -148,6 +162,40 @@ describeIntegration('販売可能室数・年度の起算月・先の日の予�
         },
       })
     ).toBe(5)
+  })
+
+  it('削除も登録・更新と同じ鍵で直列化する', async () => {
+    const row = await prisma.roomClosure.create({
+      data: {
+        tenantId: TENANT,
+        hotelId: HOTEL,
+        startDate: new Date('2027-03-01T00:00:00Z'),
+        endDate: new Date('2027-03-01T00:00:00Z'),
+        rooms: 1,
+      },
+    })
+    const { lockTx, releaseLock } = await holdRoomClosureLock()
+    try {
+      let settled = false
+      const deleting = request(app)
+        .delete(`/api/v1/settings/room-closures/${row.id}`)
+        .query({ hotelId: HOTEL })
+        .set('Authorization', `Bearer ${tokens.manager}`)
+        .then((res) => {
+          settled = true
+          return res
+        })
+      await new Promise((resolve) => setTimeout(resolve, 200))
+      expect(settled).toBe(false)
+      releaseLock()
+      const res = await deleting
+      await lockTx
+      expect(res.status, JSON.stringify(res.body)).toBe(200)
+      expect(await prisma.roomClosure.count({ where: { id: row.id } })).toBe(0)
+    } finally {
+      releaseLock()
+      await prisma.roomClosure.deleteMany({ where: { id: row.id } })
+    }
   })
 
   it('日次実績の稼働率・RevPAR は販売可能室数で割る。送った販売可能室数があればそれを使う', async () => {

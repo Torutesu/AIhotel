@@ -166,9 +166,14 @@ export async function updateRoomClosureService(id: string, input: UpdateRoomClos
 }
 
 export async function deleteRoomClosureService(id: string, hotelId: string) {
-  const before = await findOwn(id, hotelId)
-  await prisma.roomClosure.delete({ where: { id } })
-  return toView(before)
+  return prisma.$transaction(async (tx) => {
+    // 登録・更新・PMS取り込みと同じ鍵に載せ、更新中の行を取りこぼさない
+    await lockRoomClosures(tx, hotelId)
+    const before = await findOwn(id, hotelId, tx)
+    const result = await tx.roomClosure.deleteMany({ where: { id, hotelId } })
+    if (result.count === 0) throw new NotFoundError('販売停止')
+    return toView(before)
+  })
 }
 
 /**
