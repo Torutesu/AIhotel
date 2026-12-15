@@ -200,8 +200,21 @@ export async function regenerateRecoveryCodesService(userId: string, code: strin
     await registerFailedAttempt(user, ctx)
     throw new ApiError(400, MFA_CODE_INVALID_MESSAGE, [{ field: 'code', message: MFA_CODE_INVALID_MESSAGE }])
   }
+  const current = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { mfaEnabled: true, mfaRecoveryCodes: true },
+  })
+  if (!current?.mfaEnabled) {
+    throw new ConflictError('別の操作で多要素認証の状態が変わりました。画面を開き直して確認してください')
+  }
   const recoveryCodes = generateRecoveryCodes()
-  await prisma.user.update({ where: { id: userId }, data: { mfaRecoveryCodes: recoveryCodes.map((c) => hashRecoveryCode(c, key)) } })
+  const regenerated = await prisma.user.updateMany({
+    where: { id: userId, mfaEnabled: true, mfaRecoveryCodes: { equals: current.mfaRecoveryCodes } },
+    data: { mfaRecoveryCodes: recoveryCodes.map((c) => hashRecoveryCode(c, key)) },
+  })
+  if (regenerated.count === 0) {
+    throw new ConflictError('別の操作で回復コードが変わりました。画面を開き直して確認してください')
+  }
   return { recoveryCodes }
 }
 

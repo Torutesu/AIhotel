@@ -3,7 +3,7 @@ import request from 'supertest'
 import type { Express } from 'express'
 import bcrypt from 'bcryptjs'
 import { PrismaClient, type Prisma } from '@prisma/client'
-import { decryptSecret, hashRecoveryCode, totpCode, totpStep } from '../lib/totp.js'
+import { decryptSecret, encryptSecret, generateTotpSecret, hashRecoveryCode, totpCode, totpStep } from '../lib/totp.js'
 
 // 多要素認証（TOTP — クラウドチェック 21-3・23-2）の統合テスト。
 // - 設定 → コードで有効化 → 回復コードは1回だけ返る
@@ -224,6 +224,90 @@ describeIntegration('多要素認証（21-3・23-2）', () => {
     } finally {
       releaseLock()
       await lockTx.catch(() => undefined)
+    }
+  })
+
+  it('回復コードの同時再発行では片方だけが成功し、返したコードだけが残る', async () => {
+    const key = process.env.MFA_ENCRYPTION_KEY as string
+    const email = `${PREFIX}-recovery-race@example.com`
+    const user = await prisma.user.create({
+      data: {
+        email,
+        password: await bcrypt.hash(PASSWORD, 10),
+        name: '回復コード同時再発行',
+        role: 'OPERATOR',
+        tenantId: TENANT_A,
+      },
+    })
+    const secret = generateTotpSecret()
+    await prisma.user.update({
+      where: { id: user.id },
+      data: { mfaEnabled: true, mfaEnabledAt: new Date(), mfaSecret: encryptSecret(secret, key), mfaRecoveryCodes: [] },
+    })
+    const step = totpStep()
+    const { regenerateRecoveryCodesService } = await import('../services/mfaService.js')
+    const servicePrisma = (await import('../lib/prisma.js')).prisma
+
+    // 1件目が最後の書き込みに入ったところで止め、2件目も同じ読み出しで進む状態を確実に作る。
+    // TOTP の消費は mfaLastUsedStep の更新なので、回復コードの書き込みだけを止める
+    const mutableUser = servicePrisma.user as unknown as { update: unknown; updateMany: unknown }
+    const originalUpdate = mutableUser.update
+    const originalUpdateMany = mutableUser.updateMany
+    const callOriginalUpdate = originalUpdate as (this: unknown, args: unknown) => Promise<unknown>
+    const callOriginalUpdateMany = originalUpdateMany as (this: unknown, args: unknown) => Promise<unknown>
+    let releaseFirst!: () => void
+    let firstPaused!: () => void
+    let secondStarted!: () => void
+    const paused = new Promise<void>((resolve) => { firstPaused = resolve })
+    const hold = new Promise<void>((resolve) => { releaseFirst = resolve })
+    const second = new Promise<void>((resolve) => { secondStarted = resolve })
+    let calls = 0
+    const isRecoveryWrite = (args: unknown) => {
+      const data = (args as { data?: unknown } | null)?.data
+      return typeof data === 'object' && data !== null && 'mfaRecoveryCodes' in data
+    }
+    const pauseRecoveryWrite = async (args: unknown) => {
+      if (!isRecoveryWrite(args)) return
+      calls += 1
+      if (calls === 1) {
+        firstPaused()
+        await hold
+      } else {
+        secondStarted()
+      }
+    }
+    mutableUser.update = async (args: unknown) => {
+      await pauseRecoveryWrite(args)
+      return callOriginalUpdate.call(servicePrisma.user, args)
+    }
+    mutableUser.updateMany = async (args: unknown) => {
+      await pauseRecoveryWrite(args)
+      return callOriginalUpdateMany.call(servicePrisma.user, args)
+    }
+
+    try {
+      const first = regenerateRecoveryCodesService(user.id, totpCode(secret, step))
+      await paused
+      const later = regenerateRecoveryCodesService(user.id, totpCode(secret, step + 1))
+      await second
+      releaseFirst()
+      const results = await Promise.allSettled([first, later])
+
+      const fulfilled = results.filter((r): r is PromiseFulfilledResult<{ recoveryCodes: string[] }> => r.status === 'fulfilled')
+      const rejected = results.filter((r): r is PromiseRejectedResult => r.status === 'rejected')
+      expect(fulfilled).toHaveLength(1)
+      expect(rejected).toHaveLength(1)
+      expect((rejected[0].reason as { statusCode?: number }).statusCode).toBe(409)
+
+      const stored = await prisma.user.findUniqueOrThrow({
+        where: { id: user.id },
+        select: { mfaRecoveryCodes: true },
+      })
+      expect(stored.mfaRecoveryCodes).toEqual(fulfilled[0].value.recoveryCodes.map((c) => hashRecoveryCode(c, key)))
+    } finally {
+      releaseFirst()
+      mutableUser.update = originalUpdate
+      mutableUser.updateMany = originalUpdateMany
     }
   })
 
