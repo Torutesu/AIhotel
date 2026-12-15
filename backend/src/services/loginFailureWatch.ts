@@ -81,7 +81,9 @@ export async function checkLoginFailureSpike(now: Date = new Date(), deps: Notif
     const total = await prisma.auditLog.count({ where })
     if (total <= LOGIN_FAILURE_ALERT_THRESHOLD) return false
 
-    // 先に記憶してから送る（同時に届いた失敗で二重に送らない）
+    // 先に記憶してから送る（同時に届いた失敗で二重に送らない）。
+    // DBの件数確認を待っている間に別の確認が記憶していることがあるため、代入までawaitを挟まずにもう一度確かめる
+    if (lastNotifiedAt !== null && now.getTime() - lastNotifiedAt < LOGIN_FAILURE_WINDOW_MS) return false
     lastNotifiedAt = now.getTime()
     const rows = await prisma.auditLog.findMany({
       where,

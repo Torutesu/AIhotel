@@ -103,4 +103,18 @@ describeIntegration('不正ログインの疑いの通知（19-2）', () => {
     expect(await watch.checkLoginFailureSpike(BASE, { mailer, emails: ['ops@example.com'], webhookUrl: undefined })).toBe(false)
     expect(mailer.sent).toHaveLength(0)
   })
+
+  it('同時に届いた失敗の確認が重なっても通知は1通だけにする', async () => {
+    const mailer = new MemoryMailer()
+    const deps = { mailer, emails: ['ops@example.com'], webhookUrl: undefined }
+    await addFailures(11, BASE)
+
+    const results = await Promise.all([
+      watch.checkLoginFailureSpike(BASE, deps),
+      watch.checkLoginFailureSpike(BASE, deps),
+    ])
+
+    expect(results.filter(Boolean)).toHaveLength(1)
+    expect(mailer.sent).toHaveLength(1)
+  })
 })
