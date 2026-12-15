@@ -320,8 +320,13 @@ export async function createPricingLockService(
 ) {
   const hotel = await prisma.hotel.findFirst({ where: { id: input.hotelId, isActive: true } })
   if (!hotel) throw new NotFoundError('ホテル')
-  return prisma.pricingLockPeriod.create({
-    data: { ...input, tenantId: hotel.tenantId, createdByUserId },
+  return prisma.$transaction(async (tx) => {
+    // 予測の入れ替えと同じ鍵で直列化する。登録の途中で再計算が進むと、
+    // 登録済みになるはずの期間を古い判定で上書きすることがある
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('forecast-replace'), hashtext(${input.hotelId}))`
+    return tx.pricingLockPeriod.create({
+      data: { ...input, tenantId: hotel.tenantId, createdByUserId },
+    })
   })
 }
 

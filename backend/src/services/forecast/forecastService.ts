@@ -30,39 +30,50 @@ async function replaceHotelWideRecommendations(
   tenantId: string,
   start: Date,
   end: Date,
-  forecasts: DailyForecast[],
-  lockedDates: Date[] = []
-): Promise<void> {
-  if (forecasts.length === 0) return
+  allForecasts: DailyForecast[]
+): Promise<{ count: number; lockedDays: number }> {
+  if (allForecasts.length === 0) return { count: 0, lockedDays: 0 }
 
   const computedAt = new Date()
 
-  await prisma.$transaction(async (tx) => {
+  return prisma.$transaction(async (tx) => {
     // 日次バッチと画面からの再計算、複数コンテナの日次バッチが同時に動いても、
     // 削除→作成をホテルごとに直列化する。直列化しないと、部分ユニーク索引に当たった側の
-    // 再計算だけが失敗しうる（重複自体は索引が防ぐ）
+    // 再計算だけが失敗しうる（重複自体は索引が防ぐ）。固定期間の登録も同じ鍵を使うので、
+    // 登録と並行した再計算が登録済みの期間を古い判定で上書きしないよう、ここで読み直す
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('forecast-replace'), hashtext(${hotelId}))`
+    const locks = await tx.pricingLockPeriod.findMany({
+      where: { hotelId, startDate: { lte: end }, endDate: { gte: start } },
+      select: { startDate: true, endDate: true },
+    })
+    const isLocked = (date: Date) => locks.some((l) => l.startDate <= date && date <= l.endDate)
+    const lockedDates = allForecasts.filter((f) => isLocked(f.date)).map((f) => f.date)
+    const forecasts = allForecasts.filter((f) => !isLocked(f.date))
+
     await tx.aiPriceRecommendation.deleteMany({
       // 固定期間（#17）の日は消さない＝前回の推奨を残す
       where: { hotelId, roomTypeId: null, date: { gte: start, lte: end, notIn: lockedDates } },
     })
-    await tx.aiPriceRecommendation.createMany({
-      data: forecasts.map((forecast) => ({
-        hotelId,
-        tenantId,
-        roomTypeId: null,
-        date: forecast.date,
-        predictedOccupancy: forecast.predictedOccupancy,
-        predictedAdr: forecast.predictedAdr,
-        recommendedRank: forecast.recommendedRank,
-        recommendedPrice: forecast.recommendedPrice,
-        demandLevel: forecast.demandLevel as DemandLevel,
-        confidence: forecast.confidence,
-        modelVersion: forecast.modelVersion,
-        rationale: forecast.rationale ? (forecast.rationale as unknown as Prisma.InputJsonValue) : Prisma.JsonNull,
-        computedAt,
-      })),
-    })
+    if (forecasts.length > 0) {
+      await tx.aiPriceRecommendation.createMany({
+        data: forecasts.map((forecast) => ({
+          hotelId,
+          tenantId,
+          roomTypeId: null,
+          date: forecast.date,
+          predictedOccupancy: forecast.predictedOccupancy,
+          predictedAdr: forecast.predictedAdr,
+          recommendedRank: forecast.recommendedRank,
+          recommendedPrice: forecast.recommendedPrice,
+          demandLevel: forecast.demandLevel as DemandLevel,
+          confidence: forecast.confidence,
+          modelVersion: forecast.modelVersion,
+          rationale: forecast.rationale ? (forecast.rationale as unknown as Prisma.InputJsonValue) : Prisma.JsonNull,
+          computedAt,
+        })),
+      })
+    }
+    return { count: forecasts.length, lockedDays: lockedDates.length }
   })
 }
 
@@ -92,24 +103,12 @@ export async function recomputeForecastService(
   const start = startDate ? dateOnly(startDate) : todayJst()
   const end = dateOnly(endDate ?? addUtcDays(start, DEFAULT_FORECAST_DAYS))
 
-  const [allForecasts, locks] = await Promise.all([
-    forecaster.forecast({ hotelId, startDate: start, endDate: end }),
-    prisma.pricingLockPeriod.findMany({
-      where: { hotelId, startDate: { lte: end }, endDate: { gte: start } },
-      select: { startDate: true, endDate: true },
-    }),
-  ])
-
-  // 固定期間（#17 のガードレール③）の日は推奨を更新しない
-  const isLocked = (date: Date) => locks.some((l) => l.startDate <= date && date <= l.endDate)
-  const lockedDates = allForecasts.filter((f) => isLocked(f.date)).map((f) => f.date)
-  const forecasts = allForecasts.filter((f) => !isLocked(f.date))
-
-  await replaceHotelWideRecommendations(hotelId, hotel.tenantId, start, end, forecasts, lockedDates)
+  const allForecasts = await forecaster.forecast({ hotelId, startDate: start, endDate: end })
+  const written = await replaceHotelWideRecommendations(hotelId, hotel.tenantId, start, end, allForecasts)
 
   return {
-    count: forecasts.length,
-    lockedDays: lockedDates.length,
+    count: written.count,
+    lockedDays: written.lockedDays,
     modelVersion: forecaster.name,
     tenantId: hotel.tenantId,
     startDate: start.toISOString().slice(0, 10),
