@@ -594,6 +594,34 @@ export function parseSetupWorkbook(wb: ExcelJS.Workbook): { content: SetupWorkbo
 
 type Counts = { created: number; updated: number }
 
+function duplicateActiveCompetitorNames(competitors: Array<{ name: string; isActive: boolean }>): string[] {
+  const seen = new Set<string>()
+  const duplicates = new Set<string>()
+  for (const competitor of competitors) {
+    if (!competitor.isActive) continue
+    if (seen.has(competitor.name)) duplicates.add(competitor.name)
+    seen.add(competitor.name)
+  }
+  return [...duplicates]
+}
+
+function duplicateCompetitorNamesError(names: string[]): FieldError {
+  return {
+    field: `${SHEETS.competitors}!全体`,
+    message: `競合ホテル「${names.join('・')}」が同じ名前で複数登録されています。設定タブで名前を変えてください`,
+  }
+}
+
+/** 同じ名前に有効・削除済みの両方があるときは、画面に見えている有効な行を更新する */
+function competitorByNamePreferringActive<T extends { id: string; name: string; isActive: boolean }>(competitors: T[]): Map<string, T> {
+  const byName = new Map<string, T>()
+  for (const competitor of competitors) {
+    const existing = byName.get(competitor.name)
+    if (!existing || (competitor.isActive && !existing.isActive)) byName.set(competitor.name, competitor)
+  }
+  return byName
+}
+
 export interface SetupImportResult {
   dryRun: boolean
   tenantId: string
@@ -673,6 +701,11 @@ export async function importSetupWorkbookService(input: {
     }
   }
 
+  // 競合は名前を取り込みのキーに使う。同じ名前が複数あると、どれを更新するか決められず、
+  // 上限の件数も実際の行数より少なく見えてしまう
+  const duplicateNames = content.competitors.length > 0 ? duplicateActiveCompetitorNames(competitors) : []
+  if (duplicateNames.length > 0) errors.push(duplicateCompetitorNamesError(duplicateNames))
+
   // 競合の上限（F-SET-03）は、取り込み後に有効になる件数で判定する
   const activeNames = new Set(competitors.filter((c) => c.isActive).map((c) => c.name))
   const afterImport = new Set([...activeNames, ...content.competitors.map((c) => c.name)])
@@ -692,7 +725,7 @@ export async function importSetupWorkbookService(input: {
   }
   const roomCodes = new Set(roomTypes.map((r) => r.code))
   const rankSet = new Set(priceRanks.map((r) => r.rank))
-  const competitorByName = new Map(competitors.map((c) => [c.name, c]))
+  const competitorByName = competitorByNamePreferringActive(competitors)
   const budgetKeys = new Set(budgets.map((b) => `${b.year}-${b.month}`))
   // 予約明細のチャネルは大文字・小文字を区別せずに引くので、既存の行も同じく突き合わせる
   const channelByCode = new Map(salesChannels.map((c) => [c.code.toLowerCase(), c]))
@@ -744,6 +777,10 @@ export async function importSetupWorkbookService(input: {
         content.salesChannels.length > 0 ? tx.salesChannel.findMany({ where: { hotelId }, select: { id: true, code: true } }) : [],
       ])
       if (content.competitors.length > 0) {
+        const lockedDuplicateNames = duplicateActiveCompetitorNames(lockedCompetitors)
+        if (lockedDuplicateNames.length > 0) {
+          throw new BadRequestError('取り込めない箇所があります。何も取り込んでいません', [duplicateCompetitorNamesError(lockedDuplicateNames)])
+        }
         const lockedActiveNames = new Set(lockedCompetitors.filter((c) => c.isActive).map((c) => c.name))
         const lockedAfterImport = new Set([...lockedActiveNames, ...content.competitors.map((c) => c.name)])
         if (lockedAfterImport.size > MAX_COMPETITORS) {
@@ -757,7 +794,7 @@ export async function importSetupWorkbookService(input: {
       }
       const lockedRoomCodes = new Set(lockedRoomTypes.map((r) => r.code))
       const lockedRankSet = new Set(lockedPriceRanks.map((r) => r.rank))
-      const lockedCompetitorByName = new Map(lockedCompetitors.map((c) => [c.name, c]))
+      const lockedCompetitorByName = competitorByNamePreferringActive(lockedCompetitors)
       const lockedChannelByCode = new Map(lockedSalesChannels.map((c) => [c.code.toLowerCase(), c]))
       // 取り込み前には無かった行が直列化後に現れたときは、手動登録をシートの値で上書きせず競合として止める
       if (content.roomTypes.some((r) => !roomCodes.has(r.code) && lockedRoomCodes.has(r.code))) {

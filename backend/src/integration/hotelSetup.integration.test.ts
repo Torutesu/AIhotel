@@ -464,6 +464,52 @@ describeIntegration('初期設定（#13）', () => {
       }
     })
 
+    it('同じ名前の競合があるときは初期設定シートを取り込まない', async () => {
+      await prisma.competitor.deleteMany({ where: { hotelId: NEW_HOTEL } })
+      const wb = await download(NEW_HOTEL)
+      for (const n of [1, 2, 3]) wb.getWorksheet('競合')!.addRow([`シート競合${n}`, '', ''])
+      await prisma.competitor.createMany({
+        data: [
+          { tenantId: TENANT, hotelId: NEW_HOTEL, name: '重複競合' },
+          { tenantId: TENANT, hotelId: NEW_HOTEL, name: '重複競合' },
+          { tenantId: TENANT, hotelId: NEW_HOTEL, name: '既存競合' },
+        ],
+      })
+      try {
+        const res = await upload(NEW_HOTEL, wb)
+        expect(res.status, JSON.stringify(res.body)).toBe(400)
+        expect(JSON.stringify(res.body.errors)).toContain('同じ名前')
+        // 名前の重複を1件に数えて上限を通り、6件目を作らないこと
+        expect(await prisma.competitor.count({ where: { hotelId: NEW_HOTEL, isActive: true } })).toBe(3)
+      } finally {
+        await prisma.competitor.deleteMany({ where: { hotelId: NEW_HOTEL } })
+      }
+    })
+
+    it('削除済みと同じ名前の競合があっても有効な行を更新する', async () => {
+      await prisma.competitor.deleteMany({ where: { hotelId: NEW_HOTEL } })
+      const active = await prisma.competitor.create({
+        data: { tenantId: TENANT, hotelId: NEW_HOTEL, name: '再利用競合', category: '有効' },
+      })
+      const inactive = await prisma.competitor.create({
+        data: { tenantId: TENANT, hotelId: NEW_HOTEL, name: '再利用競合', category: '削除済み', isActive: false },
+      })
+      try {
+        const wb = await download(NEW_HOTEL)
+        wb.getWorksheet('競合')!.getRow(2).getCell(2).value = 'シート区分'
+        const res = await upload(NEW_HOTEL, wb)
+        expect(res.status, JSON.stringify(res.body)).toBe(200)
+        expect((await prisma.competitor.findUniqueOrThrow({ where: { id: active.id } })).category).toBe('シート区分')
+        expect(await prisma.competitor.findUniqueOrThrow({ where: { id: inactive.id } })).toMatchObject({
+          category: '削除済み',
+          isActive: false,
+        })
+        expect(await prisma.competitor.count({ where: { hotelId: NEW_HOTEL, name: '再利用競合', isActive: true } })).toBe(1)
+      } finally {
+        await prisma.competitor.deleteMany({ where: { hotelId: NEW_HOTEL } })
+      }
+    })
+
     it('初期設定シートと手動登録が同時でも同じ販売チャネルを二重に作らない', async () => {
       await prisma.competitor.deleteMany({ where: { hotelId: NEW_HOTEL } })
       await prisma.salesChannel.deleteMany({ where: { hotelId: NEW_HOTEL, code: 'RACE_CH' } })
