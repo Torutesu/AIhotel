@@ -69,6 +69,15 @@ test('設定: http の接続先は localhost だけにする', () => {
   }
 })
 
+test('設定: 日数と時間は読める正の数だけにする', () => {
+  const datasets = [{ kind: 'daily-data', file: 'd.csv', columns: {} }]
+  for (const extra of [{ maxSourceAgeHours: 'abc' }, { outboxMaxDays: 0 }, { logRetentionDays: -1 }]) {
+    assert.throws(() => validateConfig({ apiBaseUrl: 'https://stg.example.com', datasets, ...extra }, '/tmp/config.json'), /0より大きい数/)
+  }
+  const ok = validateConfig({ apiBaseUrl: 'https://stg.example.com', datasets, outboxMaxDays: '14' }, '/tmp/config.json')
+  assert.equal(ok.outboxMaxDays, 14)
+})
+
 test('個人情報らしい見出しを見分ける', () => {
   for (const h of ['宿泊者氏名', 'カナ氏名', '住所1', '電話番号', 'TEL', 'メールアドレス', 'OTA予約番号', '備考']) assert.ok(isPiiHeader(h), h)
   for (const h of ['予約番号', '受付日', '室数', '部屋タイプ', '経路']) assert.ok(!isPiiHeader(h), h)

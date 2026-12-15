@@ -100,6 +100,23 @@ export function validateConfig(raw, configPath) {
     problems.push('businessDate は none・file（path が要る）・daily-data のどれかにしてください')
   }
   if (!Array.isArray(c.datasets) || c.datasets.length === 0) problems.push('datasets に送るデータを1つ以上書いてください')
+
+  // 日数・時間を読めない値（"abc" など）のまま進めると、NaN との比較が全部 false になり、
+  // 古い CSV を止めたり期限切れの未送信データを消したりする処理が働かない
+  /**
+   * @param {unknown} value
+   * @param {number} fallback
+   * @param {string} label
+   */
+  const positiveNumber = (value, fallback, label) => {
+    const n = Number(value ?? fallback)
+    if (!Number.isFinite(n) || n <= 0) problems.push(`${label} は0より大きい数にしてください`)
+    return n
+  }
+  const maxSourceAgeHours = positiveNumber(c.maxSourceAgeHours, 24, 'maxSourceAgeHours')
+  const outboxMaxDays = positiveNumber(c.outboxMaxDays, 14, 'outboxMaxDays')
+  const logRetentionDays = positiveNumber(c.logRetentionDays, 400, 'logRetentionDays')
+
   const seen = new Set()
   for (const [i, d] of (Array.isArray(c.datasets) ? c.datasets : []).entries()) {
     const where = `datasets[${i}]`
@@ -119,9 +136,9 @@ export function validateConfig(raw, configPath) {
     workDir: abs(c.workDir ?? './work'),
     stateDir: abs(c.stateDir ?? './state'),
     afterSend: c.afterSend === 'keep' ? 'keep' : 'delete',
-    maxSourceAgeHours: Number(c.maxSourceAgeHours ?? 24),
-    outboxMaxDays: Number(c.outboxMaxDays ?? 14),
-    logRetentionDays: Number(c.logRetentionDays ?? 400),
+    maxSourceAgeHours,
+    outboxMaxDays,
+    logRetentionDays,
     businessDate: bd,
     datasets: [...c.datasets].sort((a, b) => DATASETS[a.kind].order - DATASETS[b.kind].order),
     configPath,
