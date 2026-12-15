@@ -58,20 +58,26 @@ export function assertEventDateRange(
  * 更新前の値も返し、呼び出し側が監査ログの oldValue に使う（S-6）
  */
 export async function updateEventService(id: string, hotelId: string, data: UpdateEventInput) {
-  const existing = await prisma.event.findFirst({ where: { id, hotelId } })
-  if (!existing) throw new NotFoundError('イベント')
+  return prisma.$transaction(async (tx) => {
+    // イベントを書く処理と同じ鍵で直列化する。
+    // 既存行を読んでから別トランザクションで書くと、同時編集がどちらも古い終了日/開始日と突き合わせて
+    // 期間を逆転させたり、人の修正をエージェント保存が上書きしたりする
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('event-write'), hashtext(${hotelId}))`
+    const existing = await tx.event.findFirst({ where: { id, hotelId } })
+    if (!existing) throw new NotFoundError('イベント')
 
-  assertEventDateRange(existing, data)
+    assertEventDateRange(existing, data)
 
-  const result = await prisma.event.updateMany({
-    where: { id, hotelId },
-    // 人が編集した時点で、そのイベントは人が管理する行になる。source を agent のまま残すと、
-    // 次の外部要因エージェント実行で人の修正が上書きされ、「AI収集」の表示だけが残る
-    data: { ...data, ...(existing.source === 'agent' ? { source: 'manual', sourceUrl: null } : {}) },
+    const result = await tx.event.updateMany({
+      where: { id, hotelId },
+      // 人が編集した時点で、そのイベントは人が管理する行になる。source を agent のまま残すと、
+      // 次の外部要因エージェント実行で人の修正が上書きされ、「AI収集」の表示だけが残る
+      data: { ...data, ...(existing.source === 'agent' ? { source: 'manual', sourceUrl: null } : {}) },
+    })
+    if (result.count === 0) throw new NotFoundError('イベント')
+    const updated = await tx.event.findUnique({ where: { id } })
+    return { before: existing, after: updated }
   })
-  if (result.count === 0) throw new NotFoundError('イベント')
-  const updated = await prisma.event.findUnique({ where: { id } })
-  return { before: existing, after: updated }
 }
 
 /**

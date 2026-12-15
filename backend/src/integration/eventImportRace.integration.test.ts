@@ -50,6 +50,28 @@ describeIntegration('イベント取り込みの同時実行と編集の保護',
     expect(await prisma.event.count({ where: { hotelId: HOTEL, name: '同時取込テストのイベント' } })).toBe(1)
   })
 
+  it('開始日と終了日を同時に更新しても期間が逆転しない', async () => {
+    const event = await prisma.event.create({
+      data: {
+        tenantId: TENANT,
+        hotelId: HOTEL,
+        name: '同時編集するイベント',
+        type: 'festival',
+        startDate: new Date('2030-05-10T00:00:00Z'),
+        endDate: new Date('2030-05-20T00:00:00Z'),
+      },
+    })
+
+    const results = await Promise.allSettled([
+      updateEvent(event.id, HOTEL, { startDate: new Date('2030-05-15T00:00:00Z') }),
+      updateEvent(event.id, HOTEL, { endDate: new Date('2030-05-12T00:00:00Z') }),
+    ])
+
+    expect(results.filter((r) => r.status === 'rejected')).toHaveLength(1)
+    const after = await prisma.event.findUniqueOrThrow({ where: { id: event.id } })
+    expect(after.startDate <= after.endDate).toBe(true)
+  })
+
   it('AI収集のイベントを人が編集すると、人が管理する行になる', async () => {
     const event = await prisma.event.create({
       data: {
