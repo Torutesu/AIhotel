@@ -134,6 +134,13 @@ test('予約の用途列が短く終わって default が無ければエラー�
   assert.equal(errors[0].field, 'usage')
 })
 
+test('部屋タイプ別の実績で未来の日付は送らない', () => {
+  assert.throws(
+    () => buildPayloads([{ date: '2026-12-10', roomTypeCode: 'STD', soldRooms: 10 }], { kind: 'daily-room-data' }, new Date('2026-12-09T00:00:00Z')),
+    /今日（2026-12-09）より後/
+  )
+})
+
 test('部屋タイプ別の実績は1,000行ずつ送り、空の任意項目は null にする', () => {
   const t = toTable(parseCsv('宿泊日,部屋タイプ,ランク,販売室数\n2026/12/01,STD,,30\n'), 1)
   const { rows, errors } = convertRows(t, { date: '宿泊日', roomTypeCode: '部屋タイプ', priceRank: 'ランク', soldRooms: '販売室数' }, DATASETS['daily-room-data'].fields, [], true)

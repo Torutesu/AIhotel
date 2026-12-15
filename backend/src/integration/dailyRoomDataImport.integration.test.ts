@@ -203,6 +203,16 @@ describeIntegration('部屋タイプ別の日次実績の取り込み（R-4-4）
     expect(row).toMatchObject({ soldRooms: 0, revenue: 0 })
   })
 
+  it('未来の日付は実績として取り込まない', async () => {
+    const res = await post(tokens.manager, {
+      hotelId: HOTEL_A,
+      rows: [{ date: '2099-01-01', roomTypeCode: 'STD', soldRooms: 10 }],
+    })
+    expect(res.status).toBe(400)
+    expect(res.body.errors).toEqual(expect.arrayContaining([expect.objectContaining({ field: 'rows.0.date' })]))
+    expect(await prisma.dailyData.count({ where: { hotelId: HOTEL_A, date: new Date('2099-01-01T00:00:00Z') } })).toBe(0)
+  })
+
   it('不正な行を含むファイルは1行も書き込まず、行番号つきのエラーを返す', async () => {
     const res = await post(tokens.manager, {
       hotelId: HOTEL_A,

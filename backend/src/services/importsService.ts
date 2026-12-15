@@ -1,4 +1,5 @@
 import { prisma } from '../lib/prisma.js'
+import { todayJst } from '../lib/date.js'
 import { commitImport, loadImportHotel, rejectRows, RowErrors, toDate, type ImportSummary, type RowError } from './imports/importKit.js'
 import type { ImportDailyDataInput, ImportDailyRoomDataInput } from '../lib/validators.js'
 import { loadRoomClosures, sellableRooms } from './capacity.js'
@@ -122,7 +123,8 @@ export function dailyRoomImportValues(
 export function findDailyRoomImportRowErrors(
   rows: ImportDailyRoomDataInput['rows'],
   totalRooms: number,
-  roomTypes: RoomTypeForImport[]
+  roomTypes: RoomTypeForImport[],
+  today: string
 ): RowError[] {
   const errors = new RowErrors()
   const roomTypeByCode = new Map(roomTypes.map((roomType) => [roomType.code.toUpperCase(), roomType]))
@@ -131,6 +133,7 @@ export function findDailyRoomImportRowErrors(
   rows.forEach((row, index) => {
     const code = row.roomTypeCode.toUpperCase()
     errors.duplicate(index, 'roomTypeCode', `${row.date}:${code}`, `日付 ${row.date}・部屋タイプ ${row.roomTypeCode}`, 'date-room-type')
+    if (row.date > today) errors.add(index, 'date', `日付 ${row.date} は今日 ${today} より後です（実績は今日まで）`)
     const roomType = roomTypeByCode.get(code)
     if (!roomType) {
       errors.add(index, 'roomTypeCode', `部屋タイプのコード ${row.roomTypeCode} は登録されていません`)
@@ -168,7 +171,8 @@ export async function importDailyRoomDataService(input: ImportDailyRoomDataInput
     where: { tenantId: hotel.tenantId, hotelId: hotel.id },
     select: { id: true, code: true, count: true },
   })
-  rejectRows(findDailyRoomImportRowErrors(input.rows, hotel.totalRooms, roomTypes))
+  const today = todayJst().toISOString().slice(0, 10)
+  rejectRows(findDailyRoomImportRowErrors(input.rows, hotel.totalRooms, roomTypes, today))
 
   const roomTypeByCode = new Map(roomTypes.map((roomType) => [roomType.code.toUpperCase(), roomType]))
   const rows = input.rows.map((row, index) => ({
