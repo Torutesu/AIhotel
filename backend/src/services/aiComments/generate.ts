@@ -4,6 +4,7 @@ import { config } from '../../lib/config.js'
 import { prisma } from '../../lib/prisma.js'
 import type { MessagesClient } from '../externalSignals/agent/collect.js'
 import { buildHotelFacts, type HotelFacts } from './facts.js'
+import { replaceSameDayAiComments } from './replace.js'
 
 // AI 解説の文章の生成（D-13 — Claude API による AI コメント）。日次バッチがホテルごとに1日1回呼ぶ。
 // 材料は facts.ts の事実の束だけ（Web 検索はしない）。1回の呼び出しで3つを作り、決まった形（strict のツール）で受け取る:
@@ -96,13 +97,16 @@ export async function generateAiCommentsForHotel(client: MessagesClient, hotelId
     { section: 'pricing', content: JSON.stringify(generated.pricingProposals) },
     { section: 'external-outlook', content: generated.externalOutlook },
   ]
-  await prisma.$transaction([
-    prisma.aiComment.createMany({
-      data: rows.map((r) => ({ ...r, tenantId: hotel.tenantId, hotelId, modelVersion: generated.model, generatedAt: now })),
-    }),
-    prisma.aiComment.deleteMany({
+  await prisma.$transaction(async (tx) => {
+    await replaceSameDayAiComments(tx, {
+      hotelId,
+      tenantId: hotel.tenantId,
+      rows: rows.map((r) => ({ ...r, modelVersion: generated.model })),
+      now,
+    })
+    await tx.aiComment.deleteMany({
       where: { hotelId, generatedAt: { lt: new Date(now.getTime() - AI_COMMENT_RETENTION_DAYS * 86_400_000) } },
-    }),
-  ])
+    })
+  })
   return generated
 }

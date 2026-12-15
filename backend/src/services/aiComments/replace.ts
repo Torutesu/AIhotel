@@ -1,0 +1,41 @@
+import type { Prisma } from '@prisma/client'
+import { addUtcDays, todayJst } from '../../lib/date.js'
+
+export interface AiCommentRowForSave {
+  section: string
+  content: string
+  modelVersion: string
+}
+
+/**
+ * 同じ日・同じセクションの AI コメントを置き換える。
+ * 日次バッチが同じ日に再実行されても行が増えないようにするためのもので、
+ * 削除→作成はホテル単位の advisory lock で直列化する。
+ */
+export async function replaceSameDayAiComments(
+  tx: Prisma.TransactionClient,
+  params: { hotelId: string; tenantId: string; rows: AiCommentRowForSave[]; now: Date }
+): Promise<void> {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('ai-comment-save'), hashtext(${params.hotelId}))`
+  // generatedAt は実際の時刻なので、date-only 表現（JST の暦日を UTC 0時で表す値）ではなく、
+  // JST の日の境界（UTC では前日15時〜当日15時）で同じ日かを比べる
+  const businessDay = todayJst(params.now)
+  const dayStart = new Date(businessDay.getTime() - 9 * 3_600_000)
+  const dayEnd = addUtcDays(dayStart, 1)
+  const sections = params.rows.map((row) => row.section)
+  await tx.aiComment.deleteMany({
+    where: {
+      hotelId: params.hotelId,
+      section: { in: sections },
+      generatedAt: { gte: dayStart, lt: dayEnd },
+    },
+  })
+  await tx.aiComment.createMany({
+    data: params.rows.map((row) => ({
+      ...row,
+      tenantId: params.tenantId,
+      hotelId: params.hotelId,
+      generatedAt: params.now,
+    })),
+  })
+}

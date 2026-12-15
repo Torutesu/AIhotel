@@ -7,6 +7,7 @@ import { NotFoundError } from '../../middlewares/errorHandler.js'
 import type { MessagesClient } from '../externalSignals/agent/collect.js'
 import { getChannelBreakdownService, getRoomTypeBreakdownService } from '../analysisService.js'
 import { getBookingWindowsService, getGuestCountsService } from '../reservationAnalysis.js'
+import { replaceSameDayAiComments } from './replace.js'
 
 // 分析タブのインサイトの文章（D-13）。日次バッチがホテルごとに1日1回、当月について作る。
 // generate.ts（ダッシュボード・価格・外部需要）とは別の呼び出しにして、片方の失敗がもう片方を止めないようにする。
@@ -184,15 +185,19 @@ export async function generateAnalysisInsightsForHotel(client: MessagesClient, h
   if (!hasAnalysisFacts(facts)) return false
   const generated = await generateAnalysisInsights(client, facts)
   const { model, ...insights } = generated
-  await prisma.aiComment.create({
-    data: {
-      tenantId: hotel.tenantId,
+  await prisma.$transaction(async (tx) => {
+    await replaceSameDayAiComments(tx, {
       hotelId,
-      section: ANALYSIS_INSIGHTS_SECTION,
-      content: JSON.stringify({ year, month, ...insights }),
-      modelVersion: model,
-      generatedAt: now,
-    },
+      tenantId: hotel.tenantId,
+      rows: [
+        {
+          section: ANALYSIS_INSIGHTS_SECTION,
+          content: JSON.stringify({ year, month, ...insights }),
+          modelVersion: model,
+        },
+      ],
+      now,
+    })
   })
   return true
 }
