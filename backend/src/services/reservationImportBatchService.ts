@@ -39,6 +39,23 @@ function batchMismatch(): BadRequestError {
   return new BadRequestError('分割取り込みの情報が、最初に受け取った分と違います。同じIDでは同じ範囲・方式・分割数で送ってください')
 }
 
+/** JSONB に保存した chunk と再送された本文が同じか（オブジェクトのキー順は問わない） */
+function sameJson(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true
+  if (Array.isArray(a) || Array.isArray(b)) {
+    return Array.isArray(a) && Array.isArray(b)
+      && a.length === b.length
+      && a.every((value, index) => sameJson(value, b[index]))
+  }
+  if (a && b && typeof a === 'object' && typeof b === 'object') {
+    const av = a as Record<string, unknown>
+    const bv = b as Record<string, unknown>
+    const keys = Object.keys(av)
+    return keys.length === Object.keys(bv).length && keys.every((key) => key in bv && sameJson(av[key], bv[key]))
+  }
+  return false
+}
+
 function assertBatchMeta(
   batch: { chunkCount: number; mode: string; dryRun: boolean; stayFrom: Date; stayTo: Date },
   input: ImportReservationsWithBatchInput,
@@ -155,10 +172,14 @@ export async function importReservationsBatchService(input: ImportReservationsWi
       }
     }
 
+    const payload = input as unknown as Prisma.InputJsonValue
     const existingChunk = await tx.integrationImportChunk.findUnique({
       where: { batchId_chunkIndex: { batchId: batch.id, chunkIndex: batchInput.chunkIndex }, tenantId: hotel.tenantId },
-      select: { rowCount: true },
+      select: { rowCount: true, payload: true },
     })
+    if (existingChunk && !sameJson(existingChunk.payload, payload)) {
+      throw new BadRequestError('同じ分割取り込みID・番号では同じ内容を送ってください。直すときは別のIDで送ってください')
+    }
     const storedRows = await tx.integrationImportChunk.aggregate({
       where: { batchId: batch.id, tenantId: hotel.tenantId },
       _sum: { rowCount: true },
@@ -168,7 +189,6 @@ export async function importReservationsBatchService(input: ImportReservationsWi
       throw new BadRequestError(`分割前の予約明細は${MAX_RESERVATION_IMPORT_BATCH_ROWS}行までです`)
     }
 
-    const payload = input as unknown as Prisma.InputJsonValue
     await tx.integrationImportChunk.upsert({
       where: { batchId_chunkIndex: { batchId: batch.id, chunkIndex: batchInput.chunkIndex }, tenantId: hotel.tenantId },
       update: { payload, rowCount: input.rows.length },

@@ -188,14 +188,22 @@ describeIntegration('予約明細の項目と予約番号での更新', () => {
     const batchId = 'human-batch-0001'
     const post = (body: Record<string, unknown>) => importReservations(body, HOTEL_BATCH_HUMAN)
 
-    const first = await post({
+    const firstBody = {
       ...logical,
       rows: [{ reservationCode: 'HUMAN-A', bookedDate: '2026-10-01', checkInDate: '2026-11-10', nights: 1, rooms: 1 }],
       batch: { id: batchId, chunkIndex: 0, chunkCount: 2, ...logical },
-    })
+    }
+    const first = await post(firstBody)
     expect(first.status, JSON.stringify(first.body)).toBe(202)
     expect(first.body.data.receivedChunks).toBe(1)
     expect(await prisma.reservation.count({ where: { hotelId: HOTEL_BATCH_HUMAN } })).toBe(0)
+
+    // 同じID・同じ番号の再送で内容を差し替えられない。直すときは別IDの論理取り込みとして送る
+    const changedFirst = await post({
+      ...firstBody,
+      rows: [{ reservationCode: 'HUMAN-X', bookedDate: '2026-10-01', checkInDate: '2026-11-10', nights: 1, rooms: 1 }],
+    })
+    expect(changedFirst.status, JSON.stringify(changedFirst.body)).toBe(400)
 
     const secondBody = {
       ...logical,
