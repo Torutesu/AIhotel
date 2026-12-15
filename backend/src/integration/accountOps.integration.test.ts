@@ -367,6 +367,14 @@ describeIntegration('アカウント運用（#89）', () => {
       expect(second.body.data.items.some((i: { id: string }) => firstIds.includes(i.id))).toBe(false)
     })
 
+    it('存在しない日付の範囲指定は400にする', async () => {
+      const res = await request(app)
+        .get('/api/v1/audit-logs')
+        .query({ hotelId: HOTEL_A, from: '2026-02-30' })
+        .set(auth(tokens.admin))
+      expect(res.status).toBe(400)
+    })
+
     it('運営はテナントに属さない記録と、ホテルの無いテナントの記録を見られ、閲覧も記録される（R-3-10）', async () => {
       await prisma.tenant.create({ data: { id: TENANT_NO_HOTEL, code: TENANT_NO_HOTEL, name: TENANT_NO_HOTEL } })
       const tenantless = await prisma.auditLog.create({

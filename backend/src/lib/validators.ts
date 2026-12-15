@@ -371,9 +371,17 @@ export const updateCompetitorSchema = createCompetitorSchema.omit({ hotelId: tru
 // Audit Log Validators（#89）
 // ======================================
 
+const auditLogDateSchema = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, '日付は YYYY-MM-DD 形式で指定してください')
+  .refine((value) => {
+    const date = new Date(`${value}T00:00:00Z`)
+    return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value
+  }, '存在しない日付です')
+
 const auditLogQueryBase = z.object({
-  from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, '開始日は YYYY-MM-DD 形式で指定してください').optional(),
-  to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, '終了日は YYYY-MM-DD 形式で指定してください').optional(),
+  from: auditLogDateSchema.optional(),
+  to: auditLogDateSchema.optional(),
   action: z.string().regex(/^[A-Z_]{1,40}$/, '操作の種類が正しくありません').optional(),
   // 前のページの最後の行の id（カーソル方式のページネーション）
   cursor: entityIdSchema.optional(),
