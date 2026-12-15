@@ -719,8 +719,37 @@ export async function importSetupWorkbookService(input: {
 
   const tenantId = hotel.tenantId
   const hotelId = hotel.id
-  await prisma.$transaction(
+  const committedCounts = await prisma.$transaction(
     async (tx) => {
+      // 手動登録と同じ鍵で直列化し、取り込み前に確認した競合数・チャネルが書き込みまでに変わらないようにする
+      if (content.competitors.length > 0) {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('competitor-create'), hashtext(${hotelId}))`
+      }
+      if (content.salesChannels.length > 0) {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('sales-channel-write'), hashtext(${hotelId}))`
+      }
+
+      const [lockedCompetitors, lockedSalesChannels] = await Promise.all([
+        content.competitors.length > 0
+          ? tx.competitor.findMany({ where: { hotelId }, select: { id: true, name: true, isActive: true } })
+          : [],
+        content.salesChannels.length > 0 ? tx.salesChannel.findMany({ where: { hotelId }, select: { id: true, code: true } }) : [],
+      ])
+      if (content.competitors.length > 0) {
+        const lockedActiveNames = new Set(lockedCompetitors.filter((c) => c.isActive).map((c) => c.name))
+        const lockedAfterImport = new Set([...lockedActiveNames, ...content.competitors.map((c) => c.name)])
+        if (lockedAfterImport.size > MAX_COMPETITORS) {
+          throw new BadRequestError('取り込めない箇所があります。何も取り込んでいません', [
+            {
+              field: `${SHEETS.competitors}!全体`,
+              message: `取り込むと競合が ${lockedAfterImport.size} 社になります（最大${MAX_COMPETITORS}社）。不要な競合を設定タブで削除してください`,
+            },
+          ])
+        }
+      }
+      const lockedCompetitorByName = new Map(lockedCompetitors.map((c) => [c.name, c]))
+      const lockedChannelByCode = new Map(lockedSalesChannels.map((c) => [c.code.toLowerCase(), c]))
+
       if (result.basicUpdated) await tx.hotel.update({ where: { id: hotelId }, data: content.basic })
       for (const r of content.roomTypes) {
         await tx.roomType.upsert({
@@ -737,7 +766,7 @@ export async function importSetupWorkbookService(input: {
         })
       }
       for (const c of content.competitors) {
-        const existing = competitorByName.get(c.name)
+        const existing = lockedCompetitorByName.get(c.name)
         if (existing) {
           await tx.competitor.update({
             where: { id: existing.id },
@@ -756,7 +785,7 @@ export async function importSetupWorkbookService(input: {
         })
       }
       for (const c of content.salesChannels) {
-        const existing = channelByCode.get(c.code.toLowerCase())
+        const existing = lockedChannelByCode.get(c.code.toLowerCase())
         if (existing) await tx.salesChannel.update({ where: { id: existing.id }, data: c })
         else await tx.salesChannel.create({ data: { tenantId, hotelId, ...c } })
       }
@@ -787,8 +816,12 @@ export async function importSetupWorkbookService(input: {
           throw new ConflictError('ほかの操作で推奨ランクの下限・上限が変わりました。画面を読み込み直してからやり直してください')
         }
       }
+      return {
+        competitors: count(content.competitors, (c) => lockedCompetitorByName.has(c.name)),
+        salesChannels: count(content.salesChannels, (c) => lockedChannelByCode.has(c.code.toLowerCase())),
+      }
     },
     { timeout: 60_000 }
   )
-  return { ...result, strategyChange }
+  return { ...result, ...committedCounts, strategyChange }
 }

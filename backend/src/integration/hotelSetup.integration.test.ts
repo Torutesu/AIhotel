@@ -197,6 +197,33 @@ describeIntegration('初期設定（#13）', () => {
         .set(auth('admin'))
         .send({ dryRun, fileBase64: Buffer.from(await wb.xlsx.writeBuffer()).toString('base64') })
 
+    async function holdHotelLock(hotelId: string) {
+      let releaseLock!: () => void
+      let lockAcquired!: () => void
+      const acquired = new Promise<void>((resolve) => { lockAcquired = resolve })
+      const release = new Promise<void>((resolve) => { releaseLock = resolve })
+      const lockTx = prisma.$transaction(async (tx) => {
+        const locked = await tx.$executeRaw`UPDATE "Hotel" SET "name" = "name" WHERE "id" = ${hotelId}`
+        if (locked !== 1) throw new Error(`行ロックの対象が ${locked} 件でした`)
+        lockAcquired()
+        await release
+      })
+      await Promise.race([acquired, lockTx])
+      return { lockTx, releaseLock }
+    }
+
+    async function waitForHotelLockWaiter() {
+      for (let attempt = 0; attempt < 100; attempt += 1) {
+        const waiting = await prisma.$queryRaw<Array<{ count: number }>>`
+          SELECT COUNT(*)::int AS count FROM pg_stat_activity
+          WHERE wait_event_type = 'Lock' AND state = 'active' AND query LIKE '%Hotel%'
+        `
+        if ((waiting[0]?.count ?? 0) > 0) return
+        if (attempt === 99) throw new Error('取り込みがホテル行のロックを待ちませんでした')
+        await new Promise((resolve) => setTimeout(resolve, 20))
+      }
+    }
+
     it('現在の設定が埋まったシートを出力し、書き換えて取り込むと差分が反映される', async () => {
       const wb = await download(HOTEL)
       expect(wb.getWorksheet('部屋タイプ')!.rowCount).toBe(3) // 見出し + 2件
@@ -385,7 +412,61 @@ describeIntegration('初期設定（#13）', () => {
       }
     })
 
+    it('初期設定シートと手動登録が同時でも競合5社を超えない', async () => {
+      await prisma.competitor.deleteMany({ where: { hotelId: NEW_HOTEL } })
+      const wb = await download(NEW_HOTEL)
+      for (const n of [1, 2, 3, 4, 5]) wb.getWorksheet('競合')!.addRow([`シート競合${n}`, '', ''])
+
+      const { lockTx, releaseLock } = await holdHotelLock(NEW_HOTEL)
+      try {
+        const imported = upload(NEW_HOTEL, wb).then((res) => res)
+        await waitForHotelLockWaiter()
+        const manual = request(app)
+          .post('/api/v1/settings/competitors')
+          .set(auth('admin'))
+          .send({ hotelId: NEW_HOTEL, name: '手動競合' })
+          .then((res) => res)
+        await new Promise((resolve) => setTimeout(resolve, 200))
+        releaseLock()
+
+        const [importRes, manualRes] = await Promise.all([imported, manual])
+        await lockTx
+        expect([importRes.status, manualRes.status].sort()).toEqual([200, 400])
+        expect(await prisma.competitor.count({ where: { hotelId: NEW_HOTEL, isActive: true } })).toBeLessThanOrEqual(5)
+      } finally {
+        releaseLock()
+      }
+    })
+
+    it('初期設定シートと手動登録が同時でも同じ販売チャネルを二重に作らない', async () => {
+      await prisma.competitor.deleteMany({ where: { hotelId: NEW_HOTEL } })
+      await prisma.salesChannel.deleteMany({ where: { hotelId: NEW_HOTEL, code: 'RACE_CH' } })
+      const wb = await download(NEW_HOTEL)
+      wb.getWorksheet('販売チャネル')!.addRow(['RACE_CH', 'シートのチャネル', 'OTA', 10])
+
+      const { lockTx, releaseLock } = await holdHotelLock(NEW_HOTEL)
+      try {
+        const imported = upload(NEW_HOTEL, wb).then((res) => res)
+        await waitForHotelLockWaiter()
+        const manual = request(app)
+          .post('/api/v1/settings/sales-channels')
+          .set(auth('admin'))
+          .send({ hotelId: NEW_HOTEL, code: 'RACE_CH', name: '手動のチャネル' })
+          .then((res) => res)
+        await new Promise((resolve) => setTimeout(resolve, 200))
+        releaseLock()
+
+        const [importRes, manualRes] = await Promise.all([imported, manual])
+        await lockTx
+        expect([importRes.status, manualRes.status].sort()).toEqual([200, 400])
+        expect(await prisma.salesChannel.count({ where: { hotelId: NEW_HOTEL, code: 'RACE_CH' } })).toBe(1)
+      } finally {
+        releaseLock()
+      }
+    })
+
     it('不正な行があればシート名と行番号つきで 400 になり、何も書き込まない', async () => {
+      await prisma.competitor.deleteMany({ where: { hotelId: NEW_HOTEL } })
       const wb = await download(NEW_HOTEL)
       wb.getWorksheet('部屋タイプ')!.addRow(['BAD CODE', '', 0, 1])
       wb.getWorksheet('競合')!.addRow(['競合X', '', '', 'not-a-url'])
