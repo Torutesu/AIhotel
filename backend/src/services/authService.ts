@@ -478,16 +478,27 @@ export async function registerService(
   const temporaryPassword = password === undefined ? generateTemporaryPassword() : null
   const hashedPassword = await hashPassword(password ?? (temporaryPassword as string))
 
-  const user = await prisma.user.create({
-    data: {
-      email,
-      password: hashedPassword,
-      name,
-      role,
-      hotelId,
-      tenantId,
-      mustChangePassword: temporaryPassword !== null,
-    },
+  const user = await prisma.$transaction(async (tx) => {
+    // 停止・削除と同じ Tenant → User の順でロックし、事前確認のあとに契約状態が変わらないようにする
+    if (tenantId) {
+      const tenants = await tx.$queryRaw<Array<{ isActive: boolean }>>`
+        SELECT "isActive" FROM "Tenant" WHERE "id" = ${tenantId} FOR UPDATE
+      `
+      if (!tenants[0]?.isActive) {
+        throw new ApiError(400, '契約停止中のテナントにはユーザーを作成できません')
+      }
+    }
+    return tx.user.create({
+      data: {
+        email,
+        password: hashedPassword,
+        name,
+        role,
+        hotelId,
+        tenantId,
+        mustChangePassword: temporaryPassword !== null,
+      },
+    })
   })
 
   await writeAuditLog({

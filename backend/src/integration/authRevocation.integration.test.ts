@@ -232,6 +232,40 @@ describeIntegration('無効化・降格・テナント停止の即時反映（#7
     }
   })
 
+  it('テナント停止の確定前に読んだ契約状態でユーザーを作らない', async () => {
+    const email = `${PREFIX}-register-during-suspend@example.com`
+
+    // 停止の更新がコミット前の Tenant 行ロックを保持している間に登録を始める。
+    // 登録側が Tenant をロックせず作成まで進むと、停止済みテナントにユーザーが残る
+    let releaseLock!: () => void
+    let lockAcquired!: () => void
+    const acquired = new Promise<void>((resolve) => { lockAcquired = resolve })
+    const release = new Promise<void>((resolve) => { releaseLock = resolve })
+    const lockTx = prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`UPDATE "Tenant" SET "isActive" = false WHERE "id" = ${TENANT}`
+      lockAcquired()
+      await release
+    })
+    await acquired
+
+    try {
+      const { registerService } = await import('../services/authService.js')
+      const actor = await prisma.user.findUniqueOrThrow({ where: { email: MANAGER_EMAIL } })
+      const registration = registerService(
+        { email, password: 'Created1234!', name: '停止と同時登録', role: 'ADMIN', tenantId: TENANT },
+        { userId: actor.id, tenantId: null, role: 'PLATFORM_ADMIN', hotelId: null }
+      )
+      await new Promise((resolve) => setTimeout(resolve, 200))
+      releaseLock()
+
+      await expect(registration).rejects.toMatchObject({ statusCode: 400, message: '契約停止中のテナントにはユーザーを作成できません' })
+      await lockTx
+      expect(await prisma.user.findUnique({ where: { email } })).toBeNull()
+    } finally {
+      releaseLock()
+    }
+  })
+
   it('テナントを停止すると、アクセストークン・リフレッシュ・ログインのすべてが失敗する', async () => {
     const { accessToken, refreshToken } = await login()
 
