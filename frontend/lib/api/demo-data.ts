@@ -847,6 +847,7 @@ export function mockChannelBreakdown(hotelId: string, year: number, month: numbe
       channel: c.channel,
       roomsSold,
       revenue,
+      revenueRoomsSold: roomsSold,
       adr: roomsSold > 0 ? Math.round(revenue / roomsSold) : null,
       occupancy: summary.actualDays > 0 ? Number((roomsSold / (totalRooms * summary.actualDays)).toFixed(3)) : null,
       revenueShare: Number(((revenue / summary.roomRevenue) * 100).toFixed(1)),

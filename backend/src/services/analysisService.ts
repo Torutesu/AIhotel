@@ -130,6 +130,8 @@ export interface ChannelRow {
   channel: string
   roomsSold: number
   revenue: number
+  /** 室料の分かる販売室数（ADRの分母） */
+  revenueRoomsSold: number
   adr: number | null
   /** 稼働率への寄与 = そのチャネルの販売室数 ÷（客室数 × 実績のある日数） */
   occupancy: number | null
@@ -254,6 +256,7 @@ export function aggregateChannelsDetailed(
         channel,
         roomsSold: v.roomsSold,
         revenue: Math.round(v.revenue),
+        revenueRoomsSold: v.revenueRoomsSold,
         adr: v.revenueRoomsSold > 0 ? Math.round(v.revenueForAdr / v.revenueRoomsSold) : null,
         occupancy: capacity > 0 ? Math.round((v.roomsSold / capacity) * 1000) / 1000 : null,
         revenueShare: sharePercent(v.revenue, totalRevenue),
