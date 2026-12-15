@@ -852,6 +852,8 @@ export interface SegmentCurves {
     key: string
     roomNights: number
     revenue: number | null
+    /** 室料の分かる予約の室泊（ADRの分母） */
+    revenueRoomNights: number
     curve: Array<{ lead: number; rooms: number; lastYear: number | null }>
   }>
 }

@@ -322,17 +322,20 @@ export interface RoomTypeRow {
 /** 部屋タイプ別の集計（純関数） */
 export function aggregateRoomTypes(
   roomTypes: Array<{ id: string; name: string; code: string; count: number }>,
-  rows: Array<{ roomTypeId: string; soldRooms: number | null; revenue: number | null }>,
+  rows: Array<{ roomTypeId: string; soldRooms: number | null; revenue: number | null; revenueRoomsSold?: number | null }>,
   actualDays: number,
-  lastYearRows: Array<{ roomTypeId: string; soldRooms: number | null; revenue: number | null }> = []
+  lastYearRows: Array<{ roomTypeId: string; soldRooms: number | null; revenue: number | null; revenueRoomsSold?: number | null }> = []
 ): RoomTypeRow[] {
   const sumOf = (list: typeof rows, id: string) => {
     const mine = list.filter((r) => r.roomTypeId === id)
+    const priced = mine.filter((r) => r.revenue != null && (r.revenueRoomsSold ?? r.soldRooms ?? 0) > 0)
     return {
       count: mine.length,
       // 実績行があるのに室数の無いものは「不明」。0室として足すと、売上だけの取り込みが0%稼働に見える
       soldRooms: mine.some((r) => r.soldRooms == null) ? null : mine.reduce((a, r) => a + (r.soldRooms ?? 0), 0),
       revenue: mine.reduce((a, r) => a + (r.revenue ?? 0), 0),
+      revenueRooms: priced.reduce((a, r) => a + (r.revenueRoomsSold ?? r.soldRooms ?? 0), 0),
+      revenueForAdr: priced.reduce((a, r) => a + (r.revenue ?? 0), 0),
     }
   }
   // 構成比の分母は一覧に出す部屋タイプだけ（無効にしたタイプの実績を含めると構成比の合計が100%にならない）
@@ -341,7 +344,7 @@ export function aggregateRoomTypes(
   const totalRevenue = shown.reduce((a, r) => a + (r.revenue ?? 0), 0)
   const totalRooms = shown.some((r) => r.soldRooms == null) ? null : shown.reduce((a, r) => a + (r.soldRooms ?? 0), 0)
   return roomTypes.map((t) => {
-    const { soldRooms, revenue } = sumOf(rows, t.id)
+    const { soldRooms, revenue, revenueRooms, revenueForAdr } = sumOf(rows, t.id)
     const ly = sumOf(lastYearRows, t.id)
     const capacity = t.count * actualDays
     return {
@@ -351,7 +354,7 @@ export function aggregateRoomTypes(
       count: t.count,
       soldRooms,
       revenue: Math.round(revenue),
-      adr: soldRooms != null && soldRooms > 0 ? Math.round(revenue / soldRooms) : null,
+      adr: revenueRooms > 0 ? Math.round(revenueForAdr / revenueRooms) : null,
       occupancy: soldRooms != null && capacity > 0 ? Math.round((soldRooms / capacity) * 1000) / 1000 : null,
       revenueShare: sharePercent(revenue, totalRevenue),
       roomsShare: soldRooms == null || totalRooms == null ? null : sharePercent(soldRooms, totalRooms),
@@ -391,7 +394,7 @@ export async function getRoomTypeBreakdownService(hotelId: string, year: number,
   const fromReservations = await getSegmentCurvesService(hotelId, year, month, 'roomType')
   const lastYear = await getSegmentCurvesService(hotelId, year - 1, month, 'roomType')
   const toRows = (segments: typeof fromReservations.segments) =>
-    segments.map((seg) => ({ roomTypeId: seg.key, soldRooms: seg.roomNights, revenue: seg.revenue }))
+    segments.map((seg) => ({ roomTypeId: seg.key, soldRooms: seg.roomNights, revenue: seg.revenue, revenueRoomsSold: seg.revenueRoomNights }))
   const days = Math.round((end.getTime() - start.getTime()) / 86_400_000)
   return {
     hotelId,

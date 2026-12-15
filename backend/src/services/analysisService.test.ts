@@ -94,6 +94,18 @@ describe('aggregateRoomTypes（#88）', () => {
     )
     expect(rows[0]).toMatchObject({ revenueShare: 100, roomsShare: 100 })
   })
+
+  it('室料の無い日はADRの分母から外す', () => {
+    const rows = aggregateRoomTypes(
+      [{ id: 't1', name: 'ツイン', code: 'TWN', count: 10 }],
+      [
+        { roomTypeId: 't1', soldRooms: 8, revenue: 160_000 },
+        { roomTypeId: 't1', soldRooms: 6, revenue: null },
+      ],
+      2
+    )
+    expect(rows[0]).toMatchObject({ soldRooms: 14, revenue: 160_000, adr: 20_000 })
+  })
 })
 
 describe('onHandMetrics（予約実数 — 2026-10）', () => {
