@@ -12,7 +12,7 @@ import {
   otpauthUri,
   verifyTotp,
 } from '../lib/totp.js'
-import { ApiError, BadRequestError, NotFoundError } from '../middlewares/errorHandler.js'
+import { ApiError, BadRequestError, ConflictError, NotFoundError } from '../middlewares/errorHandler.js'
 import { logger } from '../utils/logger.js'
 import type { UserActor } from './usersService.js'
 import { isLocked, registerFailedAttempt, type RequestContext } from './accountLockout.js'
@@ -214,9 +214,16 @@ export async function resetUserMfaService(id: string, actor: UserActor): Promise
     throw new ApiError(403, 'ADMIN ユーザーの多要素認証を外せるのは ADMIN のみです')
   }
   if (!target.mfaEnabled) throw new BadRequestError('この利用者は多要素認証を設定していません')
-  await prisma.$transaction([
-    prisma.user.update({ where: { id }, data: { ...CLEARED, sessionVersion: { increment: 1 } } }),
-    prisma.refreshToken.deleteMany({ where: { userId: id } }),
-  ])
+  await prisma.$transaction(async (tx) => {
+    // 権限と対象状態は読んだ時点の値で判断した。昇格・本人の無効化が先に済んでいたら外さない
+    const result = await tx.user.updateMany({
+      where: { id, role: target.role, mfaEnabled: true },
+      data: { ...CLEARED, sessionVersion: { increment: 1 } },
+    })
+    if (result.count !== 1) {
+      throw new ConflictError('別の操作でユーザーのロールか多要素認証の状態が変わりました。画面を読み込み直してからやり直してください')
+    }
+    await tx.refreshToken.deleteMany({ where: { userId: id } })
+  })
   return { tenantId: target.tenantId, email: target.email }
 }

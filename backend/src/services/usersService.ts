@@ -1,6 +1,6 @@
 import type { UserRole } from '@prisma/client'
 import { prisma } from '../lib/prisma.js'
-import { ApiError, BadRequestError, NotFoundError } from '../middlewares/errorHandler.js'
+import { ApiError, BadRequestError, ConflictError, NotFoundError } from '../middlewares/errorHandler.js'
 import type { UpdateUserInput } from '../lib/validators.js'
 import { randomInt } from 'node:crypto'
 import { hashPassword } from '../lib/auth.js'
@@ -145,8 +145,10 @@ export async function updateUserService(
   }
 
   const after = await prisma.$transaction(async (tx) => {
-    const updated = await tx.user.update({
-      where: { id },
+    // 権限は読んだ時点のロールで判断したので、書き込み時点でも同じロールのときだけ更新する。
+    // PostgreSQL は行ロック待ちのあと WHERE を評価し直す。昇格中のユーザーを古い権限で変更しない
+    const result = await tx.user.updateMany({
+      where: { id, role: before.role },
       data: {
         ...(input.name !== undefined && { name: input.name }),
         ...(input.role !== undefined && { role: input.role }),
@@ -158,8 +160,18 @@ export async function updateUserService(
         ...(input.isActive === false && { sessionVersion: { increment: 1 } }),
       },
     })
-    // 無効化したユーザーのセッションは即座に断つ
-    if (input.isActive === false) await tx.refreshToken.deleteMany({ where: { userId: id } })
+    if (result.count !== 1) {
+      throw new ConflictError('別の操作でユーザーのロールが変わりました。画面を読み込み直してからやり直してください')
+    }
+    const updated = await tx.user.findUniqueOrThrow({ where: { id } })
+
+
+    // 無効化したユーザーのセッションは即座に断つ（リフレッシュトークンを全削除）。
+    // アクセストークンは authenticate が毎リクエスト isActive を確認するので（#78）、
+    // これで次のリクエストからすべての端末がログアウトされる
+    if (input.isActive === false) {
+      await tx.refreshToken.deleteMany({ where: { userId: id } })
+    }
     return updated
   })
 
@@ -221,14 +233,21 @@ export async function resetUserPasswordService(
   const user = await prisma.$transaction(async (tx) => {
     // 本人のパスワードは履歴に残す（一時パスワードから元のパスワードに戻させない）
     // ロックアウト中の利用者を戻す手段も兼ねる（#78）。一時パスワードの発行時刻を期限の起点にする
-    await replacePassword(tx, target, {
-      password,
-      mustChangePassword: true,
-      passwordChangedAt: new Date(),
-      failedLoginCount: 0,
-      lockedUntil: null,
-      sessionVersion: { increment: 1 },
-    })
+    await replacePassword(
+      tx,
+      target,
+      {
+        password,
+        mustChangePassword: true,
+        passwordChangedAt: new Date(),
+        failedLoginCount: 0,
+        lockedUntil: null,
+        sessionVersion: { increment: 1 },
+      },
+      // 権限は読んだ時点のロールで判断した。昇格が先に済んでいたら発行し直さない
+      { role: target.role },
+      '別の操作でユーザーのロールかパスワードが変わりました。画面を読み込み直してからやり直してください'
+    )
     const updated = await tx.user.findUniqueOrThrow({ where: { id } })
     // 以前のパスワードで作られたセッションはすべて断つ
     await tx.refreshToken.deleteMany({ where: { userId: id } })
