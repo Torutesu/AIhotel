@@ -2,9 +2,9 @@ import { Prisma } from '@prisma/client'
 import { prisma } from '../lib/prisma.js'
 import { loadReservationHotel, soldReservationWhere } from './reservationScope.js'
 import { todayJst } from '../lib/date.js'
-import { BadRequestError, NotFoundError } from '../middlewares/errorHandler.js'
+import { ApiError, BadRequestError, NotFoundError } from '../middlewares/errorHandler.js'
 import type { GroupBookingInput, GroupBookingsQuery, ImportGroupBookingsInput } from '../lib/validators.js'
-import { loadImportHotel, RowErrors, toDate } from './imports/importKit.js'
+import { IMPORT_TX_TIMEOUT_MS, loadImportHotel, RowErrors, toDate } from './imports/importKit.js'
 import { historicalGroupWashRates, UNSPECIFIED_GROUP_TYPE, type InventoryReservation } from './inventory.js'
 
 // 団体（はいむるぶし導入計画 P1-4 — ヒアリング ID19〜30）。
@@ -243,18 +243,26 @@ export async function importGroupBookingsService(input: ImportGroupBookingsInput
     updated: input.rows.filter((r) => known.has(r.code)).length,
   }
   if (input.dryRun) return summary
-  await prisma.$transaction(async (tx) => {
-    // 画面からの作成・更新と同じ鍵で直列化する。upsert でも、通常の insert/update と
-    // 同時に走ると同じ団体コードで一意制約違反になりうる
-    await lockGroupBookings(tx, hotel.id)
-    for (const row of input.rows) {
-      const d = data(row)
-      await tx.groupBooking.upsert({
-        where: { hotelId_code: { hotelId: hotel.id, code: row.code } },
-        update: d,
-        create: { tenantId: hotel.tenantId, hotelId: hotel.id, ...d },
-      })
+  try {
+    await prisma.$transaction(async (tx) => {
+      // 画面からの作成・更新と同じ鍵で直列化する。upsert でも、通常の insert/update と
+      // 同時に走ると同じ団体コードで一意制約違反になりうる
+      await lockGroupBookings(tx, hotel.id)
+      for (const row of input.rows) {
+        const d = data(row)
+        await tx.groupBooking.upsert({
+          where: { hotelId_code: { hotelId: hotel.id, code: row.code } },
+          update: d,
+          create: { tenantId: hotel.tenantId, hotelId: hotel.id, ...d },
+        })
+      }
+    }, { timeout: IMPORT_TX_TIMEOUT_MS })
+  } catch (error) {
+    // ロック待ちを含めて時間切れになった場合は、取得PCが再送できるよう一時的な失敗として返す
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2028') {
+      throw new ApiError(503, '他の取り込みや更新で混み合っています。時間をおいて再送してください')
     }
-  })
+    throw error
+  }
   return summary
 }
