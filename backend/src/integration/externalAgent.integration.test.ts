@@ -15,6 +15,7 @@ const describeIntegration = hasDatabase ? describe : describe.skip
 const PREFIX = 'eatest'
 const TENANT = `${PREFIX}-tenant`
 const HOTEL = `${PREFIX}-hotel`
+const HOTEL_RACE = `${PREFIX}-hotel-race`
 const OTHER_TENANT = `${PREFIX}-tenant-b`
 
 const today = todayJst()
@@ -140,6 +141,9 @@ describeIntegration('外部要因エージェント（D-13）', () => {
     await prisma.hotel.create({
       data: { id: HOTEL, tenantId: TENANT, name: 'テストホテル', address: '東京都文京区', prefectureCode: '13', totalRooms: 100 },
     })
+    await prisma.hotel.create({
+      data: { id: HOTEL_RACE, tenantId: TENANT, name: '同時保存テストホテル', address: '東京都文京区', prefectureCode: '13', totalRooms: 100 },
+    })
     await prisma.event.create({
       data: { tenantId: TENANT, hotelId: HOTEL, name: '花火大会', type: 'festival', startDate: manualDay, endDate: manualDay, expectedImpact: 'high' },
     })
@@ -160,6 +164,29 @@ describeIntegration('外部要因エージェント（D-13）', () => {
     if (!prisma) return
     await cleanup()
     await prisma.$disconnect()
+  })
+
+  it('同じ結果を同時に保存しても、一意制約の無いイベントを重複して作らない', async () => {
+    const { saveAgentFindings } = await import('../services/externalSignals/agent/save.js')
+    const raceFindings = {
+      events: [{
+        name: '同時保存テストコンサート',
+        type: 'concert' as const,
+        startDate: iso(addUtcDays(today, 60)),
+        endDate: iso(addUtcDays(today, 60)),
+        location: null,
+        expectedImpact: 'medium' as const,
+        description: '',
+        sourceUrl: null,
+        excludeFromHistory: false,
+      }],
+      newHotelOpenings: [],
+      marketSignals: [],
+    }
+    await expect(
+      Promise.all(Array.from({ length: 5 }, () => saveAgentFindings({ id: HOTEL_RACE, tenantId: TENANT }, raceFindings)))
+    ).resolves.toHaveLength(5)
+    expect(await prisma.event.count({ where: { hotelId: HOTEL_RACE, name: '同時保存テストコンサート' } })).toBe(1)
   })
 
   it('検索の一時停止を続けさせ、提出された結果を保存する。人の登録は上書きせず、形の違う行は捨てる', async () => {
