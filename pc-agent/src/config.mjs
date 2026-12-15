@@ -77,8 +77,18 @@ export function validateConfig(raw, configPath) {
   /** @param {unknown} p */
   const abs = (p) => (typeof p === 'string' ? (isAbsolute(p) ? p : resolve(base, p)) : '')
 
-  if (typeof c.apiBaseUrl !== 'string' || !/^https?:\/\//.test(c.apiBaseUrl)) problems.push('apiBaseUrl（レブストの URL）を https:// から書いてください')
-  else if (c.apiBaseUrl.startsWith('http://') && !/^http:\/\/(localhost|127\.0\.0\.1)/.test(c.apiBaseUrl)) {
+  let apiUrl = null
+  if (typeof c.apiBaseUrl === 'string') {
+    try {
+      apiUrl = new URL(c.apiBaseUrl)
+    } catch {
+      apiUrl = null
+    }
+  }
+  if (!apiUrl || !['https:', 'http:'].includes(apiUrl.protocol)) {
+    problems.push('apiBaseUrl（レブストの URL）を https:// から書いてください')
+  } else if (apiUrl.protocol === 'http:' && !['localhost', '127.0.0.1', '[::1]'].includes(apiUrl.hostname)) {
+    // 文字の先頭だけを見ると http://localhost.example.com のような別ホストを通してしまう
     problems.push('apiBaseUrl は https にしてください（http は手元の試験だけ）')
   }
   const cred = c.credential ?? { type: 'windows', target: 'revst-integration' }

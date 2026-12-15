@@ -59,6 +59,16 @@ test('設定: コメントを書け、足りない項目はまとめて知らせ
   assert.deepEqual(ok.datasets.map((d) => d.kind), ['daily-data', 'reservations'])
 })
 
+test('設定: http の接続先は localhost だけにする', () => {
+  const datasets = [{ kind: 'daily-data', file: 'd.csv', columns: {} }]
+  for (const apiBaseUrl of ['http://localhost:3001', 'http://127.0.0.1:3001', 'http://[::1]:3001']) {
+    assert.equal(validateConfig({ apiBaseUrl, datasets }, '/tmp/config.json').apiBaseUrl, apiBaseUrl)
+  }
+  for (const apiBaseUrl of ['http://localhost.example.com', 'http://127.0.0.1.example.com', 'http://example.com', 'ftp://example.com']) {
+    assert.throws(() => validateConfig({ apiBaseUrl, datasets }, '/tmp/config.json'), /https/)
+  }
+})
+
 test('個人情報らしい見出しを見分ける', () => {
   for (const h of ['宿泊者氏名', 'カナ氏名', '住所1', '電話番号', 'TEL', 'メールアドレス', 'OTA予約番号', '備考']) assert.ok(isPiiHeader(h), h)
   for (const h of ['予約番号', '受付日', '室数', '部屋タイプ', '経路']) assert.ok(!isPiiHeader(h), h)
