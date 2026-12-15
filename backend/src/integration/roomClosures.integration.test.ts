@@ -128,6 +128,28 @@ describeIntegration('販売可能室数・年度の起算月・先の日の予�
     expect(audits).toBe(2)
   })
 
+  it('同時登録では客室数を超える停止を作らない', async () => {
+    const create = () =>
+      request(app)
+        .post('/api/v1/settings/room-closures')
+        .set('Authorization', `Bearer ${tokens.manager}`)
+        .send({ hotelId: HOTEL, startDate: '2027-01-10', endDate: '2027-02-08', rooms: 20 })
+
+    const results = await Promise.all(Array.from({ length: 10 }, () => create()))
+
+    expect(results.filter((r) => r.status === 201)).toHaveLength(5)
+    expect(results.filter((r) => r.status === 400)).toHaveLength(5)
+    expect(
+      await prisma.roomClosure.count({
+        where: {
+          hotelId: HOTEL,
+          startDate: new Date('2027-01-10T00:00:00Z'),
+          endDate: new Date('2027-02-08T00:00:00Z'),
+        },
+      })
+    ).toBe(5)
+  })
+
   it('日次実績の稼働率・RevPAR は販売可能室数で割る。送った販売可能室数があればそれを使う', async () => {
     const res = await request(app)
       .post('/api/v1/imports/daily-data')
