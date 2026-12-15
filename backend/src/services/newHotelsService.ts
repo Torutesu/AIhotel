@@ -34,17 +34,25 @@ export async function createNewHotelService(input: CreateNewHotelInput, createdB
 
 /** 更新。更新前の値も返し、呼び出し側が監査ログの oldValue に使う */
 export async function updateNewHotelService(id: string, hotelId: string, data: UpdateNewHotelInput) {
-  const before = await prisma.newHotelOpening.findFirst({ where: { id, hotelId } })
-  if (!before) throw new NotFoundError('新規ホテル')
-  const result = await withDuplicateCheck(() => prisma.newHotelOpening.updateMany({
-    where: { id, hotelId },
-    // 実際に値を変えたときだけ人が管理する行にする。agent のままだと次回の収集で人の修正が上書きされる。
-    // 内容を変えずに保存しただけでは manual にしない（AI収集の更新を止めない）
-    data: { ...data, ...(before.source === 'agent' && hasChangedFields(before, data) ? { source: 'manual', sourceUrl: null } : {}) },
-  }))
-  if (result.count === 0) throw new NotFoundError('新規ホテル')
-  const after = await prisma.newHotelOpening.findUnique({ where: { id } })
-  return { before, after }
+  return prisma.$transaction(async (tx) => {
+    // 読んでから書くまで行をロックする（イベントと同じく、AI収集の更新が間に入ったら、
+    // 画面に残っていた古い値を「変更なし」と勘違いして書き戻さない）
+    const locked = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT "id" FROM "NewHotelOpening" WHERE "id" = ${id} AND "hotelId" = ${hotelId} FOR UPDATE
+    `
+    if (!locked[0]) throw new NotFoundError('新規ホテル')
+    const before = await tx.newHotelOpening.findFirst({ where: { id, hotelId } })
+    if (!before) throw new NotFoundError('新規ホテル')
+    const result = await withDuplicateCheck(() => tx.newHotelOpening.updateMany({
+      where: { id, hotelId },
+      // 実際に値を変えたときだけ人が管理する行にする。agent のままだと次回の収集で人の修正が上書きされる。
+      // 内容を変えずに保存しただけでは manual にしない（AI収集の更新を止めない）
+      data: { ...data, ...(before.source === 'agent' && hasChangedFields(before, data) ? { source: 'manual', sourceUrl: null } : {}) },
+    }))
+    if (result.count === 0) throw new NotFoundError('新規ホテル')
+    const after = await tx.newHotelOpening.findUnique({ where: { id } })
+    return { before, after }
+  })
 }
 
 export async function deleteNewHotelService(id: string, hotelId: string) {

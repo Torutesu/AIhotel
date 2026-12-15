@@ -117,6 +117,58 @@ describeIntegration('イベント取り込みの同時実行と編集の保護',
     expect(after).toMatchObject({ source: 'agent', sourceUrl: 'https://example.com/unchanged-event' })
   })
 
+  it('変更のないイベント保存の途中にAI更新が入っても、古い値で上書きしない', async () => {
+    const event = await prisma.event.create({
+      data: {
+        tenantId: TENANT,
+        hotelId: HOTEL,
+        name: '保存中にAI更新されるイベント',
+        type: 'festival',
+        startDate: new Date('2030-05-10T00:00:00Z'),
+        endDate: new Date('2030-05-11T00:00:00Z'),
+        description: '画面に残っている古い内容',
+        source: 'agent',
+        sourceUrl: 'https://example.com/before-refresh-event',
+      },
+    })
+    const servicePrisma = (await import('../lib/prisma.js')).prisma
+    type TxCallback = (tx: Prisma.TransactionClient) => Promise<unknown>
+    const mutablePrisma = servicePrisma as unknown as { $transaction: unknown }
+    const originalTransaction = mutablePrisma.$transaction
+    const callOriginalTransaction = originalTransaction as (fn: TxCallback) => Promise<unknown>
+    let externalRefresh: Promise<unknown> | null = null
+    mutablePrisma.$transaction = async (fn: TxCallback) => callOriginalTransaction.call(servicePrisma, async (tx) => {
+      const mutableEvent = tx.event as unknown as { updateMany: unknown }
+      const originalUpdateMany = mutableEvent.updateMany
+      const callOriginalUpdateMany = originalUpdateMany as (this: unknown, args: unknown) => Promise<unknown>
+      mutableEvent.updateMany = async (args: unknown) => {
+        if (!externalRefresh) {
+          externalRefresh = prisma.event.update({
+            where: { id: event.id },
+            data: { description: 'AIの新しい内容', sourceUrl: 'https://example.com/refreshed-event' },
+          })
+          // ロックが無ければこの更新が先に終わり、人の保存が古い値を後から書く順序になる
+          await Promise.race([externalRefresh, new Promise((resolve) => setTimeout(resolve, 100))])
+        }
+        return callOriginalUpdateMany.call(tx.event, args)
+      }
+      return fn(tx)
+    })
+
+    try {
+      await updateEvent(event.id, HOTEL, { description: '画面に残っている古い内容' })
+      expect(externalRefresh).not.toBeNull()
+      await externalRefresh
+      expect(await prisma.event.findUniqueOrThrow({ where: { id: event.id } })).toMatchObject({
+        description: 'AIの新しい内容',
+        source: 'agent',
+        sourceUrl: 'https://example.com/refreshed-event',
+      })
+    } finally {
+      mutablePrisma.$transaction = originalTransaction
+    }
+  })
+
   it('人の編集とエージェント保存が同時でも、人が直したイベントを上書きしない', async () => {
     const event = await prisma.event.create({
       data: {
@@ -243,6 +295,56 @@ describeIntegration('イベント取り込みの同時実行と編集の保護',
       rooms: 100,
     })
     expect(after).toMatchObject({ source: 'agent', sourceUrl: 'https://example.com/unchanged-hotel' })
+  })
+
+  it('変更のない新規ホテル保存の途中にAI更新が入っても、古い値で上書きしない', async () => {
+    const row = await prisma.newHotelOpening.create({
+      data: {
+        tenantId: TENANT,
+        hotelId: HOTEL,
+        name: '保存中にAI更新されるホテル',
+        openingDate: new Date('2030-07-01T00:00:00Z'),
+        rooms: 100,
+        source: 'agent',
+        sourceUrl: 'https://example.com/before-refresh-hotel',
+      },
+    })
+    const servicePrisma = (await import('../lib/prisma.js')).prisma
+    type TxCallback = (tx: Prisma.TransactionClient) => Promise<unknown>
+    const mutablePrisma = servicePrisma as unknown as { $transaction: unknown }
+    const originalTransaction = mutablePrisma.$transaction
+    const callOriginalTransaction = originalTransaction as (fn: TxCallback) => Promise<unknown>
+    let externalRefresh: Promise<unknown> | null = null
+    mutablePrisma.$transaction = async (fn: TxCallback) => callOriginalTransaction.call(servicePrisma, async (tx) => {
+      const mutableNewHotel = tx.newHotelOpening as unknown as { updateMany: unknown }
+      const originalUpdateMany = mutableNewHotel.updateMany
+      const callOriginalUpdateMany = originalUpdateMany as (this: unknown, args: unknown) => Promise<unknown>
+      mutableNewHotel.updateMany = async (args: unknown) => {
+        if (!externalRefresh) {
+          externalRefresh = prisma.newHotelOpening.update({
+            where: { id: row.id },
+            data: { rooms: 120, sourceUrl: 'https://example.com/refreshed-hotel' },
+          })
+          // ロックが無ければこの更新が先に終わり、人の保存が古い値を後から書く順序になる
+          await Promise.race([externalRefresh, new Promise((resolve) => setTimeout(resolve, 100))])
+        }
+        return callOriginalUpdateMany.call(tx.newHotelOpening, args)
+      }
+      return fn(tx)
+    })
+
+    try {
+      await updateNewHotel(row.id, HOTEL, { rooms: 100 })
+      expect(externalRefresh).not.toBeNull()
+      await externalRefresh
+      expect(await prisma.newHotelOpening.findUniqueOrThrow({ where: { id: row.id } })).toMatchObject({
+        rooms: 120,
+        source: 'agent',
+        sourceUrl: 'https://example.com/refreshed-hotel',
+      })
+    } finally {
+      mutablePrisma.$transaction = originalTransaction
+    }
   })
 
   it('人の編集とエージェント保存が同時でも、人が直した新規ホテルを上書きしない', async () => {

@@ -64,6 +64,12 @@ export async function updateEventService(id: string, hotelId: string, data: Upda
     // 既存行を読んでから別トランザクションで書くと、同時編集がどちらも古い終了日/開始日と突き合わせて
     // 期間を逆転させたり、人の修正をエージェント保存が上書きしたりする
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('event-write'), hashtext(${hotelId}))`
+    // 読んでから書くまで行をロックする。ロックしないと、AI収集の更新が間に入ったあとでも
+    // 画面に残っていた古い値を「変更なし」と勘違いして書き戻し、sourceUrl だけ新しい状態を残す
+    const locked = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT "id" FROM "Event" WHERE "id" = ${id} AND "hotelId" = ${hotelId} FOR UPDATE
+    `
+    if (!locked[0]) throw new NotFoundError('イベント')
     const existing = await tx.event.findFirst({ where: { id, hotelId } })
     if (!existing) throw new NotFoundError('イベント')
 
