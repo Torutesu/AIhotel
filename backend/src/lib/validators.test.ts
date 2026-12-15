@@ -15,6 +15,7 @@ import {
   competitorPricesQuerySchema,
   createPriceBoundSchema,
   analysisPreferenceSchema,
+  updateAnalysisPreferenceSchema,
   roomClosuresQuerySchema,
   groupBookingsQuerySchema,
 } from './validators.js'
@@ -415,7 +416,9 @@ describe('期間の逆転を拒否する', () => {
       reservationTypeView: 'reservation',
       includeBatch: true,
     }
-    expect(analysisPreferenceSchema.safeParse(analysis).success).toBe(false)
-    expect(analysisPreferenceSchema.safeParse({ ...analysis, dateFrom: '2026-09-01' }).success).toBe(true)
+    expect(updateAnalysisPreferenceSchema.safeParse({ hotelId, analysis }).success).toBe(false)
+    expect(updateAnalysisPreferenceSchema.safeParse({ hotelId, analysis: { ...analysis, dateFrom: '2026-09-01' } }).success).toBe(true)
+    // 保存済みの古い値は読める形に残す。期間だけの不正で表示項目などの設定まで消さない
+    expect(analysisPreferenceSchema.safeParse(analysis).success).toBe(true)
   })
 })

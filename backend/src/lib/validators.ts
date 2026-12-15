@@ -1307,22 +1307,22 @@ const crossAnalysisItemSchema = z.object({
   /** 「その他」の分析キー（マーケット・ソース・部屋タイプなど） */
   otherKey: z.enum(CROSS_KEY_VALUES).optional(),
 })
-export const analysisPreferenceSchema = z
-  .object({
-    dateFrom: importDateSchema,
-    dateTo: importDateSchema,
-    displayMode: z.enum(['table', 'graph']),
-    graphType: z.enum(['total', 'daily']),
-    channelAnalysis: crossAnalysisItemSchema,
-    regionAnalysis: crossAnalysisItemSchema,
-    groupAnalysis: crossAnalysisItemSchema,
-    cancelAnalysis: crossAnalysisItemSchema,
-    otherAnalysis: crossAnalysisItemSchema,
-    reservationTypeView: z.enum(['reservation', 'group']),
-    includeBatch: z.boolean(),
-  })
-  .refine((d) => d.dateFrom <= d.dateTo, { ...ifFieldsValid, path: ['dateTo'], message: '終了日は開始日以降にしてください' })
-export const updateAnalysisPreferenceSchema = z.object({ hotelId: entityIdSchema, analysis: analysisPreferenceSchema })
+export const analysisPreferenceSchema = z.object({
+  dateFrom: importDateSchema,
+  dateTo: importDateSchema,
+  displayMode: z.enum(['table', 'graph']),
+  graphType: z.enum(['total', 'daily']),
+  channelAnalysis: crossAnalysisItemSchema,
+  regionAnalysis: crossAnalysisItemSchema,
+  groupAnalysis: crossAnalysisItemSchema,
+  cancelAnalysis: crossAnalysisItemSchema,
+  otherAnalysis: crossAnalysisItemSchema,
+  reservationTypeView: z.enum(['reservation', 'group']),
+  includeBatch: z.boolean(),
+})
+export const updateAnalysisPreferenceSchema = z
+  .object({ hotelId: entityIdSchema, analysis: analysisPreferenceSchema })
+  .refine((d) => d.analysis.dateFrom <= d.analysis.dateTo, { ...ifFieldsValid, path: ['analysis', 'dateTo'], message: '終了日は開始日以降にしてください' })
 export type AnalysisPreference = z.infer<typeof analysisPreferenceSchema>
 export type UpdateAnalysisPreferenceInput = z.infer<typeof updateAnalysisPreferenceSchema>
 
