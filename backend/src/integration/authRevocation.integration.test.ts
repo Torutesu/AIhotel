@@ -189,6 +189,49 @@ describeIntegration('無効化・降格・テナント停止の即時反映（#7
     expect((await updateStrategy()).status).toBe(403)
   })
 
+  it('テナント停止とリフレッシュが重なっても、回転でできたトークンを残さない', async () => {
+    const { refreshToken } = await login()
+    const user = await prisma.user.findUniqueOrThrow({ where: { email: MANAGER_EMAIL } })
+    const stored = await prisma.refreshToken.findFirstOrThrow({
+      where: { userId: user.id, revokedAt: null },
+      orderBy: { createdAt: 'desc' },
+    })
+
+    // 回転が旧トークンの行ロックで待つ間に停止を始める。
+    // 停止が User をまたずに RefreshToken だけ消すと、削除の読み取り時点より後にできた新しいトークンを残す
+    let releaseLock!: () => void
+    let lockAcquired!: () => void
+    const acquired = new Promise<void>((resolve) => { lockAcquired = resolve })
+    const release = new Promise<void>((resolve) => { releaseLock = resolve })
+    const lockTx = prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`UPDATE "RefreshToken" SET "createdAt" = "createdAt" WHERE "id" = ${stored.id}`
+      lockAcquired()
+      await release
+    })
+    await acquired
+
+    try {
+      const { refreshTokenService } = await import('../services/authService.js')
+      const { updateTenantService } = await import('../services/tenantsService.js')
+      const refreshPromise = refreshTokenService(refreshToken)
+      await new Promise((resolve) => setTimeout(resolve, 200))
+      const suspendPromise = updateTenantService(TENANT, { isActive: false })
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      releaseLock()
+
+      const [refreshResult, suspendResult] = await Promise.allSettled([refreshPromise, suspendPromise])
+      await lockTx
+
+      expect(suspendResult.status).toBe('fulfilled')
+      if (refreshResult.status === 'rejected') {
+        expect((refreshResult.reason as { statusCode?: number }).statusCode).toBe(401)
+      }
+      expect(await prisma.refreshToken.count({ where: { userId: user.id, revokedAt: null } })).toBe(0)
+    } finally {
+      releaseLock()
+    }
+  })
+
   it('テナントを停止すると、アクセストークン・リフレッシュ・ログインのすべてが失敗する', async () => {
     const { accessToken, refreshToken } = await login()
 

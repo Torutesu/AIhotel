@@ -6,6 +6,7 @@ import { hashPassword } from '../lib/auth.js'
 import { DEFAULT_WEEKEND_DAYS, todayJst } from '../lib/date.js'
 import { BadRequestError, ConflictError, NotFoundError } from '../middlewares/errorHandler.js'
 import { generateTemporaryPassword } from './usersService.js'
+import { lockTenantUsersForSessionRevocation } from './sessionRevocation.js'
 import { populateDemoHotelData } from './demoDataService.js'
 import { logger } from '../utils/logger.js'
 
@@ -217,8 +218,11 @@ export async function updateTrialService(
         ...(trialExpiresAt && { trialExpiresAt }),
       },
     })
-    // 停止したら、ログイン中の端末もすぐに切る
-    if (input.isActive === false) await tx.refreshToken.deleteMany({ where: { tenantId: id } })
+    // 停止したら、ログイン中の端末もすぐに切る。回転と同じく User → RefreshToken の順で直列化する
+    if (input.isActive === false) {
+      await lockTenantUsersForSessionRevocation(tx, id)
+      await tx.refreshToken.deleteMany({ where: { tenantId: id } })
+    }
   })
   return { before, after: toTrialSummary(await findTrial(id), now) }
 }
@@ -249,13 +253,15 @@ export async function resetTrialPasswordService(id: string): Promise<{ trial: Tr
  * ロック順にしておかないと、トークンを持った削除がユーザーを待ち、ユーザーを持った回転がトークンを待って行き詰まる
  */
 async function deleteTenantCompletely(tenantId: string): Promise<void> {
-  await prisma.$transaction([
-    prisma.user.deleteMany({ where: { tenantId } }),
+  await prisma.$transaction(async (tx) => {
+    // 停止処理は Tenant → User の順でロックする。削除も最初に Tenant を押さえ、互いに待ち合わないようにする
+    await tx.$executeRaw`SELECT 1 FROM "Tenant" WHERE "id" = ${tenantId} FOR UPDATE`
+    await tx.user.deleteMany({ where: { tenantId } })
     // ユーザーの削除で消えるのが正筋だが、tenantId だけが残る不整合データがあっても確実に消す
-    prisma.refreshToken.deleteMany({ where: { tenantId } }),
-    prisma.auditLog.deleteMany({ where: { tenantId } }),
-    prisma.tenant.delete({ where: { id: tenantId } }),
-  ])
+    await tx.refreshToken.deleteMany({ where: { tenantId } })
+    await tx.auditLog.deleteMany({ where: { tenantId } })
+    await tx.tenant.delete({ where: { id: tenantId } })
+  })
 }
 
 export async function deleteTrialService(id: string): Promise<TrialSummary> {

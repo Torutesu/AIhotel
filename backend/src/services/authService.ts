@@ -136,6 +136,21 @@ export function isTrialExpired(
 export const TRIAL_EXPIRED_MESSAGE =
   'トライアル期間が終了しました。延長をご希望の場合は担当者にお問い合わせください'
 
+function assertTenantCanRefresh(
+  tenant: { isActive: boolean; trialExpiresAt: Date | null; ipRestrictionEnabled: boolean; ipAllowlist: unknown } | null,
+  clientIp?: string
+): void {
+  if (tenant && !tenant.isActive) {
+    throw new ApiError(401, 'このアカウントは現在利用できません')
+  }
+  if (isTrialExpired(tenant)) {
+    throw new ApiError(401, TRIAL_EXPIRED_MESSAGE)
+  }
+  if (isBlockedByIpRestriction(tenant, clientIp)) {
+    throw new ApiError(403, IP_NOT_ALLOWED_MESSAGE)
+  }
+}
+
 /**
  * アクセストークンの主体を DB の現在の状態で解決する（#78）。
  *
@@ -570,17 +585,8 @@ export async function refreshTokenService(refreshToken: string, clientIp?: strin
     throw new ApiError(401, 'このアカウントは無効化されています')
   }
 
-  // テナントの契約停止中はトークンを更新させない（#78）
-  if (storedToken.user.tenant && !storedToken.user.tenant.isActive) {
-    throw new ApiError(401, 'このアカウントは現在利用できません')
-  }
-  if (isTrialExpired(storedToken.user.tenant)) {
-    throw new ApiError(401, TRIAL_EXPIRED_MESSAGE)
-  }
-  // IP 制限（#12）: 許可リスト外ではトークンを更新させない
-  if (isBlockedByIpRestriction(storedToken.user.tenant, clientIp)) {
-    throw new ApiError(403, IP_NOT_ALLOWED_MESSAGE)
-  }
+  // テナントの契約停止・期限切れ・IP 制限ではトークンを更新させない（#78, #12）
+  assertTenantCanRefresh(storedToken.user.tenant, clientIp)
 
   const tokens = await prisma.$transaction(async (tx) => {
     // 無効化・パスワード変更・MFAリセットは User を書き換えてから RefreshToken を消す。
@@ -588,6 +594,19 @@ export async function refreshTokenService(refreshToken: string, clientIp?: strin
     const active = await lockUserForSessionMutation(tx, storedToken.userId)
     if (!active) {
       throw new ApiError(401, 'このアカウントは無効化されています')
+    }
+
+    // 停止処理は User 行を押さえてから RefreshToken を消す。ここでテナントを読み直せば、
+    // 停止が先に確定していた回転を通さず、回転が先なら停止側の削除が新しいトークンも拾える
+    if (storedToken.user.tenantId) {
+      const tenant = await tx.tenant.findUnique({
+        where: { id: storedToken.user.tenantId },
+        select: { isActive: true, trialExpiresAt: true, ipRestrictionEnabled: true, ipAllowlist: true },
+      })
+      if (!tenant) {
+        throw new ApiError(401, 'このアカウントは現在利用できません')
+      }
+      assertTenantCanRefresh(tenant, clientIp)
     }
 
     // revokedAt: null を条件に含めることで、同時に届いた2本目のリフレッシュ要求は

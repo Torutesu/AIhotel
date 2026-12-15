@@ -1,6 +1,7 @@
 import { prisma } from '../lib/prisma.js'
 import { ConflictError, NotFoundError } from '../middlewares/errorHandler.js'
 import type { CreateTenantInput, UpdateTenantInput } from '../lib/validators.js'
+import { lockTenantUsersForSessionRevocation } from './sessionRevocation.js'
 
 // テナント（顧客企業）の管理（#81）。運営（PLATFORM_ADMIN）専用 API から呼ぶ。
 // Tenant はテナント分離の最上位なので tenantId を持たない。
@@ -64,6 +65,7 @@ export async function updateTenantService(id: string, input: UpdateTenantInput) 
   const after = await prisma.$transaction(async (tx) => {
     const updated = await tx.tenant.update({ where: { id }, data: input })
     if (input.isActive === false) {
+      await lockTenantUsersForSessionRevocation(tx, id)
       await tx.refreshToken.deleteMany({ where: { tenantId: id } })
     }
     return updated
