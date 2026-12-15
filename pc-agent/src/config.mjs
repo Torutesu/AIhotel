@@ -66,6 +66,52 @@ export function stripJsonComments(text) {
 }
 
 /**
+ * 列の対応表の1項目の形を確かめる。実行時に TypeError になったり、map の typo を黙って無視したりしないようにする
+ * @param {unknown} spec
+ * @param {string} label
+ * @param {string[]} problems
+ */
+function validateColumnSpec(spec, label, problems) {
+  if (typeof spec === 'string') {
+    if (spec.trim() === '') problems.push(`${label} は空文字にできません`)
+    return
+  }
+  if (!spec || typeof spec !== 'object' || Array.isArray(spec)) {
+    problems.push(`${label} は列の名前・{ "column": "列" }・{ "concat": [...] }・{ "sum": [...] }・{ "value": 値 } のどれかにしてください`)
+    return
+  }
+  const o = /** @type {Record<string, any>} */ (spec)
+  const kindKeys = ['column', 'concat', 'sum', 'value']
+  const kinds = kindKeys.filter((key) => Object.prototype.hasOwnProperty.call(o, key))
+  if (kinds.length !== 1) {
+    problems.push(`${label} には column・concat・sum・value のどれか1つを書いてください`)
+    return
+  }
+  const kind = kinds[0]
+  const allowed = /** @type {Record<string, string[]>} */ ({
+    column: ['column', 'map', 'default'],
+    concat: ['concat', 'separator'],
+    sum: ['sum'],
+    value: ['value'],
+  })[kind]
+  const extra = Object.keys(o).filter((key) => !allowed.includes(key))
+  if (extra.length > 0) problems.push(`${label} の ${extra.join('・')} は使えない項目です`)
+  if (kind === 'column') {
+    if (typeof o.column !== 'string' || o.column.trim() === '') problems.push(`${label}.column は列の名前か #番号を文字列で書いてください`)
+    if (o.map !== undefined && (!o.map || typeof o.map !== 'object' || Array.isArray(o.map))) problems.push(`${label}.map は対応表（オブジェクト）にしてください`)
+  }
+  if (kind === 'concat' || kind === 'sum') {
+    const values = o[kind]
+    if (!Array.isArray(values) || values.length === 0 || !values.every((v) => typeof v === 'string' && v.trim() !== '')) {
+      problems.push(`${label}.${kind} は列の文字列を1つ以上並べた配列にしてください`)
+    }
+  }
+  if (kind === 'concat' && o.separator !== undefined && typeof o.separator !== 'string') {
+    problems.push(`${label}.separator は文字列にしてください`)
+  }
+}
+
+/**
  * @param {unknown} raw
  * @param {string} configPath
  * @returns {AgentConfig}
@@ -132,12 +178,37 @@ export function validateConfig(raw, configPath) {
     if (seen.has(d?.kind)) problems.push(`${where}: ${d?.kind} が2回あります`)
     seen.add(d?.kind)
     if (typeof d?.file !== 'string' || d.file === '') problems.push(`${where}.file（CSV のファイル名。* が使えます）を書いてください`)
-    if (!d?.columns || typeof d.columns !== 'object') problems.push(`${where}.columns（列の対応表）を書いてください`)
+    if (!d?.columns || typeof d.columns !== 'object' || Array.isArray(d.columns)) {
+      problems.push(`${where}.columns（列の対応表）を書いてください`)
+    } else {
+      for (const [target, spec] of Object.entries(d.columns)) validateColumnSpec(spec, `${where}.columns.${target}`, problems)
+    }
     if (d?.encoding && !['utf-8', 'shift_jis', 'auto'].includes(d.encoding)) problems.push(`${where}.encoding は utf-8・shift_jis・auto のどれかにしてください`)
     if (d?.mode && !['replace', 'upsert'].includes(d.mode)) problems.push(`${where}.mode は replace か upsert にしてください`)
     if (d?.required !== undefined && typeof d.required !== 'boolean') problems.push(`${where}.required は true か false にしてください`)
     if (d?.headerRow !== undefined && (!Number.isInteger(d.headerRow) || d.headerRow < 0)) problems.push(`${where}.headerRow は0以上の整数にしてください`)
     if (d?.delimiter !== undefined && (typeof d.delimiter !== 'string' || d.delimiter.length !== 1)) problems.push(`${where}.delimiter は1文字にしてください`)
+    if (d?.skip !== undefined) {
+      if (!Array.isArray(d.skip)) {
+        problems.push(`${where}.skip は条件の配列にしてください`)
+      } else {
+        for (const [j, rule] of d.skip.entries()) {
+          const label = `${where}.skip[${j}]`
+          if (!rule || typeof rule !== 'object' || Array.isArray(rule)) {
+            problems.push(`${label} は { "column": "状態", "equals": ["仮"] } の形にしてください`)
+            continue
+          }
+          const r = /** @type {Record<string, any>} */ (rule)
+          if (typeof r.column !== 'string' || r.column.trim() === '') problems.push(`${label}.column は列の名前か #番号を文字列で書いてください`)
+          if (r.equals !== undefined && (!Array.isArray(r.equals) || !r.equals.every((v) => typeof v === 'string'))) {
+            problems.push(`${label}.equals は文字列の配列にしてください`)
+          }
+          if (r.empty !== undefined && typeof r.empty !== 'boolean') problems.push(`${label}.empty は true か false にしてください`)
+          const hasEquals = Array.isArray(r.equals) && r.equals.length > 0
+          if (!hasEquals && r.empty !== true) problems.push(`${label} には equals か empty: true を書いてください`)
+        }
+      }
+    }
     if (d?.window !== undefined) {
       if (!d.window || typeof d.window !== 'object') {
         problems.push(`${where}.window は { "pastDays": 7, "futureDays": 365 } の形にしてください`)

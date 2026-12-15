@@ -116,6 +116,67 @@ test('設定: フォルダ・業務日付・CSVの形の誤りを起動前に止
   assert.equal(ok.datasets[0].window?.futureDays, 180)
 })
 
+test('設定: 送らない条件の形の誤りを起動前に止める', () => {
+  const base = { kind: 'reservations', file: 'r.csv', columns: {} }
+  for (const skip of [
+    { column: '状態', equals: ['仮'] },
+    [{}],
+    [{ equals: ['仮'] }],
+    [{ column: '状態' }],
+    [{ column: '状態', equals: '仮' }],
+    [{ column: '状態', equals: [] }],
+    [{ column: '状態', equals: ['仮'], empty: 'false' }],
+  ]) {
+    assert.throws(
+      () => validateConfig({ apiBaseUrl: 'https://stg.example.com', datasets: [{ ...base, skip }] }, '/tmp/config.json'),
+      /skip/
+    )
+  }
+  const ok = validateConfig(
+    { apiBaseUrl: 'https://stg.example.com', datasets: [{ ...base, skip: [{ column: '状態', equals: ['仮'] }, { column: '枝番', empty: true }] }] },
+    '/tmp/config.json'
+  )
+  assert.equal(ok.datasets[0].skip?.length, 2)
+})
+
+test('設定: 列の対応表の形の誤りを起動前に止める', () => {
+  const base = { kind: 'reservations', file: 'r.csv' }
+  for (const columns of [
+    { bookedDate: 1 },
+    { bookedDate: {} },
+    { bookedDate: { column: '受付日', concat: ['受付日'] } },
+    { bookedDate: { column: '' } },
+    { bookedDate: { concat: '受付日' } },
+    { bookedDate: { concat: [] } },
+    { bookedDate: { concat: ['予約番号', 2] } },
+    { bookedDate: { sum: ['大人', ''] } },
+    { bookedDate: { column: '経路', map: 'RAKUTEN' } },
+    { bookedDate: { column: '経路', mapping: { 楽天: 'RAKUTEN' } } },
+  ]) {
+    assert.throws(
+      () => validateConfig({ apiBaseUrl: 'https://stg.example.com', datasets: [{ ...base, columns }] }, '/tmp/config.json'),
+      /columns/
+    )
+  }
+  const ok = validateConfig(
+    {
+      apiBaseUrl: 'https://stg.example.com',
+      datasets: [{
+        ...base,
+        columns: {
+          bookedDate: '受付日',
+          reservationCode: { concat: ['予約番号', '枝番'], separator: '-' },
+          guests: { sum: ['大人', '子供'] },
+          channel: { column: '経路', map: { 楽天: 'RAKUTEN' }, default: 'OTHER' },
+          rooms: { value: 1 },
+        },
+      }],
+    },
+    '/tmp/config.json'
+  )
+  assert.equal(Object.keys(ok.datasets[0].columns).length, 5)
+})
+
 test('個人情報らしい見出しを見分ける', () => {
   for (const h of ['宿泊者氏名', 'カナ氏名', '住所1', '電話番号', 'TEL', 'メールアドレス', 'OTA予約番号', '備考']) assert.ok(isPiiHeader(h), h)
   for (const h of ['予約番号', '受付日', '室数', '部屋タイプ', '経路']) assert.ok(!isPiiHeader(h), h)
