@@ -33,6 +33,23 @@ describeIntegration('初期設定（#13）', () => {
   }
   const item = (s: Awaited<ReturnType<typeof status>>, key: string) => s.items.find((i) => i.key === key)!
 
+  async function holdHotelRowLock(hotelId: string, deactivate = false) {
+    let releaseLock!: () => void
+    let lockAcquired!: () => void
+    const acquired = new Promise<void>((resolve) => { lockAcquired = resolve })
+    const release = new Promise<void>((resolve) => { releaseLock = resolve })
+    const lockTx = prisma.$transaction(async (tx) => {
+      const locked = deactivate
+        ? await tx.$executeRaw`UPDATE "Hotel" SET "isActive" = false WHERE "id" = ${hotelId}`
+        : await tx.$executeRaw`UPDATE "Hotel" SET "name" = "name" WHERE "id" = ${hotelId}`
+      if (locked !== 1) throw new Error(`行ロックの対象が ${locked} 件でした`)
+      lockAcquired()
+      await release
+    })
+    await Promise.race([acquired, lockTx])
+    return { lockTx, releaseLock }
+  }
+
   async function cleanup() {
     const users = await prisma.user.findMany({ where: { email: { startsWith: PREFIX } }, select: { id: true } })
     await prisma.auditLog.deleteMany({
@@ -130,6 +147,54 @@ describeIntegration('初期設定（#13）', () => {
     expect(s.ready).toBe(true)
     // 予算は任意なので、未登録でも ready に影響しない
     expect(item(s, 'budget').done).toBe(false)
+  })
+
+  it('ホテルの同時更新では、監査ログへ渡す更新前が実際の直前の値になる', async () => {
+    const hotelId = `${PREFIX}-hotel-update-race`
+    await prisma.hotel.create({ data: { id: hotelId, tenantId: TENANT, name: '更新前のホテル', totalRooms: 10 } })
+    const { lockTx, releaseLock } = await holdHotelRowLock(hotelId)
+
+    try {
+      const first = request(app).put(`/api/v1/hotels/${hotelId}`).set(auth('admin')).send({ name: 'ホテル更新A' }).then((res) => res)
+      const second = request(app).put(`/api/v1/hotels/${hotelId}`).set(auth('admin')).send({ name: 'ホテル更新B' }).then((res) => res)
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      releaseLock()
+      const results = await Promise.all([first, second])
+      await lockTx
+
+      expect(results.map((res) => res.status)).toEqual([200, 200])
+      const audits = await prisma.auditLog.findMany({
+        where: { entity: 'Hotel', entityId: hotelId, action: 'UPDATE' },
+      })
+      expect(audits).toHaveLength(2)
+      const beforeNames = audits.map((log) => (log.oldValue as { name?: string } | null)?.name)
+      expect(beforeNames.filter((name) => name === '更新前のホテル')).toHaveLength(1)
+      expect(beforeNames.filter((name) => name === 'ホテル更新A' || name === 'ホテル更新B')).toHaveLength(1)
+    } finally {
+      releaseLock()
+      await lockTx.catch(() => undefined)
+    }
+  })
+
+  it('ホテル削除と更新が重なっても、削除済みホテルを更新しない', async () => {
+    const hotelId = `${PREFIX}-hotel-delete-race`
+    await prisma.hotel.create({ data: { id: hotelId, tenantId: TENANT, name: '削除するホテル', totalRooms: 10 } })
+    const { lockTx, releaseLock } = await holdHotelRowLock(hotelId, true)
+
+    try {
+      const updating = request(app).put(`/api/v1/hotels/${hotelId}`).set(auth('admin')).send({ name: '削除後の更新' }).then((res) => res)
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      releaseLock()
+      const res = await updating
+      await lockTx
+
+      expect(res.status, JSON.stringify(res.body)).toBe(404)
+      const stored = await prisma.hotel.findUniqueOrThrow({ where: { id: hotelId } })
+      expect(stored).toMatchObject({ isActive: false, name: '削除するホテル' })
+    } finally {
+      releaseLock()
+      await lockTx.catch(() => undefined)
+    }
   })
 
   describe('連携先の記録（#13）', () => {

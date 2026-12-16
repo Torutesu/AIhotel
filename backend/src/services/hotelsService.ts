@@ -143,20 +143,39 @@ export async function updateHotelService(
     municipalityCode: string | null
     marketArea: string | null
   }>
-): Promise<Hotel> {
-  const hotel = await prisma.hotel.update({
-    where: { id },
-    data,
+): Promise<{ before: Hotel; after: Hotel }> {
+  return prisma.$transaction(async (tx) => {
+    // 同時更新・削除を待ってから読み直し、監査ログへ渡す更新前を実際の直前の値にする。
+    // 削除が先に確定した場合は、ロック待ちのあと WHERE を評価し直して対象から外れる
+    const rows = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT "id" FROM "Hotel" WHERE "id" = ${id} AND "isActive" = true FOR UPDATE
+    `
+    if (rows.length === 0) throw new NotFoundError('ホテル')
+
+    const before = await tx.hotel.findUniqueOrThrow({ where: { id } })
+    const after = await tx.hotel.update({
+      where: { id },
+      data,
+    })
+    return { before, after }
   })
-  return hotel
 }
 
 /**
  * ホテルを削除（論理削除）
  */
-export async function deleteHotelService(id: string): Promise<void> {
-  await prisma.hotel.update({
-    where: { id },
-    data: { isActive: false },
+export async function deleteHotelService(id: string): Promise<Hotel> {
+  return prisma.$transaction(async (tx) => {
+    const rows = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT "id" FROM "Hotel" WHERE "id" = ${id} AND "isActive" = true FOR UPDATE
+    `
+    if (rows.length === 0) throw new NotFoundError('ホテル')
+
+    const before = await tx.hotel.findUniqueOrThrow({ where: { id } })
+    await tx.hotel.update({
+      where: { id },
+      data: { isActive: false },
+    })
+    return before
   })
 }

@@ -78,20 +78,19 @@ export const createHotel = asyncHandler(async (req: Request, res: Response) => {
  * PUT /api/v1/hotels/:id
  */
 export const updateHotel = asyncHandler(async (req: Request, res: Response) => {
-  const before = await getHotelByIdService(req.params.id)
-  const hotel = await updateHotelService(req.params.id, req.body)
+  const { before, after } = await updateHotelService(req.params.id, req.body)
   await writeAuditLog({
-    tenantId: hotel.tenantId,
+    tenantId: after.tenantId,
     userId: req.user!.userId,
     action: 'UPDATE',
     entity: 'Hotel',
-    entityId: hotel.id,
+    entityId: after.id,
     oldValue: before,
     newValue: req.body,
     ipAddress: req.ip,
     userAgent: req.headers['user-agent'],
   })
-  sendSuccess(res, hotel)
+  sendSuccess(res, after)
 })
 
 /**
@@ -99,8 +98,7 @@ export const updateHotel = asyncHandler(async (req: Request, res: Response) => {
  * DELETE /api/v1/hotels/:id
  */
 export const deleteHotel = asyncHandler(async (req: Request, res: Response) => {
-  const before = await getHotelByIdService(req.params.id)
-  await deleteHotelService(req.params.id)
+  const before = await deleteHotelService(req.params.id)
   await writeAuditLog({
     tenantId: before.tenantId,
     userId: req.user!.userId,
