@@ -153,7 +153,13 @@ export async function updateUserService(
       const tenantId = actor.tenantId ?? '__no_tenant__'
       await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${id} AND "tenantId" = ${tenantId} FOR UPDATE`
     }
-    const before = await tx.user.findUniqueOrThrow({ where: { id } })
+    const before = await tx.user.findFirst({
+      where: {
+        id,
+        ...(!isPlatformAdmin && { tenantId: actor.tenantId ?? '__no_tenant__' }),
+      },
+    })
+    if (!before) throw new NotFoundError('ユーザー')
     if (before.role !== initial.role) {
       throw new ConflictError('別の操作でユーザーのロールが変わりました。画面を読み込み直してからやり直してください')
     }
