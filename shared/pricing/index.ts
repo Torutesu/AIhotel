@@ -15,7 +15,7 @@ export interface RoomTypeTotal {
   roomTypeId: string
   /** 室料の有無に関係ない販売室数（部屋の構成比用） */
   soldRooms: number
-  /** 室料が分かる行だけの売上 */
+  /** 室数と室料が分かる行だけの売上（室数不明の売上はADRに使えない） */
   revenue: number
   /** 室料が分かる行だけの販売室数（ADR用） */
   revenueSoldRooms: number
@@ -30,7 +30,7 @@ export function roomTypeTotalsFrom(
     const total = byType.get(row.roomTypeId) ?? { roomTypeId: row.roomTypeId, soldRooms: 0, revenue: 0, revenueSoldRooms: 0 }
     const soldRooms = row.soldRooms ?? 0
     total.soldRooms += soldRooms
-    if (row.revenue != null) {
+    if (row.revenue != null && row.soldRooms != null) {
       total.revenue += row.revenue
       total.revenueSoldRooms += soldRooms
     }

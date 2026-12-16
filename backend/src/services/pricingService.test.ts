@@ -89,6 +89,15 @@ describe('roomTypeTotalsFrom', () => {
       { roomTypeId: 'b', soldRooms: 10, revenue: 0, revenueSoldRooms: 10 },
     ])
   })
+
+  it('室数の分からない室料はADRの分子に入れない', () => {
+    expect(roomTypeTotalsFrom([
+      { roomTypeId: 'a', soldRooms: 10, revenue: 100_000 },
+      { roomTypeId: 'a', soldRooms: null, revenue: 50_000 },
+    ])).toEqual([
+      { roomTypeId: 'a', soldRooms: 10, revenue: 100_000, revenueSoldRooms: 10 },
+    ])
+  })
 })
 
 describe('roomTypeMixFrom', () => {
