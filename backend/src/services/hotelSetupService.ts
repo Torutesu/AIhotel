@@ -1,4 +1,4 @@
-import type { IntegrationKind, IntegrationStatus } from '@prisma/client'
+import type { IntegrationKind, IntegrationStatus, Prisma } from '@prisma/client'
 import { prisma } from '../lib/prisma.js'
 import { BadRequestError, NotFoundError } from '../middlewares/errorHandler.js'
 
@@ -10,6 +10,11 @@ import { BadRequestError, NotFoundError } from '../middlewares/errorHandler.js'
 
 export async function listIntegrationsService(hotelId: string) {
   return prisma.hotelIntegration.findMany({ where: { hotelId }, orderBy: { kind: 'asc' } })
+}
+
+async function lockHotelIntegration(tx: Prisma.TransactionClient, hotelId: string, kind: IntegrationKind): Promise<void> {
+  const key = `${hotelId}:${kind}`
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('hotel-integration-write'), hashtext(${key}))`
 }
 
 export async function upsertIntegrationService(
@@ -26,9 +31,6 @@ export async function upsertIntegrationService(
   const hotel = await prisma.hotel.findFirst({ where: { id: input.hotelId, isActive: true } })
   if (!hotel) throw new NotFoundError('ホテル')
 
-  const before = await prisma.hotelIntegration.findUnique({
-    where: { hotelId_kind: { hotelId: input.hotelId, kind: input.kind } },
-  })
   const values = {
     product: input.product,
     connectionMethod: input.connectionMethod ?? null,
@@ -36,19 +38,29 @@ export async function upsertIntegrationService(
     note: input.note ?? null,
     updatedByUserId,
   }
-  const after = await prisma.hotelIntegration.upsert({
-    where: { hotelId_kind: { hotelId: input.hotelId, kind: input.kind } },
-    update: values,
-    create: { tenantId: hotel.tenantId, hotelId: input.hotelId, kind: input.kind, ...values },
+  return prisma.$transaction(async (tx) => {
+    // 同じ種別の保存・削除を直列化し、監査ログの種別と更新前の値を実際の書き込みに合わせる
+    await lockHotelIntegration(tx, input.hotelId, input.kind)
+    const before = await tx.hotelIntegration.findUnique({
+      where: { hotelId_kind: { hotelId: input.hotelId, kind: input.kind } },
+    })
+    const after = await tx.hotelIntegration.upsert({
+      where: { hotelId_kind: { hotelId: input.hotelId, kind: input.kind } },
+      update: values,
+      create: { tenantId: hotel.tenantId, hotelId: input.hotelId, kind: input.kind, ...values },
+    })
+    return { before, after }
   })
-  return { before, after }
 }
 
 export async function deleteIntegrationService(hotelId: string, kind: IntegrationKind) {
-  const existing = await prisma.hotelIntegration.findUnique({ where: { hotelId_kind: { hotelId, kind } } })
-  if (!existing) throw new NotFoundError('連携先')
-  await prisma.hotelIntegration.deleteMany({ where: { hotelId, kind } })
-  return existing
+  return prisma.$transaction(async (tx) => {
+    await lockHotelIntegration(tx, hotelId, kind)
+    const existing = await tx.hotelIntegration.findUnique({ where: { hotelId_kind: { hotelId, kind } } })
+    if (!existing) throw new NotFoundError('連携先')
+    await tx.hotelIntegration.deleteMany({ where: { hotelId, kind } })
+    return existing
+  })
 }
 
 // ======================================
