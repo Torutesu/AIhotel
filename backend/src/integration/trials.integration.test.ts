@@ -223,6 +223,44 @@ describeIntegration('トライアル（デモ）アカウント', () => {
     }
   })
 
+  it('同時に延長しても、後から入った延長はロック取得後の期限から数える', async () => {
+    const id = `${PREFIX}-trial-extend-race`
+    createdTrialIds.push(id)
+    const now = new Date()
+    const initialExpiresAt = new Date(now.getTime() + 10 * DAY_MS)
+    await prisma.tenant.create({
+      data: { id, code: id, name: '同時延長の競合', trialKind: 'DEALER', trialExpiresAt: initialExpiresAt },
+    })
+    const { updateTrialService } = await import('../services/trialsService.js')
+
+    // 先に Tenant 行をロックし、2件とも同じ期限を読んでから書き込みを待つ順序を作る
+    let releaseLock!: () => void
+    let lockAcquired!: () => void
+    const acquired = new Promise<void>((resolve) => { lockAcquired = resolve })
+    const release = new Promise<void>((resolve) => { releaseLock = resolve })
+    const lockTx = prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`UPDATE "Tenant" SET "updatedAt" = "updatedAt" WHERE "id" = ${id}`
+      lockAcquired()
+      await release
+    })
+    await acquired
+
+    try {
+      const first = updateTrialService(id, { extendDays: 10 }, now)
+      const second = updateTrialService(id, { extendDays: 5 }, now)
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      releaseLock()
+      await Promise.all([first, second])
+      await lockTx
+
+      const tenant = await prisma.tenant.findUniqueOrThrow({ where: { id } })
+      expect(tenant.trialExpiresAt?.getTime()).toBe(initialExpiresAt.getTime() + 15 * DAY_MS)
+    } finally {
+      releaseLock()
+      await lockTx.catch(() => undefined)
+    }
+  })
+
   it('削除するとテナントとデモデータが消え、期限から30日たったものは日次の掃除で消える', async () => {
     const created = (await createTrial({ name: `${PREFIX} 削除D`, kind: 'DEALER' })).body.data
     const a = created.trial
