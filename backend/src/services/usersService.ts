@@ -92,8 +92,14 @@ export async function updateUserService(
   const isPlatformAdmin = actor.role === 'PLATFORM_ADMIN'
 
   return prisma.$transaction(async (tx) => {
-    // 更新前の値は行ロックを取ってから読む。先に読むと、ロック待ちの間の変更が監査ログの oldValue に反映されない
-    await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${id} FOR UPDATE`
+    // 更新前の値は行ロックを取ってから読む。先に読むと、ロック待ちの間の変更が監査ログの oldValue に反映されない。
+    // 他テナントの利用者はロックも取らない（存在を判別させず、無関係の行を止めない）
+    if (isPlatformAdmin) {
+      await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${id} FOR UPDATE`
+    } else {
+      const tenantId = actor.tenantId ?? '__no_tenant__'
+      await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${id} AND "tenantId" = ${tenantId} FOR UPDATE`
+    }
 
     // 運営以外はテナント条件を必ず付ける（ADMIN も例外ではない — #62）。
     // 該当なしは 403 ではなく 404 にして
