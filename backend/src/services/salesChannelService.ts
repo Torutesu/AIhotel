@@ -22,8 +22,16 @@ async function loadHotel(db: SalesChannelDb, hotelId: string) {
 }
 
 async function ensureCodeFree(db: SalesChannelDb, hotelId: string, code: string, excludeId?: string) {
-  const dup = await db.salesChannel.findFirst({ where: { hotelId, code, ...(excludeId ? { id: { not: excludeId } } : {}) }, select: { id: true } })
-  if (dup) throw new BadRequestError('同じチャネルが登録されています', [{ field: 'code', message: `${code} は登録済みです` }])
+  // 予約明細・実績の channel は大文字小文字を区別せずに引くので、Rakuten/RAKUTEN のような重複も作らない。
+  // Prisma の insensitive は PostgreSQL の ILIKE になり、_ や % をワイルドカードにするため JS で完全一致を比べる
+  const normalized = code.toUpperCase()
+  const existing = await db.salesChannel.findMany({
+    where: { hotelId, ...(excludeId ? { id: { not: excludeId } } : {}) },
+    select: { code: true },
+  })
+  if (existing.some((channel) => channel.code.toUpperCase() === normalized)) {
+    throw new BadRequestError('同じチャネルが登録されています', [{ field: 'code', message: `${code} は登録済みです` }])
+  }
 }
 
 async function lockSalesChannels(tx: Prisma.TransactionClient, hotelId: string): Promise<void> {
@@ -74,12 +82,34 @@ export async function deleteSalesChannelService(id: string, hotelId: string) {
   })
 }
 
-/** channel の値 → マスタ（code と表示名のどちらでも当てる。大文字小文字は区別しない） */
+/** channel の値 → マスタ（code と表示名のどちらでも当てる。大文字小文字は区別しない。code を表示名より先に当てる） */
 export function channelLookup(channels: Array<{ code: string; name: string; category: string | null; commissionRate: number | null }>) {
-  const map = new Map<string, (typeof channels)[number]>()
-  for (const c of channels) {
-    map.set(c.name.trim().toUpperCase(), c)
-    map.set(c.code.trim().toUpperCase(), c)
+  type Entry = { channel: (typeof channels)[number]; ambiguous: boolean }
+  const codes = new Map<string, Entry>()
+  const names = new Map<string, Entry>()
+  const add = (map: Map<string, Entry>, key: string, channel: (typeof channels)[number]) => {
+    const existing = map.get(key)
+    if (existing) existing.ambiguous = true
+    else map.set(key, { channel, ambiguous: false })
   }
-  return (value: string) => map.get(value.trim().toUpperCase())
+  for (const c of channels) {
+    add(codes, c.code.trim().toUpperCase(), c)
+    add(names, c.name.trim().toUpperCase(), c)
+  }
+  // 表示名が別チャネルの code と同じでも、code を書いた行が code 側へ行くようにする。
+  // 大文字小文字だけの違いで重複していても、完全一致した code・表示名は一意に当てる。
+  // 完全一致しない大小違いや同じ表示名は後勝ちで別チャネルにしない
+  // （曖昧な指定はエラーにし、マスタを直すか一意な code で指定してもらう）
+  return (value: string) => {
+    const trimmed = value.trim()
+    const exactCodes = channels.filter((c) => c.code.trim() === trimmed)
+    if (exactCodes.length === 1) return exactCodes[0]
+    const key = trimmed.toUpperCase()
+    const byCode = codes.get(key)
+    if (byCode) return byCode.ambiguous ? undefined : byCode.channel
+    const exactNames = channels.filter((c) => c.name.trim() === trimmed)
+    if (exactNames.length === 1) return exactNames[0]
+    const byName = names.get(key)
+    return byName && !byName.ambiguous ? byName.channel : undefined
+  }
 }
