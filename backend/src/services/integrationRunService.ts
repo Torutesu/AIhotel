@@ -72,6 +72,46 @@ export interface RunServiceDeps {
   now?: Date
 }
 
+type AlertDb = Prisma.TransactionClient | typeof prisma
+
+async function lockIntegrationAlertWrite(tx: Prisma.TransactionClient, hotelId: string): Promise<void> {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('integration-alert-write'), hashtext(${hotelId}))`
+}
+
+async function openIntegrationAlertTx(
+  tx: Prisma.TransactionClient,
+  hotel: { id: string; tenantId: string },
+  ruleKey: string,
+  severity: AlertSeverity,
+  title: string,
+  message: string
+): Promise<boolean> {
+  const existing = await tx.alert.findFirst({
+    where: { hotelId: hotel.id, ruleKey, status: { in: ['OPEN', 'ACKNOWLEDGED'] } },
+    select: { id: true },
+  })
+  if (existing) {
+    await tx.alert.update({ where: { id: existing.id }, data: { title, message, severity } })
+    return false
+  }
+  // 呼び出し側は必ずホテル単位の advisory lock を取る。同じ ruleKey の未解決アラートには
+  // 部分ユニーク索引もあり、同時に届いた失敗で2件は作られない
+  await tx.alert.create({
+    data: {
+      tenantId: hotel.tenantId,
+      hotelId: hotel.id,
+      severity,
+      // ダッシュボードに出るのはレベル5・4だけ（F-DASH-05）。データが止まると数字が信用できないので最上位
+      level: 5,
+      title,
+      message,
+      linkTab: 'settings',
+      ruleKey,
+    },
+  })
+  return true
+}
+
 /** ホテルの未解決のアラート（ruleKey ごと）を開く。すでに開いていれば内容だけ直す。新しく開いたら true */
 export async function openIntegrationAlert(
   hotel: { id: string; tenantId: string },
@@ -80,50 +120,32 @@ export async function openIntegrationAlert(
   title: string,
   message: string
 ): Promise<boolean> {
-  const existing = await prisma.alert.findFirst({
-    where: { hotelId: hotel.id, ruleKey, status: { in: ['OPEN', 'ACKNOWLEDGED'] } },
-    select: { id: true },
+  return prisma.$transaction(async (tx) => {
+    await lockIntegrationAlertWrite(tx, hotel.id)
+    return openIntegrationAlertTx(tx, hotel, ruleKey, severity, title, message)
   })
-  if (existing) {
-    await prisma.alert.update({ where: { id: existing.id }, data: { title, message, severity } })
-    return false
-  }
-  try {
-    await prisma.alert.create({
-      data: {
-        tenantId: hotel.tenantId,
-        hotelId: hotel.id,
-        severity,
-        // ダッシュボードに出るのはレベル5・4だけ（F-DASH-05）。データが止まると数字が信用できないので最上位
-        level: 5,
-        title,
-        message,
-        linkTab: 'settings',
-        ruleKey,
-      },
-    })
-    return true
-  } catch (error) {
-    // 同じ ruleKey の未解決アラートには部分ユニーク索引がある。同時に届いた失敗では、
-    // 先に作られた1件を残して通知も1回にする（読んでから作るだけでは競合で2件できた）
-    if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2002') throw error
-    await prisma.alert.updateMany({
-      where: { hotelId: hotel.id, ruleKey, status: { in: ['OPEN', 'ACKNOWLEDGED'] } },
-      data: { title, message, severity },
-    })
-    return false
-  }
+}
+
+async function resolveIntegrationAlertsTx(
+  tx: Prisma.TransactionClient,
+  hotelId: string,
+  ruleKey: string | { startsWith: string }
+): Promise<number> {
+  const result = await tx.alert.updateMany({
+    where: { hotelId, ruleKey, status: { in: ['OPEN', 'ACKNOWLEDGED'] } },
+    data: { status: 'RESOLVED', resolvedAt: new Date() },
+  })
+  return result.count
 }
 
 export async function resolveIntegrationAlerts(
   hotelId: string,
   ruleKey: string | { startsWith: string }
 ): Promise<number> {
-  const result = await prisma.alert.updateMany({
-    where: { hotelId, ruleKey, status: { in: ['OPEN', 'ACKNOWLEDGED'] } },
-    data: { status: 'RESOLVED', resolvedAt: new Date() },
+  return prisma.$transaction(async (tx) => {
+    await lockIntegrationAlertWrite(tx, hotelId)
+    return resolveIntegrationAlertsTx(tx, hotelId, ruleKey)
   })
-  return result.count
 }
 
 async function sendNotice(hotelId: string, title: string, message: string, deps: RunServiceDeps) {
@@ -150,56 +172,70 @@ export async function recordIntegrationRunService(
   deps: RunServiceDeps = {}
 ): Promise<{ id: string; alertCreated: boolean; staleResolved: number; failedResolved: number }> {
   const message = input.message ? input.message.slice(0, MAX_MESSAGE_LENGTH) : null
-  const run = await prisma.integrationRun.create({
-    data: {
-      tenantId: input.tenantId,
-      hotelId: input.hotelId,
-      integrationKeyId: input.integrationKeyId,
-      kind: input.kind,
-      status: input.status,
-      dryRun: input.dryRun ?? false,
-      rowCount: input.rowCount ?? null,
-      httpStatus: input.httpStatus ?? null,
-      message,
-      startedAt: input.startedAt ?? null,
-      finishedAt: input.finishedAt ?? null,
-      clientIp: input.clientIp ?? null,
-    },
-    select: { id: true, createdAt: true },
+  const outcome = await prisma.$transaction(async (tx) => {
+    // 受信の記録とアラートの開閉をホテル単位で直列化する。直列化しないと、
+    // 届いたデータの成功と「届いていない」監視が重なったとき、古い判定のアラートが成功のあとに開いて残る
+    await lockIntegrationAlertWrite(tx, input.hotelId)
+    const run = await tx.integrationRun.create({
+      data: {
+        tenantId: input.tenantId,
+        hotelId: input.hotelId,
+        integrationKeyId: input.integrationKeyId,
+        kind: input.kind,
+        status: input.status,
+        dryRun: input.dryRun ?? false,
+        rowCount: input.rowCount ?? null,
+        httpStatus: input.httpStatus ?? null,
+        message,
+        startedAt: input.startedAt ?? null,
+        finishedAt: input.finishedAt ?? null,
+        clientIp: input.clientIp ?? null,
+      },
+      select: { id: true, createdAt: true },
+    })
+
+    // 試行（dryRun）は運用の状態を変えない
+    if (input.dryRun) return { id: run.id, alertCreated: false, staleResolved: 0, failedResolved: 0, notice: null }
+
+    const hotel = { id: input.hotelId, tenantId: input.tenantId }
+    if (input.status === 'SUCCEEDED') {
+      // 分割取り込みの 202 は本文を預かっただけで、予約・推移はまだ確定していない。
+      // 「届いた」・「失敗が直った」に数えるのは最後の chunk が確定したとき（200）だけにする
+      const completed = input.httpStatus !== 202
+      const staleResolved = completed && (INGEST_KINDS as readonly string[]).includes(input.kind)
+        ? await resolveIntegrationAlertsTx(tx, input.hotelId, RULE_INTEGRATION_STALE)
+        : 0
+      const failedResolved = completed
+        ? await resolveIntegrationAlertsTx(tx, input.hotelId, {
+            startsWith: `${RULE_INTEGRATION_FAILED_PREFIX}${input.kind}:`,
+          })
+        : 0
+      return { id: run.id, alertCreated: false, staleResolved, failedResolved, notice: null }
+    }
+
+    const day = todayJst(deps.now ?? run.createdAt).toISOString().slice(0, 10)
+    const title = input.status === 'ABORTED' ? '取得 PC が取得を中止しました' : 'データの取り込みに失敗しました'
+    const detail = message ? `：${message}` : ''
+    const alertMessage = `${KIND_LABELS[input.kind]}${detail}（${formatJst(run.createdAt)}）。同じ日の2回目以降は通知しません。次に成功すると自動で解決します。`
+    const alertCreated = await openIntegrationAlertTx(
+      tx,
+      hotel,
+      integrationFailedRuleKey(input.kind, day),
+      'YELLOW',
+      title,
+      alertMessage
+    )
+    return {
+      id: run.id,
+      alertCreated,
+      staleResolved: 0,
+      failedResolved: 0,
+      notice: alertCreated ? { title, message: alertMessage } : null,
+    }
   })
-
-  // 試行（dryRun）は運用の状態を変えない
-  if (input.dryRun) return { id: run.id, alertCreated: false, staleResolved: 0, failedResolved: 0 }
-
-  const hotel = { id: input.hotelId, tenantId: input.tenantId }
-  if (input.status === 'SUCCEEDED') {
-    // 分割取り込みの 202 は本文を預かっただけで、予約・推移はまだ確定していない。
-    // 「届いた」・「失敗が直った」に数えるのは最後の chunk が確定したとき（200）だけにする
-    const completed = input.httpStatus !== 202
-    const staleResolved = completed && (INGEST_KINDS as readonly string[]).includes(input.kind)
-      ? await resolveIntegrationAlerts(input.hotelId, RULE_INTEGRATION_STALE)
-      : 0
-    const failedResolved = completed
-      ? await resolveIntegrationAlerts(input.hotelId, {
-          startsWith: `${RULE_INTEGRATION_FAILED_PREFIX}${input.kind}:`,
-        })
-      : 0
-    return { id: run.id, alertCreated: false, staleResolved, failedResolved }
-  }
-
-  const day = todayJst(deps.now ?? run.createdAt).toISOString().slice(0, 10)
-  const title = input.status === 'ABORTED' ? '取得 PC が取得を中止しました' : 'データの取り込みに失敗しました'
-  const detail = message ? `：${message}` : ''
-  const alertMessage = `${KIND_LABELS[input.kind]}${detail}（${formatJst(run.createdAt)}）。同じ日の2回目以降は通知しません。次に成功すると自動で解決します。`
-  const alertCreated = await openIntegrationAlert(
-    hotel,
-    integrationFailedRuleKey(input.kind, day),
-    'YELLOW',
-    title,
-    alertMessage
-  )
-  if (alertCreated) await sendNotice(input.hotelId, title, alertMessage, deps)
-  return { id: run.id, alertCreated, staleResolved: 0, failedResolved: 0 }
+  if (outcome.notice) await sendNotice(input.hotelId, outcome.notice.title, outcome.notice.message, deps)
+  const { notice: _notice, ...result } = outcome
+  return result
 }
 
 export interface IntegrationRunsView {
@@ -234,8 +270,8 @@ const activeKeyWhere = (now: Date) => ({
   OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
 })
 
-async function lastSuccessAt(hotelId: string, kinds: readonly string[]): Promise<Date | null> {
-  const run = await prisma.integrationRun.findFirst({
+async function lastSuccessAt(hotelId: string, kinds: readonly string[], db: AlertDb = prisma): Promise<Date | null> {
+  const run = await db.integrationRun.findFirst({
     where: { hotelId, status: 'SUCCEEDED', dryRun: false, kind: { in: [...kinds] }, NOT: { kind: 'reservations', httpStatus: 202 } },
     orderBy: { createdAt: 'desc' },
     select: { createdAt: true },
@@ -330,22 +366,39 @@ export async function checkStaleIntegrationsService(
   let resolved = 0
   for (const [hotelId, { tenantId, firstKeyCreatedAt }] of hotels) {
     try {
-      const lastReceivedAt = await lastSuccessAt(hotelId, INGEST_KINDS)
-      const since = staleSince(lastReceivedAt, firstKeyCreatedAt)
-      if (!isStale(since, now, hours)) {
-        resolved += await resolveIntegrationAlerts(hotelId, RULE_INTEGRATION_STALE)
-        continue
-      }
+      const outcome = await prisma.$transaction(async (tx) => {
+        // 最後の成功を読んでからアラートを開閉するまでを、受信の記録と同じ鍵で直列化する
+        await lockIntegrationAlertWrite(tx, hotelId)
+        const lastReceivedAt = await lastSuccessAt(hotelId, INGEST_KINDS, tx)
+        const since = staleSince(lastReceivedAt, firstKeyCreatedAt)
+        if (!isStale(since, now, hours)) {
+          return {
+            isStale: false,
+            created: false,
+            resolvedCount: await resolveIntegrationAlertsTx(tx, hotelId, RULE_INTEGRATION_STALE),
+            title: null,
+            message: null,
+          }
+        }
+        const elapsedHours = Math.floor((now.getTime() - since!.getTime()) / 3_600_000)
+        const title = 'PMS のデータが届いていません'
+        const message = lastReceivedAt
+          ? `最後に届いたのは ${formatJst(lastReceivedAt)}（${elapsedHours}時間前）です。取得 PC・回線・PMS の状態を確認してください。表示している数字は、最後に届いた時点のものです。`
+          : `連携キーを発行してから（${formatJst(firstKeyCreatedAt)}）、まだデータが一度も届いていません。取得 PC の設定を確認してください。`
+        return {
+          isStale: true,
+          created: await openIntegrationAlertTx(tx, { id: hotelId, tenantId }, RULE_INTEGRATION_STALE, 'RED', title, message),
+          resolvedCount: 0,
+          title,
+          message,
+        }
+      })
+      resolved += outcome.resolvedCount
+      if (!outcome.isStale) continue
       stale += 1
-      const elapsedHours = Math.floor((now.getTime() - since!.getTime()) / 3_600_000)
-      const title = 'PMS のデータが届いていません'
-      const message = lastReceivedAt
-        ? `最後に届いたのは ${formatJst(lastReceivedAt)}（${elapsedHours}時間前）です。取得 PC・回線・PMS の状態を確認してください。表示している数字は、最後に届いた時点のものです。`
-        : `連携キーを発行してから（${formatJst(firstKeyCreatedAt)}）、まだデータが一度も届いていません。取得 PC の設定を確認してください。`
-      const created = await openIntegrationAlert({ id: hotelId, tenantId }, RULE_INTEGRATION_STALE, 'RED', title, message)
-      if (created) {
+      if (outcome.created && outcome.title && outcome.message) {
         notified += 1
-        await sendNotice(hotelId, title, message, { ...deps, awaitNotify: true })
+        await sendNotice(hotelId, outcome.title, outcome.message, { ...deps, awaitNotify: true })
       }
     } catch (error) {
       logger.error({ err: error, hotelId }, '受信の監視に失敗しました')
