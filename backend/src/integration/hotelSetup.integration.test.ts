@@ -4,6 +4,8 @@ import type { Express } from 'express'
 import bcrypt from 'bcryptjs'
 import { PrismaClient } from '@prisma/client'
 import ExcelJS from 'exceljs'
+import { crc32, deflateRawSync } from 'node:zlib'
+import { Open } from 'unzipper'
 import { addUtcDays, todayJst } from '../lib/date.js'
 
 // 初期設定（#13）の統合テスト: ホテルタイプ・マーケットの保存と、初期設定の進み具合。
@@ -18,6 +20,74 @@ const OTHER_TENANT = `${PREFIX}-tenant-b`
 const HOTEL = `${PREFIX}-hotel`
 const NEW_HOTEL = `${PREFIX}-hotel-new`
 const PASSWORD = 'Test1234'
+
+function writeZip(entries: Array<{ path: string; data: Buffer }>): Buffer {
+  const chunks: Buffer[] = []
+  const central: Buffer[] = []
+  let offset = 0
+  for (const entry of entries) {
+    const name = Buffer.from(entry.path, 'utf8')
+    const compressed = deflateRawSync(entry.data)
+    const crc = crc32(entry.data) >>> 0
+
+    const local = Buffer.alloc(30)
+    local.writeUInt32LE(0x04034b50, 0)
+    local.writeUInt16LE(20, 4)
+    local.writeUInt16LE(0, 6)
+    local.writeUInt16LE(8, 8)
+    local.writeUInt16LE(0, 10)
+    local.writeUInt16LE(0, 12)
+    local.writeUInt32LE(crc, 14)
+    local.writeUInt32LE(compressed.length, 18)
+    local.writeUInt32LE(entry.data.length, 22)
+    local.writeUInt16LE(name.length, 26)
+    local.writeUInt16LE(0, 28)
+
+    const header = Buffer.alloc(46)
+    header.writeUInt32LE(0x02014b50, 0)
+    header.writeUInt16LE(20, 4)
+    header.writeUInt16LE(20, 6)
+    header.writeUInt16LE(0, 8)
+    header.writeUInt16LE(8, 10)
+    header.writeUInt16LE(0, 12)
+    header.writeUInt16LE(0, 14)
+    header.writeUInt32LE(crc, 16)
+    header.writeUInt32LE(compressed.length, 20)
+    header.writeUInt32LE(entry.data.length, 24)
+    header.writeUInt16LE(name.length, 28)
+    header.writeUInt16LE(0, 30)
+    header.writeUInt16LE(0, 32)
+    header.writeUInt16LE(0, 34)
+    header.writeUInt16LE(0, 36)
+    header.writeUInt32LE(0, 38)
+    header.writeUInt32LE(offset, 42)
+
+    chunks.push(local, name, compressed)
+    central.push(header, name)
+    offset += local.length + name.length + compressed.length
+  }
+  const centralOffset = offset
+  const centralSize = central.reduce((sum, chunk) => sum + chunk.length, 0)
+  const end = Buffer.alloc(22)
+  end.writeUInt32LE(0x06054b50, 0)
+  end.writeUInt16LE(0, 4)
+  end.writeUInt16LE(0, 6)
+  end.writeUInt16LE(entries.length, 8)
+  end.writeUInt16LE(entries.length, 10)
+  end.writeUInt32LE(centralSize, 12)
+  end.writeUInt32LE(centralOffset, 16)
+  end.writeUInt16LE(0, 20)
+  return Buffer.concat([...chunks, ...central, end])
+}
+
+async function replaceZipEntry(zip: Buffer, path: string, data: Buffer): Promise<Buffer> {
+  const directory = await Open.buffer(zip)
+  const entries: Array<{ path: string; data: Buffer }> = []
+  for (const file of directory.files.filter((entry) => entry.type === 'File')) {
+    entries.push({ path: file.path, data: file.path === path ? data : await file.buffer() })
+  }
+  return writeZip(entries)
+}
 
 describeIntegration('初期設定（#13）', () => {
   let app: Express
@@ -304,6 +374,25 @@ describeIntegration('初期設定（#13）', () => {
         .set(auth('admin'))
         .send({ fileBase64: Buffer.from('hello').toString('base64') })
       expect(res.status).toBe(400)
+    })
+
+    it('展開後が大きすぎる xlsx は Excel として読む前に 400', async () => {
+      const wb = await download(HOTEL)
+      const original = Buffer.from(await wb.xlsx.writeBuffer())
+      const row = '<row r="1"/>'
+      const rowCount = Math.ceil((5 * 1024 * 1024 + 1) / row.length)
+      const sheet = Buffer.from(
+        `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${row.repeat(rowCount)}</sheetData></worksheet>`
+      )
+      const inflated = await replaceZipEntry(original, 'xl/worksheets/sheet1.xml', sheet)
+      expect(inflated.length).toBeLessThan(650_000)
+
+      const res = await request(app)
+        .post(`/api/v1/hotels/${HOTEL}/setup-workbook`)
+        .set(auth('admin'))
+        .send({ fileBase64: inflated.toString('base64') })
+      expect(res.status).toBe(400)
+      expect(res.body.error).toContain('展開後のサイズ')
     })
   })
 })
