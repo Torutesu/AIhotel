@@ -266,6 +266,38 @@ describeIntegration('無効化・降格・テナント停止の即時反映（#7
     }
   })
 
+  it('テナント停止とログインが重なっても、新しいトークンを残さない', async () => {
+    const user = await prisma.user.findUniqueOrThrow({ where: { email: MANAGER_EMAIL } })
+    await prisma.refreshToken.deleteMany({ where: { userId: user.id } })
+
+    // ログインがコミット前の active を読めるよう、停止を未コミットのまま保持する。
+    // トークン発行側が契約状態を読み直さないと、停止の確定後に新しいトークンだけが残る
+    let releaseLock!: () => void
+    let lockAcquired!: () => void
+    const acquired = new Promise<void>((resolve) => { lockAcquired = resolve })
+    const release = new Promise<void>((resolve) => { releaseLock = resolve })
+    const lockTx = prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`UPDATE "Tenant" SET "isActive" = false WHERE "id" = ${TENANT}`
+      lockAcquired()
+      await release
+    })
+    await acquired
+
+    try {
+      const { loginService } = await import('../services/authService.js')
+      const loginPromise = loginService({ email: MANAGER_EMAIL, password: PASSWORD })
+      await new Promise((resolve) => setTimeout(resolve, 200))
+      releaseLock()
+
+      await expect(loginPromise).rejects.toMatchObject({ statusCode: 401 })
+      await lockTx
+      expect(await prisma.refreshToken.count({ where: { userId: user.id, revokedAt: null } })).toBe(0)
+    } finally {
+      releaseLock()
+      await lockTx.catch(() => undefined)
+    }
+  })
+
   it('テナントを停止すると、アクセストークン・リフレッシュ・ログインのすべてが失敗する', async () => {
     const { accessToken, refreshToken } = await login()
 

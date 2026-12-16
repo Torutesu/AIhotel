@@ -317,27 +317,46 @@ export async function loginService(input: LoginInput, ctx?: RequestContext): Pro
 
   const tokens = generateTokenPair(user)
 
-  // 期限切れのリフレッシュトークンを掃除する（S-9）。
-  // ログアウトせずにセッションを切ると行が残り続けるため、ログインのたびに
-  // 当該ユーザーぶんの失効済みトークンを削除する（@@index([expiresAt]) を使用）。
-  await prisma.refreshToken.deleteMany({
-    where: { userId: user.id, expiresAt: { lt: new Date() } },
-  })
+  // トークン発行はテナント停止・ユーザー無効化と同じ Tenant → User → RefreshToken の順で直列化する。
+  // パスワードを確かめたあとに停止が確定した場合は、ここで読み直して発行しない
+  await prisma.$transaction(async (tx) => {
+    if (user.tenantId) {
+      const tenant = await lockTenantForSessionMutation(tx, user.tenantId)
+      if (!tenant || !tenant.isActive) throw new ApiError(401, INVALID_CREDENTIALS_MESSAGE)
+      if (isTrialExpired(tenant)) throw new ApiError(401, TRIAL_EXPIRED_MESSAGE)
+      if (isBlockedByIpRestriction(tenant, ctx?.ipAddress)) throw new ApiError(403, IP_NOT_ALLOWED_MESSAGE)
+    }
 
-  // リフレッシュトークンはハッシュのみ保存する
-  await prisma.refreshToken.create({
-    data: {
-      tokenHash: hashToken(tokens.refreshToken),
-      userId: user.id,
-      tenantId: user.tenantId,
-      expiresAt: getRefreshTokenExpiry(),
-    },
-  })
+    const active = await lockUserForSessionMutation(tx, user.id)
+    if (!active) throw new ApiError(401, INVALID_CREDENTIALS_MESSAGE)
+    const currentUser = await tx.user.findUniqueOrThrow({
+      where: { id: user.id },
+      select: { lockedUntil: true },
+    })
+    if (isLocked(currentUser)) throw new ApiError(401, INVALID_CREDENTIALS_MESSAGE)
 
-  // 成功したら連続失敗の回数とロックを解除する（#78）
-  await prisma.user.update({
-    where: { id: user.id },
-    data: { lastLoginAt: new Date(), failedLoginCount: 0, lockedUntil: null },
+    // 期限切れのリフレッシュトークンを掃除する（S-9）。
+    // ログアウトせずにセッションを切ると行が残り続けるため、ログインのたびに
+    // 当該ユーザーぶんの失効済みトークンを削除する（@@index([expiresAt]) を使用）。
+    await tx.refreshToken.deleteMany({
+      where: { userId: user.id, expiresAt: { lt: new Date() } },
+    })
+
+    // リフレッシュトークンはハッシュのみ保存する
+    await tx.refreshToken.create({
+      data: {
+        tokenHash: hashToken(tokens.refreshToken),
+        userId: user.id,
+        tenantId: user.tenantId,
+        expiresAt: getRefreshTokenExpiry(),
+      },
+    })
+
+    // 成功したら連続失敗の回数とロックを解除する（#78）
+    await tx.user.update({
+      where: { id: user.id },
+      data: { lastLoginAt: new Date(), failedLoginCount: 0, lockedUntil: null },
+    })
   })
   // パスワードの期限切れ（22-5）。ログインはさせ、画面でパスワードの変更を求める
   user.mustChangePassword = await flagExpiredPassword(user)
