@@ -423,6 +423,31 @@ describeIntegration('アカウント運用（#89）', () => {
       expect((await request(app).get('/api/v1/platform/audit-logs').set(auth(tokens.admin))).status).toBe(403)
     })
 
+    it('運営向け監査ログでも利用計測は既定では出さず、明示指定では見られる', async () => {
+      const usage = await prisma.auditLog.create({
+        data: { tenantId: TENANT_A, action: 'USAGE', entity: 'Test', entityId: `${PREFIX}-usage` },
+      })
+      const normal = await prisma.auditLog.create({
+        data: { tenantId: TENANT_A, action: 'UPDATE', entity: 'Test', entityId: `${PREFIX}-normal` },
+      })
+
+      const plain = await request(app)
+        .get('/api/v1/platform/audit-logs')
+        .query({ tenantId: TENANT_A, limit: 100 })
+        .set(auth(tokens.platform))
+      expect(plain.status, JSON.stringify(plain.body)).toBe(200)
+      const plainIds = plain.body.data.items.map((i: { id: string }) => i.id)
+      expect(plainIds).toContain(normal.id)
+      expect(plainIds).not.toContain(usage.id)
+
+      const explicit = await request(app)
+        .get('/api/v1/platform/audit-logs')
+        .query({ tenantId: TENANT_A, action: 'USAGE', limit: 100 })
+        .set(auth(tokens.platform))
+      expect(explicit.status, JSON.stringify(explicit.body)).toBe(200)
+      expect(explicit.body.data.items.map((i: { id: string }) => i.id)).toContain(usage.id)
+    })
+
     it('マネージャーは見られず、他テナントの管理者は 403', async () => {
       expect((await request(app).get('/api/v1/audit-logs').query({ hotelId: HOTEL_A }).set(auth(tokens.manager))).status).toBe(403)
       expect((await request(app).get('/api/v1/audit-logs').query({ hotelId: HOTEL_A }).set(auth(tokens.otherAdmin))).status).toBe(403)

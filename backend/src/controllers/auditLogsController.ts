@@ -1,7 +1,8 @@
 import type { Request, Response } from 'express'
 import { asyncHandler } from '../middlewares/errorHandler.js'
 import { sendSuccess } from '../utils/response.js'
-import { listAuditLogsService, listPlatformAuditLogsService, recordPlatformTenantAccess } from '../services/auditService.js'
+import { listAuditLogsService, recordPlatformTenantAccess } from '../services/auditService.js'
+import { listPlatformAuditLogsService } from '../services/platformAuditService.js'
 import type { AuditLogQuery, PlatformAuditLogQuery } from '../lib/validators.js'
 
 /**
