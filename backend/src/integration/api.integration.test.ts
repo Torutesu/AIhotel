@@ -801,6 +801,19 @@ describeIntegration('API 統合テスト', () => {
         expect(demote.status).toBe(400)
       })
 
+      it('テナントのロールはテナントかホテルの指定なしでは作れない（R-3-5）', async () => {
+        for (const role of ['ADMIN', 'MANAGER', 'OPERATOR'] as const) {
+          const email = `${PREFIX}-tenantless-${role.toLowerCase()}@example.com`
+          const res = await request(app)
+            .post('/api/v1/auth/register')
+            .set('Authorization', `Bearer ${tokens.platformAdmin}`)
+            .send({ email, password: 'Created1234!', name: 'テナント未所属', role })
+
+          expect(res.status, `${role}: ${JSON.stringify(res.body)}`).toBe(400)
+          expect(await prisma.user.findUnique({ where: { email } })).toBeNull()
+        }
+      })
+
       it('契約停止中のテナントにはユーザーを作成できない（R-3-7）', async () => {
         await prisma.tenant.update({ where: { id: TENANT_B }, data: { isActive: false } })
         try {

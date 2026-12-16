@@ -497,6 +497,12 @@ export async function registerService(
     tenantId = hotel.tenantId
   }
 
+  // 「運営 ⇔ tenantId が null」（R-3-5）。運営がテナント側のロールを作るときは、
+  // tenantId か所属ホテルを指定させ、どのテナントにも属さない ADMIN / MANAGER / OPERATOR を残さない
+  if (role !== 'PLATFORM_ADMIN' && !tenantId) {
+    throw new ApiError(400, 'テナントのユーザーにはテナントかホテルの指定が必要です')
+  }
+
   // 契約停止中のテナントにはユーザーを増やさない（運営も含む — R-3-7）
   if (tenantId) {
     const tenant = await prisma.tenant.findUnique({ where: { id: tenantId }, select: { isActive: true } })
