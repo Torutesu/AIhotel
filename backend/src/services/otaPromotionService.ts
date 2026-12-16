@@ -1,3 +1,4 @@
+import type { Prisma } from '@prisma/client'
 import { prisma } from '../lib/prisma.js'
 import { todayJst } from '../lib/date.js'
 import { BadRequestError, NotFoundError } from '../middlewares/errorHandler.js'
@@ -322,6 +323,12 @@ export async function pendingOtaRefreshChannels(hotelId: string): Promise<string
   return rows.map((r) => r.channel)
 }
 
+type OtaPromotionDb = Prisma.TransactionClient | typeof prisma
+
+async function lockOtaPromotionImport(tx: Prisma.TransactionClient, hotelId: string): Promise<void> {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('ota-promotion-import'), hashtext(${hotelId}))`
+}
+
 /**
  * 取得 PC からの取り込み。販促はチャネル＋販促番号で更新・追加する（送らなかった販促は消さない —
  * 終わった販促は OTA の画面から消えるが、一覧には実績として残す）。
@@ -344,24 +351,31 @@ export async function importOtaPromotionsService(input: ImportOtaPromotionsInput
   })
   errors.throwIfAny()
 
-  const existing = await prisma.campaign.findMany({
-    where: { hotelId: hotel.id, externalCode: { not: null } },
-    select: { channel: true, externalCode: true },
-  })
-  const known = new Set(existing.map((e) => `${e.channel}|${e.externalCode}`))
-  const summary = {
-    tenantId: hotel.tenantId,
-    dryRun: input.dryRun ?? false,
-    total: input.rows.length,
-    created: input.rows.filter((r) => !known.has(`${r.channel}|${r.externalCode}`)).length,
-    updated: input.rows.filter((r) => known.has(`${r.channel}|${r.externalCode}`)).length,
-    accounts: accounts.length,
-    failedChannels: accounts.filter((a) => a.status === 'FAILED').map((a) => a.channel),
+  const loadSummary = async (db: OtaPromotionDb) => {
+    const existing = await db.campaign.findMany({
+      where: { hotelId: hotel.id, externalCode: { not: null } },
+      select: { channel: true, externalCode: true },
+    })
+    const known = new Set(existing.map((e) => `${e.channel}|${e.externalCode}`))
+    return {
+      tenantId: hotel.tenantId,
+      dryRun: input.dryRun ?? false,
+      total: input.rows.length,
+      created: input.rows.filter((r) => !known.has(`${r.channel}|${r.externalCode}`)).length,
+      updated: input.rows.filter((r) => known.has(`${r.channel}|${r.externalCode}`)).length,
+      accounts: accounts.length,
+      failedChannels: accounts.filter((a) => a.status === 'FAILED').map((a) => a.channel),
+    }
   }
-  if (input.dryRun) return summary
+  if (input.dryRun) return loadSummary(prisma)
 
-  await prisma.$transaction(
+  return prisma.$transaction(
     async (tx) => {
+      // 同じホテルの販促取り込みを直列化する。直列化しないと、既存確認のあとに別の取り込みが入り、
+      // 実際には更新なのに作成と返すことがある
+      await lockOtaPromotionImport(tx, hotel.id)
+      // 件数の確認もロックの内側でやり直す
+      const summary = await loadSummary(tx)
       for (const row of input.rows) {
         const { externalCode, ...fields } = row
         const data = { ...promotionData(fields), source: 'ota', fetchedAt: now, isActive: true }
@@ -392,8 +406,8 @@ export async function importOtaPromotionsService(input: ImportOtaPromotionsInput
           data: { refreshRequestedAt: null },
         })
       }
+      return summary
     },
     { timeout: IMPORT_TX_TIMEOUT_MS }
   )
-  return summary
 }

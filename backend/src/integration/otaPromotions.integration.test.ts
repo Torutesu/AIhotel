@@ -28,6 +28,7 @@ const OTHER_ADMIN = `${PREFIX}-other-admin@example.com`
 describeIntegration('OTA 販促', () => {
   let app: Express
   let prisma: PrismaClient
+  let importOtaPromotions: typeof import('../services/otaPromotionService.js').importOtaPromotionsService
   const tokens: Record<string, string> = {}
 
   async function cleanup() {
@@ -42,6 +43,7 @@ describeIntegration('OTA 販促', () => {
 
   beforeAll(async () => {
     app = (await import('../app.js')).app as unknown as Express
+    ;({ importOtaPromotionsService: importOtaPromotions } = await import('../services/otaPromotionService.js'))
     prisma = new PrismaClient()
     await cleanup()
     await prisma.tenant.createMany({ data: [{ id: TENANT, code: TENANT, name: 'テナント' }, { id: OTHER_TENANT, code: OTHER_TENANT, name: '別' }] })
@@ -190,6 +192,64 @@ describeIntegration('OTA 販促', () => {
     } finally {
       findManySpy.mockRestore()
     }
+  })
+
+  it('取り込みがロックを待っている間に同じ販促が作られても作成・更新件数がずれない', async () => {
+    const input = {
+      hotelId: HOTEL,
+      rows: [{
+        name: 'ロック待ちに作られる販促',
+        channel: 'じゃらん',
+        externalCode: 'RACE-C1',
+        startDate: '2031-01-01',
+        endDate: '2031-01-31',
+        participation: 'JOINED' as const,
+      }],
+      accounts: [],
+    }
+    let releaseLock!: () => void
+    let lockAcquired!: () => void
+    const acquired = new Promise<void>((resolve) => { lockAcquired = resolve })
+    const release = new Promise<void>((resolve) => { releaseLock = resolve })
+    const lockTx = prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('ota-promotion-import'), hashtext(${HOTEL}))`
+      lockAcquired()
+      await release
+    })
+    await acquired
+
+    const importing = importOtaPromotions(input)
+    for (let i = 0; i < 100; i++) {
+      const waiting = await prisma.$queryRaw<Array<{ granted: boolean }>>`
+        SELECT granted
+        FROM pg_locks
+        WHERE locktype = 'advisory'
+          AND classid = hashtext('ota-promotion-import')
+          AND objid = hashtext(${HOTEL})
+          AND NOT granted
+      `
+      if (waiting.length > 0) break
+      if (i === 99) throw new Error('販促取り込みがロック待ちになりませんでした')
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    }
+    await prisma.campaign.create({
+      data: {
+        tenantId: TENANT,
+        hotelId: HOTEL,
+        name: 'ロック待ちに作られる販促',
+        channel: 'じゃらん',
+        externalCode: 'RACE-C1',
+        startDate: new Date('2031-01-01T00:00:00Z'),
+        endDate: new Date('2031-01-31T00:00:00Z'),
+        participation: 'JOINED',
+        source: 'ota',
+      },
+    })
+    releaseLock()
+    const result = await importing
+    await lockTx
+
+    expect(result).toMatchObject({ total: 1, created: 0, updated: 1 })
   })
 
   it('他のテナントの販促・アカウントは見えない', async () => {
