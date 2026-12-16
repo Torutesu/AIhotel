@@ -38,6 +38,10 @@ describeIntegration('年間の月次分析', () => {
         data: { tenantId: TENANT, hotelId: HOTEL, date: new Date(`${day}T00:00:00Z`), soldRooms, totalRevenue },
       })
     }
+    // 部屋タイプ明細だけをぶら下げる親行のような、実績値の無い行は稼働率の分母に入れない
+    await prisma.dailyData.create({
+      data: { tenantId: TENANT, hotelId: HOTEL, date: new Date('2026-08-05T00:00:00Z') },
+    })
 
     const result = await getMonthlyTrendService(HOTEL, 2026)
     expect(result.months[7]).toMatchObject({
