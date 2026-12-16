@@ -6,9 +6,6 @@ import { MAX_COMPETITORS } from './settingsService.js'
 import { MAX_PRICE_RANKS } from '@hotel-revenue-system/shared/validation'
 import { getStrategyService, type StrategyUpdate } from './pricingService.js'
 import { updateStrategySchema } from '../lib/validators.js'
-import { IMPORT_TX_TIMEOUT_MS, loadImportHotel, rejectRows } from './imports/importKit.js'
-import { inflateRawSync } from 'node:zlib'
-import { Open } from 'unzipper'
 
 // 初期設定の一括投入（#13）。1ホテル分の設定を1つの Excel ファイル（ヒアリングシート）でやり取りする。
 //
@@ -39,58 +36,6 @@ const LABEL_BY_REVENUE_BASIS = Object.fromEntries(Object.entries(REVENUE_BASIS_B
   string
 >
 const YES_NO: Record<string, boolean> = { する: true, しない: false }
-
-/** 初期設定シートは小さいはずなので、展開後は 5MB まで。圧縮後の上限だけでは zip bomb を止められない */
-const MAX_SETUP_XLSX_UNCOMPRESSED_BYTES = 5 * 1024 * 1024
-const MAX_SETUP_XLSX_ENTRIES = 512
-
-const invalidWorkbookError = () => new BadRequestError('Excel ファイル（.xlsx）として読み込めませんでした')
-const workbookTooLargeError = () => new BadRequestError('Excel ファイルの展開後のサイズが大きすぎます（5MBまで）')
-
-function zipFileData(zip: Buffer, file: { offsetToLocalFileHeader: number; compressedSize: number }): Buffer {
-  const offset = file.offsetToLocalFileHeader
-  if (!Number.isSafeInteger(offset) || offset < 0 || offset + 30 > zip.length || zip.readUInt32LE(offset) !== 0x04034b50) {
-    throw invalidWorkbookError()
-  }
-  const nameLength = zip.readUInt16LE(offset + 26)
-  const extraLength = zip.readUInt16LE(offset + 28)
-  const start = offset + 30 + nameLength + extraLength
-  const end = start + file.compressedSize
-  if (!Number.isSafeInteger(file.compressedSize) || file.compressedSize < 0 || end > zip.length) throw invalidWorkbookError()
-  return zip.subarray(start, end)
-}
-
-async function assertSetupWorkbookZipWithinLimits(zip: Buffer): Promise<void> {
-  let directory: Awaited<ReturnType<typeof Open.buffer>>
-  try {
-    directory = await Open.buffer(zip)
-  } catch {
-    throw invalidWorkbookError()
-  }
-  const files = directory.files.filter((file) => file.type === 'File')
-  if (files.length > MAX_SETUP_XLSX_ENTRIES) throw workbookTooLargeError()
-
-  let total = 0
-  for (const file of files) {
-    const remaining = MAX_SETUP_XLSX_UNCOMPRESSED_BYTES - total
-    if (file.uncompressedSize > remaining) throw workbookTooLargeError()
-    let size: number
-    if (file.compressionMethod === 0) {
-      size = zipFileData(zip, file).length
-    } else if (file.compressionMethod === 8) {
-      try {
-        size = inflateRawSync(zipFileData(zip, file), { maxOutputLength: Math.max(remaining, 1) }).length
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'ERR_BUFFER_TOO_LARGE') throw workbookTooLargeError()
-        throw invalidWorkbookError()
-      }
-    } else {
-      throw invalidWorkbookError()
-    }
-    total += size
-    if (total > MAX_SETUP_XLSX_UNCOMPRESSED_BYTES) throw workbookTooLargeError()
-  }
-}
 
 /** 価格戦略のシートの項目（項目, 値 の縦持ち）。空欄の項目は変えない（下限・上限・1回に動かせるランク数は「なし」で制限なし） */
 const STRATEGY_ROWS = [
@@ -670,15 +615,14 @@ export async function importSetupWorkbookService(input: {
   /** 価格戦略の更新者（監査・画面の「最終更新」） */
   userId?: string
 }): Promise<SetupImportResult> {
-  const hotel = await loadImportHotel(input.hotelId)
+  const hotel = await prisma.hotel.findFirst({ where: { id: input.hotelId, isActive: true } })
+  if (!hotel) throw new NotFoundError('ホテル')
 
   const wb = new ExcelJS.Workbook()
-  const file = Buffer.from(input.fileBase64, 'base64')
-  await assertSetupWorkbookZipWithinLimits(file)
   try {
-    await wb.xlsx.load(file as unknown as ArrayBuffer)
+    await wb.xlsx.load(Buffer.from(input.fileBase64, 'base64') as unknown as ArrayBuffer)
   } catch {
-    throw invalidWorkbookError()
+    throw new BadRequestError('Excel ファイル（.xlsx）として読み込めませんでした')
   }
   const { content, errors } = parseSetupWorkbook(wb)
 
@@ -737,7 +681,9 @@ export async function importSetupWorkbookService(input: {
       message: `取り込むと競合が ${afterImport.size} 社になります（最大${MAX_COMPETITORS}社）。不要な競合を設定タブで削除してください`,
     })
   }
-  rejectRows(errors, '取り込めない箇所があります。何も取り込んでいません')
+  if (errors.length > 0) {
+    throw new BadRequestError('取り込めない箇所があります。何も取り込んでいません', errors)
+  }
 
   const count = <T>(items: T[], exists: (item: T) => boolean): Counts => {
     const updated = items.filter(exists).length
@@ -822,7 +768,7 @@ export async function importSetupWorkbookService(input: {
         })
       }
     },
-    { timeout: IMPORT_TX_TIMEOUT_MS }
+    { timeout: 60_000 }
   )
   return { ...result, strategyChange }
 }
