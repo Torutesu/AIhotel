@@ -1,4 +1,5 @@
-import type { IntegrationKind, IntegrationStatus, Prisma } from '@prisma/client'
+import { Prisma } from '@prisma/client'
+import type { IntegrationKind, IntegrationStatus } from '@prisma/client'
 import { prisma } from '../lib/prisma.js'
 import { BadRequestError, NotFoundError } from '../middlewares/errorHandler.js'
 
