@@ -5,6 +5,7 @@ import { BadRequestError, ConflictError, NotFoundError } from '../middlewares/er
 import { MAX_COMPETITORS } from './settingsService.js'
 import { MAX_PRICE_RANKS } from '@hotel-revenue-system/shared/validation'
 import { getStrategyService, type StrategyUpdate } from './pricingService.js'
+import { lockPricingStrategyConfig } from './pricingStrategyLock.js'
 import { updateStrategySchema } from '../lib/validators.js'
 
 // 初期設定の一括投入（#13）。1ホテル分の設定を1つの Excel ファイル（ヒアリングシート）でやり取りする。
@@ -708,7 +709,7 @@ export async function importSetupWorkbookService(input: {
     strategyUpdated: Object.keys(strategy).length > 0,
   }
   // 監査ログに残す価格戦略の変更（画面の保存 PUT /pricing/strategy と同じく、変えた項目の前後の値）
-  const strategyChange = result.strategyUpdated
+  let strategyChange = result.strategyUpdated
     ? {
         before: Object.fromEntries(Object.keys(strategy).map((k) => [k, (currentStrategy as unknown as Record<string, unknown>)[k]])),
         after: strategy,
@@ -761,11 +762,16 @@ export async function importSetupWorkbookService(input: {
       }
       if (result.strategyUpdated) {
         const updatedByUserId = input.userId ?? null
+        // 画面の保存と同じ鍵で直列化し、監査ログへ渡す更新前と下限・上限の判定をロック取得後の値にする
+        const { current: lockedStrategy } = await lockPricingStrategyConfig(tx, hotelId, tenantId)
+        strategyChange = {
+          before: Object.fromEntries(Object.keys(strategy).map((k) => [k, (lockedStrategy as unknown as Record<string, unknown>)[k]])),
+          after: strategy,
+        }
         // 画面の保存と同じく、下限・上限の片方だけを書くときは書き込み時点のもう片方と逆転しないことを条件にする。
         // 2つのシート取り込み（または画面の保存）が同時でも、下限8と上限5のような組合せを残さない
-        await tx.pricingStrategyConfig.createMany({ data: [{ tenantId, hotelId }], skipDuplicates: true })
-        const minRank = strategy.minRank !== undefined ? strategy.minRank : currentStrategy.minRank
-        const maxRank = strategy.maxRank !== undefined ? strategy.maxRank : currentStrategy.maxRank
+        const minRank = strategy.minRank !== undefined ? strategy.minRank : lockedStrategy.minRank
+        const maxRank = strategy.maxRank !== undefined ? strategy.maxRank : lockedStrategy.maxRank
         const invariantWheres: Prisma.PricingStrategyConfigWhereInput[] = []
         if (strategy.minRank !== undefined && strategy.maxRank === undefined && minRank != null) {
           invariantWheres.push({ OR: [{ maxRank: null }, { maxRank: { gte: minRank } }] })
