@@ -1,5 +1,6 @@
 import { promises as fs } from 'fs'
 import path from 'path'
+import { randomUUID } from 'node:crypto'
 import {
   GetObjectCommand,
   HeadObjectCommand,
@@ -42,7 +43,16 @@ class LocalDiskStorage implements StorageAdapter {
   async put(key: string, data: Buffer, _contentType: string): Promise<void> {
     const filePath = this.resolveKeyPath(key)
     await fs.mkdir(path.dirname(filePath), { recursive: true })
-    await fs.writeFile(filePath, data)
+    // 同じレポートを2人が同時に作っても、読む側に truncate 直後や書きかけの
+    // ファイルを見せない。同じディレクトリの一時ファイルへ書き切ってから rename する
+    const temporaryPath = `${filePath}.${process.pid}.${randomUUID()}.tmp`
+    try {
+      await fs.writeFile(temporaryPath, data)
+      await fs.rename(temporaryPath, filePath)
+    } catch (error) {
+      await fs.rm(temporaryPath, { force: true }).catch(() => {})
+      throw error
+    }
   }
 
   async get(key: string): Promise<Buffer> {

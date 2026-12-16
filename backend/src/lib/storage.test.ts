@@ -1,12 +1,37 @@
 import { describe, it, expect, vi } from 'vitest'
+import { promises as fs } from 'fs'
+import path from 'path'
+import { randomUUID } from 'node:crypto'
 import { GetObjectCommand, HeadObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3'
-import { S3CompatibleStorage, buildS3ClientConfig } from './storage.js'
+import { S3CompatibleStorage, buildS3ClientConfig, storage } from './storage.js'
 
 // S3 互換の保存（#21）。実際の S3 には繋がず、送るコマンドの中身を確かめる
 
 function fakeClient(handler: (command: unknown) => unknown) {
   return { send: vi.fn(async (command: unknown) => handler(command)) }
 }
+
+describe('ローカルディスク保存', () => {
+  it('put は完成した一時ファイルを最終キーへ rename し、書きかけのファイルを読めないようにする', async () => {
+    const key = `test/atomic-${randomUUID()}`
+    const finalPath = path.resolve(process.cwd(), 'storage', key)
+    const writeSpy = vi.spyOn(fs, 'writeFile')
+    const renameSpy = vi.spyOn(fs, 'rename')
+    try {
+      await storage.put(key, Buffer.from('complete'), 'application/octet-stream')
+
+      expect(writeSpy).toHaveBeenCalled()
+      const temporaryPath = String(writeSpy.mock.calls[0][0])
+      expect(temporaryPath).not.toBe(finalPath)
+      expect(renameSpy).toHaveBeenCalledWith(temporaryPath, finalPath)
+      expect((await fs.readFile(finalPath)).toString()).toBe('complete')
+    } finally {
+      writeSpy.mockRestore()
+      renameSpy.mockRestore()
+      await fs.rm(path.dirname(finalPath), { recursive: true, force: true })
+    }
+  })
+})
 
 describe('S3CompatibleStorage (#21)', () => {
   it('put はバケット・接頭辞付きのキー・Content-Type を送る', async () => {
