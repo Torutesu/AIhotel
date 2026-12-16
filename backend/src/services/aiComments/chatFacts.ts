@@ -233,8 +233,11 @@ export async function buildChatFocusFacts(hotelId: string, totalRooms: number, f
     for (const r of rows) map.set(r.stayDate.getTime(), [...(map.get(r.stayDate.getTime()) ?? []), r])
     return map
   }
-  const actualMap = byDate(actuals)
-  const lyMap = byDate(lyActuals)
+  // 部屋タイプ明細の外部キー用に作る実績値の無い親行は、結果として AI に渡さない
+  const hasActualValues = (a: { soldRooms: number | null; occupancy: number | null; adr: number | null; totalRevenue?: number | null }) =>
+    a.soldRooms != null || a.occupancy != null || a.adr != null || a.totalRevenue != null
+  const actualMap = byDate(actuals.filter(hasActualValues))
+  const lyMap = byDate(lyActuals.filter(hasActualValues))
   const recMap = byDate(recs)
   const curveMap = group(curves)
   const lyCurveMap = group(lyCurves)
@@ -285,10 +288,11 @@ export async function buildChatFocusFacts(hotelId: string, totalRooms: number, f
   }
 
   let previousMonth: ChatFocusFacts['previousMonth'] = null
-  if (prevDaily.length > 0) {
-    const sold = prevDaily.reduce((s, x) => s + (x.soldRooms ?? 0), 0)
-    const revenue = prevDaily.reduce((s, x) => s + (x.totalRevenue ?? 0), 0)
-    const available = prevDaily.reduce((s, x) => s + (x.availableRooms ?? totalRooms), 0) + (prevRange.daysInMonth - prevDaily.length) * totalRooms
+  const prevActuals = prevDaily.filter((x) => x.soldRooms != null || x.totalRevenue != null)
+  if (prevActuals.length > 0) {
+    const sold = prevActuals.reduce((s, x) => s + (x.soldRooms ?? 0), 0)
+    const revenue = prevActuals.reduce((s, x) => s + (x.totalRevenue ?? 0), 0)
+    const available = prevActuals.reduce((s, x) => s + (x.availableRooms ?? totalRooms), 0) + (prevRange.daysInMonth - prevActuals.length) * totalRooms
     previousMonth = {
       month: `${prevMonthYear}年${prevMonth}月`,
       soldRooms: sold,

@@ -22,6 +22,7 @@ describeIntegration('AI チャット（D-13）', () => {
   let app: Express
   let prisma: PrismaClient
   let answerChat: typeof import('../services/aiChat.js').answerChat
+  let buildChatFocusFacts: typeof import('../services/aiComments/chatFacts.js').buildChatFocusFacts
   let operatorToken = ''
 
   async function cleanup() {
@@ -34,6 +35,7 @@ describeIntegration('AI チャット（D-13）', () => {
   beforeAll(async () => {
     app = (await import('../app.js')).app as unknown as Express
     ;({ answerChat } = await import('../services/aiChat.js'))
+    ;({ buildChatFocusFacts } = await import('../services/aiComments/chatFacts.js'))
     prisma = new PrismaClient()
     await cleanup()
     for (const [tenantId, hotelId] of [
@@ -119,6 +121,16 @@ describeIntegration('AI チャット（D-13）', () => {
     })
     expect(focusBlock.text).toContain('利用者がいま開いている画面: プライシング（2027年1月）')
     expect(json.dataAsOf.forecastComputedAt).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/)
+  })
+
+  it('部屋タイプ明細の外部キー用の親行だけでは実績として材料に入れない', async () => {
+    const day = new Date('2026-12-01T00:00:00Z')
+    await prisma.dailyData.create({ data: { tenantId: TENANT_A, hotelId: HOTEL_A, date: day } })
+    await prisma.dailyData.create({ data: { tenantId: TENANT_A, hotelId: HOTEL_A, date: new Date('2026-11-15T00:00:00Z') } })
+
+    const facts = await buildChatFocusFacts(HOTEL_A, 50, { from: day, to: day, reason: 'テスト' }, new Date('2026-12-10T00:00:00Z'))
+    expect(facts.days.find((d) => d.date === '2026-12-01')?.actual).toBeNull()
+    expect(facts.previousMonth).toBeNull()
   })
 
   it('画面の月（context）を検証する', async () => {
