@@ -140,11 +140,12 @@ export interface BudgetYearMonth {
  * 指定年の月次予算を1〜12月ぶん返す（N-1）。
  * 未登録の月も必ず要素として含め、budget を null にする。
  */
-export async function getMonthlyBudgetsService(
+async function getMonthlyBudgets(
+  db: Prisma.TransactionClient | typeof prisma,
   hotelId: string,
   year: number
 ): Promise<{ hotelId: string; year: number; months: BudgetYearMonth[] }> {
-  const rows = await prisma.monthlyBudget.findMany({
+  const rows = await db.monthlyBudget.findMany({
     where: { hotelId, year },
     orderBy: { month: 'asc' },
   })
@@ -158,6 +159,13 @@ export async function getMonthlyBudgetsService(
       budget: byMonth.get(i + 1) ?? null,
     })),
   }
+}
+
+export async function getMonthlyBudgetsService(
+  hotelId: string,
+  year: number
+): Promise<{ hotelId: string; year: number; months: BudgetYearMonth[] }> {
+  return getMonthlyBudgets(prisma, hotelId, year)
 }
 
 /**
@@ -201,43 +209,47 @@ export async function upsertMonthlyBudgetsService(input: UpsertBudgetsInput) {
   })
   if (!hotel) throw new NotFoundError('ホテル')
 
-  const before = await getMonthlyBudgetsService(input.hotelId, input.year)
-
-  const operations = input.months.map((m) => {
+  const rows = input.months.map((m) => {
     const { daysInMonth } = monthRange(input.year, m.month)
-    const values = {
-      budgetRevenue: m.budgetRevenue ?? null,
-      budgetAdr: m.budgetAdr ?? null,
-      budgetOccupancy: m.budgetOccupancy ?? null,
-      budgetGuests: m.budgetGuests ?? null,
-      budgetRooms: deriveBudgetRooms(m, hotel.totalRooms, daysInMonth),
-      lastYearRevenue: m.lastYearRevenue ?? null,
-      lastYearAdr: m.lastYearAdr ?? null,
-      lastYearOccupancy: m.lastYearOccupancy ?? null,
-      lastYearGuests: m.lastYearGuests ?? null,
-      lastYearRooms: deriveLastYearRooms(m, hotel.totalRooms, daysInMonth),
+    return {
+      month: m.month,
+      values: {
+        budgetRevenue: m.budgetRevenue ?? null,
+        budgetAdr: m.budgetAdr ?? null,
+        budgetOccupancy: m.budgetOccupancy ?? null,
+        budgetGuests: m.budgetGuests ?? null,
+        budgetRooms: deriveBudgetRooms(m, hotel.totalRooms, daysInMonth),
+        lastYearRevenue: m.lastYearRevenue ?? null,
+        lastYearAdr: m.lastYearAdr ?? null,
+        lastYearOccupancy: m.lastYearOccupancy ?? null,
+        lastYearGuests: m.lastYearGuests ?? null,
+        lastYearRooms: deriveLastYearRooms(m, hotel.totalRooms, daysInMonth),
+      },
     }
-
-    return prisma.monthlyBudget.upsert({
-      where: {
-        hotelId_year_month: { hotelId: input.hotelId, year: input.year, month: m.month },
-      },
-      update: values,
-      create: {
-        hotelId: input.hotelId,
-        tenantId: hotel.tenantId,
-        year: input.year,
-        month: m.month,
-        ...values,
-      },
-    })
   })
 
-  // 12件までの upsert を1トランザクションにまとめる（部分適用を防ぐ）
-  await prisma.$transaction(operations)
-
-  const after = await getMonthlyBudgetsService(input.hotelId, input.year)
-  return { tenantId: hotel.tenantId, before, after }
+  // 12件までの upsert を1トランザクションにまとめ、初期設定シートの取り込みと同じ鍵で直列化する
+  return prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('budget-write'), hashtext(${input.hotelId}))`
+    const before = await getMonthlyBudgets(tx, input.hotelId, input.year)
+    for (const { month, values } of rows) {
+      await tx.monthlyBudget.upsert({
+        where: {
+          hotelId_year_month: { hotelId: input.hotelId, year: input.year, month },
+        },
+        update: values,
+        create: {
+          hotelId: input.hotelId,
+          tenantId: hotel.tenantId,
+          year: input.year,
+          month,
+          ...values,
+        },
+      })
+    }
+    const after = await getMonthlyBudgets(tx, input.hotelId, input.year)
+    return { tenantId: hotel.tenantId, before, after }
+  })
 }
 
 // ======================================

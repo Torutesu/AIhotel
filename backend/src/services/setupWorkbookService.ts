@@ -767,14 +767,18 @@ export async function importSetupWorkbookService(input: {
       if (content.salesChannels.length > 0) {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('sales-channel-write'), hashtext(${hotelId}))`
       }
+      if (content.budgets.length > 0) {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('budget-write'), hashtext(${hotelId}))`
+      }
 
-      const [lockedRoomTypes, lockedPriceRanks, lockedCompetitors, lockedSalesChannels] = await Promise.all([
+      const [lockedRoomTypes, lockedPriceRanks, lockedCompetitors, lockedSalesChannels, lockedBudgets] = await Promise.all([
         content.roomTypes.length > 0 ? tx.roomType.findMany({ where: { hotelId }, select: { code: true } }) : [],
         content.priceRanks.length > 0 ? tx.priceRank.findMany({ where: { hotelId }, select: { rank: true } }) : [],
         content.competitors.length > 0
           ? tx.competitor.findMany({ where: { hotelId }, select: { id: true, name: true, isActive: true } })
           : [],
         content.salesChannels.length > 0 ? tx.salesChannel.findMany({ where: { hotelId }, select: { id: true, code: true } }) : [],
+        content.budgets.length > 0 ? tx.monthlyBudget.findMany({ where: { hotelId }, select: { year: true, month: true } }) : [],
       ])
       if (content.competitors.length > 0) {
         const lockedDuplicateNames = duplicateActiveCompetitorNames(lockedCompetitors)
@@ -796,6 +800,7 @@ export async function importSetupWorkbookService(input: {
       const lockedRankSet = new Set(lockedPriceRanks.map((r) => r.rank))
       const lockedCompetitorByName = competitorByNamePreferringActive(lockedCompetitors)
       const lockedChannelByCode = new Map(lockedSalesChannels.map((c) => [c.code.toLowerCase(), c]))
+      const lockedBudgetKeys = new Set(lockedBudgets.map((b) => `${b.year}-${b.month}`))
       // 取り込み前には無かった行が直列化後に現れたときは、手動登録をシートの値で上書きせず競合として止める
       if (content.roomTypes.some((r) => !roomCodes.has(r.code) && lockedRoomCodes.has(r.code))) {
         throw new ConflictError('ほかの操作で同じ部屋タイプが登録されました。画面を読み込み直してからやり直してください')
@@ -880,6 +885,7 @@ export async function importSetupWorkbookService(input: {
         roomTypes: count(content.roomTypes, (r) => lockedRoomCodes.has(r.code)),
         priceRanks: count(content.priceRanks, (r) => lockedRankSet.has(r.rank)),
         competitors: count(content.competitors, (c) => lockedCompetitorByName.has(c.name)),
+        budgets: count(content.budgets, (b) => lockedBudgetKeys.has(`${b.year}-${b.month}`)),
         salesChannels: count(content.salesChannels, (c) => lockedChannelByCode.has(c.code.toLowerCase())),
       }
     },

@@ -621,6 +621,57 @@ describeIntegration('初期設定（#13）', () => {
       }
     })
 
+    it('月次予算の手動登録は初期設定シートと同じ鍵を待つ', async () => {
+      await prisma.monthlyBudget.deleteMany({ where: { hotelId: NEW_HOTEL, year: 2032 } })
+      const { lockTx, releaseLock } = await holdAdvisoryLock('budget-write', NEW_HOTEL)
+      try {
+        let settled = false
+        const saving = request(app)
+          .put('/api/v1/settings/budgets')
+          .set(auth('admin'))
+          .send({ hotelId: NEW_HOTEL, year: 2032, months: [{ month: 1, budgetRevenue: 1_000_000 }] })
+          .then((res) => {
+            settled = true
+            return res
+          })
+        await new Promise((resolve) => setTimeout(resolve, 200))
+        expect(settled).toBe(false)
+        releaseLock()
+
+        const res = await saving
+        await lockTx
+        expect(res.status, JSON.stringify(res.body)).toBe(200)
+        expect(await prisma.monthlyBudget.count({ where: { hotelId: NEW_HOTEL, year: 2032, month: 1 } })).toBe(1)
+      } finally {
+        releaseLock()
+        await prisma.monthlyBudget.deleteMany({ where: { hotelId: NEW_HOTEL, year: 2032 } })
+      }
+    })
+
+    it('初期設定シートの予算件数はロックの内側で再集計する', async () => {
+      await prisma.monthlyBudget.deleteMany({ where: { hotelId: NEW_HOTEL, year: 2033 } })
+      const wb = await download(NEW_HOTEL)
+      wb.getWorksheet('予算')!.addRow([2033, 1, 2_000_000, 100, 20_000, 80])
+
+      const { lockTx, releaseLock } = await holdAdvisoryLock('budget-write', NEW_HOTEL)
+      try {
+        const imported = upload(NEW_HOTEL, wb).then((res) => res)
+        await waitForAdvisoryLockWaiter()
+        await prisma.monthlyBudget.create({
+          data: { tenantId: TENANT, hotelId: NEW_HOTEL, year: 2033, month: 1, budgetRevenue: 1_000_000 },
+        })
+        releaseLock()
+
+        const res = await imported
+        await lockTx
+        expect(res.status, JSON.stringify(res.body)).toBe(200)
+        expect(res.body.data.budgets).toEqual({ created: 0, updated: 1 })
+      } finally {
+        releaseLock()
+        await prisma.monthlyBudget.deleteMany({ where: { hotelId: NEW_HOTEL, year: 2033 } })
+      }
+    })
+
     it('不正な行があればシート名と行番号つきで 400 になり、何も書き込まない', async () => {
       await prisma.competitor.deleteMany({ where: { hotelId: NEW_HOTEL } })
       const wb = await download(NEW_HOTEL)
