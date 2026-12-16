@@ -230,24 +230,29 @@ export async function importGroupBookingsService(input: ImportGroupBookingsInput
   const errors = new RowErrors()
   input.rows.forEach((row, index) => errors.duplicate(index, 'code', row.code, `団体コード ${row.code}`))
   errors.throwIfAny()
-  const existing = await prisma.groupBooking.findMany({
-    where: { hotelId: hotel.id, code: { in: input.rows.map((r) => r.code) } },
-    select: { code: true },
-  })
-  const known = new Set(existing.map((e) => e.code))
-  const summary = {
+  const loadKnownCodes = async (db: GroupBookingDb) => {
+    const existing = await db.groupBooking.findMany({
+      where: { hotelId: hotel.id, code: { in: input.rows.map((r) => r.code) } },
+      select: { code: true },
+    })
+    return new Set(existing.map((e) => e.code).filter((code): code is string => code != null))
+  }
+  const summaryFor = (known: Set<string>, dryRun: boolean) => ({
     tenantId: hotel.tenantId,
-    dryRun: input.dryRun ?? false,
+    dryRun,
     total: input.rows.length,
     created: input.rows.filter((r) => !known.has(r.code)).length,
     updated: input.rows.filter((r) => known.has(r.code)).length,
-  }
-  if (input.dryRun) return summary
+  })
+  if (input.dryRun) return summaryFor(await loadKnownCodes(prisma), true)
   try {
-    await prisma.$transaction(async (tx) => {
+    return await prisma.$transaction(async (tx) => {
       // 画面からの作成・更新と同じ鍵で直列化する。upsert でも、通常の insert/update と
       // 同時に走ると同じ団体コードで一意制約違反になりうる
       await lockGroupBookings(tx, hotel.id)
+      // 件数の確認もロックの内側でやり直す。ロック待ちの間に同じ団体が作られると、
+      // 待つ前に読んだ件数では作成・更新の内訳が実際の upsert とずれる
+      const known = await loadKnownCodes(tx)
       for (const row of input.rows) {
         const d = data(row)
         await tx.groupBooking.upsert({
@@ -256,6 +261,7 @@ export async function importGroupBookingsService(input: ImportGroupBookingsInput
           create: { tenantId: hotel.tenantId, hotelId: hotel.id, ...d },
         })
       }
+      return summaryFor(known, false)
     }, { timeout: IMPORT_TX_TIMEOUT_MS })
   } catch (error) {
     // ロック待ちを含めて時間切れになった場合は、取得PCが再送できるよう一時的な失敗として返す
@@ -264,5 +270,4 @@ export async function importGroupBookingsService(input: ImportGroupBookingsInput
     }
     throw error
   }
-  return summary
 }
