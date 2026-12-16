@@ -3,7 +3,7 @@ import { fireEvent, render, screen } from "@testing-library/react"
 
 import { MainLayout } from "@/components/main-layout"
 
-const mocks = vi.hoisted(() => ({ hotelId: "hotel-a" }))
+const mocks = vi.hoisted(() => ({ hotelParam: "hotel-a" as string | null }))
 
 vi.mock("@/components/auth-provider", () => ({
   useAuth: () => ({
@@ -17,7 +17,7 @@ vi.mock("@/components/auth-provider", () => ({
       mustChangePassword: false,
       trial: { expiresAt: "2027-01-01T00:00:00.000Z" },
     },
-    hotelId: mocks.hotelId,
+    hotelId: "hotel-a",
     loading: false,
     logout: vi.fn(),
     restoreError: null,
@@ -38,6 +38,7 @@ vi.mock("@/components/app-state-provider", () => ({
     setPeriodMonth: vi.fn(),
     year: 2026,
     month: 12,
+    hotelParam: mocks.hotelParam,
   }),
 }))
 
@@ -62,7 +63,7 @@ vi.mock("@/components/hotel-switcher", () => ({ HotelSwitcher: () => <div /> }))
 
 describe("MainLayout", () => {
   beforeEach(() => {
-    mocks.hotelId = "hotel-a"
+    mocks.hotelParam = "hotel-a"
     vi.stubGlobal("matchMedia", vi.fn().mockImplementation((query: string) => ({
       matches: false,
       media: query,
@@ -77,7 +78,7 @@ describe("MainLayout", () => {
     fireEvent.click(screen.getByRole("button", { name: "未入力" }))
     expect(screen.getByRole("button", { name: "入力済み" })).toBeInTheDocument()
 
-    mocks.hotelId = "hotel-b"
+    mocks.hotelParam = "hotel-b"
     view.rerender(<MainLayout />)
 
     expect(screen.getByRole("button", { name: "未入力" })).toBeInTheDocument()

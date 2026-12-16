@@ -65,7 +65,7 @@ const TAB_TITLES: Record<Tab, string> = {
 
 export function MainLayout() {
   // タブ・対象年月・分析ビューは URL（?tab=&year=&month=&view=）が唯一の出所（U-8）
-  const { tab: activeTab, setTab, navigate, setPeriodMonth, year, month } = useAppState()
+  const { tab: activeTab, setTab, navigate, setPeriodMonth, year, month, hotelParam } = useAppState()
   const [chatOpen, setChatOpen] = useState(false)
   const [collapsed, setCollapsed] = useState(false)
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
@@ -75,7 +75,7 @@ export function MainLayout() {
   const [pricingFocusDate, setPricingFocusDate] = useState<Date | null>(null)
   // ログアウト確認ダイアログ（F-5）
   const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false)
-  const { user, hotelId, loading, logout, restoreError, retryRestore, canSwitchHotel, hotels } = useAuth()
+  const { user, loading, logout, restoreError, retryRestore, canSwitchHotel, hotels } = useAuth()
 
   // 表示中のタブをブラウザのタブ名に反映する（F-8）
   useEffect(() => {
@@ -157,7 +157,12 @@ export function MainLayout() {
   // ホテルを切り替えたら、前ホテルで開いていたフォームや確認中の内容を残さない。
   // API取得は useApiQuery がホテルごとにやり直すが、ローカル状態までは消えないため、
   // 本文はホテル単位でも作り直す。
-  const contentKey = `${activeTab}:${hotelId ?? "none"}`
+  const contentHotelId =
+    hotels.find((h) => h.id === hotelParam)?.id ??
+    hotels.find((h) => h.id === user.hotelId)?.id ??
+    hotels[0]?.id ??
+    null
+  const contentKey = `${activeTab}:${contentHotelId ?? "none"}`
 
   const sidebarContent = <>
         <div
