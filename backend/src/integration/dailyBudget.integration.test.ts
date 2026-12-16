@@ -72,6 +72,36 @@ describeIntegration('日別の予算（D-13）', () => {
   const put = (key: string, body: object) =>
     request(app).put('/api/v1/settings/daily-budgets').set('Authorization', `Bearer ${tokens[key]}`).send(body)
 
+  async function holdDailyBudgetLock() {
+    let releaseLock!: () => void
+    let lockAcquired!: () => void
+    const acquired = new Promise<void>((resolve) => { lockAcquired = resolve })
+    const release = new Promise<void>((resolve) => { releaseLock = resolve })
+    const lockTx = prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('daily-budget-write'), hashtext(${HOTEL}))`
+      lockAcquired()
+      await release
+    })
+    await Promise.race([acquired, lockTx])
+    return { lockTx, releaseLock }
+  }
+
+  async function waitForDailyBudgetWaiter() {
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      const waiting = await prisma.$queryRaw<Array<{ granted: boolean }>>`
+        SELECT granted
+        FROM pg_locks
+        WHERE locktype = 'advisory'
+          AND classid = hashtext('daily-budget-write')
+          AND objid = hashtext(${HOTEL})
+          AND NOT granted
+      `
+      if (waiting.length > 0) return
+      if (attempt === 99) throw new Error('日別予算の更新がロック待ちになりませんでした')
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    }
+  }
+
   it('MANAGER 以上だけが登録でき、他テナントは 403。同じ日の重複は 400', async () => {
     const body = { hotelId: HOTEL, days: [{ date: day1, budgetRooms: 90, budgetRevenue: 1_800_000 }] }
     expect((await put('operator', body)).status).toBe(403)
@@ -82,6 +112,39 @@ describeIntegration('日別の予算（D-13）', () => {
     expect(ok.status, JSON.stringify(ok.body)).toBe(200)
     expect(ok.body.data).toEqual({ saved: 2, cleared: 0 })
     expect(await prisma.auditLog.count({ where: { tenantId: TENANT, entity: 'DailyBudget' } })).toBe(1)
+  })
+
+  it('更新がロックを待っている間に同じ日が作られても、監査ログの更新前を正しく残す', async () => {
+    const day3 = iso(addUtcDays(next, 2))
+    const date = new Date(`${day3}T00:00:00Z`)
+    await prisma.dailyBudget.deleteMany({ where: { hotelId: HOTEL, date } })
+    const { lockTx, releaseLock } = await holdDailyBudgetLock()
+    try {
+      const saving = put('manager', {
+        hotelId: HOTEL,
+        days: [{ date: day3, budgetRooms: 20, budgetRevenue: 200_000 }],
+      }).then((res) => res)
+      await waitForDailyBudgetWaiter()
+      await prisma.dailyBudget.create({
+        data: { tenantId: TENANT, hotelId: HOTEL, date, budgetRooms: 10, budgetRevenue: 100_000 },
+      })
+      releaseLock()
+
+      const res = await saving
+      await lockTx
+      expect(res.status, JSON.stringify(res.body)).toBe(200)
+      expect(res.body.data).toEqual({ saved: 1, cleared: 0 })
+      const log = await prisma.auditLog.findFirstOrThrow({
+        where: { tenantId: TENANT, entity: 'DailyBudget' },
+        orderBy: { createdAt: 'desc' },
+      })
+      expect(log.oldValue).toEqual(expect.arrayContaining([
+        expect.objectContaining({ date: day3, budgetRooms: 10, budgetRevenue: 100_000 }),
+      ]))
+    } finally {
+      releaseLock()
+      await prisma.dailyBudget.deleteMany({ where: { hotelId: HOTEL, date } })
+    }
   })
 
   it('料金カレンダーでは登録した日の値を使い、残りの日に月の予算の残りを配る', async () => {

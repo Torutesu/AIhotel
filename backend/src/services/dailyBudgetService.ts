@@ -1,3 +1,4 @@
+import type { Prisma } from '@prisma/client'
 import { prisma } from '../lib/prisma.js'
 import { monthRange } from '../lib/date.js'
 import { NotFoundError } from '../middlewares/errorHandler.js'
@@ -17,11 +18,18 @@ export async function getDailyBudgetsService(hotelId: string, year: number, mont
   return rows.map((r) => ({ ...r, date: iso(r.date) }))
 }
 
+async function lockDailyBudgets(tx: Prisma.TransactionClient, hotelId: string): Promise<void> {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('daily-budget-write'), hashtext(${hotelId}))`
+}
+
 export async function upsertDailyBudgetsService(input: UpsertDailyBudgetsInput) {
   const hotel = await prisma.hotel.findFirst({ where: { id: input.hotelId, isActive: true }, select: { tenantId: true } })
   if (!hotel) throw new NotFoundError('ホテル')
   const dates = input.days.map((d) => d.date)
   return prisma.$transaction(async (tx) => {
+    // 複数日の upsert/delete をホテルごとに直列化する。日の並びが違う同時更新の行ロック待ちで
+    // デッドロックしたり、監査ログに残す更新前の値が実際の書き込みとずれたりしないようにする
+    await lockDailyBudgets(tx, input.hotelId)
     const before = await tx.dailyBudget.findMany({
       where: { hotelId: input.hotelId, date: { in: dates } },
       select: { date: true, budgetRooms: true, budgetRevenue: true },

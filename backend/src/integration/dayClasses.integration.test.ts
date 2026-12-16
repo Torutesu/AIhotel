@@ -52,6 +52,40 @@ describeIntegration('休前日・休日の指定', () => {
       .query({ hotelId, from: '2026-06-01', to: '2026-06-30' })
       .set('Authorization', `Bearer ${token}`)
 
+  const dayClassLockKey = (date: string) => `${HOTEL}:${date}`
+
+  async function holdDayClassLock(date: string) {
+    let releaseLock!: () => void
+    let lockAcquired!: () => void
+    const acquired = new Promise<void>((resolve) => { lockAcquired = resolve })
+    const release = new Promise<void>((resolve) => { releaseLock = resolve })
+    const key = dayClassLockKey(date)
+    const lockTx = prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('day-class-write'), hashtext(${key}))`
+      lockAcquired()
+      await release
+    })
+    await Promise.race([acquired, lockTx])
+    return { lockTx, releaseLock }
+  }
+
+  async function waitForDayClassWaiter(date: string) {
+    const key = dayClassLockKey(date)
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      const waiting = await prisma.$queryRaw<Array<{ granted: boolean }>>`
+        SELECT granted
+        FROM pg_locks
+        WHERE locktype = 'advisory'
+          AND classid = hashtext('day-class-write')
+          AND objid = hashtext(${key})
+          AND NOT granted
+      `
+      if (waiting.length > 0) return
+      if (attempt === 99) throw new Error('日の区分の指定がロック待ちになりませんでした')
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    }
+  }
+
   beforeAll(async () => {
     app = (await import('../app.js')).app as unknown as Express
     prisma = new PrismaClient()
@@ -107,6 +141,34 @@ describeIntegration('休前日・休日の指定', () => {
 
     const logs = await prisma.auditLog.findMany({ where: { tenantId: TENANT, entity: 'DayClassOverride' }, orderBy: { createdAt: 'asc' } })
     expect(logs.map((l) => l.action)).toEqual(['CREATE', 'UPDATE', 'CREATE', 'DELETE'])
+  })
+
+  it('指定がロックを待っている間に同じ日が作られても、監査ログを更新として残す', async () => {
+    const date = '2026-06-18'
+    const day = new Date(`${date}T00:00:00Z`)
+    await prisma.dayClassOverride.deleteMany({ where: { hotelId: HOTEL, date: day } })
+    const { lockTx, releaseLock } = await holdDayClassLock(date)
+    try {
+      const saving = put({ hotelId: HOTEL, date, dayClass: 'HOLIDAY' }).then((res) => res)
+      await waitForDayClassWaiter(date)
+      const existing = await prisma.dayClassOverride.create({
+        data: { tenantId: TENANT, hotelId: HOTEL, date: day, dayClass: 'HOLIDAY_EVE' },
+      })
+      releaseLock()
+
+      const res = await saving
+      await lockTx
+      expect(res.status, JSON.stringify(res.body)).toBe(200)
+      const log = await prisma.auditLog.findFirstOrThrow({
+        where: { tenantId: TENANT, entity: 'DayClassOverride', entityId: existing.id },
+        orderBy: { createdAt: 'desc' },
+      })
+      expect(log.action).toBe('UPDATE')
+      expect(log.oldValue).toMatchObject({ dayClass: 'HOLIDAY_EVE' })
+    } finally {
+      releaseLock()
+      await prisma.dayClassOverride.deleteMany({ where: { hotelId: HOTEL, date: day } })
+    }
   })
 
   it('他テナントのホテルには指定も閲覧もできない', async () => {
