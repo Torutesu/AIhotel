@@ -47,6 +47,36 @@ describeIntegration('日次実績の取り込み（#82）', () => {
   const rowsInDb = () =>
     prisma.dailyData.findMany({ where: { hotelId: HOTEL_A }, orderBy: { date: 'asc' } })
 
+  async function holdDailyDataImportLock() {
+    let releaseLock!: () => void
+    let lockAcquired!: () => void
+    const acquired = new Promise<void>((resolve) => { lockAcquired = resolve })
+    const release = new Promise<void>((resolve) => { releaseLock = resolve })
+    const lockTx = prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('daily-data-import'), hashtext(${HOTEL_A}))`
+      lockAcquired()
+      await release
+    })
+    await Promise.race([acquired, lockTx])
+    return { lockTx, releaseLock }
+  }
+
+  async function waitForDailyDataImportWaiter() {
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      const waiting = await prisma.$queryRaw<Array<{ granted: boolean }>>`
+        SELECT granted
+        FROM pg_locks
+        WHERE locktype = 'advisory'
+          AND classid = hashtext('daily-data-import')
+          AND objid = hashtext(${HOTEL_A})
+          AND NOT granted
+      `
+      if (waiting.length > 0) return
+      if (attempt === 99) throw new Error('日次実績の取り込みがロック待ちになりませんでした')
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    }
+  }
+
   beforeAll(async () => {
     const appModule = await import('../app.js')
     app = appModule.app as unknown as Express
@@ -104,6 +134,38 @@ describeIntegration('日次実績の取り込み（#82）', () => {
     expect(saved).toHaveLength(2)
     expect(saved[0]).toMatchObject({ soldRooms: 80, totalRevenue: 1_600_000, guests: 150, occupancy: 0.8, adr: 20_000, revPar: 16_000 })
     expect(saved[1]).toMatchObject({ guests: null, occupancy: 0.5, adr: 18_000 })
+  })
+
+  it('取り込みがロックを待っている間に同じ日付が作られても作成・更新件数がずれない', async () => {
+    const date = '2026-08-10'
+    await prisma.dailyData.deleteMany({ where: { hotelId: HOTEL_A, date: new Date(`${date}T00:00:00Z`) } })
+    const { lockTx, releaseLock } = await holdDailyDataImportLock()
+    try {
+      const importing = post(tokens.manager, {
+        hotelId: HOTEL_A,
+        rows: [{ date, soldRooms: 20, totalRevenue: 200_000 }],
+      }).then((res) => res)
+      await waitForDailyDataImportWaiter()
+      await prisma.dailyData.create({
+        data: {
+          tenantId: TENANT_A,
+          hotelId: HOTEL_A,
+          date: new Date(`${date}T00:00:00Z`),
+          soldRooms: 10,
+          totalRevenue: 100_000,
+          availableRooms: 100,
+        },
+      })
+      releaseLock()
+
+      const res = await importing
+      await lockTx
+      expect(res.status, JSON.stringify(res.body)).toBe(200)
+      expect(res.body.data).toMatchObject({ total: 1, created: 0, updated: 1 })
+    } finally {
+      releaseLock()
+      await prisma.dailyData.deleteMany({ where: { hotelId: HOTEL_A, date: new Date(`${date}T00:00:00Z`) } })
+    }
   })
 
   it('不正な行を含むファイルは1行も書き込まず、行番号つきのエラーを返す', async () => {

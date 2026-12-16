@@ -53,6 +53,10 @@ export function findImportRowErrors(rows: ImportDailyDataInput['rows'], totalRoo
 
 export type ImportDailyDataResult = ImportSummary
 
+async function lockDailyDataImport(tx: Prisma.TransactionClient, hotelId: string): Promise<void> {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('daily-data-import'), hashtext(${hotelId}))`
+}
+
 export async function importDailyDataService(input: ImportDailyDataInput): Promise<ImportDailyDataResult> {
   const hotel = await loadImportHotel(input.hotelId)
   const today = todayJst().toISOString().slice(0, 10)
@@ -68,6 +72,10 @@ export async function importDailyDataService(input: ImportDailyDataInput): Promi
     dates: input.rows.map((row) => row.date),
     existing: await prisma.dailyData.count({ where: { hotelId: hotel.id, date: { in: dates } } }),
     write: async (tx) => {
+      // 同じホテルの日次実績取り込みを直列化し、件数の確認もロックの内側でやり直す。
+      // ロック待ちの間に同じ日付が作られると、待つ前に読んだ件数では作成・更新の内訳が実際の upsert とずれる
+      await lockDailyDataImport(tx, hotel.id)
+      const existing = await tx.dailyData.count({ where: { hotelId: hotel.id, date: { in: dates } } })
       for (const [index, row] of input.rows.entries()) {
         const availableRooms = row.availableRooms ?? sellableRooms(hotel.totalRooms, closures, dates[index])
         const values = {
@@ -84,6 +92,7 @@ export async function importDailyDataService(input: ImportDailyDataInput): Promi
           create: { hotelId: hotel.id, tenantId: hotel.tenantId, date: dates[index], ...values },
         })
       }
+      return { existing }
     },
   })
 }
