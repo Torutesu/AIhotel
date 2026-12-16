@@ -99,13 +99,6 @@ app.use(helmet({
   contentSecurityPolicy: NODE_ENV === 'production',
 }))
 
-// API の JSON・レポートにはテナントの営業データや認証済み利用者だけの情報が入る。
-// ブラウザや中継キャッシュへ残さない（Next.js のプロキシはこのヘッダーをそのまま中継する）
-app.use('/api', (_req, res, next) => {
-  res.setHeader('Cache-Control', 'no-store')
-  next()
-})
-
 // CORS configuration
 // FRONTEND_URL はカンマ区切りで複数指定できる（S-10）。開発時のみ localhost を暗黙で追加する。
 // 認証は Cookie ではなく Authorization: Bearer なので credentials は不要（S-10）
@@ -118,6 +111,13 @@ app.use(cors({
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization'],
 }))
+
+// API の JSON・レポートにはテナントの営業データや認証済み利用者だけの情報が入る。
+// ブラウザや中継キャッシュへ残さない（Next.js のプロキシはこのヘッダーをそのまま中継する）
+app.use('/api', (_req, res, next) => {
+  res.setHeader('Cache-Control', 'no-store')
+  next()
+})
 
 // Rate limiting
 app.use('/api/', limiter)
