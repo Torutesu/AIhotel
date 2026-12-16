@@ -6,7 +6,7 @@ import { MAX_COMPETITORS } from './settingsService.js'
 import { MAX_PRICE_RANKS } from '@hotel-revenue-system/shared/validation'
 import { getStrategyService, type StrategyUpdate } from './pricingService.js'
 import { lockPricingStrategyConfig } from './pricingStrategyLock.js'
-import { updateStrategySchema } from '../lib/validators.js'
+import { hasValidMunicipalityCheckDigit, updateStrategySchema } from '../lib/validators.js'
 
 // 初期設定の一括投入（#13）。1ホテル分の設定を1つの Excel ファイル（ヒアリングシート）でやり取りする。
 //
@@ -357,7 +357,8 @@ export function parseSetupWorkbook(wb: ExcelJS.Workbook): { content: SetupWorkbo
       }
       case '市区町村コード': {
         const code = text === '' ? '' : text.padStart(6, '0')
-        if (code !== '' && !/^\d{6}$/.test(code)) err(SHEETS.basic, rowNumber, '市区町村コードは6桁の数字で入力してください')
+        if (code !== '' && !/^(0[1-9]|[1-3][0-9]|4[0-7])\d{4}$/.test(code)) err(SHEETS.basic, rowNumber, '市区町村コードは全国地方公共団体コードの6桁で入力してください')
+        else if (code !== '' && !hasValidMunicipalityCheckDigit(code)) err(SHEETS.basic, rowNumber, '市区町村コードの検査数字が正しくありません')
         else content.basic.municipalityCode = code || null
         break
       }
@@ -655,6 +656,18 @@ export async function importSetupWorkbookService(input: {
   }
   const { content, errors } = parseSetupWorkbook(wb)
 
+  // 行を省いたシートでも、保存後の都道府県コードと市区町村コードが食い違わないように既存値とマージして確かめる。
+  // 両方の行がある場合は parseSetupWorkbook が同じ組み合わせを検証済みなので、ここでは片方が無い場合だけ足す
+  const touchesLocation = content.basic.prefectureCode !== undefined || content.basic.municipalityCode !== undefined
+  const needsMergedLocationCheck = touchesLocation && (content.basic.prefectureCode === undefined || content.basic.municipalityCode === undefined)
+  if (needsMergedLocationCheck) {
+    const prefectureCode = content.basic.prefectureCode === undefined ? hotel.prefectureCode : content.basic.prefectureCode
+    const municipalityCode = content.basic.municipalityCode === undefined ? hotel.municipalityCode : content.basic.municipalityCode
+    if (prefectureCode && municipalityCode && !municipalityCode.startsWith(prefectureCode)) {
+      errors.push({ field: `${SHEETS.basic}!市区町村コード`, message: '市区町村コードの先頭2桁が都道府県コードと一致しません' })
+    }
+  }
+
   const [roomTypes, priceRanks, competitors, budgets, salesChannels, currentStrategy] = await Promise.all([
     prisma.roomType.findMany({ where: { hotelId: hotel.id }, select: { code: true, isActive: true } }),
     prisma.priceRank.findMany({ where: { hotelId: hotel.id }, select: { rank: true, isActive: true } }),
@@ -769,6 +782,21 @@ export async function importSetupWorkbookService(input: {
       }
       if (content.budgets.length > 0) {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('budget-write'), hashtext(${hotelId}))`
+      }
+
+      // 基本情報を書くときは、関連設定の advisory lock を取ってから画面の更新と同じホテル行ロックを取る。
+      // 逆順だと、行ロックを持ったまま advisory lock を待つ間に子テーブルへの手動登録が外部キー確認で止まりデッドロックになる
+      if (result.basicUpdated) {
+        const rows = await tx.$queryRaw<Array<{ prefectureCode: string | null; municipalityCode: string | null }>>`
+          SELECT "prefectureCode", "municipalityCode" FROM "Hotel" WHERE "id" = ${hotelId} AND "isActive" = true FOR UPDATE
+        `
+        const lockedHotel = rows[0]
+        if (!lockedHotel) throw new NotFoundError('ホテル')
+        const prefectureCode = content.basic.prefectureCode === undefined ? lockedHotel.prefectureCode : content.basic.prefectureCode
+        const municipalityCode = content.basic.municipalityCode === undefined ? lockedHotel.municipalityCode : content.basic.municipalityCode
+        if (prefectureCode && municipalityCode && !municipalityCode.startsWith(prefectureCode)) {
+          throw new ConflictError('他の操作で地域コードが更新されました。最新の内容を確認してからやり直してください')
+        }
       }
 
       const [lockedRoomTypes, lockedPriceRanks, lockedCompetitors, lockedSalesChannels, lockedBudgets] = await Promise.all([

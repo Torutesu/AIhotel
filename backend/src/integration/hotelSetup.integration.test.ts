@@ -108,6 +108,13 @@ describeIntegration('初期設定（#13）', () => {
       .send({ prefectureCode: '13', municipalityCode: '271004' })
     expect(bad.status).toBe(400)
 
+    const badCheckDigit = await request(app)
+      .put(`/api/v1/settings/hotel/${HOTEL}`)
+      .set(auth('admin'))
+      .send({ prefectureCode: '13', municipalityCode: '131010' })
+    expect(badCheckDigit.status).toBe(400)
+    expect(JSON.stringify(badCheckDigit.body.errors)).toContain('検査数字')
+
     const res = await request(app)
       .put(`/api/v1/settings/hotel/${HOTEL}`)
       .set(auth('admin'))
@@ -115,6 +122,59 @@ describeIntegration('初期設定（#13）', () => {
     expect(res.status, JSON.stringify(res.body)).toBe(200)
     expect(res.body.data).toMatchObject({ hotelType: 'RYOKAN', prefectureCode: '13', marketArea: '丸の内' })
     expect(item(await status(), 'basic').done).toBe(true)
+
+    // 片方だけの更新でも、保存後の組み合わせが食い違うなら弾く
+    const badMunicipalityOnly = await request(app)
+      .put(`/api/v1/settings/hotel/${HOTEL}`)
+      .set(auth('admin'))
+      .send({ municipalityCode: '271004' })
+    expect(badMunicipalityOnly.status).toBe(400)
+    const badPrefectureOnly = await request(app)
+      .put(`/api/v1/settings/hotel/${HOTEL}`)
+      .set(auth('admin'))
+      .send({ prefectureCode: '27' })
+    expect(badPrefectureOnly.status).toBe(400)
+    const badHotelUpdate = await request(app)
+      .put(`/api/v1/hotels/${HOTEL}`)
+      .set(auth('admin'))
+      .send({ municipalityCode: '271004' })
+    expect(badHotelUpdate.status).toBe(400)
+    expect(await prisma.hotel.findUniqueOrThrow({ where: { id: HOTEL } })).toMatchObject({
+      prefectureCode: '13',
+      municipalityCode: '131016',
+    })
+  })
+
+  it('地域コードの同時片方更新では不整合を残さない', async () => {
+    await prisma.hotel.update({ where: { id: HOTEL }, data: { prefectureCode: null, municipalityCode: null } })
+    const { lockTx, releaseLock } = await holdHotelRowLock(HOTEL)
+
+    try {
+      const settingsUpdate = request(app)
+        .put(`/api/v1/settings/hotel/${HOTEL}`)
+        .set(auth('admin'))
+        .send({ prefectureCode: '13' })
+        .then((res) => res)
+      await new Promise((resolve) => setTimeout(resolve, 200))
+      const hotelUpdate = request(app)
+        .put(`/api/v1/hotels/${HOTEL}`)
+        .set(auth('admin'))
+        .send({ municipalityCode: '271004' })
+        .then((res) => res)
+      await new Promise((resolve) => setTimeout(resolve, 200))
+      releaseLock()
+
+      const [settingsRes, hotelRes] = await Promise.all([settingsUpdate, hotelUpdate])
+      await lockTx
+      expect([settingsRes.status, hotelRes.status].sort()).toEqual([200, 400])
+      const after = await prisma.hotel.findUniqueOrThrow({ where: { id: HOTEL } })
+      if (after.prefectureCode && after.municipalityCode) {
+        expect(after.municipalityCode.startsWith(after.prefectureCode)).toBe(true)
+      }
+    } finally {
+      releaseLock()
+      await prisma.hotel.update({ where: { id: HOTEL }, data: { prefectureCode: '13', municipalityCode: '131016' } })
+    }
   })
 
   it('必須項目を揃えると ready=true になる', async () => {
@@ -500,6 +560,78 @@ describeIntegration('初期設定（#13）', () => {
       } finally {
         releaseLock()
         await lockTx.catch(() => undefined)
+      }
+    })
+
+    it('基本情報の片方の行を省いたシートでも、地域コードの食い違いは 400', async () => {
+      await prisma.hotel.update({ where: { id: HOTEL }, data: { prefectureCode: '13', municipalityCode: '131016' } })
+      const wb = await download(HOTEL)
+      const basic = wb.getWorksheet('基本情報')!
+      let prefectureRow = 0
+      basic.eachRow((row, n) => {
+        if (row.getCell(1).value === '都道府県コード') prefectureRow = n
+      })
+      basic.spliceRows(prefectureRow, 1)
+      basic.eachRow((row) => {
+        if (row.getCell(1).value === '市区町村コード') row.getCell(2).value = '271004'
+      })
+
+      const res = await upload(HOTEL, wb, true)
+      expect(res.status, JSON.stringify(res.body)).toBe(400)
+      expect(JSON.stringify(res.body.errors)).toContain('市区町村コードの先頭2桁が都道府県コードと一致しません')
+      expect(await prisma.hotel.findUniqueOrThrow({ where: { id: HOTEL } })).toMatchObject({ prefectureCode: '13', municipalityCode: '131016' })
+    })
+
+    it('市区町村コードの検査数字が違う行は 400 で、何も書き込まない', async () => {
+      const wb = await download(HOTEL)
+      wb.getWorksheet('基本情報')!.eachRow((row) => {
+        if (row.getCell(1).value === '市区町村コード') row.getCell(2).value = '131010'
+      })
+      const before = await prisma.hotel.findUniqueOrThrow({ where: { id: HOTEL } })
+      const res = await upload(HOTEL, wb)
+      expect(res.status).toBe(400)
+      expect(JSON.stringify(res.body.errors)).toContain('検査数字')
+      expect(await prisma.hotel.findUniqueOrThrow({ where: { id: HOTEL } })).toMatchObject({
+        prefectureCode: before.prefectureCode,
+        municipalityCode: before.municipalityCode,
+      })
+    })
+
+    it('基本情報のシート取り込みと画面更新が同時でも地域コードの不整合を残さない', async () => {
+      await prisma.hotel.update({ where: { id: HOTEL }, data: { prefectureCode: null, municipalityCode: null } })
+      const wb = await download(HOTEL)
+      const basic = wb.getWorksheet('基本情報')!
+      let prefectureRow = 0
+      basic.eachRow((row, n) => {
+        if (row.getCell(1).value === '都道府県コード') prefectureRow = n
+        if (row.getCell(1).value === '市区町村コード') row.getCell(2).value = '131016'
+      })
+      basic.spliceRows(prefectureRow, 1)
+
+      const { lockTx, releaseLock } = await holdHotelLock(HOTEL)
+      try {
+        const imported = upload(HOTEL, wb).then((res) => res)
+        await new Promise((resolve) => setTimeout(resolve, 200))
+        const updated = request(app)
+          .put(`/api/v1/settings/hotel/${HOTEL}`)
+          .set(auth('admin'))
+          .send({ prefectureCode: '27' })
+          .then((res) => res)
+        await new Promise((resolve) => setTimeout(resolve, 200))
+        releaseLock()
+
+        const [importRes, updateRes] = await Promise.all([imported, updated])
+        await lockTx
+        const statuses = [importRes.status, updateRes.status]
+        expect(statuses.filter((status) => status === 200)).toHaveLength(1)
+        expect(statuses.filter((status) => status === 400 || status === 409)).toHaveLength(1)
+        const after = await prisma.hotel.findUniqueOrThrow({ where: { id: HOTEL } })
+        if (after.prefectureCode && after.municipalityCode) {
+          expect(after.municipalityCode.startsWith(after.prefectureCode)).toBe(true)
+        }
+      } finally {
+        releaseLock()
+        await prisma.hotel.update({ where: { id: HOTEL }, data: { prefectureCode: '13', municipalityCode: '131016' } })
       }
     })
 

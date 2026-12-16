@@ -130,6 +130,16 @@ export async function updateHotelSettingsService(id: string, data: UpdateHotelSe
     const before = rows[0]
     if (!before) throw new NotFoundError('ホテル')
 
+    // 片方だけの更新でも、保存後の都道府県コードと市区町村コードが食い違わないようにする
+    const prefectureCode = data.prefectureCode === undefined ? before.prefectureCode : data.prefectureCode
+    const municipalityCode = data.municipalityCode === undefined ? before.municipalityCode : data.municipalityCode
+    const touchesLocation = data.prefectureCode !== undefined || data.municipalityCode !== undefined
+    if (touchesLocation && prefectureCode && municipalityCode && !municipalityCode.startsWith(prefectureCode)) {
+      throw new BadRequestError('市区町村コードの先頭2桁が都道府県コードと一致しません', [
+        { field: 'municipalityCode', message: '市区町村コードの先頭2桁が都道府県コードと一致しません' },
+      ])
+    }
+
     const after = await tx.hotel.update({
       where: { id },
       data,
