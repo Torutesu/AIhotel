@@ -13,10 +13,11 @@ describeIntegration('需要予測の同時再計算', () => {
   let prisma: PrismaClient
   let recomputeForecastService: typeof import('../services/forecast/forecastService.js').recomputeForecastService
   let createPricingLockService: typeof import('../services/pricingService.js').createPricingLockService
+  let recomputeSimulationService: typeof import('../services/pricingService.js').recomputeSimulationService
 
   beforeAll(async () => {
     ;({ recomputeForecastService } = await import('../services/forecast/forecastService.js'))
-    ;({ createPricingLockService } = await import('../services/pricingService.js'))
+    ;({ createPricingLockService, recomputeSimulationService } = await import('../services/pricingService.js'))
     prisma = new PrismaClient()
     await prisma.tenant.deleteMany({ where: { id: TENANT } })
     await prisma.tenant.create({ data: { id: TENANT, code: TENANT, name: '予測同時実行テナント' } })
@@ -30,6 +31,36 @@ describeIntegration('需要予測の同時再計算', () => {
     await prisma.tenant.deleteMany({ where: { id: TENANT } })
     await prisma.$disconnect()
   })
+
+  async function holdAdvisoryLock(key: string) {
+    let releaseLock!: () => void
+    let lockAcquired!: () => void
+    const acquired = new Promise<void>((resolve) => { lockAcquired = resolve })
+    const release = new Promise<void>((resolve) => { releaseLock = resolve })
+    const lockTx = prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${key}), hashtext(${HOTEL}))`
+      lockAcquired()
+      await release
+    })
+    await Promise.race([acquired, lockTx])
+    return { lockTx, releaseLock }
+  }
+
+  async function waitForAdvisoryLockWaiter(key: string) {
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      const waiting = await prisma.$queryRaw<Array<{ granted: boolean }>>`
+        SELECT granted
+        FROM pg_locks
+        WHERE locktype = 'advisory'
+          AND classid = hashtext(${key})
+          AND objid = hashtext(${HOTEL})
+          AND NOT granted
+      `
+      if (waiting.length > 0) return
+      if (attempt === 99) throw new Error('再計算が advisory lock を待ちませんでした')
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    }
+  }
 
   it('同時に再計算しても片方だけが失敗せず、同じ日の全体向け推奨は1件だけ残る', async () => {
     const start = todayJst()
@@ -88,5 +119,34 @@ describeIntegration('需要予測の同時再計算', () => {
 
     await expect(recomputing).resolves.toMatchObject({ count: 0, lockedDays: 1 })
     expect(await prisma.aiPriceRecommendation.count({ where: { hotelId: HOTEL, roomTypeId: null, date } })).toBe(0)
+  })
+
+  it('着地シミュレーションの再計算は同じ鍵を待ってから読み直す', async () => {
+    const today = todayJst()
+    const year = today.getUTCFullYear()
+    const month = today.getUTCMonth() + 1
+    const { lockTx, releaseLock } = await holdAdvisoryLock('simulation-recompute')
+    let settled = false
+    const recomputing = recomputeSimulationService(HOTEL, year, month).then((result) => {
+      settled = true
+      return result
+    })
+    try {
+      await waitForAdvisoryLockWaiter('simulation-recompute')
+      expect(settled).toBe(false)
+      await prisma.dailyData.create({
+        data: {
+          tenantId: TENANT,
+          hotelId: HOTEL,
+          date: new Date(Date.UTC(year, month - 1, 1)),
+          soldRooms: 2,
+          totalRevenue: 20_000,
+        },
+      })
+    } finally {
+      releaseLock()
+    }
+    await expect(recomputing).resolves.toMatchObject({ actualDays: 1 })
+    await expect(lockTx).resolves.toBeUndefined()
   })
 })
