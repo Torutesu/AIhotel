@@ -349,7 +349,13 @@ export function dataVersionKey(...updatedAts: Array<Date | null | undefined>): s
   return latest > 0 ? `v${latest}` : 'v0'
 }
 
-function reportStorageKey(
+/**
+ * レポートの計算・帳票の作り方を変えたときに繰り上げるキャッシュの生成版。
+ * データの版だけでは、デプロイ前の計算で作られた PDF/Excel/CSV を返し続けてしまう
+ */
+const REPORT_CACHE_GENERATION = 'gen1'
+
+export function reportStorageKey(
   hotelId: string,
   year: number,
   month: number,
@@ -357,7 +363,7 @@ function reportStorageKey(
   dataVersion: string
 ): string {
   const ext = format === 'excel' ? 'xlsx' : format === 'csv' ? 'csv' : 'pdf'
-  return `reports/${hotelId}/${year}-${month}-${dataVersion}.${ext}`
+  return `reports/${hotelId}/${year}-${month}-${REPORT_CACHE_GENERATION}-${dataVersion}.${ext}`
 }
 
 /**

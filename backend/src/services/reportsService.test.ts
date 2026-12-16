@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { dataVersionKey, isReportCacheable, monthsElapsedSince, periodMonths, totalPeriod } from './reportsService.js'
+import { dataVersionKey, isReportCacheable, monthsElapsedSince, periodMonths, reportStorageKey, totalPeriod } from './reportsService.js'
 
 const today = new Date(Date.UTC(2026, 8, 11)) // 2026-09-11
 
@@ -82,6 +82,14 @@ describe('dataVersionKey (C-2)', () => {
     const b = new Date('2026-07-01T00:00:00Z')
     expect(dataVersionKey(a, b)).toBe(dataVersionKey(b, a))
     expect(dataVersionKey(a, b)).toBe(`v${b.getTime()}`)
+  })
+})
+
+describe('reportStorageKey', () => {
+  it('生成版をキーに入れ、計算変更前に作ったキャッシュと同じキーにしない', () => {
+    const key = reportStorageKey('hotel-1', 2026, 6, 'pdf', 'v123-c0')
+    expect(key).toBe('reports/hotel-1/2026-6-gen1-v123-c0.pdf')
+    expect(key).not.toBe('reports/hotel-1/2026-6-v123-c0.pdf')
   })
 })
 
