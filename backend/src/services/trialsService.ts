@@ -6,6 +6,7 @@ import { hashPassword } from '../lib/auth.js'
 import { DEFAULT_WEEKEND_DAYS, todayJst } from '../lib/date.js'
 import { BadRequestError, ConflictError, NotFoundError } from '../middlewares/errorHandler.js'
 import { generateTemporaryPassword } from './usersService.js'
+import { replacePassword } from './passwordHistory.js'
 import { lockTenantUsersForSessionRevocation } from './sessionRevocation.js'
 import { populateDemoHotelData } from './demoDataService.js'
 import { logger } from '../utils/logger.js'
@@ -282,10 +283,15 @@ export async function resetTrialPasswordService(id: string): Promise<{ trial: Tr
     const lockedTrial = await lockTrial(tx, id)
     const user = await tx.user.findFirst({ where: { tenantId: id }, orderBy: { createdAt: 'asc' } })
     if (!user) throw new NotFoundError('トライアルのログインユーザー')
-    await tx.user.update({
-      where: { id: user.id },
+    // 再発行前の本人のパスワードは履歴に残す。一時パスワードへ置き換えても、
+    // 変更画面で元のパスワードへすぐ戻せないようにする
+    await replacePassword(tx, user, {
       // 再発行した日を 90 日の期限の起点にする（作成日のままだと、渡した直後に期限切れになることがある）
-      data: { password: passwordHash, passwordChangedAt: new Date(), failedLoginCount: 0, lockedUntil: null, isActive: true },
+      password: passwordHash,
+      passwordChangedAt: new Date(),
+      failedLoginCount: 0,
+      lockedUntil: null,
+      isActive: true,
     })
     await tx.refreshToken.deleteMany({ where: { userId: user.id } })
     return toTrialSummary(lockedTrial)

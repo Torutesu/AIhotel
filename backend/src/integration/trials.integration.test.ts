@@ -209,6 +209,35 @@ describeIntegration('トライアル（デモ）アカウント', () => {
     expect(JSON.stringify(logs)).not.toContain(reset.body.data.password)
   })
 
+  it('パスワード再発行では再発行前のパスワードを履歴に残し、すぐ戻させない', async () => {
+    const { trial, password } = (await createTrial({ name: `${PREFIX} 履歴`, kind: 'DEALER' })).body.data
+    const oldPassword = 'TrialOld1!'
+    const unusedPassword = 'TrialNew1!'
+
+    let token = (await login(trial.loginEmail, password)).body.data.tokens.accessToken
+    const changed = await request(app)
+      .put('/api/v1/auth/password')
+      .set(auth(token))
+      .send({ currentPassword: password, newPassword: oldPassword })
+    expect(changed.status, JSON.stringify(changed.body)).toBe(200)
+
+    const reset = await request(app).post(`/api/v1/platform/trials/${trial.id}/reset-password`).set(auth(tokens.platform))
+    expect(reset.status, JSON.stringify(reset.body)).toBe(200)
+    token = (await login(trial.loginEmail, reset.body.data.password)).body.data.tokens.accessToken
+    const back = await request(app)
+      .put('/api/v1/auth/password')
+      .set(auth(token))
+      .send({ currentPassword: reset.body.data.password, newPassword: oldPassword })
+    expect(back.status, JSON.stringify(back.body)).toBe(400)
+    expect(back.body.errors).toEqual([{ field: 'newPassword', message: '直近3回分のパスワードは使えません' }])
+
+    const forward = await request(app)
+      .put('/api/v1/auth/password')
+      .set(auth(token))
+      .send({ currentPassword: reset.body.data.password, newPassword: unusedPassword })
+    expect(forward.status, JSON.stringify(forward.body)).toBe(200)
+  })
+
   it('削除とリフレッシュが重なってもデッドロックしない', async () => {
     const created = (await createTrial({ name: `${PREFIX} 削除競合`, kind: 'DEALER' })).body.data
     const trial = created.trial
