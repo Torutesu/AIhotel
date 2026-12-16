@@ -148,4 +148,15 @@ describeIntegration('団体・販売チャネル', () => {
 
     await prisma.salesChannel.deleteMany({ where: { hotelId: HOTEL, code: { in: ['AGT1A', 'AGT_A'] } } })
   })
+
+  it('大文字小文字だけ違う販売チャネルの同時作成は1件だけ成功する', async () => {
+    const add = (code: string) =>
+      request(app).post('/api/v1/settings/sales-channels').set('Authorization', `Bearer ${tokens.manager}`).send({ hotelId: HOTEL, code, name: code })
+    const results = await Promise.all([add('CASECH'), add('casech')])
+    expect(results.map((res) => res.status).sort()).toEqual([201, 400])
+
+    const saved = await prisma.salesChannel.findMany({ where: { hotelId: HOTEL, code: { in: ['CASECH', 'casech'] } } })
+    expect(saved).toHaveLength(1)
+    await prisma.salesChannel.deleteMany({ where: { hotelId: HOTEL, code: { in: ['CASECH', 'casech'] } } })
+  })
 })

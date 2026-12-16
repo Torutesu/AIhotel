@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client'
 import { prisma } from '../lib/prisma.js'
 import { BadRequestError, NotFoundError } from '../middlewares/errorHandler.js'
 import type { SalesChannelInput } from '../lib/validators.js'
@@ -12,23 +13,29 @@ export async function listSalesChannelsService(hotelId: string) {
   return prisma.salesChannel.findMany({ where: { hotelId }, orderBy: [{ sortOrder: 'asc' }, { code: 'asc' }], select: SELECT })
 }
 
-async function loadHotel(hotelId: string) {
-  const hotel = await prisma.hotel.findFirst({ where: { id: hotelId, isActive: true }, select: { id: true, tenantId: true } })
+type SalesChannelDb = Prisma.TransactionClient | typeof prisma
+
+async function loadHotel(db: SalesChannelDb, hotelId: string) {
+  const hotel = await db.hotel.findFirst({ where: { id: hotelId, isActive: true }, select: { id: true, tenantId: true } })
   if (!hotel) throw new NotFoundError('ホテル')
   return hotel
 }
 
-async function ensureCodeFree(hotelId: string, code: string, excludeId?: string) {
+async function ensureCodeFree(db: SalesChannelDb, hotelId: string, code: string, excludeId?: string) {
   // 予約明細・実績の channel は大文字小文字を区別せずに引くので、Rakuten/RAKUTEN のような重複も作らない。
   // Prisma の insensitive は PostgreSQL の ILIKE になり、_ や % をワイルドカードにするため JS で完全一致を比べる
   const normalized = code.toUpperCase()
-  const existing = await prisma.salesChannel.findMany({
+  const existing = await db.salesChannel.findMany({
     where: { hotelId, ...(excludeId ? { id: { not: excludeId } } : {}) },
     select: { code: true },
   })
   if (existing.some((channel) => channel.code.toUpperCase() === normalized)) {
     throw new BadRequestError('同じチャネルが登録されています', [{ field: 'code', message: `${code} は登録済みです` }])
   }
+}
+
+async function lockSalesChannels(tx: Prisma.TransactionClient, hotelId: string): Promise<void> {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('sales-channel-write'), hashtext(${hotelId}))`
 }
 
 const data = (input: SalesChannelInput) => ({
@@ -40,28 +47,39 @@ const data = (input: SalesChannelInput) => ({
 })
 
 export async function createSalesChannelService(input: SalesChannelInput) {
-  const hotel = await loadHotel(input.hotelId)
-  await ensureCodeFree(hotel.id, input.code)
-  return prisma.salesChannel.create({ data: { tenantId: hotel.tenantId, hotelId: hotel.id, ...data(input) }, select: SELECT })
+  return prisma.$transaction(async (tx) => {
+    // コードの確認と作成を直列化し、同じチャネルの同時作成が一意制約違反（500）にならないようにする
+    await lockSalesChannels(tx, input.hotelId)
+    const hotel = await loadHotel(tx, input.hotelId)
+    await ensureCodeFree(tx, hotel.id, input.code)
+    return tx.salesChannel.create({ data: { tenantId: hotel.tenantId, hotelId: hotel.id, ...data(input) }, select: SELECT })
+  })
 }
 
-async function find(id: string, hotelId: string) {
-  const found = await prisma.salesChannel.findFirst({ where: { id, hotelId }, select: SELECT })
+async function find(db: SalesChannelDb, id: string, hotelId: string) {
+  const found = await db.salesChannel.findFirst({ where: { id, hotelId }, select: SELECT })
   if (!found) throw new NotFoundError('販売チャネル')
   return found
 }
 
 export async function updateSalesChannelService(id: string, input: SalesChannelInput) {
-  const before = await find(id, input.hotelId)
-  await ensureCodeFree(input.hotelId, input.code, id)
-  const after = await prisma.salesChannel.update({ where: { id }, data: data(input), select: SELECT })
-  return { before, after }
+  return prisma.$transaction(async (tx) => {
+    // 作成・削除とも同じ鍵に載せ、確認した行やコードが書き込みまでに変わらないようにする
+    await lockSalesChannels(tx, input.hotelId)
+    const before = await find(tx, id, input.hotelId)
+    await ensureCodeFree(tx, input.hotelId, input.code, id)
+    const after = await tx.salesChannel.update({ where: { id }, data: data(input), select: SELECT })
+    return { before, after }
+  })
 }
 
 export async function deleteSalesChannelService(id: string, hotelId: string) {
-  const found = await find(id, hotelId)
-  await prisma.salesChannel.delete({ where: { id } })
-  return found
+  return prisma.$transaction(async (tx) => {
+    await lockSalesChannels(tx, hotelId)
+    const found = await find(tx, id, hotelId)
+    await tx.salesChannel.delete({ where: { id } })
+    return found
+  })
 }
 
 /** channel の値 → マスタ（code と表示名のどちらでも当てる。大文字小文字は区別しない。code を表示名より先に当てる） */
