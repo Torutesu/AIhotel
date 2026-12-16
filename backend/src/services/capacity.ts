@@ -1,3 +1,4 @@
+import type { Prisma } from '@prisma/client'
 import { prisma } from '../lib/prisma.js'
 
 // 販売可能室数（はいむるぶし導入計画 P1-3、ヒアリング ID1・2、A-01・A-03）。
@@ -27,8 +28,10 @@ export function sellableRooms(totalRooms: number, closures: ClosureSpan[], date:
   return Math.max(0, totalRooms - closedRoomsOn(closures, date))
 }
 
-export async function loadRoomClosures(hotelId: string, from: Date, to: Date): Promise<ClosureSpan[]> {
-  return prisma.roomClosure.findMany({
+type CapacityDb = Prisma.TransactionClient | typeof prisma
+
+export async function loadRoomClosures(hotelId: string, from: Date, to: Date, db: CapacityDb = prisma): Promise<ClosureSpan[]> {
+  return db.roomClosure.findMany({
     where: { hotelId, startDate: { lte: to }, endDate: { gte: from } },
     select: { startDate: true, endDate: true, rooms: true, roomTypeId: true },
   })
@@ -41,11 +44,12 @@ export async function loadSellableRooms(
   hotelId: string,
   totalRooms: number,
   from: Date,
-  to: Date
+  to: Date,
+  db: CapacityDb = prisma
 ): Promise<(date: Date) => number> {
   const [closures, actuals] = await Promise.all([
-    loadRoomClosures(hotelId, from, to),
-    prisma.dailyData.findMany({
+    loadRoomClosures(hotelId, from, to, db),
+    db.dailyData.findMany({
       where: { hotelId, date: { gte: from, lte: to }, availableRooms: { not: null } },
       select: { date: true, availableRooms: true },
     }),

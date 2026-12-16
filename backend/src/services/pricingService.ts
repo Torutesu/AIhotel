@@ -486,57 +486,63 @@ export async function recomputeSimulationService(hotelId: string, year: number, 
   const hotel = await prisma.hotel.findFirst({ where: { id: hotelId, isActive: true } })
   if (!hotel) throw new NotFoundError('ホテル')
 
-  const { start, end, daysInMonth } = monthRange(year, month)
+  return prisma.$transaction(async (tx) => {
+    // 読み取りから保存までをホテル単位で直列化する。直列化しないと、古い入力で始まった再計算が
+    // 新しい入力で終わった再計算をあとから上書きし、着地見込みが古い値に戻ることがある
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('simulation-recompute'), hashtext(${hotelId}))`
 
-  const [dailyData, recommendations] = await Promise.all([
-    prisma.dailyData.findMany({
-      where: { hotelId, date: { gte: start, lt: end } },
-      select: { date: true, soldRooms: true, totalRevenue: true },
-    }),
-    prisma.aiPriceRecommendation.findMany({
-      where: { hotelId, roomTypeId: null, date: { gte: start, lt: end } },
-      select: { date: true, predictedOccupancy: true, predictedAdr: true, recommendedPrice: true },
-    }),
-  ])
+    const { start, end, daysInMonth } = monthRange(year, month)
 
-  // 実績がある日は実績を優先し、AI 予測は「実績がまだ無い日」にだけ使う
-  const actuals = dailyData.filter((d) => d.totalRevenue != null)
-  const actualDates = new Set(actuals.map((d) => d.date.toISOString().slice(0, 10)))
-  const predictions = recommendations.filter(
-    (r) => !actualDates.has(r.date.toISOString().slice(0, 10))
-  )
+    const [dailyData, recommendations] = await Promise.all([
+      tx.dailyData.findMany({
+        where: { hotelId, date: { gte: start, lt: end } },
+        select: { date: true, soldRooms: true, totalRevenue: true },
+      }),
+      tx.aiPriceRecommendation.findMany({
+        where: { hotelId, roomTypeId: null, date: { gte: start, lt: end } },
+        select: { date: true, predictedOccupancy: true, predictedAdr: true, recommendedPrice: true },
+      }),
+    ])
 
-  const sellableOf = await loadSellableRooms(hotelId, hotel.totalRooms, start, new Date(end.getTime() - 86_400_000))
-  const projection = computeLandingProjection(
-    actuals,
-    predictions,
-    hotel.totalRooms,
-    daysInMonth,
-    sellableRoomNights(sellableOf, start, daysInMonth)
-  )
+    // 実績がある日は実績を優先し、AI 予測は「実績がまだ無い日」にだけ使う
+    const actuals = dailyData.filter((d) => d.totalRevenue != null)
+    const actualDates = new Set(actuals.map((d) => d.date.toISOString().slice(0, 10)))
+    const predictions = recommendations.filter(
+      (r) => !actualDates.has(r.date.toISOString().slice(0, 10))
+    )
 
-  const simulation = await prisma.monthlyLandingSimulation.upsert({
-    where: { hotelId_year_month: { hotelId, year, month } },
-    update: {
-      projectedRevenue: projection.projectedRevenue,
-      projectedRooms: projection.projectedRooms,
-      projectedAdr: projection.projectedAdr,
-      projectedOccupancy: projection.projectedOccupancy,
-      projectedRevPar: projection.projectedRevPar,
-      computedAt: new Date(),
-    },
-    create: {
-      hotelId,
-      tenantId: hotel.tenantId,
-      year,
-      month,
-      projectedRevenue: projection.projectedRevenue,
-      projectedRooms: projection.projectedRooms,
-      projectedAdr: projection.projectedAdr,
-      projectedOccupancy: projection.projectedOccupancy,
-      projectedRevPar: projection.projectedRevPar,
-    },
-  })
+    const sellableOf = await loadSellableRooms(hotelId, hotel.totalRooms, start, new Date(end.getTime() - 86_400_000), tx)
+    const projection = computeLandingProjection(
+      actuals,
+      predictions,
+      hotel.totalRooms,
+      daysInMonth,
+      sellableRoomNights(sellableOf, start, daysInMonth)
+    )
 
-  return { simulation, actualDays: projection.actualDays, predictedDays: projection.predictedDays }
+    const simulation = await tx.monthlyLandingSimulation.upsert({
+      where: { hotelId_year_month: { hotelId, year, month } },
+      update: {
+        projectedRevenue: projection.projectedRevenue,
+        projectedRooms: projection.projectedRooms,
+        projectedAdr: projection.projectedAdr,
+        projectedOccupancy: projection.projectedOccupancy,
+        projectedRevPar: projection.projectedRevPar,
+        computedAt: new Date(),
+      },
+      create: {
+        hotelId,
+        tenantId: hotel.tenantId,
+        year,
+        month,
+        projectedRevenue: projection.projectedRevenue,
+        projectedRooms: projection.projectedRooms,
+        projectedAdr: projection.projectedAdr,
+        projectedOccupancy: projection.projectedOccupancy,
+        projectedRevPar: projection.projectedRevPar,
+      },
+    })
+
+    return { simulation, actualDays: projection.actualDays, predictedDays: projection.predictedDays }
+  }, { timeout: 30_000 })
 }
