@@ -1,12 +1,13 @@
 import { prisma } from '../lib/prisma.js'
 import { todayJst, monthRange } from '../lib/date.js'
-import { MAX_RESERVATION_NIGHTS } from '../lib/validators.js'
 import { NotFoundError } from '../middlewares/errorHandler.js'
 import { soldReservationWhere } from './reservationScope.js'
 import { loadSellableRooms, sellableRoomNights } from './capacity.js'
 import { bookingBalance, type BookingComparison } from '@hotel-revenue-system/shared/pricing'
 
 const DAY_MS = 86400000
+// 予約明細の取り込み validation の上限60泊と合わせる。月前に始まった宿泊を拾う下限に使う
+const MAX_RESERVATION_NIGHTS = 60
 
 /**
  * 指定宿泊月について、過去の予約日時点と現在の予約残高を比較する。
