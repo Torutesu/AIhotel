@@ -189,6 +189,52 @@ describeIntegration('外部要因エージェント（D-13）', () => {
     expect(await prisma.event.count({ where: { hotelId: HOTEL_RACE, name: '同時保存テストコンサート' } })).toBe(1)
   })
 
+  it('新規ホテルの保存はCSV取り込みと同じ鍵を待つ', async () => {
+    const { saveAgentFindings } = await import('../services/externalSignals/agent/save.js')
+    const name = 'ロック待ちするエージェント新ホテル'
+    const openingDate = iso(addUtcDays(today, 220))
+    let releaseLock!: () => void
+    let lockAcquired!: () => void
+    const acquired = new Promise<void>((resolve) => { lockAcquired = resolve })
+    const release = new Promise<void>((resolve) => { releaseLock = resolve })
+    const lockTx = prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('new-hotel-write'), hashtext(${HOTEL_RACE}))`
+      lockAcquired()
+      await release
+    })
+    await acquired
+
+    try {
+      let settled = false
+      const saving = saveAgentFindings({ id: HOTEL_RACE, tenantId: TENANT }, {
+        events: [],
+        newHotelOpenings: [{
+          name,
+          openingDate,
+          rooms: 160,
+          category: null,
+          location: null,
+          distanceKm: null,
+          expectedImpact: 'medium',
+          notes: '',
+          sourceUrl: null,
+        }],
+        marketSignals: [],
+      }).then((result) => {
+        settled = true
+        return result
+      })
+      await new Promise((resolve) => setTimeout(resolve, 200))
+      expect(settled).toBe(false)
+      releaseLock()
+      await saving
+      await lockTx
+      expect(await prisma.newHotelOpening.count({ where: { hotelId: HOTEL_RACE, name } })).toBe(1)
+    } finally {
+      releaseLock()
+    }
+  })
+
   it('新規ホテルの人の登録が間に入っても、エージェント保存で上書きしない', async () => {
     const { saveAgentFindings } = await import('../services/externalSignals/agent/save.js')
     const servicePrisma = (await import('../lib/prisma.js')).prisma

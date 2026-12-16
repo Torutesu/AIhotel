@@ -38,6 +38,8 @@ export async function saveAgentFindings(
     // イベントを書く処理と同じ鍵で直列化する。直列化しないと、
     // 「同じイベントを探す→無ければ作る」が同時に走り、一意制約を持たない Event だけ重複して作られる
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('event-write'), hashtext(${hotel.id}))`
+    // 新規ホテルの画面登録・CSV取り込みとも同じ鍵で直列化する。ロックは必ず event-write のあとに取る
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('new-hotel-write'), hashtext(${hotel.id}))`
     const result: SaveResult = { events: 0, openings: 0, signals: 0, skippedManual: 0 }
 
     // 期間の重なるイベントを一度に読み、表記ゆれ（「第45回」「2026」・空白・全角半角）を除いた名前で同じものを探す
