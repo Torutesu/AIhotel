@@ -88,22 +88,24 @@ export async function commitImport<E extends object>(params: {
   endDates?: string[]
   existing: number
   extra?: E
-  write: (tx: Prisma.TransactionClient) => Promise<void>
+  write: (tx: Prisma.TransactionClient) => Promise<void | { existing: number }>
 }): Promise<ImportSummary & E> {
   const sorted = [...params.dates].sort()
   const sortedEnds = [...(params.endDates ?? params.dates)].sort()
-  const summary = {
+  const buildSummary = (existing: number) => ({
     dryRun: Boolean(params.dryRun),
     ...(params.extra ?? ({} as E)),
     total: params.dates.length,
-    created: params.dates.length - params.existing,
-    updated: params.existing,
+    created: params.dates.length - existing,
+    updated: existing,
     startDate: sorted[0],
     endDate: sortedEnds[sortedEnds.length - 1],
     tenantId: params.hotel.tenantId,
-  }
-  if (!params.dryRun) await prisma.$transaction(params.write, { timeout: IMPORT_TX_TIMEOUT_MS })
-  return summary
+  })
+  if (params.dryRun) return buildSummary(params.existing)
+  // ロック待ちの間に同じ行が作られる取り込みでは、write がロックの内側で数え直した件数を返す
+  const writeResult = await prisma.$transaction(params.write, { timeout: IMPORT_TX_TIMEOUT_MS })
+  return buildSummary(writeResult && typeof writeResult.existing === 'number' ? writeResult.existing : params.existing)
 }
 
 /** "YYYY-MM-DD" を UTC 0時の Date に */

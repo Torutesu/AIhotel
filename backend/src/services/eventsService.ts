@@ -210,6 +210,9 @@ export async function importEventsService(input: ImportEventsInput, userId: stri
       })
       rejectDuplicateExisting(current)
       const currentByKey = new Map(current.map((e) => [eventKey(e.name, e.startDate), e.id]))
+      // 件数の確認もロックの内側でやり直す。ロック待ちの間に同じイベントが作られると、
+      // 待つ前に読んだ件数では作成・更新の内訳が実際の書き込みとずれる
+      const lockedUpdated = input.rows.filter((r) => currentByKey.has(`${r.name}\u0000${r.startDate}`)).length
       for (const row of input.rows) {
         const data = {
           name: row.name,
@@ -231,6 +234,7 @@ export async function importEventsService(input: ImportEventsInput, userId: stri
           await tx.event.create({ data: { ...data, hotelId: hotel.id, tenantId: hotel.tenantId, createdByUserId: userId } })
         }
       }
+      return { existing: lockedUpdated }
     },
   })
 }

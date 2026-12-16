@@ -166,6 +166,59 @@ describeIntegration('イベント取り込みの同時実行と編集の保護',
     }
   })
 
+  it('取り込みがロックを待っている間に同じイベントが作られても作成・更新件数がずれない', async () => {
+    const input = {
+      hotelId: HOTEL,
+      rows: [{
+        name: 'ロック待ちに作られるイベント',
+        type: 'festival',
+        startDate: '2030-06-01',
+        endDate: '2030-06-01',
+        expectedImpact: 'medium' as const,
+      }],
+    }
+    let releaseLock!: () => void
+    let lockAcquired!: () => void
+    const acquired = new Promise<void>((resolve) => { lockAcquired = resolve })
+    const release = new Promise<void>((resolve) => { releaseLock = resolve })
+    const lockTx = prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('event-write'), hashtext(${HOTEL}))`
+      lockAcquired()
+      await release
+    })
+    await acquired
+
+    const importing = importEvents(input, 'test-user')
+    for (let i = 0; i < 100; i++) {
+      const waiting = await prisma.$queryRaw<Array<{ granted: boolean }>>`
+        SELECT granted
+        FROM pg_locks
+        WHERE locktype = 'advisory'
+          AND classid = hashtext('event-write')
+          AND objid = hashtext(${HOTEL})
+          AND NOT granted
+      `
+      if (waiting.length > 0) break
+      if (i === 99) throw new Error('イベント取り込みがロック待ちになりませんでした')
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    }
+    await prisma.event.create({
+      data: {
+        tenantId: TENANT,
+        hotelId: HOTEL,
+        name: 'ロック待ちに作られるイベント',
+        type: 'festival',
+        startDate: new Date('2030-06-01T00:00:00Z'),
+        endDate: new Date('2030-06-01T00:00:00Z'),
+      },
+    })
+    releaseLock()
+    const result = await importing
+    await lockTx
+
+    expect(result).toMatchObject({ total: 1, created: 0, updated: 1 })
+  })
+
   it('開始日と終了日を同時に更新しても期間が逆転しない', async () => {
     const event = await prisma.event.create({
       data: {
