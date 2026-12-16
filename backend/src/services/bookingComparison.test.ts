@@ -13,6 +13,14 @@ describe('reservation balances at a past booking date',()=>{
   const b=bookingBalance([{...row,revenue:null,guests:null}],2026,12,'2026-10-01',100)
   expect(b.revenue).toBeNull();expect(b.adr).toBeNull();expect(b.guests).toBeNull();expect(b.roomNights).toBe(4)
  })
+ it('uses priced room nights only for ADR when some reservations lack prices',()=>{
+  const missing={...row,revenue:null,rooms:1}
+  const b=bookingBalance([row,missing],2026,12,'2026-10-01',100)
+  expect(b.roomNights).toBe(6)
+  expect(b.revenue).toBe(40000)
+  expect(b.adr).toBe(10000)
+  expect(b.revPar).toBeNull()
+ })
  it('divides occupancy and RevPAR by sellable room nights when given (P1-10)',()=>{
   const all=bookingBalance([row],2026,12,'2026-10-01',100)
   const sellable=bookingBalance([row],2026,12,'2026-10-01',100,2000)
