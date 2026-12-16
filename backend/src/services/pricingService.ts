@@ -118,8 +118,21 @@ export async function getPricingCalendarService(hotelId: string, year: number, m
     const sellable = sellableOf(day)
     const currentOccupancy =
       actual?.occupancy ?? (onHandRooms != null && sellable > 0 ? Math.round((onHandRooms / sellable) * 1000) / 1000 : null)
-    // 先の日の予約の単価・売上は、取り込んだ予約明細から（明細の無い日は null）
+    // 先の日の予約の単価・売上は、取り込んだ予約明細から（明細の無い日は null）。0室の日は売上0と分かる
     const reserved = actual ? undefined : onHandRevenue.get(day.getTime())
+    const currentRevenue =
+      actual?.totalRevenue ??
+      (reserved ? (reserved.roomsWithRevenue > 0 ? reserved.revenue : reserved.rooms === 0 ? 0 : null) : onHandRooms === 0 ? 0 : null)
+    // 売上に入っている室数。実績は売上のある日は販売室数、先の日は室料のある予約だけ
+    const currentRevenueRooms = actual
+      ? actual.soldRooms != null && actual.totalRevenue != null
+        ? actual.soldRooms
+        : 0
+      : reserved
+        ? reserved.roomsWithRevenue
+        : onHandRooms === 0
+          ? 0
+          : null
 
     // 想定売上: AI の予測稼働率 × 客室数 × 予測ADR（無ければ推奨価格）。着地シミュレーションと同じ積み方
     const expectedAdr = rec?.predictedAdr ?? rec?.recommendedPrice ?? null
@@ -172,7 +185,8 @@ export async function getPricingCalendarService(hotelId: string, year: number, m
       currentOccupancy,
       // 予約（オンハンド）の単価・売上: 結果の出た日は実績、先の日は予約明細から（はいむるぶし導入計画 P2-6）
       onHandAdr: actual?.adr ?? reserved?.adr ?? null,
-      currentRevenue: actual?.totalRevenue ?? (reserved && reserved.roomsWithRevenue > 0 ? reserved.revenue : null),
+      currentRevenue,
+      currentRevenueRooms,
       availableRooms: sellable,
       expectedRevenue,
       dayType: dayType.current?.name ?? null,

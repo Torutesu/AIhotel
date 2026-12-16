@@ -176,7 +176,7 @@ export function PricingTab({ focusDate, onFocusDateHandled }: PricingTabProps = 
       }
       if (d.currentRevenue != null) {
         revenue += d.currentRevenue
-        revenueRooms += d.onHandRooms
+        revenueRooms += d.currentRevenueRooms ?? d.onHandRooms
       }
     }
     // 販売可能室数を返さない API（デモ）のときは従来どおり日の値から

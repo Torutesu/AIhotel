@@ -80,6 +80,8 @@ export interface RoomTypeDayValues {
   currentOccupancy: number | null
   onHandAdr: number | null
   currentRevenue: number | null
+  /** 現在売上に含まれる室数（先の日は室料の分かる予約だけ） */
+  currentRevenueRooms: number | null
   predictedOccupancy: number | null
   predictedAdr: number | null
   expectedRevenue: number | null
@@ -130,6 +132,17 @@ export function toRoomTypeDay<
   const expectedAdrBase = day.predictedAdr ?? day.recommendedPrice
   const expectedRevenue =
     predictedRooms != null && expectedAdrBase != null ? Math.round(predictedRooms * expectedAdrBase * mix.adrRatio) : null
+  // 0室の日は売上0と分かる。室数があるのに室料が無い日は、売上に入った室数を0としてADRの分母から外す
+  const currentRevenue = onHand
+    ? onHand.revenueRooms > 0
+      ? Math.round(onHand.revenue)
+      : onHand.rooms === 0
+        ? 0
+        : null
+    : actualWithValues
+      ? (actualWithValues.revenue ?? (sold === 0 ? 0 : null))
+      : null
+  const currentRevenueRooms = onHand ? onHand.revenueRooms : sold != null ? (actual?.revenue != null ? sold : 0) : null
 
   const values: RoomTypeDayValues = {
     demandLevel: demandAlertForOccupancy(predictedOccupancy),
@@ -142,7 +155,8 @@ export function toRoomTypeDay<
     onHandRooms: onHand ? onHand.rooms : sold,
     currentOccupancy: onHand ? (count > 0 ? round3(onHand.rooms / count) : null) : actualOccupancy,
     onHandAdr: onHand ? (onHand.revenueRooms > 0 ? Math.round(onHand.revenue / onHand.revenueRooms) : null) : actualAdr,
-    currentRevenue: onHand ? (onHand.revenueRooms > 0 ? Math.round(onHand.revenue) : null) : (actualWithValues?.revenue ?? null),
+    currentRevenue,
+    currentRevenueRooms,
     predictedOccupancy,
     predictedAdr,
     expectedRevenue,

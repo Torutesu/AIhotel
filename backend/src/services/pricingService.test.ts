@@ -155,6 +155,7 @@ describe('toRoomTypeDay', () => {
       onHandRooms: null,
       currentOccupancy: null,
       currentRevenue: null,
+      currentRevenueRooms: null,
       predictedOccupancy: 0.575, // 70室 × 1/3 = 23室 ÷ 40室
       predictedAdr: 12_833,
       expectedRevenue: Math.round(23 * 11_000 * (14_000 / 12_000)),
@@ -172,6 +173,7 @@ describe('toRoomTypeDay', () => {
       onHandAdr: 14_000,
       actualAdr: 14_000,
       currentRevenue: 280_000,
+      currentRevenueRooms: 20,
     })
   })
 
@@ -187,6 +189,13 @@ describe('toRoomTypeDay', () => {
       onHand: { rooms: 10, revenue: 100_000, revenueRooms: 10 },
     })
     expect(priceOnly).toMatchObject({ onHandRooms: 10, onHandAdr: 10_000, currentRevenue: 100_000 })
+  })
+
+  it('先の日の予約は室料の分かる室数を返し、0室の日は売上0にする', () => {
+    const partial = toRoomTypeDay(day, { count: 40, hotelRooms: 100, mix, actual: null, onHand: { rooms: 10, revenue: 100_000, revenueRooms: 8 } })
+    expect(partial).toMatchObject({ currentRevenue: 100_000, currentRevenueRooms: 8, onHandAdr: 12_500 })
+    const empty = toRoomTypeDay(day, { count: 40, hotelRooms: 100, mix, actual: null, onHand: { rooms: 0, revenue: 0, revenueRooms: 0 } })
+    expect(empty).toMatchObject({ currentRevenue: 0, currentRevenueRooms: 0 })
   })
 
   it('予測の稼働率は 100% を超えず、想定売上もこのタイプの室数までで出す', () => {
