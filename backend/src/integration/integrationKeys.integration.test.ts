@@ -172,6 +172,30 @@ describeIntegration('連携キーの受け口（#141）', () => {
       const after = await request(app).get('/api/v1/integrations/status').set('Authorization', `Bearer ${key}`)
       expect(after.status).toBe(401)
     })
+
+    it('同時の失効では、最初に入った失効日時を残す', async () => {
+      const { id } = await issueKey()
+      const firstRevokedAt = new Date('2026-12-08T01:00:00Z')
+
+      // 別の操作が失効を書き終えていない行に対して失効を待たせ、
+      // コミット後に古い読み込み結果で上書きしないことを確かめる
+      let waitForRevoke: Promise<{ status: number; revokedAt: string | null }> | undefined
+      await prisma.$transaction(async (tx) => {
+        await tx.integrationKey.update({ where: { id }, data: { revokedAt: firstRevokedAt } })
+        waitForRevoke = request(app)
+          .delete(`/api/v1/settings/integration-keys/${id}`)
+          .query({ hotelId: HOTEL_A })
+          .set('Authorization', `Bearer ${tokens.adminA}`)
+          .then((res) => ({ status: res.status, revokedAt: res.body.data?.revokedAt ?? null }))
+        await new Promise((resolve) => setTimeout(resolve, 300))
+      })
+
+      const revoked = await waitForRevoke
+      expect(revoked?.status).toBe(200)
+      expect(revoked?.revokedAt).toBe(firstRevokedAt.toISOString())
+      const stored = await prisma.integrationKey.findUniqueOrThrow({ where: { id } })
+      expect(stored.revokedAt?.toISOString()).toBe(firstRevokedAt.toISOString())
+    })
   })
 
   describe('受け口の認証', () => {
