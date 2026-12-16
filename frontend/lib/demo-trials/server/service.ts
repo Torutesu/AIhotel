@@ -100,6 +100,13 @@ async function writeTrialCas(kv: DemoKv, raw: string, record: DemoTrialRecord) {
   }
 }
 
+function isTrialWriteConflict(err: unknown): err is DemoTrialError {
+  return err instanceof DemoTrialError && err.status === 409
+}
+
+const LOGIN_WRITE_RETRY_COUNT = 2
+type TrialLoginSuccess = { email: string; name: string; expiresAt: string; cookie: string }
+
 export async function guardFailures(kv: DemoKv, scope: string, ip: string | null) {
   const count = Number((await kv.get(`demo:fail:${scope}:${ip ?? "unknown"}`)) ?? 0)
   if (count >= FAIL_LIMIT) {
@@ -272,7 +279,11 @@ function trialShareUrl(record: DemoTrialRecord): string {
   return url.toString()
 }
 
-export async function trialLinkLogin(kv: DemoKv, id: string, token: string, ip: string | null, now = Date.now()) {
+export async function trialLinkLogin(kv: DemoKv, id: string, token: string, ip: string | null, now = Date.now()): Promise<TrialLoginSuccess> {
+  return trialLinkLoginAttempt(kv, id, token, ip, now, 0)
+}
+
+async function trialLinkLoginAttempt(kv: DemoKv, id: string, token: string, ip: string | null, now: number, retry: number): Promise<TrialLoginSuccess> {
   await guardFailures(kv, "trial-link", ip)
   const [version, expRaw, signature, extra] = token.split(".")
   const exp = Number(expRaw)
@@ -288,7 +299,16 @@ export async function trialLinkLogin(kv: DemoKv, id: string, token: string, ip: 
   const admin = await readAdmin(kv)
   if (!admin) throw new DemoTrialError(401, LOGIN_FAILED_MESSAGE)
   const sessionExp = Math.min(exp, Math.floor(now / 1000) + TRIAL_SESSION_SECONDS)
-  await writeTrialCas(kv, entry.raw, { ...record, lastLoginAt: new Date(now).toISOString() })
+  try {
+    await writeTrialCas(kv, entry.raw, { ...record, lastLoginAt: new Date(now).toISOString() })
+  } catch (err) {
+    // 同時ログインの lastLoginAt だけで競合したときは、最新のレコードを読み直して入れる。
+    // 停止・再発行・削除に変わっていれば、読み直した値に対する確認で失敗する
+    if (isTrialWriteConflict(err) && retry < LOGIN_WRITE_RETRY_COUNT) {
+      return trialLinkLoginAttempt(kv, id, token, ip, now, retry + 1)
+    }
+    throw err
+  }
   return { email: record.loginEmail!, name: record.name, expiresAt: record.expiresAt,
     cookie: `${id}.${sessionExp}.${trialSignature(admin, record, sessionExp)}` }
 }
@@ -307,7 +327,19 @@ export async function trialLogin(
   ip: string | null,
   now = Date.now(),
   trialId?: string,
-): Promise<{ name: string; expiresAt: string; cookie: string; email: string } | null> {
+): Promise<TrialLoginSuccess | null> {
+  return trialLoginAttempt(kv, email, password, ip, now, trialId, 0)
+}
+
+async function trialLoginAttempt(
+  kv: DemoKv,
+  email: string,
+  password: string,
+  ip: string | null,
+  now: number,
+  trialId: string | undefined,
+  retry: number,
+): Promise<TrialLoginSuccess | null> {
   const loginEmail = email.trim().toLowerCase()
   await guardFailures(kv, "trial", ip)
   const entry = (await readTrialEntries(kv)).find(({ record: t }) => trialId ? t.id === trialId : t.loginEmail === loginEmail)
@@ -323,7 +355,14 @@ export async function trialLogin(
   assertCanLogin(record, now)
   const admin = await readAdmin(kv)
   if (!admin) throw new DemoTrialError(401, LOGIN_FAILED_MESSAGE)
-  await writeTrialCas(kv, entry.raw, { ...record, lastLoginAt: new Date(now).toISOString() })
+  try {
+    await writeTrialCas(kv, entry.raw, { ...record, lastLoginAt: new Date(now).toISOString() })
+  } catch (err) {
+    if (isTrialWriteConflict(err) && retry < LOGIN_WRITE_RETRY_COUNT) {
+      return trialLoginAttempt(kv, email, password, ip, now, trialId, retry + 1)
+    }
+    throw err
+  }
   const exp = Math.floor(now / 1000) + TRIAL_SESSION_SECONDS
   return { email: record.loginEmail!, name: record.name, expiresAt: record.expiresAt, cookie: `${record.id}.${exp}.${trialSignature(admin, record, exp)}` }
 }

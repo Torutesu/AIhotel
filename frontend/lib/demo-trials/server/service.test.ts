@@ -3,7 +3,7 @@ import { beforeEach, describe, it, expect, vi } from "vitest"
 import { DAY_MS } from "../core"
 import { memoryKv } from "./kv"
 import {
-  adminConfigured, adminLogin, createTrial, deleteTrial, listTrials, resetTrialPassword, trialLogin, trialSession,
+  adminConfigured, adminLogin, createTrial, deleteTrial, listTrials, resetTrialPassword, trialLinkLogin, trialLogin, trialSession,
   updateTrial, verifyAdminSession, trialLoginInfo, hashPassword, guardFailures, recordFailure,
 } from "./service"
 
@@ -81,6 +81,25 @@ describe("トライアル", () => {
     expect(login).toMatchObject({ name: "○○販売店", expiresAt: trial.expiresAt })
     expect((await listTrials(kv))[0].lastLoginAt).not.toBeNull()
     expect(await trialSession(kv, login!.cookie)).toMatchObject({ active: true, name: "○○販売店" })
+  })
+
+  it("同時ログインでは lastLoginAt の競合で片方を失敗させない", async () => {
+    const kv = await setup()
+    const issued = await createTrial(kv, { name: "同時ログイン", kind: "DEALER" })
+
+    const passwordLogins = await Promise.all([
+      trialLogin(kv, issued.trial.loginEmail!, issued.password, null),
+      trialLogin(kv, issued.trial.loginEmail!, issued.password, null),
+    ])
+    expect(passwordLogins.every(Boolean)).toBe(true)
+
+    const token = new URL(issued.shareUrl!).pathname.split("/")[3]
+    const linkLogins = await Promise.all([
+      trialLinkLogin(kv, issued.trial.id, token, null),
+      trialLinkLogin(kv, issued.trial.id, token, null),
+    ])
+    expect(linkLogins).toHaveLength(2)
+    expect(linkLogins.every((login) => login.email === issued.trial.loginEmail)).toBe(true)
   })
 
   it("停止・期限切れ・パスワード再発行・削除でログイン中の端末も使えなくなる", async () => {
