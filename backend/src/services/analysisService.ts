@@ -23,7 +23,7 @@ export async function getMonthlyTrendService(hotelId: string, year: number) {
   const end = new Date(Date.UTC(year + 1, 0, 1))
 
   const dailyData = await prisma.dailyData.findMany({
-    where: { hotelId, date: { gte: start, lt: end }, totalRevenue: { not: null } },
+    where: { hotelId, date: { gte: start, lt: end } },
     orderBy: { date: 'asc' },
   })
 
@@ -37,7 +37,11 @@ export async function getMonthlyTrendService(hotelId: string, year: number) {
   const months = []
   for (let month = 1; month <= 12; month++) {
     const rows = dailyData.filter((d) => d.date.getUTCMonth() + 1 === month)
-    const revenue = rows.reduce((sum, d) => sum + (d.totalRevenue ?? 0), 0)
+    // 室料が未取り込みの日も販売室数・稼働率には入れる。ADR・REV-Per は室料の分かる日だけで出す
+    const rowsWithRevenue = rows.filter((d) => d.totalRevenue != null)
+    const revenue = rowsWithRevenue.reduce((sum, d) => sum + (d.totalRevenue ?? 0), 0)
+    const revenueSoldRooms = rowsWithRevenue.reduce((sum, d) => sum + (d.soldRooms ?? 0), 0)
+    const revenueRoomNights = rowsWithRevenue.reduce((sum, d) => sum + sellableOf(d.date), 0)
     const soldRooms = rows.reduce((sum, d) => sum + (d.soldRooms ?? 0), 0)
     const guests = rows.reduce((sum, d) => sum + (d.guests ?? 0), 0)
     const roomNights = rows.reduce((sum, d) => sum + sellableOf(d.date), 0)
@@ -48,12 +52,13 @@ export async function getMonthlyTrendService(hotelId: string, year: number) {
       revenue: Math.round(revenue),
       soldRooms,
       guests,
-      adr: soldRooms > 0 ? Math.round(revenue / soldRooms) : null,
+      adr: revenueSoldRooms > 0 ? Math.round(revenue / revenueSoldRooms) : null,
       occupancy: roomNights > 0 ? Math.round((soldRooms / roomNights) * 1000) / 1000 : null,
-      revPar: roomNights > 0 ? Math.round(revenue / roomNights) : null,
+      revPar: revenueRoomNights > 0 ? Math.round(revenue / revenueRoomNights) : null,
       budgetRevenue: budget?.budgetRevenue ?? null,
       lastYearRevenue: budget?.lastYearRevenue ?? null,
-      hasActuals: rows.length > 0,
+      // 売上のグラフ用の従来の意味（室料のある実績日があるか）は変えない
+      hasActuals: rowsWithRevenue.length > 0,
     })
   }
 
