@@ -127,6 +127,41 @@ describeIntegration('新規テナント・ホテルの立ち上げ（#81）', ()
       const row = list.body.data.find((t: { id: string }) => t.id === newTenantId)
       expect(row).toMatchObject({ hotelCount: 0, userCount: 0, isActive: true })
     })
+
+    it('同時更新では監査ログへ渡す更新前が実際の直前の値になる', async () => {
+      const code = `${PREFIX}-update-race`
+      const originalName = '更新前のテナント'
+      const tenant = await prisma.tenant.create({ data: { code, name: originalName } })
+      const { updateTenantService } = await import('../services/tenantsService.js')
+
+      // 先に Tenant 行をロックし、2件とも同じ初期値を読んでから書き込みを待つ順序を作る
+      let releaseLock!: () => void
+      let lockAcquired!: () => void
+      const acquired = new Promise<void>((resolve) => { lockAcquired = resolve })
+      const release = new Promise<void>((resolve) => { releaseLock = resolve })
+      const lockTx = prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`UPDATE "Tenant" SET "updatedAt" = "updatedAt" WHERE "id" = ${tenant.id}`
+        lockAcquired()
+        await release
+      })
+      await acquired
+
+      try {
+        const first = updateTenantService(tenant.id, { name: '更新A' })
+        const second = updateTenantService(tenant.id, { name: '更新B' })
+        await new Promise((resolve) => setTimeout(resolve, 100))
+        releaseLock()
+        const results = await Promise.all([first, second])
+        await lockTx
+
+        const beforeNames = results.map((r) => r.before.name)
+        expect(beforeNames.filter((name) => name === originalName)).toHaveLength(1)
+        expect(beforeNames.filter((name) => name === '更新A' || name === '更新B')).toHaveLength(1)
+      } finally {
+        releaseLock()
+        await lockTx.catch(() => undefined)
+      }
+    })
   })
 
   describe('最初の ADMIN の作成', () => {
