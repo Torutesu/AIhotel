@@ -145,6 +145,53 @@ describeIntegration('口コミ評価点の取り込み（R-4-4）', () => {
     expect(audit?.newValue).toMatchObject({ import: 'review-scores', total: 1, updated: 1 })
   })
 
+  it('取り込みがロックを待っている間に同じ評価点が作られても作成・更新件数がずれない', async () => {
+    const { importReviewScoresService } = await import('../services/reviewScoreImportService.js')
+    const input = {
+      hotelId: HOTEL_A,
+      rows: [{ capturedDate: '2026-07-20', source: 'race', score: 4.4 }],
+    }
+    let releaseLock!: () => void
+    let lockAcquired!: () => void
+    const acquired = new Promise<void>((resolve) => { lockAcquired = resolve })
+    const release = new Promise<void>((resolve) => { releaseLock = resolve })
+    const lockTx = prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('review-score-import'), hashtext(${HOTEL_A}))`
+      lockAcquired()
+      await release
+    })
+    await acquired
+
+    const importing = importReviewScoresService(input)
+    for (let i = 0; i < 100; i++) {
+      const waiting = await prisma.$queryRaw<Array<{ granted: boolean }>>`
+        SELECT granted
+        FROM pg_locks
+        WHERE locktype = 'advisory'
+          AND classid = hashtext('review-score-import')
+          AND objid = hashtext(${HOTEL_A})
+          AND NOT granted
+      `
+      if (waiting.length > 0) break
+      if (i === 99) throw new Error('口コミ評価点取り込みがロック待ちになりませんでした')
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    }
+    await prisma.reviewScore.create({
+      data: {
+        tenantId: TENANT_A,
+        hotelId: HOTEL_A,
+        source: 'race',
+        capturedAt: dateOnly('2026-07-01'),
+        score: 4.1,
+      },
+    })
+    releaseLock()
+    const result = await importing
+    await lockTx
+
+    expect(result).toMatchObject({ total: 1, created: 0, updated: 1 })
+  })
+
   it('口コミ件数を null で送ると消し、送らなければ残す', async () => {
     const res = await post(tokens.manager, {
       hotelId: HOTEL_A,

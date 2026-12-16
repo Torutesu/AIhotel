@@ -1,3 +1,4 @@
+import type { Prisma } from '@prisma/client'
 import { prisma } from '../lib/prisma.js'
 import { todayJst } from '../lib/date.js'
 import { commitImport, loadImportHotel, rejectRows, RowErrors, toDate, type ImportSummary } from './imports/importKit.js'
@@ -18,6 +19,10 @@ export function reviewScoreMonth(capturedDate: string): string {
 /** 取得元は大文字小文字で別データに分かれないよう、表示用の場合分けの前に小文字へそろえる */
 export function normalizeReviewSource(source: string): string {
   return source.trim().toLowerCase()
+}
+
+async function lockReviewScoreImport(tx: Prisma.TransactionClient, hotelId: string): Promise<void> {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('review-score-import'), hashtext(${hotelId}))`
 }
 
 function normalizeRows(rows: ReviewScoreImportRow[]) {
@@ -50,12 +55,24 @@ export async function importReviewScoresService(input: ImportReviewScoresInput):
     },
   })
 
-  return commitImport({
+  let lockedExisting: number | undefined
+  const summary = await commitImport({
     hotel,
     dryRun: input.dryRun,
     dates: rows.map(({ capturedDate }) => capturedDate),
     existing,
     write: async (tx) => {
+      // 口コミ評価点を書く通常経路は取り込みだけなので、同じホテルの取り込みを直列化する
+      await lockReviewScoreImport(tx, hotel.id)
+      // 件数の確認もロックの内側でやり直す。ロック待ちの間に同じ月・取得元が作られると、
+      // 待つ前に読んだ件数では作成・更新の内訳が実際の upsert とずれる
+      lockedExisting = await tx.reviewScore.count({
+        where: {
+          tenantId: hotel.tenantId,
+          hotelId: hotel.id,
+          OR: rows.map(({ capturedAt, source }) => ({ capturedAt, source })),
+        },
+      })
       for (const { row, capturedAt, source } of rows) {
         // score は行の主な値なので必ず更新する。reviewCount は列を送らなかったとき既存値を残し、
         // 明示した null だけを「消す」として書く（評価点だけの修正で件数を消さない）
@@ -68,4 +85,8 @@ export async function importReviewScoresService(input: ImportReviewScoresInput):
       }
     },
   })
+  if (!input.dryRun && lockedExisting !== undefined) {
+    return { ...summary, created: rows.length - lockedExisting, updated: lockedExisting }
+  }
+  return summary
 }
