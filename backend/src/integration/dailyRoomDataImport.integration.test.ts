@@ -144,6 +144,13 @@ describeIntegration('部屋タイプ別の日次実績の取り込み（R-4-4）
     const performanceDay = performance.body.data.days.find((day: { date: string }) => day.date === '2026-08-01')
     expect(performanceDay?.actual).toBeNull()
 
+    // ブッキングカーブでも、外部キー用の親行だけを結果として扱わない
+    const curve = await request(app)
+      .get(`/api/v1/daily/booking-curve?hotelId=${HOTEL_A}&date=2026-08-01`)
+      .set('Authorization', `Bearer ${tokens.manager}`)
+    expect(curve.status, JSON.stringify(curve.body)).toBe(200)
+    expect(curve.body.data.actual).toBeNull()
+
     const saved = await roomRowsInDb()
     expect(saved).toHaveLength(2)
     expect(saved[0]).toMatchObject({ priceRank: 12, price1P: 20_000, soldRooms: 30, revenue: 600_000 })
