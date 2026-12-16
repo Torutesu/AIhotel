@@ -41,6 +41,36 @@ describeIntegration('OTA 販促', () => {
     (await request(app).post('/api/v1/auth/login').send({ email, password: PASSWORD })).body.data.tokens.accessToken as string
   const auth = (who: string) => ({ Authorization: `Bearer ${tokens[who]}` })
 
+  async function holdOtaAccountWriteLock() {
+    let releaseLock!: () => void
+    let lockAcquired!: () => void
+    const acquired = new Promise<void>((resolve) => { lockAcquired = resolve })
+    const release = new Promise<void>((resolve) => { releaseLock = resolve })
+    const lockTx = prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('ota-account-write'), hashtext(${HOTEL}))`
+      lockAcquired()
+      await release
+    })
+    await Promise.race([acquired, lockTx])
+    return { lockTx, releaseLock }
+  }
+
+  async function waitForOtaAccountWriteWaiter() {
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      const waiting = await prisma.$queryRaw<Array<{ granted: boolean }>>`
+        SELECT granted
+        FROM pg_locks
+        WHERE locktype = 'advisory'
+          AND classid = hashtext('ota-account-write')
+          AND objid = hashtext(${HOTEL})
+          AND NOT granted
+      `
+      if (waiting.length > 0) return
+      if (attempt === 99) throw new Error('OTAアカウントの書き込みがロック待ちになりませんでした')
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    }
+  }
+
   beforeAll(async () => {
     app = (await import('../app.js')).app as unknown as Express
     ;({ importOtaPromotionsService: importOtaPromotions } = await import('../services/otaPromotionService.js'))
@@ -250,6 +280,61 @@ describeIntegration('OTA 販促', () => {
     await lockTx
 
     expect(result).toMatchObject({ total: 1, created: 0, updated: 1 })
+  })
+
+  it('アカウント保存がロックを待っている間に同じチャネルが作られても更新として返す', async () => {
+    const channel = 'ロック待ちOTA'
+    await prisma.otaAccount.deleteMany({ where: { hotelId: HOTEL, channel } })
+    const { lockTx, releaseLock } = await holdOtaAccountWriteLock()
+    try {
+      const saving = request(app)
+        .put('/api/v1/settings/ota-accounts')
+        .set(auth('manager'))
+        .send({ hotelId: HOTEL, channel, facilityId: 'NEW-1' })
+        .then((res) => res)
+      await waitForOtaAccountWriteWaiter()
+      const existing = await prisma.otaAccount.create({
+        data: { tenantId: TENANT, hotelId: HOTEL, channel, facilityId: 'OLD-1' },
+      })
+      releaseLock()
+
+      const res = await saving
+      await lockTx
+      expect(res.status, JSON.stringify(res.body)).toBe(200)
+      const log = await prisma.auditLog.findFirstOrThrow({
+        where: { tenantId: TENANT, entity: 'OtaAccount', entityId: existing.id },
+        orderBy: { createdAt: 'desc' },
+      })
+      expect(log.action).toBe('UPDATE')
+      expect(log.oldValue).toMatchObject({ facilityId: 'OLD-1' })
+    } finally {
+      releaseLock()
+      await prisma.otaAccount.deleteMany({ where: { hotelId: HOTEL, channel } })
+    }
+  })
+
+  it('取得結果の保存もアカウント書き込みのロックを待つ', async () => {
+    const channel = '取込ロック待ちOTA'
+    await prisma.otaAccount.deleteMany({ where: { hotelId: HOTEL, channel } })
+    const key = (await request(app).post('/api/v1/settings/integration-keys').set(auth('admin')).send({ hotelId: HOTEL, name: '取得PCロック確認' })).body.data.key as string
+    const { lockTx, releaseLock } = await holdOtaAccountWriteLock()
+    try {
+      const importing = request(app)
+        .post('/api/v1/integrations/imports/ota-promotions')
+        .set('Authorization', `Bearer ${key}`)
+        .send({ rows: [], accounts: [{ channel, status: 'OK' }] })
+        .then((res) => res)
+      await waitForOtaAccountWriteWaiter()
+      releaseLock()
+
+      const res = await importing
+      await lockTx
+      expect(res.status, JSON.stringify(res.body)).toBe(200)
+      expect(await prisma.otaAccount.findFirst({ where: { hotelId: HOTEL, channel } })).toMatchObject({ lastStatus: 'OK' })
+    } finally {
+      releaseLock()
+      await prisma.otaAccount.deleteMany({ where: { hotelId: HOTEL, channel } })
+    }
   })
 
   it('他のテナントの販促・アカウントは見えない', async () => {

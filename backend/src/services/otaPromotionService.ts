@@ -272,45 +272,55 @@ export async function listOtaAccountsService(hotelId: string) {
   return rows.map((r) => accountView(r, today))
 }
 
+async function lockOtaAccountWrite(tx: Prisma.TransactionClient, hotelId: string): Promise<void> {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('ota-account-write'), hashtext(${hotelId}))`
+}
+
 /** チャネルごとに1件。同じチャネルがあれば施設ID・パスワードの期限・並び順を更新する */
 export async function upsertOtaAccountService(input: OtaAccountInput) {
   const tenantId = await hotelTenant(input.hotelId)
-  const before = await prisma.otaAccount.findUnique({
-    where: { hotelId_channel: { hotelId: input.hotelId, channel: input.channel } },
-    select: ACCOUNT_SELECT,
-  })
   const data = {
     facilityId: input.facilityId ?? null,
     passwordExpiresOn: input.passwordExpiresOn ? toDate(input.passwordExpiresOn) : null,
     ...(input.sortOrder != null ? { sortOrder: input.sortOrder } : {}),
   }
-  const after = await prisma.otaAccount.upsert({
-    where: { hotelId_channel: { hotelId: input.hotelId, channel: input.channel } },
-    update: data,
-    create: { tenantId, hotelId: input.hotelId, channel: input.channel, ...data },
-    select: ACCOUNT_SELECT,
+  return prisma.$transaction(async (tx) => {
+    // 画面からの保存と取得 PC の結果書き込みを同じ鍵で直列化し、登録/更新の応答と監査ログを実際の書き込みに合わせる
+    await lockOtaAccountWrite(tx, input.hotelId)
+    const before = await tx.otaAccount.findUnique({
+      where: { hotelId_channel: { hotelId: input.hotelId, channel: input.channel } },
+      select: ACCOUNT_SELECT,
+    })
+    const after = await tx.otaAccount.upsert({
+      where: { hotelId_channel: { hotelId: input.hotelId, channel: input.channel } },
+      update: data,
+      create: { tenantId, hotelId: input.hotelId, channel: input.channel, ...data },
+      select: ACCOUNT_SELECT,
+    })
+    const today = todayJst()
+    return { created: before == null, before: before ? accountView(before, today) : null, after: accountView(after, today) }
   })
-  const today = todayJst()
-  return { created: before == null, before: before ? accountView(before, today) : null, after: accountView(after, today) }
-}
-
-async function findOwnAccount(id: string, hotelId: string) {
-  const found = await prisma.otaAccount.findFirst({ where: { id, hotelId }, select: ACCOUNT_SELECT })
-  if (!found) throw new NotFoundError('OTA アカウント')
-  return found
 }
 
 export async function deleteOtaAccountService(id: string, hotelId: string) {
-  const before = await findOwnAccount(id, hotelId)
-  await prisma.otaAccount.delete({ where: { id } })
-  return accountView(before, todayJst())
+  return prisma.$transaction(async (tx) => {
+    await lockOtaAccountWrite(tx, hotelId)
+    const before = await tx.otaAccount.findFirst({ where: { id, hotelId }, select: ACCOUNT_SELECT })
+    if (!before) throw new NotFoundError('OTA アカウント')
+    await tx.otaAccount.delete({ where: { id } })
+    return accountView(before, todayJst())
+  })
 }
 
 /** 画面の「更新」ボタン。取得 PC が次に GET /integrations/status を見たときに、その OTA を取り直す */
 export async function requestOtaRefreshService(id: string, hotelId: string) {
-  await findOwnAccount(id, hotelId)
-  const after = await prisma.otaAccount.update({ where: { id }, data: { refreshRequestedAt: new Date() }, select: ACCOUNT_SELECT })
-  return accountView(after, todayJst())
+  return prisma.$transaction(async (tx) => {
+    await lockOtaAccountWrite(tx, hotelId)
+    const found = await tx.otaAccount.findFirst({ where: { id, hotelId }, select: ACCOUNT_SELECT })
+    if (!found) throw new NotFoundError('OTA アカウント')
+    const after = await tx.otaAccount.update({ where: { id }, data: { refreshRequestedAt: new Date() }, select: ACCOUNT_SELECT })
+    return accountView(after, todayJst())
+  })
 }
 
 /** 取得 PC に渡す、取り直しを頼まれている OTA */
@@ -374,6 +384,8 @@ export async function importOtaPromotionsService(input: ImportOtaPromotionsInput
       // 同じホテルの販促取り込みを直列化する。直列化しないと、既存確認のあとに別の取り込みが入り、
       // 実際には更新なのに作成と返すことがある
       await lockOtaPromotionImport(tx, hotel.id)
+      // 画面からのアカウント保存と同じ鍵も取り、施設IDやパスワード期限の書き込みが入れ違いにならないようにする
+      await lockOtaAccountWrite(tx, hotel.id)
       // 件数の確認もロックの内側でやり直す
       const summary = await loadSummary(tx)
       for (const row of input.rows) {
