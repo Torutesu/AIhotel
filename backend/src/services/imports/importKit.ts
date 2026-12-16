@@ -75,17 +75,20 @@ export interface ImportSummary {
   tenantId: string
 }
 
-/** 件数と期間をまとめ、dryRun でなければ1トランザクションで書く。write が既存件数を返したら、直列化後の値を summary に使う */
+/** 件数と期間をまとめ、dryRun でなければ1トランザクションで書く */
 export async function commitImport<E extends object>(params: {
   hotel: ImportHotel
   dryRun?: boolean
-  /** 期間に使う日付（YYYY-MM-DD） */
+  /** 期間に使う開始日（YYYY-MM-DD） */
   dates: string[]
+  /** 期間に使う終了日（YYYY-MM-DD。省くと dates と同じ。イベントのように行が期間を持つ取り込みで使う） */
+  endDates?: string[]
   existing: number
   extra?: E
   write: (tx: Prisma.TransactionClient) => Promise<void | { existing: number }>
 }): Promise<ImportSummary & E> {
   const sorted = [...params.dates].sort()
+  const sortedEnds = [...(params.endDates ?? params.dates)].sort()
   const buildSummary = (existing: number) => ({
     dryRun: Boolean(params.dryRun),
     ...(params.extra ?? ({} as E)),
@@ -93,10 +96,11 @@ export async function commitImport<E extends object>(params: {
     created: params.dates.length - existing,
     updated: existing,
     startDate: sorted[0],
-    endDate: sorted[sorted.length - 1],
+    endDate: sortedEnds[sortedEnds.length - 1],
     tenantId: params.hotel.tenantId,
   })
   if (params.dryRun) return buildSummary(params.existing)
+  // ロック待ちの間に同じ行が作られる取り込みでは、write がロックの内側で数え直した件数を返す
   const writeResult = await prisma.$transaction(params.write, { timeout: IMPORT_TX_TIMEOUT_MS })
   return buildSummary(writeResult && typeof writeResult.existing === 'number' ? writeResult.existing : params.existing)
 }
