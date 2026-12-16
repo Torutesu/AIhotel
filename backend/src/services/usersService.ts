@@ -91,73 +91,76 @@ export async function updateUserService(
 ): Promise<{ before: SafeUser; after: SafeUser }> {
   const isPlatformAdmin = actor.role === 'PLATFORM_ADMIN'
 
+  // 運営以外はテナント条件を必ず付ける（ADMIN も例外ではない — #62）。
+  // 該当なしは 403 ではなく 404 にして
+  // 「他テナントに、そのIDのユーザーが存在するか」を判別できないようにする
+  const initial = await prisma.user.findFirst({
+    where: {
+      id,
+      ...(!isPlatformAdmin && { tenantId: actor.tenantId ?? '__no_tenant__' }),
+    },
+  })
+  if (!initial) throw new NotFoundError('ユーザー')
+  if (outsideActorHotel(actor, initial)) throw new NotFoundError('ユーザー')
+
+  // 運営ユーザーの変更・運営ロールの付与は運営だけに許す。
+  // テナント管理者（ADMIN）が自分やほかのユーザーを運営に昇格できると
+  // テナント境界が実質無効になるため（#62）
+  if (!isPlatformAdmin) {
+    if (initial.role === 'PLATFORM_ADMIN') {
+      throw new ApiError(403, '運営（PLATFORM_ADMIN）ユーザーを変更できるのは運営のみです')
+    }
+    if (input.role === 'PLATFORM_ADMIN') {
+      throw new ApiError(403, '運営（PLATFORM_ADMIN）ロールを付与できるのは運営のみです')
+    }
+  }
+
+  // 運営とテナントのユーザーは行き来させない（「運営 ⇔ tenantId が null」— R-3-5）。
+  // テナントのユーザーを運営にすると tenantId が残り、運営をテナントのロールにするとテナントの無い利用者になる
+  if (input.role !== undefined && input.role !== initial.role) {
+    if (input.role === 'PLATFORM_ADMIN') {
+      throw new BadRequestError('テナントのユーザーは運営（PLATFORM_ADMIN）にできません。運営は新しく作成してください')
+    }
+    if (initial.role === 'PLATFORM_ADMIN') {
+      throw new BadRequestError('運営（PLATFORM_ADMIN）ユーザーのロールは変更できません')
+    }
+  }
+
+  if (actor.role !== 'ADMIN' && !isPlatformAdmin) {
+    if (initial.role === 'ADMIN') {
+      throw new ApiError(403, 'ADMIN ユーザーを変更できるのは ADMIN のみです')
+    }
+    if (input.role === 'ADMIN') {
+      throw new ApiError(403, 'ADMIN ロールを付与できるのは ADMIN のみです')
+    }
+  }
+
+  if (id === actor.userId) {
+    if (input.isActive === false) {
+      throw new BadRequestError('自分自身を無効化することはできません')
+    }
+    if (input.role !== undefined && input.role !== initial.role) {
+      throw new BadRequestError('自分自身のロールを変更することはできません')
+    }
+  }
+
   return prisma.$transaction(async (tx) => {
-    // 更新前の値は行ロックを取ってから読む。先に読むと、ロック待ちの間の変更が監査ログの oldValue に反映されない。
-    // 他テナントの利用者はロックも取らない（存在を判別させず、無関係の行を止めない）
+    // 権限は読んだ時点のロールで判断したので、書き込み時点でも同じロールのときだけ更新する。
+    // 先にロックを取り、監査に渡す更新前の値はロック後に読み直す
     if (isPlatformAdmin) {
       await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${id} FOR UPDATE`
     } else {
       const tenantId = actor.tenantId ?? '__no_tenant__'
       await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${id} AND "tenantId" = ${tenantId} FOR UPDATE`
     }
-
-    // 運営以外はテナント条件を必ず付ける（ADMIN も例外ではない — #62）。
-    // 該当なしは 403 ではなく 404 にして
-    // 「他テナントに、そのIDのユーザーが存在するか」を判別できないようにする
-    const before = await tx.user.findFirst({
-      where: {
-        id,
-        ...(!isPlatformAdmin && { tenantId: actor.tenantId ?? '__no_tenant__' }),
-      },
-    })
-    if (!before) throw new NotFoundError('ユーザー')
-    if (outsideActorHotel(actor, before)) throw new NotFoundError('ユーザー')
-
-    // 運営ユーザーの変更・運営ロールの付与は運営だけに許す。
-    // テナント管理者（ADMIN）が自分やほかのユーザーを運営に昇格できると
-    // テナント境界が実質無効になるため（#62）
-    if (!isPlatformAdmin) {
-      if (before.role === 'PLATFORM_ADMIN') {
-        throw new ApiError(403, '運営（PLATFORM_ADMIN）ユーザーを変更できるのは運営のみです')
-      }
-      if (input.role === 'PLATFORM_ADMIN') {
-        throw new ApiError(403, '運営（PLATFORM_ADMIN）ロールを付与できるのは運営のみです')
-      }
+    const before = await tx.user.findUniqueOrThrow({ where: { id } })
+    if (before.role !== initial.role) {
+      throw new ConflictError('別の操作でユーザーのロールが変わりました。画面を読み込み直してからやり直してください')
     }
 
-    // 運営とテナントのユーザーは行き来させない（「運営 ⇔ tenantId が null」— R-3-5）。
-    // テナントのユーザーを運営にすると tenantId が残り、運営をテナントのロールにするとテナントの無い利用者になる
-    if (input.role !== undefined && input.role !== before.role) {
-      if (input.role === 'PLATFORM_ADMIN') {
-        throw new BadRequestError('テナントのユーザーは運営（PLATFORM_ADMIN）にできません。運営は新しく作成してください')
-      }
-      if (before.role === 'PLATFORM_ADMIN') {
-        throw new BadRequestError('運営（PLATFORM_ADMIN）ユーザーのロールは変更できません')
-      }
-    }
-
-    if (actor.role !== 'ADMIN' && !isPlatformAdmin) {
-      if (before.role === 'ADMIN') {
-        throw new ApiError(403, 'ADMIN ユーザーを変更できるのは ADMIN のみです')
-      }
-      if (input.role === 'ADMIN') {
-        throw new ApiError(403, 'ADMIN ロールを付与できるのは ADMIN のみです')
-      }
-    }
-
-    if (id === actor.userId) {
-      if (input.isActive === false) {
-        throw new BadRequestError('自分自身を無効化することはできません')
-      }
-      if (input.role !== undefined && input.role !== before.role) {
-        throw new BadRequestError('自分自身のロールを変更することはできません')
-      }
-    }
-
-    // 権限はロック後のロールで判断しているが、書き込み時点でも同じロールのときだけ更新する。
     // PostgreSQL は行ロック待ちのあと WHERE を評価し直す。昇格中のユーザーを古い権限で変更しない
     const result = await tx.user.updateMany({
-      where: { id, role: before.role },
+      where: { id, role: initial.role },
       data: {
         ...(input.name !== undefined && { name: input.name }),
         ...(input.role !== undefined && { role: input.role }),
