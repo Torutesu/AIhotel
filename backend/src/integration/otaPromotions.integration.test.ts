@@ -200,16 +200,16 @@ describeIntegration('OTA 販促', () => {
     // 取り込み要求を受けてから既存データを読んでいる間に押された「更新」も消さない
     await prisma.otaAccount.update({ where: { hotelId_channel: { hotelId: HOTEL, channel: 'じゃらん' } }, data: { refreshRequestedAt: null } })
     const servicePrisma = (await import('../lib/prisma.js')).prisma
-    const findMany = servicePrisma.campaign.findMany
+    const findFirst = servicePrisma.hotel.findFirst
     let enteredRead!: () => void
     const reading = new Promise<void>((resolve) => {
       enteredRead = resolve
     })
-    const findManySpy = vi.spyOn(servicePrisma.campaign, 'findMany').mockImplementationOnce((async (args?: unknown) => {
+    const hotelReadSpy = vi.spyOn(servicePrisma.hotel, 'findFirst').mockImplementationOnce((async (args?: unknown) => {
       enteredRead()
       await new Promise((resolve) => setTimeout(resolve, 50))
-      return findMany.call(servicePrisma.campaign, args as never)
-    }) as typeof servicePrisma.campaign.findMany)
+      return findFirst.call(servicePrisma.hotel, args as never)
+    }) as typeof servicePrisma.hotel.findFirst)
     try {
       const importing = send({ rows: [], accounts: [{ channel: 'じゃらん', status: 'OK' }] }).then((response) => response)
       await reading
@@ -220,7 +220,7 @@ describeIntegration('OTA 販促', () => {
       const kept = await prisma.otaAccount.findUniqueOrThrow({ where: { hotelId_channel: { hotelId: HOTEL, channel: 'じゃらん' } }, select: { refreshRequestedAt: true } })
       expect(kept.refreshRequestedAt).not.toBeNull()
     } finally {
-      findManySpy.mockRestore()
+      hotelReadSpy.mockRestore()
     }
   })
 
