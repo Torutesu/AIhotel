@@ -80,6 +80,15 @@ describe("summarizeCalendar", () => {
     expect(s.expectedRevenue).toBe(80 * 15000)
   })
 
+  it("現在稼働率の月計は日ごとの販売可能室数で割る", () => {
+    const days = [
+      day("2026-12-01", { onHandRooms: 40, availableRooms: 50 }),
+      day("2026-12-02", { onHandRooms: 60, availableRooms: 100 }),
+    ]
+    expect(summarizeCalendar(days, 100).currentOccupancy).toBeCloseTo(100 / 150)
+    expect(summarizeCalendar(days, 100, { useAvailableRooms: false }).currentOccupancy).toBeCloseTo(0.5)
+  })
+
   it("予算が未登録なら予算の月計は出さない", () => {
     const s = summarizeCalendar(
       DAYS.map((d) => ({ ...d, budgetRooms: null, budgetOccupancy: null, budgetAdr: null, budgetRevenue: null })),

@@ -192,7 +192,7 @@ export interface PricingCalendarDay {
   budgetSource?: "imported" | "ai" | "lastYear" | null
   /** オンハンド（今の予約室数）。結果の出た日は販売室数 */
   onHandRooms: number | null
-  /** 現在稼働率（結果の出た日は実績、先の日はオンハンド ÷ 客室数） */
+  /** 現在稼働率（結果の出た日は実績、先の日はオンハンド ÷ 販売可能室数） */
   currentOccupancy: number | null
   /** 予約（オンハンド）のADR。結果の出た日は実績、先の日は予約明細の売上 ÷ 室数（予約明細が無ければ null） */
   onHandAdr: number | null
