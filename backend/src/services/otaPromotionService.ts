@@ -188,8 +188,12 @@ export async function createOtaPromotionService(input: OtaPromotionInput) {
   return toView(created)
 }
 
-async function findOwnPromotion(id: string, hotelId: string) {
-  const found = await prisma.campaign.findFirst({ where: { id, hotelId, isActive: true }, select: PROMOTION_SELECT })
+async function lockOtaPromotionWrites(tx: Prisma.TransactionClient, hotelId: string) {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('ota-promotion-write'), hashtext(${hotelId}))`
+}
+
+async function findOwnPromotion(tx: Prisma.TransactionClient, id: string, hotelId: string) {
+  const found = await tx.campaign.findFirst({ where: { id, hotelId, isActive: true }, select: PROMOTION_SELECT })
   if (!found) throw new NotFoundError('販促')
   if (found.externalCode != null) {
     throw new BadRequestError('OTA から取り込んだ販促は、OTA の管理画面で直してください（次の取り込みで上書きされます）')
@@ -198,15 +202,29 @@ async function findOwnPromotion(id: string, hotelId: string) {
 }
 
 export async function updateOtaPromotionService(id: string, input: OtaPromotionInput) {
-  const before = await findOwnPromotion(id, input.hotelId)
-  const after = await prisma.campaign.update({ where: { id }, data: promotionData(input), select: PROMOTION_SELECT })
-  return { before: toView(before), after: toView(after) }
+  return prisma.$transaction(async (tx) => {
+    // 画面の更新・削除を直列化し、監査ログの更新前がロック取得後の値になるようにする
+    await lockOtaPromotionWrites(tx, input.hotelId)
+    const before = await findOwnPromotion(tx, id, input.hotelId)
+    const updated = await tx.campaign.updateMany({
+      where: { id, hotelId: input.hotelId, isActive: true, externalCode: null },
+      data: promotionData(input),
+    })
+    if (updated.count === 0) throw new NotFoundError('販促')
+    const after = await tx.campaign.findUnique({ where: { id }, select: PROMOTION_SELECT })
+    if (!after) throw new NotFoundError('販促')
+    return { before: toView(before), after: toView(after) }
+  })
 }
 
 export async function deleteOtaPromotionService(id: string, hotelId: string) {
-  const before = await findOwnPromotion(id, hotelId)
-  await prisma.campaign.delete({ where: { id } })
-  return toView(before)
+  return prisma.$transaction(async (tx) => {
+    await lockOtaPromotionWrites(tx, hotelId)
+    const before = await findOwnPromotion(tx, id, hotelId)
+    const deleted = await tx.campaign.deleteMany({ where: { id, hotelId, isActive: true, externalCode: null } })
+    if (deleted.count === 0) throw new NotFoundError('販促')
+    return toView(before)
+  })
 }
 
 // ---- OTA のアカウント（取得元） ----

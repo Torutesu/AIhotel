@@ -71,6 +71,36 @@ describeIntegration('OTA 販促', () => {
     }
   }
 
+  async function holdOtaPromotionWriteLock() {
+    let releaseLock!: () => void
+    let lockAcquired!: () => void
+    const acquired = new Promise<void>((resolve) => { lockAcquired = resolve })
+    const release = new Promise<void>((resolve) => { releaseLock = resolve })
+    const lockTx = prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('ota-promotion-write'), hashtext(${HOTEL}))`
+      lockAcquired()
+      await release
+    })
+    await Promise.race([acquired, lockTx])
+    return { lockTx, releaseLock }
+  }
+
+  async function waitForOtaPromotionWriteWaiter() {
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      const waiting = await prisma.$queryRaw<Array<{ granted: boolean }>>`
+        SELECT granted
+        FROM pg_locks
+        WHERE locktype = 'advisory'
+          AND classid = hashtext('ota-promotion-write')
+          AND objid = hashtext(${HOTEL})
+          AND NOT granted
+      `
+      if (waiting.length > 0) return
+      if (attempt === 99) throw new Error('販促の書き込みがロック待ちになりませんでした')
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    }
+  }
+
   beforeAll(async () => {
     app = (await import('../app.js')).app as unknown as Express
     ;({ importOtaPromotionsService: importOtaPromotions } = await import('../services/otaPromotionService.js'))
@@ -334,6 +364,65 @@ describeIntegration('OTA 販促', () => {
     } finally {
       releaseLock()
       await prisma.otaAccount.deleteMany({ where: { hotelId: HOTEL, channel } })
+    }
+  })
+
+  it('販促の更新・削除はロック取得後の値を監査ログの更新前に使う', async () => {
+    const created = await prisma.campaign.create({
+      data: {
+        tenantId: TENANT,
+        hotelId: HOTEL,
+        name: '監査の直列化を確かめる販促',
+        channel: '楽天トラベル',
+        startDate: new Date('2031-02-01T00:00:00Z'),
+        endDate: new Date('2031-02-10T00:00:00Z'),
+        participation: 'UNDECIDED',
+        source: 'manual',
+      },
+    })
+    const body = {
+      hotelId: HOTEL,
+      name: created.name,
+      channel: created.channel,
+      startDate: '2031-02-01',
+      endDate: '2031-02-10',
+      participation: 'DECLINED',
+    }
+
+    const updateLock = await holdOtaPromotionWriteLock()
+    try {
+      const updating = request(app).put(`/api/v1/settings/ota-promotions/${created.id}`).set(auth('manager')).send(body).then((res) => res)
+      await waitForOtaPromotionWriteWaiter()
+      await prisma.campaign.update({ where: { id: created.id }, data: { participation: 'JOINED' } })
+      updateLock.releaseLock()
+      const res = await updating
+      await updateLock.lockTx
+      expect(res.status, JSON.stringify(res.body)).toBe(200)
+      const log = await prisma.auditLog.findFirstOrThrow({
+        where: { tenantId: TENANT, action: 'UPDATE', entity: 'Campaign', entityId: created.id },
+        orderBy: { createdAt: 'desc' },
+      })
+      expect(log.oldValue).toMatchObject({ participation: 'JOINED' })
+    } finally {
+      updateLock.releaseLock()
+    }
+
+    const deleteLock = await holdOtaPromotionWriteLock()
+    try {
+      const deleting = request(app).delete(`/api/v1/settings/ota-promotions/${created.id}`).query({ hotelId: HOTEL }).set(auth('manager')).then((res) => res)
+      await waitForOtaPromotionWriteWaiter()
+      await prisma.campaign.update({ where: { id: created.id }, data: { participation: 'UNDECIDED' } })
+      deleteLock.releaseLock()
+      const res = await deleting
+      await deleteLock.lockTx
+      expect(res.status, JSON.stringify(res.body)).toBe(200)
+      const log = await prisma.auditLog.findFirstOrThrow({
+        where: { tenantId: TENANT, action: 'DELETE', entity: 'Campaign', entityId: created.id },
+        orderBy: { createdAt: 'desc' },
+      })
+      expect(log.oldValue).toMatchObject({ participation: 'UNDECIDED' })
+    } finally {
+      deleteLock.releaseLock()
     }
   })
 
