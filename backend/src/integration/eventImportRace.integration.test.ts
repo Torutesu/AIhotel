@@ -594,6 +594,52 @@ describeIntegration('イベント取り込みの同時実行と編集の保護',
     })
   })
 
+  it('新規ホテル取り込みがロックを待っている間に同じ行が作られても作成・更新件数がずれない', async () => {
+    const input = {
+      hotelId: HOTEL,
+      rows: [{ name: 'ロック待ちに作られる新規ホテル', openingDate: '2030-09-01', rooms: 180 }],
+    }
+    let releaseLock!: () => void
+    let lockAcquired!: () => void
+    const acquired = new Promise<void>((resolve) => { lockAcquired = resolve })
+    const release = new Promise<void>((resolve) => { releaseLock = resolve })
+    const lockTx = prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('new-hotel-write'), hashtext(${HOTEL}))`
+      lockAcquired()
+      await release
+    })
+    await acquired
+
+    const importing = importNewHotels(input, 'test-user')
+    for (let i = 0; i < 100; i++) {
+      const waiting = await prisma.$queryRaw<Array<{ granted: boolean }>>`
+        SELECT granted
+        FROM pg_locks
+        WHERE locktype = 'advisory'
+          AND classid = hashtext('new-hotel-write')
+          AND objid = hashtext(${HOTEL})
+          AND NOT granted
+      `
+      if (waiting.length > 0) break
+      if (i === 99) throw new Error('新規ホテル取り込みがロック待ちになりませんでした')
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    }
+    await prisma.newHotelOpening.create({
+      data: {
+        tenantId: TENANT,
+        hotelId: HOTEL,
+        name: 'ロック待ちに作られる新規ホテル',
+        openingDate: new Date('2030-09-01T00:00:00Z'),
+        rooms: 180,
+      },
+    })
+    releaseLock()
+    const result = await importing
+    await lockTx
+
+    expect(result).toMatchObject({ total: 1, created: 0, updated: 1 })
+  })
+
   it('複数行の新規ホテル取り込みは、入力が逆順でも開業日・名前の順に書く', async () => {
     const servicePrisma = (await import('../lib/prisma.js')).prisma
     type TxCallback = (tx: Prisma.TransactionClient) => Promise<unknown>

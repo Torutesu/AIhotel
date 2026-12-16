@@ -16,6 +16,10 @@ export async function listNewHotelsService(hotelId: string) {
 
 const DUPLICATE_MESSAGE = '同じ名前・同じ開業日の新規ホテルが既に登録されています'
 
+async function lockNewHotels(tx: Prisma.TransactionClient, hotelId: string): Promise<void> {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('new-hotel-write'), hashtext(${hotelId}))`
+}
+
 /** 一意制約（ホテル・名前・開業日）の違反を 409 にする */
 async function withDuplicateCheck<T>(run: () => Promise<T>): Promise<T> {
   try {
@@ -29,12 +33,18 @@ async function withDuplicateCheck<T>(run: () => Promise<T>): Promise<T> {
 export async function createNewHotelService(input: CreateNewHotelInput, createdByUserId: string) {
   const hotel = await prisma.hotel.findFirst({ where: { id: input.hotelId, isActive: true }, select: { tenantId: true } })
   if (!hotel) throw new NotFoundError('ホテル')
-  return withDuplicateCheck(() => prisma.newHotelOpening.create({ data: { ...input, tenantId: hotel.tenantId, createdByUserId } }))
+  return withDuplicateCheck(() => prisma.$transaction(async (tx) => {
+    // CSV取り込み・AI収集と同じ鍵で直列化し、同じ開業日・名前の行を同時に作らない
+    await lockNewHotels(tx, input.hotelId)
+    return tx.newHotelOpening.create({ data: { ...input, tenantId: hotel.tenantId, createdByUserId } })
+  }))
 }
 
 /** 更新。更新前の値も返し、呼び出し側が監査ログの oldValue に使う */
 export async function updateNewHotelService(id: string, hotelId: string, data: UpdateNewHotelInput) {
   return prisma.$transaction(async (tx) => {
+    // 登録・削除・CSV取り込み・AI収集と同じ鍵で直列化する
+    await lockNewHotels(tx, hotelId)
     // 読んでから書くまで行をロックする（イベントと同じく、AI収集の更新が間に入ったら、
     // 画面に残っていた古い値を「変更なし」と勘違いして書き戻さない）
     const locked = await tx.$queryRaw<Array<{ id: string }>>`
@@ -56,11 +66,15 @@ export async function updateNewHotelService(id: string, hotelId: string, data: U
 }
 
 export async function deleteNewHotelService(id: string, hotelId: string) {
-  const existing = await prisma.newHotelOpening.findFirst({ where: { id, hotelId } })
-  if (!existing) throw new NotFoundError('新規ホテル')
-  const result = await prisma.newHotelOpening.deleteMany({ where: { id, hotelId } })
-  if (result.count === 0) throw new NotFoundError('新規ホテル')
-  return existing
+  return prisma.$transaction(async (tx) => {
+    // 登録・更新・CSV取り込み・AI収集と同じ鍵で直列化し、更新中の行を途中で消さない
+    await lockNewHotels(tx, hotelId)
+    const existing = await tx.newHotelOpening.findFirst({ where: { id, hotelId } })
+    if (!existing) throw new NotFoundError('新規ホテル')
+    const result = await tx.newHotelOpening.deleteMany({ where: { id, hotelId } })
+    if (result.count === 0) throw new NotFoundError('新規ホテル')
+    return existing
+  })
 }
 
 const keyOf = (name: string, openingDate: string) => `${name}\u0000${openingDate}`
@@ -111,6 +125,16 @@ export async function importNewHotelsService(input: ImportNewHotelsInput, userId
     dates: orderedRows.map((r) => r.openingDate),
     existing: updated,
     write: async (tx) => {
+      // 画面からの登録・更新・削除・AI収集と同じ鍵で直列化する
+      await lockNewHotels(tx, hotel.id)
+      // 件数の確認もロックの内側でやり直す。ロック待ちの間に同じ行が作られると、
+      // 待つ前に読んだ件数では作成・更新の内訳が実際の upsert とずれる
+      const current = await tx.newHotelOpening.findMany({
+        where: { hotelId: hotel.id, OR: orderedRows.map((r) => ({ name: r.name, openingDate: toDate(r.openingDate) })) },
+        select: { name: true, openingDate: true },
+      })
+      const currentKeys = new Set(current.map((e) => keyOf(e.name, e.openingDate.toISOString().slice(0, 10))))
+      const lockedUpdated = orderedRows.filter((r) => currentKeys.has(keyOf(r.name, r.openingDate))).length
       for (const row of orderedRows) {
         const openingDate = toDate(row.openingDate)
         const fields = {
@@ -130,6 +154,7 @@ export async function importNewHotelsService(input: ImportNewHotelsInput, userId
           create: { ...fields, name: row.name, openingDate, hotelId: hotel.id, tenantId: hotel.tenantId, createdByUserId: userId },
         })
       }
+      return { existing: lockedUpdated }
     },
   })
 }
