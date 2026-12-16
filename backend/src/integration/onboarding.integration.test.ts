@@ -128,22 +128,6 @@ describeIntegration('新規テナント・ホテルの立ち上げ（#81）', ()
       const row = list.body.data.find((t: { id: string }) => t.id === newTenantId)
       expect(row).toMatchObject({ hotelCount: 0, userCount: 0, isActive: true })
     })
-
-    it('一覧は通常はトライアルを除き、監査用の includeTrials=true では含める', async () => {
-      await prisma.tenant.create({
-        data: { id: TRIAL_TENANT, code: TRIAL_TENANT, name: 'トライアル', trialKind: 'DEALER', trialExpiresAt: new Date('2099-01-01T00:00:00Z') },
-      })
-
-      const normal = await request(app).get('/api/v1/platform/tenants').set(auth(tokens.platform))
-      expect(normal.status).toBe(200)
-      expect(normal.body.data.some((t: { id: string }) => t.id === TRIAL_TENANT)).toBe(false)
-
-      const included = await request(app).get('/api/v1/platform/tenants').query({ includeTrials: 'true' }).set(auth(tokens.platform))
-      expect(included.status, JSON.stringify(included.body)).toBe(200)
-      expect(included.body.data.some((t: { id: string }) => t.id === TRIAL_TENANT)).toBe(true)
-
-      expect((await request(app).get('/api/v1/platform/tenants').query({ includeTrials: 'yes' }).set(auth(tokens.platform))).status).toBe(400)
-    })
   })
 
   describe('最初の ADMIN の作成', () => {
@@ -261,6 +245,24 @@ describeIntegration('新規テナント・ホテルの立ち上げ（#81）', ()
         .send({ isActive: true })
       const resumed = await request(app).get('/api/v1/hotels').set(auth(tokens.newAdmin))
       expect(resumed.status).toBe(200)
+    })
+  })
+
+  describe('トライアルの一覧表示', () => {
+    it('一覧は通常はトライアルを除き、監査用の includeTrials=true では含める', async () => {
+      await prisma.tenant.create({
+        data: { id: TRIAL_TENANT, code: TRIAL_TENANT, name: 'トライアル', trialKind: 'DEALER', trialExpiresAt: new Date('2099-01-01T00:00:00Z') },
+      })
+
+      const normal = await request(app).get('/api/v1/platform/tenants').set(auth(tokens.platform))
+      expect(normal.status).toBe(200)
+      expect(normal.body.data.some((t: { id: string }) => t.id === TRIAL_TENANT)).toBe(false)
+
+      const included = await request(app).get('/api/v1/platform/tenants').query({ includeTrials: 'true' }).set(auth(tokens.platform))
+      expect(included.status, JSON.stringify(included.body)).toBe(200)
+      expect(included.body.data.some((t: { id: string }) => t.id === TRIAL_TENANT)).toBe(true)
+
+      expect((await request(app).get('/api/v1/platform/tenants').query({ includeTrials: 'yes' }).set(auth(tokens.platform))).status).toBe(400)
     })
   })
 })
