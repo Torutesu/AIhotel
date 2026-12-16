@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto'
-import type { TrialKind } from '@prisma/client'
+import type { Prisma, TrialKind } from '@prisma/client'
 import { prisma } from '../lib/prisma.js'
 import { config } from '../lib/config.js'
 import { hashPassword } from '../lib/auth.js'
@@ -91,6 +91,30 @@ async function findTrial(id: string) {
   const tenant = await prisma.tenant.findFirst({ where: { id, trialKind: { not: null } }, select: TRIAL_SELECT })
   if (!tenant) throw new NotFoundError('トライアル')
   return tenant
+}
+
+type LockedTrialRow = Omit<TrialTenantRow, 'users'>
+
+async function lockTrialRow(tx: Prisma.TransactionClient, id: string): Promise<LockedTrialRow> {
+  const rows = await tx.$queryRaw<LockedTrialRow[]>`
+    SELECT "id", "name", "isActive", "trialKind", "trialExpiresAt", "trialNote", "createdAt"
+    FROM "Tenant"
+    WHERE "id" = ${id}
+    FOR UPDATE
+  `
+  const tenant = rows[0]
+  if (!tenant || tenant.trialKind == null || tenant.trialExpiresAt == null) throw new NotFoundError('トライアル')
+  return tenant
+}
+
+async function lockTrial(tx: Prisma.TransactionClient, id: string): Promise<TrialTenantRow> {
+  const tenant = await lockTrialRow(tx, id)
+  const users = await tx.user.findMany({
+    where: { tenantId: id },
+    select: { email: true, lastLoginAt: true },
+    orderBy: { createdAt: 'asc' },
+  })
+  return { ...tenant, users }
 }
 
 /** トライアルの一覧（期限の近い順） */
@@ -195,19 +219,20 @@ export async function updateTrialService(
   input: UpdateTrialInput,
   now: Date = new Date()
 ): Promise<{ before: TrialSummary; after: TrialSummary }> {
-  const current = await findTrial(id)
-  const before = toTrialSummary(current, now)
+  return prisma.$transaction(async (tx) => {
+    // 延長日数の起点と監査ログの更新前は、ほかの更新・削除を待ったあとの値にする
+    const current = await lockTrial(tx, id)
+    const before = toTrialSummary(current, now)
 
-  let trialExpiresAt: Date | undefined
-  if (input.extendDays !== undefined) {
-    const base = Math.max(now.getTime(), (current.trialExpiresAt as Date).getTime())
-    trialExpiresAt = new Date(base + input.extendDays * DAY_MS)
-    if (trialExpiresAt.getTime() - now.getTime() > TRIAL_MAX_DAYS * DAY_MS) {
-      throw new BadRequestError(`期限は今日から${TRIAL_MAX_DAYS}日以内にしてください`)
+    let trialExpiresAt: Date | undefined
+    if (input.extendDays !== undefined) {
+      const base = Math.max(now.getTime(), (current.trialExpiresAt as Date).getTime())
+      trialExpiresAt = new Date(base + input.extendDays * DAY_MS)
+      if (trialExpiresAt.getTime() - now.getTime() > TRIAL_MAX_DAYS * DAY_MS) {
+        throw new BadRequestError(`期限は今日から${TRIAL_MAX_DAYS}日以内にしてください`)
+      }
     }
-  }
 
-  await prisma.$transaction(async (tx) => {
     await tx.tenant.update({
       where: { id },
       data: {
@@ -219,46 +244,72 @@ export async function updateTrialService(
     })
     // 停止したら、ログイン中の端末もすぐに切る
     if (input.isActive === false) await tx.refreshToken.deleteMany({ where: { tenantId: id } })
+
+    const after = toTrialSummary(
+      {
+        ...current,
+        name: input.name !== undefined ? input.name : current.name,
+        trialNote: input.note !== undefined ? input.note : current.trialNote,
+        isActive: input.isActive !== undefined ? input.isActive : current.isActive,
+        trialExpiresAt: trialExpiresAt ?? current.trialExpiresAt,
+      },
+      now
+    )
+    return { before, after }
   })
-  return { before, after: toTrialSummary(await findTrial(id), now) }
 }
 
 /** ログイン用パスワードの再発行。新しいパスワードはこの戻り値で1回だけ返す */
 export async function resetTrialPasswordService(id: string): Promise<{ trial: TrialSummary; password: string }> {
-  await findTrial(id)
-  const user = await prisma.user.findFirst({ where: { tenantId: id }, orderBy: { createdAt: 'asc' } })
-  if (!user) throw new NotFoundError('トライアルのログインユーザー')
-
   const password = generateTemporaryPassword()
   const passwordHash = await hashPassword(password)
-  await prisma.$transaction([
-    prisma.user.update({
+  const trial = await prisma.$transaction(async (tx) => {
+    // 削除・停止と同じ鍵を取ってから、再発行対象のユーザーを確認する
+    const lockedTrial = await lockTrial(tx, id)
+    const user = await tx.user.findFirst({ where: { tenantId: id }, orderBy: { createdAt: 'asc' } })
+    if (!user) throw new NotFoundError('トライアルのログインユーザー')
+    await tx.user.update({
       where: { id: user.id },
       // 再発行した日を 90 日の期限の起点にする（作成日のままだと、渡した直後に期限切れになることがある）
       data: { password: passwordHash, passwordChangedAt: new Date(), failedLoginCount: 0, lockedUntil: null, isActive: true },
-    }),
-    prisma.refreshToken.deleteMany({ where: { userId: user.id } }),
-  ])
-  return { trial: toTrialSummary(await findTrial(id)), password }
+    })
+    await tx.refreshToken.deleteMany({ where: { userId: user.id } })
+    return toTrialSummary(lockedTrial)
+  })
+  return { trial, password }
 }
 
 /**
  * テナントとその中身をすべて消す。ユーザー・リフレッシュトークン・監査ログはテナントの削除に連動しないため先に消し、
- * 残り（ホテル・実績・予測など）はテナントの削除に連動して消える（onDelete: Cascade）
+ * 残り（ホテル・実績・予測など）はテナントの削除に連動して消える（onDelete: Cascade）。
+ * 呼び出し側が同じトランザクションで Tenant の行ロックを取っている必要がある
  */
+async function deleteLockedTenantCompletely(tx: Prisma.TransactionClient, tenantId: string): Promise<void> {
+  await tx.refreshToken.deleteMany({ where: { tenantId } })
+  await tx.auditLog.deleteMany({ where: { tenantId } })
+  await tx.user.deleteMany({ where: { tenantId } })
+  await tx.tenant.delete({ where: { id: tenantId } })
+}
+
+/** 発行時のデモデータ作成に失敗したときのロールバック用 */
 async function deleteTenantCompletely(tenantId: string): Promise<void> {
-  await prisma.$transaction([
-    prisma.refreshToken.deleteMany({ where: { tenantId } }),
-    prisma.auditLog.deleteMany({ where: { tenantId } }),
-    prisma.user.deleteMany({ where: { tenantId } }),
-    prisma.tenant.delete({ where: { id: tenantId } }),
-  ])
+  await prisma.$transaction(async (tx) => {
+    const rows = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT "id" FROM "Tenant" WHERE "id" = ${tenantId} FOR UPDATE
+    `
+    if (!rows[0]) throw new NotFoundError('テナント')
+    await deleteLockedTenantCompletely(tx, tenantId)
+  })
 }
 
 export async function deleteTrialService(id: string): Promise<TrialSummary> {
-  const trial = toTrialSummary(await findTrial(id))
-  await deleteTenantCompletely(id)
-  return trial
+  return prisma.$transaction(async (tx) => {
+    // 更新・再発行・日次の掃除と同じ鍵を取ってから、監査ログへ返す削除前の値を読む
+    const lockedTrial = await lockTrial(tx, id)
+    const before = toTrialSummary(lockedTrial)
+    await deleteLockedTenantCompletely(tx, id)
+    return before
+  })
 }
 
 /** 期限から TRIAL_RETENTION_DAYS 日たったトライアルを削除する（日次バッチ） */
@@ -268,6 +319,20 @@ export async function purgeExpiredTrialsService(now: Date = new Date()): Promise
     where: { trialKind: { not: null }, trialExpiresAt: { lt: threshold } },
     select: { id: true },
   })
-  for (const { id } of stale) await deleteTenantCompletely(id)
-  return { deleted: stale.length }
+  let deleted = 0
+  for (const { id } of stale) {
+    // 一覧で古い期限を見てから削除するまでに延長されることがある。
+    // 行ロックを取ったあとに期限を確かめ直し、延長できたトライアルは残す
+    const didDelete = await prisma.$transaction(async (tx) => {
+      const rows = await tx.$queryRaw<Array<{ trialKind: TrialKind | null; trialExpiresAt: Date | null }>>`
+        SELECT "trialKind", "trialExpiresAt" FROM "Tenant" WHERE "id" = ${id} FOR UPDATE
+      `
+      const tenant = rows[0]
+      if (!tenant || tenant.trialKind == null || !tenant.trialExpiresAt || tenant.trialExpiresAt >= threshold) return false
+      await deleteLockedTenantCompletely(tx, id)
+      return true
+    })
+    if (didDelete) deleted += 1
+  }
+  return { deleted }
 }
