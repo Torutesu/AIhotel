@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { decodeBytes, parseCsv, toTable } from './csv.mjs'
 import { checkMapping, convertRows } from './convert.mjs'
 import { DATASETS, buildPayloads } from './datasets.mjs'
-import { checkBusinessDate } from './businessDate.mjs'
+import { businessDateFilePath, checkBusinessDate } from './businessDate.mjs'
 import { createdAtOf } from './outbox.mjs'
 import { ApiError } from './api.mjs'
 
@@ -242,8 +242,7 @@ export async function runAgent(config, deps) {
   }
   // 業務日付のファイルは、全部送れた（かためた）ときだけ消す。失敗したときに人がもう一度動かしても中断しないように
   if (config.businessDate.type === 'file' && failures.length === 0 && config.afterSend === 'delete' && !deps.keepSource && !deps.serverDryRun) {
-    const path = config.businessDate.path
-    await rm(path.match(/^[a-zA-Z]:|^\//) ? path : join(config.workDir, path), { force: true })
+    await rm(businessDateFilePath(config.businessDate.path, config.workDir), { force: true })
   }
 
   // 7. 報告
