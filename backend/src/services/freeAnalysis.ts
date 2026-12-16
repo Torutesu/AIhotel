@@ -224,9 +224,12 @@ export function allocateRoomTypeCapacity(input: {
   const { totalRooms, roomTypes, roomTypeId, closures, date, actualAvailableRooms } = input
   const roomType = roomTypes.find((t) => t.id === roomTypeId)
   if (!roomType) return null
-  const typeClosed = closedRoomsOn(closures, date, roomType.id)
+  // ここで按分の土台にしたいのはタイプ別停止だけ。closedRoomsOn が全体停止を含めても
+  // 二重に数えないよう先に絞る（全体停止は後で share に掛けて配る）
+  const typeSpecificClosures = closures.filter((c) => c.roomTypeId != null)
+  const typeClosed = closedRoomsOn(typeSpecificClosures, date, roomType.id)
   const typeBase = Math.max(0, roomType.count - typeClosed)
-  const totalTypeClosed = roomTypes.reduce((sum, t) => sum + closedRoomsOn(closures, date, t.id), 0)
+  const totalTypeClosed = roomTypes.reduce((sum, t) => sum + closedRoomsOn(typeSpecificClosures, date, t.id), 0)
   const allocationBase = Math.max(0, totalRooms - totalTypeClosed)
   if (actualAvailableRooms != null) {
     if (totalTypeClosed > 0 && allocationBase > 0 && actualAvailableRooms <= allocationBase) {

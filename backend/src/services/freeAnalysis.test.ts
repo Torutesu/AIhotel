@@ -59,6 +59,15 @@ describe('allocateRoomTypeCapacity', () => {
     })
     expect(capacity).toBe(100)
   })
+
+  it('ホテル全体の停止をタイプ別の停止と二重に数えない', () => {
+    const hotelWideClosure = { startDate: date, endDate: date, rooms: 20, roomTypeId: null }
+    const at = (roomTypeId: string) => allocateRoomTypeCapacity({ totalRooms: 120, roomTypes, roomTypeId, closures: [closure, hotelWideClosure], date })
+    // 全体停止20室を、タイプ別停止5室を除いた115室の比で配る（配分の合計は 120 - 5 - 20 = 95）
+    expect(at('std')).toBeCloseTo(5 - 20 * (5 / 115))
+    expect(at('lrg')).toBeCloseTo(110 - 20 * (110 / 115))
+    expect(at('std')! + at('lrg')!).toBeCloseTo(95)
+  })
 })
 
 describe('aggregateFree', () => {
