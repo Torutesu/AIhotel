@@ -1,3 +1,4 @@
+import type { Prisma } from '@prisma/client'
 import { prisma } from '../lib/prisma.js'
 import { monthRange } from '../lib/date.js'
 import { otbAtLead, leadDaysBetween } from './forecast/pace.js'
@@ -56,7 +57,8 @@ export function modelForStance(model: DayModel | null, stance: BudgetStance | nu
 export async function loadBudgetStances(
   hotelId: string,
   months: Array<{ year: number; month: number }>,
-  today: Date
+  today: Date,
+  db: Prisma.TransactionClient | typeof prisma = prisma
 ): Promise<Map<string, BudgetStanceResult>> {
   const result = new Map<string, BudgetStanceResult>()
   for (const { year, month } of months) {
@@ -64,20 +66,20 @@ export async function loadBudgetStances(
     const leadToMonthStart = leadDaysBetween(today, start)
     if (leadToMonthStart > CHASE_HORIZON_DAYS || end <= today) continue
     const [budget, landing, actuals, recs, curves] = await Promise.all([
-      prisma.monthlyBudget.findUnique({
+      db.monthlyBudget.findUnique({
         where: { hotelId_year_month: { hotelId, year, month } },
         select: { budgetRevenue: true, budgetRooms: true, budgetAdr: true },
       }),
-      prisma.monthlyLandingSimulation.findUnique({
+      db.monthlyLandingSimulation.findUnique({
         where: { hotelId_year_month: { hotelId, year, month } },
         select: { projectedRevenue: true },
       }),
-      prisma.dailyData.findMany({ where: { hotelId, date: { gte: start, lt: today } }, select: { totalRevenue: true } }),
-      prisma.aiPriceRecommendation.findMany({
+      db.dailyData.findMany({ where: { hotelId, date: { gte: start, lt: today } }, select: { totalRevenue: true } }),
+      db.aiPriceRecommendation.findMany({
         where: { hotelId, roomTypeId: null, date: { gte: today > start ? today : start, lt: end } },
         select: { date: true, predictedAdr: true, recommendedPrice: true },
       }),
-      prisma.bookingCurveData.findMany({
+      db.bookingCurveData.findMany({
         where: { hotelId, stayDate: { gte: today > start ? today : start, lt: end } },
         select: { stayDate: true, daysBefore: true, roomsBooked: true },
       }),

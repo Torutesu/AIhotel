@@ -1,3 +1,4 @@
+import type { Prisma } from '@prisma/client'
 import { prisma } from '../lib/prisma.js'
 import { addUtcDays, todayJst } from '../lib/date.js'
 import { NotFoundError } from '../middlewares/errorHandler.js'
@@ -14,8 +15,13 @@ import { toDate } from './imports/importKit.js'
 const iso = (d: Date) => d.toISOString().slice(0, 10)
 
 /** 予測・カレンダー用: 期間（両端を含む）の指定を読む */
-export async function loadDayClassOverrides(hotelId: string, from: Date, to: Date): Promise<DayClassOverrides> {
-  const rows = await prisma.dayClassOverride.findMany({
+export async function loadDayClassOverrides(
+  hotelId: string,
+  from: Date,
+  to: Date,
+  db: Prisma.TransactionClient | typeof prisma = prisma
+): Promise<DayClassOverrides> {
+  const rows = await db.dayClassOverride.findMany({
     where: { hotelId, date: { gte: from, lte: to } },
     select: { date: true, dayClass: true },
   })

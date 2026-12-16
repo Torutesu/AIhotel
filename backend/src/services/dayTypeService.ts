@@ -1,3 +1,4 @@
+import type { Prisma } from '@prisma/client'
 import { prisma } from '../lib/prisma.js'
 import { addUtcDays, DEFAULT_WEEKEND_DAYS } from '../lib/date.js'
 import { buildDayTypes, CURVE_GRID_LEADS, type DayCategory, type DayTypeHistoryDay, type DayTypeProfile } from './forecast/dayType.js'
@@ -79,8 +80,12 @@ const CURVE_LEADS_TO_READ = [
  * ホテルの日のタイプを作る。過去 DAY_TYPE_HISTORY_DAYS 日の結果（特殊日のイベントの日は除く）と、その宿泊日の予約積上を使う
  * @param today 今日（JST の日付）。今日より前の結果だけを使う
  */
-export async function loadDayTypeModel(hotelId: string, today: Date): Promise<DayTypeModel> {
-  const hotel = await prisma.hotel.findFirst({
+export async function loadDayTypeModel(
+  hotelId: string,
+  today: Date,
+  db: Prisma.TransactionClient | typeof prisma = prisma
+): Promise<DayTypeModel> {
+  const hotel = await db.hotel.findFirst({
     where: { id: hotelId, isActive: true },
     select: { totalRooms: true, weekendDays: true },
   })
@@ -90,26 +95,26 @@ export async function loadDayTypeModel(hotelId: string, today: Date): Promise<Da
   const until = addUtcDays(today, DAY_TYPE_FUTURE_DAYS)
 
   const [daily, events, curveRows, weatherRows, overrides] = await Promise.all([
-    prisma.dailyData.findMany({
+    db.dailyData.findMany({
       where: { hotelId, date: { gte: from, lt: today } },
       select: { date: true, soldRooms: true, occupancy: true, adr: true },
     }),
     // イベント（日の背景）と特殊日（予測の基準から外す期間）。特殊日の過去は型の材料から外し、先の日は特日として扱う
-    prisma.event.findMany({
+    db.event.findMany({
       where: { hotelId, endDate: { gte: from }, startDate: { lte: until } },
       select: { startDate: true, endDate: true, expectedImpact: true, excludeFromHistory: true, type: true },
     }),
-    prisma.bookingCurveData.findMany({
+    db.bookingCurveData.findMany({
       where: { hotelId, stayDate: { gte: from, lt: today }, daysBefore: { in: CURVE_LEADS_TO_READ } },
       select: { stayDate: true, daysBefore: true, roomsBooked: true },
     }),
     // 天気（気象庁の予報 — D-13）。宿泊日ごとに最後に取った予報。過去の日は「前日までの予報」を天気の代わりに使う
-    prisma.weatherForecast.findMany({
+    db.weatherForecast.findMany({
       where: { hotelId, date: { gte: from, lte: until } },
       select: { date: true, weatherCode: true },
     }),
     // ホテルが指定した休前日・休日・平日（前後1日の祝前日・連休の判定に使うので範囲を少し広げる）
-    loadDayClassOverrides(hotelId, addUtcDays(from, -1), addUtcDays(until, 17)),
+    loadDayClassOverrides(hotelId, addUtcDays(from, -1), addUtcDays(until, 17), db),
   ])
   const specialEvents = events.filter((e) => e.excludeFromHistory)
   const weatherByDate = new Map(weatherRows.map((w) => [w.date.getTime(), weatherClassOf(w.weatherCode)]))

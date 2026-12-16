@@ -5,6 +5,7 @@
 // みに依存する。過去実績・イベント等の必要データは各実装が自分でサービス層
 // （prisma）から取得する。
 
+import type { Prisma } from '@prisma/client'
 import type { RationaleV1 } from './rationale.js'
 
 export type ForecastDemandLevel = 'A' | 'B' | 'C' | 'D' | 'E'
@@ -18,6 +19,8 @@ export interface ForecastInput {
    * 省略時は日のタイプのモデル
    */
   modelOverride?: 'occupancy' | 'balanced' | 'adr'
+  /** 再計算を直列化する transaction の中で読むときのクライアント。省略時は通常の PrismaClient */
+  db?: Prisma.TransactionClient
 }
 
 export interface DailyForecast {

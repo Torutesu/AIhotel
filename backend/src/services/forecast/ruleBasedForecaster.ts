@@ -1,4 +1,5 @@
 import { demandAlertForOccupancy } from '@hotel-revenue-system/shared/pricing'
+import type { Prisma } from '@prisma/client'
 import { prisma } from '../../lib/prisma.js'
 import { loadSellableRooms } from '../capacity.js'
 import { NotFoundError } from '../../middlewares/errorHandler.js'
@@ -289,16 +290,17 @@ export function applyPattern(base: number, input: PatternInput, eventImpact: num
 /**
  * 予測に使うデータをまとめて読む。日単位のシミュレーションでモデルを変えて何度も計算するとき、読み込みを1回で済ませるために分けている
  */
-async function loadForecastContext(input: Pick<ForecastInput, 'hotelId' | 'startDate' | 'endDate'>) {
+async function loadForecastContext(input: Pick<ForecastInput, 'hotelId' | 'startDate' | 'endDate' | 'db'>) {
   const { hotelId, startDate, endDate } = input
+  const db: Prisma.TransactionClient | typeof prisma = input.db ?? prisma
 
-  const hotel = await prisma.hotel.findFirst({ where: { id: hotelId, isActive: true } })
+  const hotel = await db.hotel.findFirst({ where: { id: hotelId, isActive: true } })
   if (!hotel) throw new NotFoundError('ホテル')
   // 週末補正は曜日（Hotel.weekendDays）と、ホテルが日付ごとに指定した休前日・平日・休日で判定する
   const weekendDays: WeekendSpec = weekendPredicate(
     Array.isArray(hotel.weekendDays) ? (hotel.weekendDays as number[]) : [...DEFAULT_WEEKEND_DAYS],
     // 翌日が休日の指定なら前の泊を週末扱いにするので、終わりの翌日まで読む
-    await loadDayClassOverrides(hotelId, startDate, addUtcDays(endDate, 1))
+    await loadDayClassOverrides(hotelId, startDate, addUtcDays(endDate, 1), db)
   )
 
   // 移動平均(28日) + 前年同曜日比較(365日) の両方を賄えるだけ過去に遡って実績を取得
@@ -311,7 +313,7 @@ async function loadForecastContext(input: Pick<ForecastInput, 'hotelId' | 'start
   const today = todayJst()
   const [dailyData, allEvents, priceRanks, strategyConfig, competitorPrices, previous, priceBounds, curve, lastYearDaily, dayTypeModel, budgetStances, marketSignals] =
     await Promise.all([
-    prisma.dailyData.findMany({
+    db.dailyData.findMany({
       where: {
         hotelId,
         date: { gte: historyWindowStart, lt: startDate },
@@ -320,7 +322,7 @@ async function loadForecastContext(input: Pick<ForecastInput, 'hotelId' | 'start
       orderBy: { date: 'asc' },
     }),
     // 対象期間のイベント（影響度の加算）と、過去の特殊日（基準から外す期間 — D-11）
-    prisma.event.findMany({
+    db.event.findMany({
       where: {
         hotelId,
         startDate: { lte: endDate },
@@ -328,13 +330,13 @@ async function loadForecastContext(input: Pick<ForecastInput, 'hotelId' | 'start
       },
       select: { startDate: true, endDate: true, expectedImpact: true, excludeFromHistory: true, type: true },
     }),
-    prisma.priceRank.findMany({
+    db.priceRank.findMany({
       where: { hotelId, isActive: true },
       orderBy: { rank: 'asc' },
     }),
-    prisma.pricingStrategyConfig.findUnique({ where: { hotelId } }),
+    db.pricingStrategyConfig.findUnique({ where: { hotelId } }),
     // 対象期間の競合価格。論理削除した競合は含めない（#90）
-    prisma.competitorPriceData.findMany({
+    db.competitorPriceData.findMany({
       where: {
         competitor: { hotelId, isActive: true },
         date: { gte: startDate, lte: endDate },
@@ -342,17 +344,17 @@ async function loadForecastContext(input: Pick<ForecastInput, 'hotelId' | 'start
       select: { date: true, price1P: true, price2P: true, observedAt: true, updatedAt: true },
     }),
     // 前回の推奨（ガードレールの基準 — #17）
-    prisma.aiPriceRecommendation.findMany({
+    db.aiPriceRecommendation.findMany({
       where: { hotelId, roomTypeId: null, date: { gte: startDate, lte: endDate } },
       select: { date: true, recommendedRank: true },
     }),
     // 期間・曜日ごとの価格の幅（D-11）
-    prisma.priceBoundPeriod.findMany({
+    db.priceBoundPeriod.findMany({
       where: { hotelId, startDate: { lte: endDate }, endDate: { gte: startDate } },
       select: { startDate: true, endDate: true, weekdays: true, minRank: true, maxRank: true, createdAt: true },
     }),
     // 予約積上（今年の対象期間と、前年同曜日 — D-11）
-    prisma.bookingCurveData.findMany({
+    db.bookingCurveData.findMany({
       where: {
         hotelId,
         OR: [
@@ -363,16 +365,16 @@ async function loadForecastContext(input: Pick<ForecastInput, 'hotelId' | 'start
       select: { stayDate: true, daysBefore: true, roomsBooked: true },
     }),
     // 前年同曜日の最終の販売室数（D-11）
-    prisma.dailyData.findMany({
+    db.dailyData.findMany({
       where: { hotelId, date: { gte: lastYearStart, lte: lastYearEnd } },
       select: { date: true, soldRooms: true },
     }),
     // 日のタイプ（日のモデル — 2026-10）。型ごとの優先モデル（稼働・バランス・単価）で重みを寄せる
-    loadDayTypeModel(hotelId, today),
+    loadDayTypeModel(hotelId, today, db),
     // 月の予算への向き合い方（D-13）
-    loadBudgetStances(hotelId, monthsBetween(startDate, endDate), today),
+    loadBudgetStances(hotelId, monthsBetween(startDate, endDate), today, db),
     // 市場の動き（D-13）
-    prisma.marketSignal.findMany({
+    db.marketSignal.findMany({
       where: { hotelId, periodStart: { lte: endDate }, periodEnd: { gte: startDate } },
       select: { periodStart: true, periodEnd: true, direction: true, magnitude: true },
     }),
@@ -460,7 +462,7 @@ async function loadForecastContext(input: Pick<ForecastInput, 'hotelId' | 'start
     budgetStances,
     marketSignals: marketSignals as MarketSignalRecord[],
     // 販売可能室数（故障・休館を除く — P1-3）。予測の室数はこれを超えない
-    sellableOf: await loadSellableRooms(hotelId, hotel.totalRooms, startDate, endDate),
+    sellableOf: await loadSellableRooms(hotelId, hotel.totalRooms, startDate, endDate, db),
   }
 }
 

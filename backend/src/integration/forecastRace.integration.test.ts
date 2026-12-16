@@ -62,6 +62,41 @@ describeIntegration('需要予測の同時再計算', () => {
     }
   }
 
+  it('再計算はロックを取ってから予測の読み込みを始める', async () => {
+    const date = addUtcDays(todayJst(), 20)
+    const { lockTx, releaseLock } = await holdAdvisoryLock('forecast-recompute')
+    let forecastCalled = false
+    const forecaster: DemandForecaster = {
+      name: 'forecast-lock-order-test',
+      forecast: async () => {
+        forecastCalled = true
+        return [
+          {
+            date,
+            predictedOccupancy: 0.5,
+            demandLevel: 'C' as const,
+            recommendedRank: 5,
+            recommendedPrice: 25_000,
+            predictedAdr: 25_000,
+            confidence: 0.8,
+            modelVersion: 'forecast-lock-order-test',
+          },
+        ]
+      },
+    }
+    const recomputing = recomputeForecastService(HOTEL, date, date, forecaster)
+    try {
+      await waitForAdvisoryLockWaiter('forecast-recompute')
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      expect(forecastCalled).toBe(false)
+    } finally {
+      releaseLock()
+    }
+    await expect(recomputing).resolves.toMatchObject({ count: 1 })
+    expect(forecastCalled).toBe(true)
+    await expect(lockTx).resolves.toBeUndefined()
+  })
+
   it('同時に再計算しても片方だけが失敗せず、同じ日の全体向け推奨は1件だけ残る', async () => {
     const start = todayJst()
     const end = addUtcDays(start, 2)
@@ -81,7 +116,7 @@ describeIntegration('需要予測の同時再計算', () => {
       Promise.all(Array.from({ length: 5 }, () => recomputeForecastService(HOTEL, start, end, forecaster)))
     ).resolves.toHaveLength(5)
 
-    const rows = await prisma.aiPriceRecommendation.findMany({ where: { hotelId: HOTEL, roomTypeId: null } })
+    const rows = await prisma.aiPriceRecommendation.findMany({ where: { hotelId: HOTEL, roomTypeId: null, date: { gte: start, lte: end } } })
     expect(rows).toHaveLength(3)
     expect(new Set(rows.map((row) => row.date.toISOString())).size).toBe(3)
   })

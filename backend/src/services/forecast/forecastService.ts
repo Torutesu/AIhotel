@@ -26,6 +26,7 @@ const DEFAULT_FORECAST_DAYS = 90
  * NULL 同士の重複そのものは C-4 のマイグレーションで追加した部分ユニーク索引が防ぐ。
  */
 async function replaceHotelWideRecommendations(
+  tx: Prisma.TransactionClient,
   hotelId: string,
   tenantId: string,
   start: Date,
@@ -36,45 +37,41 @@ async function replaceHotelWideRecommendations(
 
   const computedAt = new Date()
 
-  return prisma.$transaction(async (tx) => {
-    // 日次バッチと画面からの再計算、複数コンテナの日次バッチが同時に動いても、
-    // 削除→作成をホテルごとに直列化する。直列化しないと、部分ユニーク索引に当たった側の
-    // 再計算だけが失敗しうる（重複自体は索引が防ぐ）。固定期間の登録も同じ鍵を使うので、
-    // 登録と並行した再計算が登録済みの期間を古い判定で上書きしないよう、ここで読み直す
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('forecast-replace'), hashtext(${hotelId}))`
-    const locks = await tx.pricingLockPeriod.findMany({
-      where: { hotelId, startDate: { lte: end }, endDate: { gte: start } },
-      select: { startDate: true, endDate: true },
-    })
-    const isLocked = (date: Date) => locks.some((l) => l.startDate <= date && date <= l.endDate)
-    const lockedDates = allForecasts.filter((f) => isLocked(f.date)).map((f) => f.date)
-    const forecasts = allForecasts.filter((f) => !isLocked(f.date))
-
-    await tx.aiPriceRecommendation.deleteMany({
-      // 固定期間（#17）の日は消さない＝前回の推奨を残す
-      where: { hotelId, roomTypeId: null, date: { gte: start, lte: end, notIn: lockedDates } },
-    })
-    if (forecasts.length > 0) {
-      await tx.aiPriceRecommendation.createMany({
-        data: forecasts.map((forecast) => ({
-          hotelId,
-          tenantId,
-          roomTypeId: null,
-          date: forecast.date,
-          predictedOccupancy: forecast.predictedOccupancy,
-          predictedAdr: forecast.predictedAdr,
-          recommendedRank: forecast.recommendedRank,
-          recommendedPrice: forecast.recommendedPrice,
-          demandLevel: forecast.demandLevel as DemandLevel,
-          confidence: forecast.confidence,
-          modelVersion: forecast.modelVersion,
-          rationale: forecast.rationale ? (forecast.rationale as unknown as Prisma.InputJsonValue) : Prisma.JsonNull,
-          computedAt,
-        })),
-      })
-    }
-    return { count: forecasts.length, lockedDays: lockedDates.length }
+  // 固定期間の登録も同じ鍵を使うので、登録と並行した再計算が登録済みの期間を
+  // 古い判定で上書きしないよう、書き込みの直前に読み直す
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('forecast-replace'), hashtext(${hotelId}))`
+  const locks = await tx.pricingLockPeriod.findMany({
+    where: { hotelId, startDate: { lte: end }, endDate: { gte: start } },
+    select: { startDate: true, endDate: true },
   })
+  const isLocked = (date: Date) => locks.some((l) => l.startDate <= date && date <= l.endDate)
+  const lockedDates = allForecasts.filter((f) => isLocked(f.date)).map((f) => f.date)
+  const forecasts = allForecasts.filter((f) => !isLocked(f.date))
+
+  await tx.aiPriceRecommendation.deleteMany({
+    // 固定期間（#17）の日は消さない＝前回の推奨を残す
+    where: { hotelId, roomTypeId: null, date: { gte: start, lte: end, notIn: lockedDates } },
+  })
+  if (forecasts.length > 0) {
+    await tx.aiPriceRecommendation.createMany({
+      data: forecasts.map((forecast) => ({
+        hotelId,
+        tenantId,
+        roomTypeId: null,
+        date: forecast.date,
+        predictedOccupancy: forecast.predictedOccupancy,
+        predictedAdr: forecast.predictedAdr,
+        recommendedRank: forecast.recommendedRank,
+        recommendedPrice: forecast.recommendedPrice,
+        demandLevel: forecast.demandLevel as DemandLevel,
+        confidence: forecast.confidence,
+        modelVersion: forecast.modelVersion,
+        rationale: forecast.rationale ? (forecast.rationale as unknown as Prisma.InputJsonValue) : Prisma.JsonNull,
+        computedAt,
+      })),
+    })
+  }
+  return { count: forecasts.length, lockedDays: lockedDates.length }
 }
 
 export interface RecomputeForecastResult {
@@ -103,15 +100,21 @@ export async function recomputeForecastService(
   const start = startDate ? dateOnly(startDate) : todayJst()
   const end = dateOnly(endDate ?? addUtcDays(start, DEFAULT_FORECAST_DAYS))
 
-  const allForecasts = await forecaster.forecast({ hotelId, startDate: start, endDate: end })
-  const written = await replaceHotelWideRecommendations(hotelId, hotel.tenantId, start, end, allForecasts)
+  return prisma.$transaction(async (tx) => {
+    // 予測の読み込みから入れ替えまでをホテル単位で直列化する。書き込みだけを直列化すると、
+    // 古い入力で計算を始めた再計算が、新しい入力で終わった再計算をあとから上書きできる。
+    // forecast-replace とは別の鍵にし、固定期間の登録が長い予測計算の終わりを待たないようにする
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('forecast-recompute'), hashtext(${hotelId}))`
+    const allForecasts = await forecaster.forecast({ hotelId, startDate: start, endDate: end, db: tx })
+    const written = await replaceHotelWideRecommendations(tx, hotelId, hotel.tenantId, start, end, allForecasts)
 
-  return {
-    count: written.count,
-    lockedDays: written.lockedDays,
-    modelVersion: forecaster.name,
-    tenantId: hotel.tenantId,
-    startDate: start.toISOString().slice(0, 10),
-    endDate: end.toISOString().slice(0, 10),
-  }
+    return {
+      count: written.count,
+      lockedDays: written.lockedDays,
+      modelVersion: forecaster.name,
+      tenantId: hotel.tenantId,
+      startDate: start.toISOString().slice(0, 10),
+      endDate: end.toISOString().slice(0, 10),
+    }
+  }, { timeout: 60_000 })
 }
