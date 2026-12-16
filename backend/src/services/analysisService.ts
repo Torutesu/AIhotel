@@ -477,6 +477,8 @@ export interface DayMetrics {
   adr: number | null
   revPar: number | null
   revenue: number | null
+  /** 売上に含まれる室数（予約実数では室料の分かる予約だけ）。実績・予算・AIでは省略することがある */
+  revenueRooms?: number | null
 }
 
 /** AI の予測を指標にする（予測稼働率 × 客室数 × 予測ADR。予測ADR が無ければ推奨価格）。純関数 */
@@ -512,13 +514,16 @@ export function onHandMetrics(
   if (lead < 0) return null
   const rooms = otbAtLead(points, lead)
   if (rooms == null) return null
-  const revenue = reserved && reserved.roomsWithRevenue > 0 ? reserved.revenue : null
+  // 0室の日は売上0と分かる。室数があるのに室料のある予約が無い日は不明のままにする
+  const revenue = reserved && reserved.roomsWithRevenue > 0 ? reserved.revenue : rooms === 0 ? 0 : null
+  const revenueRooms = reserved ? reserved.roomsWithRevenue : rooms === 0 ? 0 : null
   return {
     soldRooms: rooms,
     occupancy: availableRooms > 0 ? Math.round((rooms / availableRooms) * 1000) / 1000 : null,
     adr: reserved?.adr ?? null,
     revPar: revenue != null && availableRooms > 0 ? Math.round(revenue / availableRooms) : null,
     revenue,
+    revenueRooms,
   }
 }
 

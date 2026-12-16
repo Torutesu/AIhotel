@@ -129,6 +129,15 @@ describe("buildFigureRows / summarizeFigures（実数と想定値で見る）", 
     expect(s.cells.adr.value).toBeCloseTo(1260000 / 110)
     expect(s.cells.revPar.value).toBeCloseTo(1260000 / 200)
   })
+
+  it("予約ADRの月計は室料の分かる室数だけで割り、予約0室の日は売上0にする", () => {
+    const partial = [days[0], { ...days[1], onHand: { soldRooms: 30, occupancy: 0.3, adr: 15000, revPar: 3000, revenue: 300000, revenueRooms: 20 } }]
+    expect(summarizeFigures(partial, 100).cells.adr.value).toBeCloseTo(1260000 / 100)
+    const empty = [days[0], { ...days[1], onHand: { soldRooms: 0, occupancy: 0, adr: null, revPar: null, revenue: null, revenueRooms: 0 } }]
+    const s = summarizeFigures(empty, 100)
+    expect(s.includesOnHandRevenue).toBe(true)
+    expect(s.cells.revenue.value).toBe(960000)
+  })
 })
 
 describe("buildDayPaceRows（日のグラフ）", () => {

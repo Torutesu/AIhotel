@@ -147,7 +147,7 @@ describe('onHandMetrics（予約実数 — 2026-10）', () => {
     const today = d(2026, 10, 20)
     const stay = d(2026, 10, 25)
     const points = [{ stayDate: stay, daysBefore: 5, roomsBooked: 42 }]
-    expect(onHandMetrics(stay, today, points, 100)).toEqual({ soldRooms: 42, occupancy: 0.42, adr: null, revPar: null, revenue: null })
+    expect(onHandMetrics(stay, today, points, 100)).toEqual({ soldRooms: 42, occupancy: 0.42, adr: null, revPar: null, revenue: null, revenueRooms: null })
     expect(onHandMetrics(d(2026, 10, 19), today, points, 100)).toBeNull()
     expect(onHandMetrics(stay, today, [], 100)).toBeNull()
     // 販売可能室数で割り、予約明細があれば単価・売上・REV-Per も出す
@@ -157,6 +157,15 @@ describe('onHandMetrics（予約実数 — 2026-10）', () => {
       adr: 20000,
       revPar: 9524,
       revenue: 800000,
+      revenueRooms: 40,
+    })
+    expect(onHandMetrics(stay, today, [{ stayDate: stay, daysBefore: 5, roomsBooked: 0 }], 84)).toEqual({
+      soldRooms: 0,
+      occupancy: 0,
+      adr: null,
+      revPar: 0,
+      revenue: 0,
+      revenueRooms: 0,
     })
   })
 })

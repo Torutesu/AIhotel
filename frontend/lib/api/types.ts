@@ -537,6 +537,8 @@ export interface DayMetrics {
   adr: number | null
   revPar: number | null
   revenue: number | null
+  /** 売上に含まれる室数（予約実数では室料の分かる予約だけ）。この列を返さない古いAPIでは undefined */
+  revenueRooms?: number | null
 }
 
 export interface DailyPerformanceDay {

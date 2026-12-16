@@ -379,7 +379,7 @@ describeIntegration('デモ画面の修正で足した API（2026-10）', () => 
       const res = await get('/api/v1/analysis/daily-performance', tokens.operator, { hotelId: HOTEL_A, year: next.getUTCFullYear(), month: next.getUTCMonth() + 1 })
       const day15 = res.body.data.days[14]
       expect(day15.actual).toBeNull()
-      expect(day15.onHand).toEqual({ soldRooms: 36, occupancy: 0.36, adr: null, revPar: null, revenue: null })
+      expect(day15.onHand).toEqual({ soldRooms: 36, occupancy: 0.36, adr: null, revPar: null, revenue: null, revenueRooms: null })
       // 予約積上の記録の無い日は予約実数なし
       expect(res.body.data.days[0].onHand).toBeNull()
     })
