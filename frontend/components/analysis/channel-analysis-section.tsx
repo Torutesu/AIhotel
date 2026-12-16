@@ -52,6 +52,7 @@ export function ChannelAnalysisSection(props: AnalysisSectionProps) {
           name: c.name ?? c.channel,
           soldRooms: c.roomsSold,
           revenueRoomsSold: c.revenueRoomsSold,
+          revenueForAdr: c.revenueForAdr,
           occupancy: c.occupancy,
           adr: c.adr,
           // 人数・泊数は予約データ（PMS/サイトコントローラー連携）後

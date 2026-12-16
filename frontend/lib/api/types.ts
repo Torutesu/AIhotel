@@ -811,6 +811,8 @@ export interface ChannelBreakdown {
     revenue: number
     /** 室料の分かる販売室数（ADRの分母） */
     revenueRoomsSold: number
+    /** 室料の分かる行の室料（ADRの分子。この列を返さない古いAPIでは undefined） */
+    revenueForAdr?: number
     adr: number | null
     /** 稼働率への寄与 = 販売室数 ÷（客室数 × 実績のある日数） */
     occupancy: number | null

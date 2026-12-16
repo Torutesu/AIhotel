@@ -23,6 +23,7 @@ describe('aggregateChannels（#88。2026-10: 前年同月比・構成比・稼�
         roomsSold: 20,
         revenue: 400_000,
         revenueRoomsSold: 20,
+        revenueForAdr: 400_000,
         adr: 20_000,
         occupancy: 0.2,
         revenueShare: 57.1,
@@ -41,6 +42,7 @@ describe('aggregateChannels（#88。2026-10: 前年同月比・構成比・稼�
         roomsSold: 20,
         revenue: 300_000,
         revenueRoomsSold: 20,
+        revenueForAdr: 300_000,
         adr: 15_000,
         occupancy: 0.2,
         revenueShare: 42.9,
@@ -80,7 +82,7 @@ describe('aggregateChannels（#88。2026-10: 前年同月比・構成比・稼�
       [],
       100
     )
-    expect(rows[0]).toMatchObject({ roomsSold: 10, revenue: 180_000, revenueRoomsSold: 10, adr: 15_000 })
+    expect(rows[0]).toMatchObject({ roomsSold: 10, revenue: 180_000, revenueRoomsSold: 10, revenueForAdr: 150_000, adr: 15_000 })
   })
 })
 
@@ -223,6 +225,7 @@ describe('ネット ADR・区分（販売チャネルのマスタ — A-06）', 
     )
     expect(detailed.rows[0]).toMatchObject({ adr: 20000, netAdr: 18000 })
     expect(aggregateChannelCategories(detailed.rows, false, detailed.revenueBasis)[0]).toMatchObject({ adr: 20000, netAdr: 18000 })
+    expect(aggregateChannelCategories(detailed.rows, false)[0]).toMatchObject({ adr: 20000, netAdr: 18000 })
   })
 
   it('売上の定義が税込みなら、税を外してから手数料を引く（A-05）', async () => {
