@@ -210,24 +210,6 @@ describe('ネット ADR・区分（販売チャネルのマスタ — A-06）', 
     expect(cats.find((c) => c.category === '未分類')).toMatchObject({ netRevenue: 120000 })
   })
 
-  it('室料の無い日はネットADRと区分ADRの分母からも外す', async () => {
-    const { aggregateChannelCategories } = await import('./analysisService.js')
-    const { channelLookup } = await import('./salesChannelService.js')
-    const lookup = channelLookup([{ code: 'RAKUTEN', name: '楽天トラベル', category: 'OTA', commissionRate: 0.1 }])
-    const detailed = aggregateChannelsDetailed(
-      [
-        { channel: '楽天トラベル', roomsSold: 10, revenue: 200000 },
-        { channel: '楽天トラベル', roomsSold: 10, revenue: null },
-      ],
-      [],
-      100,
-      lookup
-    )
-    expect(detailed.rows[0]).toMatchObject({ adr: 20000, netAdr: 18000 })
-    expect(aggregateChannelCategories(detailed.rows, false, detailed.revenueBasis)[0]).toMatchObject({ adr: 20000, netAdr: 18000 })
-    expect(aggregateChannelCategories(detailed.rows, false)[0]).toMatchObject({ adr: 20000, netAdr: 18000 })
-  })
-
   it('売上の定義が税込みなら、税を外してから手数料を引く（A-05）', async () => {
     const { aggregateChannelCategories } = await import('./analysisService.js')
     const { channelLookup } = await import('./salesChannelService.js')
@@ -245,5 +227,23 @@ describe('ネット ADR・区分（販売チャネルのマスタ — A-06）', 
     // 220,000 ÷ 1.1 × 0.9 = 180,000
     expect(rows.find((r) => r.channel === '楽天トラベル')).toMatchObject({ netRevenue: 180000, netAdr: 18000 })
     expect(aggregateChannelCategories(rows, true).find((c) => c.category === '未分類')).toMatchObject({ netRevenue: 100000 })
+  })
+
+  it('室料の無い日はネットADRと区分ADRの分母からも外す', async () => {
+    const { aggregateChannelCategories } = await import('./analysisService.js')
+    const { channelLookup } = await import('./salesChannelService.js')
+    const lookup = channelLookup([{ code: 'RAKUTEN', name: '楽天トラベル', category: 'OTA', commissionRate: 0.1 }])
+    const detailed = aggregateChannelsDetailed(
+      [
+        { channel: '楽天トラベル', roomsSold: 10, revenue: 200000 },
+        { channel: '楽天トラベル', roomsSold: 10, revenue: null },
+      ],
+      [],
+      100,
+      lookup
+    )
+    expect(detailed.rows[0]).toMatchObject({ adr: 20000, netAdr: 18000 })
+    expect(aggregateChannelCategories(detailed.rows, false, detailed.revenueBasis)[0]).toMatchObject({ adr: 20000, netAdr: 18000 })
+    expect(aggregateChannelCategories(detailed.rows, false)[0]).toMatchObject({ adr: 20000, netAdr: 18000 })
   })
 })
