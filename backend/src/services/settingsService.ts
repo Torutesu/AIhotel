@@ -1,5 +1,4 @@
-import { Prisma } from '@prisma/client'
-import type { MonthlyBudget } from '@prisma/client'
+import { Prisma, type Hotel, type MonthlyBudget } from '@prisma/client'
 import { prisma } from '../lib/prisma.js'
 import { monthRange } from '../lib/date.js'
 import { NotFoundError, BadRequestError, ConflictError } from '../middlewares/errorHandler.js'
@@ -123,15 +122,21 @@ export async function deletePriceRankService(id: string, hotelId: string) {
  * ホテル設定更新（名称・住所・連絡先・部屋数・週末定義 — F-SET-01）
  */
 export async function updateHotelSettingsService(id: string, data: UpdateHotelSettingsInput) {
-  const before = await prisma.hotel.findFirst({ where: { id, isActive: true } })
-  if (!before) throw new NotFoundError('ホテル')
+  return prisma.$transaction(async (tx) => {
+    // 監査ログへ渡す更新前は、ほかの設定更新を待ったあとの値にする
+    const rows = await tx.$queryRaw<Hotel[]>`
+      SELECT * FROM "Hotel" WHERE "id" = ${id} AND "isActive" = true FOR UPDATE
+    `
+    const before = rows[0]
+    if (!before) throw new NotFoundError('ホテル')
 
-  const after = await prisma.hotel.update({
-    where: { id },
-    data,
+    const after = await tx.hotel.update({
+      where: { id },
+      data,
+    })
+
+    return { before, after }
   })
-
-  return { before, after }
 }
 
 // ======================================

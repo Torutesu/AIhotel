@@ -15,11 +15,12 @@ describeIntegration('設定マスタの同時作成', () => {
   let deletePriceRankService: typeof import('../services/settingsService.js').deletePriceRankService
   let createRoomTypeService: typeof import('../services/settingsService.js').createRoomTypeService
   let updateRoomTypeService: typeof import('../services/settingsService.js').updateRoomTypeService
+  let updateHotelSettingsService: typeof import('../services/settingsService.js').updateHotelSettingsService
   let createSalesChannelService: typeof import('../services/salesChannelService.js').createSalesChannelService
   let updateSalesChannelService: typeof import('../services/salesChannelService.js').updateSalesChannelService
 
   beforeAll(async () => {
-    ;({ createPriceRankService, updatePriceRankService, deletePriceRankService, deleteCompetitorService, createRoomTypeService, updateRoomTypeService } = await import('../services/settingsService.js'))
+    ;({ createPriceRankService, updatePriceRankService, deletePriceRankService, deleteCompetitorService, createRoomTypeService, updateRoomTypeService, updateHotelSettingsService } = await import('../services/settingsService.js'))
     ;({ createSalesChannelService, updateSalesChannelService } = await import('../services/salesChannelService.js'))
     prisma = new PrismaClient()
     await prisma.tenant.deleteMany({ where: { id: TENANT } })
@@ -260,6 +261,39 @@ describeIntegration('設定マスタの同時作成', () => {
     } finally {
       releaseLock()
       await prisma.roomType.deleteMany({ where: { hotelId: HOTEL, code: { in: ['RUA', 'RUB', 'RUC'] } } })
+    }
+  })
+
+  it('ホテル設定の同時更新では監査ログへ渡す更新前が実際の直前の値になる', async () => {
+    const originalName = '設定同時作成ホテル'
+    await prisma.hotel.update({ where: { id: HOTEL }, data: { name: originalName } })
+
+    // 先に Hotel 行をロックし、2件とも同じ初期値を読んでから書き込みを待つ順序を作る
+    let releaseLock!: () => void
+    let lockAcquired!: () => void
+    const acquired = new Promise<void>((resolve) => { lockAcquired = resolve })
+    const release = new Promise<void>((resolve) => { releaseLock = resolve })
+    const lockTx = prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`UPDATE "Hotel" SET "updatedAt" = "updatedAt" WHERE "id" = ${HOTEL}`
+      lockAcquired()
+      await release
+    })
+    await acquired
+
+    try {
+      const first = updateHotelSettingsService(HOTEL, { name: 'ホテル更新A' })
+      const second = updateHotelSettingsService(HOTEL, { name: 'ホテル更新B' })
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      releaseLock()
+      const results = await Promise.all([first, second])
+      await lockTx
+
+      const beforeNames = results.map((r) => r.before.name)
+      expect(beforeNames.filter((name) => name === originalName)).toHaveLength(1)
+      expect(beforeNames.filter((name) => name === 'ホテル更新A' || name === 'ホテル更新B')).toHaveLength(1)
+    } finally {
+      releaseLock()
+      await lockTx.catch(() => undefined)
     }
   })
 })
