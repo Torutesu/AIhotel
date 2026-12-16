@@ -143,6 +143,20 @@ describe('toRoomTypeDay', () => {
     })
   })
 
+  it('室料だけの実績は売上に出し、価格だけの行は予約明細を隠さない', () => {
+    const revenueOnly = toRoomTypeDay(day, { count: 40, hotelRooms: 100, mix, actual: { soldRooms: null, revenue: 280_000 } })
+    expect(revenueOnly).toMatchObject({ onHandRooms: null, actualAdr: null, currentRevenue: 280_000 })
+
+    const priceOnly = toRoomTypeDay(day, {
+      count: 40,
+      hotelRooms: 100,
+      mix,
+      actual: { soldRooms: null, revenue: null },
+      onHand: { rooms: 10, revenue: 100_000, revenueRooms: 10 },
+    })
+    expect(priceOnly).toMatchObject({ onHandRooms: 10, onHandAdr: 10_000, currentRevenue: 100_000 })
+  })
+
   it('予測の稼働率は 100% を超えず、想定売上もこのタイプの室数までで出す', () => {
     const result = toRoomTypeDay({ ...day, predictedOccupancy: 1 }, { count: 10, hotelRooms: 100, mix: { roomShare: 0.5, adrRatio: 1 }, actual: null })
     expect(result.predictedOccupancy).toBe(1)

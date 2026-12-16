@@ -82,10 +82,12 @@ export function toRoomTypeDay<
   }
 ): Omit<T, keyof RoomTypeDayValues> & RoomTypeDayValues {
   const { count, hotelRooms, mix, actual } = ctx
-  const onHand = actual ? null : (ctx.onHand ?? null)
-  const sold = actual?.soldRooms ?? null
+  // 価格だけの行は実績が出た日ではないので予約明細を隠さない。室料だけの行は売上の実績として使う
+  const actualWithValues = actual && (actual.soldRooms != null || actual.revenue != null) ? actual : null
+  const onHand = actualWithValues ? null : (ctx.onHand ?? null)
+  const sold = actualWithValues?.soldRooms ?? null
   const actualOccupancy = sold != null && count > 0 ? round3(sold / count) : null
-  const actualAdr = sold != null && sold > 0 && actual?.revenue != null ? Math.round(actual.revenue / sold) : null
+  const actualAdr = sold != null && sold > 0 && actualWithValues?.revenue != null ? Math.round(actualWithValues.revenue / sold) : null
 
   // 配った室数はこのタイプの室数を超えない（稼働率と想定売上で同じ室数を使う）
   const predictedRooms =
@@ -107,7 +109,7 @@ export function toRoomTypeDay<
     onHandRooms: onHand ? onHand.rooms : sold,
     currentOccupancy: onHand ? (count > 0 ? round3(onHand.rooms / count) : null) : actualOccupancy,
     onHandAdr: onHand ? (onHand.revenueRooms > 0 ? Math.round(onHand.revenue / onHand.revenueRooms) : null) : actualAdr,
-    currentRevenue: onHand ? (onHand.revenueRooms > 0 ? Math.round(onHand.revenue) : null) : sold != null ? (actual?.revenue ?? null) : null,
+    currentRevenue: onHand ? (onHand.revenueRooms > 0 ? Math.round(onHand.revenue) : null) : (actualWithValues?.revenue ?? null),
     predictedOccupancy,
     predictedAdr,
     expectedRevenue,

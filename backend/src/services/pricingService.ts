@@ -230,7 +230,7 @@ export async function getPricingCalendarService(hotelId: string, year: number, m
         hotelRooms: totalRooms,
         mix,
         actual: typeActualByDate.get(day.date) ?? null,
-        onHand: typeActualByDate.has(day.date) ? null : typeOnHandOf(day.date),
+        onHand: typeOnHandOf(day.date),
       })
     ),
   }

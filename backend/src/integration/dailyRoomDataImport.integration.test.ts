@@ -163,9 +163,13 @@ describeIntegration('部屋タイプ別の日次実績の取り込み（R-4-4）
   it('料金カレンダーでは外部キー用の親行を実績とみなさず予約明細を使う', async () => {
     const today = todayJst()
     const dateKey = today.toISOString().slice(0, 10)
-    await prisma.dailyData.create({ data: { tenantId: TENANT_B, hotelId: HOTEL_B, date: today } })
+    const roomType = await prisma.roomType.findFirstOrThrow({ where: { hotelId: HOTEL_B, code: 'STD' } })
+    const dailyData = await prisma.dailyData.create({ data: { tenantId: TENANT_B, hotelId: HOTEL_B, date: today } })
+    await prisma.dailyRoomData.create({
+      data: { tenantId: TENANT_B, dailyDataId: dailyData.id, roomTypeId: roomType.id, priceRank: 5 },
+    })
     await prisma.reservation.create({
-      data: { tenantId: TENANT_B, hotelId: HOTEL_B, bookedDate: today, checkInDate: today, nights: 1, rooms: 10, revenue: 100_000 },
+      data: { tenantId: TENANT_B, hotelId: HOTEL_B, bookedDate: today, checkInDate: today, nights: 1, rooms: 10, revenue: 100_000, roomTypeId: roomType.id },
     })
     await prisma.bookingCurveData.create({
       data: { tenantId: TENANT_B, hotelId: HOTEL_B, stayDate: today, daysBefore: 0, roomsBooked: 10 },
@@ -177,6 +181,13 @@ describeIntegration('部屋タイプ別の日次実績の取り込み（R-4-4）
     expect(res.status, JSON.stringify(res.body)).toBe(200)
     const day = res.body.data.calendar.find((d: { date: string }) => d.date === dateKey)
     expect(day).toMatchObject({ onHandRooms: 10, onHandAdr: 10_000, currentRevenue: 100_000 })
+
+    const typeRes = await request(app)
+      .get(`/api/v1/pricing/calendar?hotelId=${HOTEL_B}&year=${today.getUTCFullYear()}&month=${today.getUTCMonth() + 1}&roomTypeId=${roomType.id}`)
+      .set('Authorization', `Bearer ${tokens.otherManager}`)
+    expect(typeRes.status, JSON.stringify(typeRes.body)).toBe(200)
+    const typeDay = typeRes.body.data.calendar.find((d: { date: string }) => d.date === dateKey)
+    expect(typeDay).toMatchObject({ onHandRooms: 10, onHandAdr: 10_000, currentRevenue: 100_000 })
   })
 
   it('送らなかった任意項目は既存の値を残し、null を送ると消す', async () => {
