@@ -285,14 +285,22 @@ export function buildPayloads(rows, opts, now = new Date()) {
 
   if (rows.length === 0) return { payloads: [], warnings: [`${def.label}の送る行がありません`] }
 
-  if (opts.kind === 'daily-data' || opts.kind === 'daily-room-data') {
-    if (opts.kind === 'daily-room-data') {
-      const future = rows.filter((r) => /** @type {string} */ (r.date) > today)
-      if (future.length > 0) throw new Error(`日付が今日（${today}）より後の部屋タイプ別実績が ${future.length} 件あります。PC の日付か CSV の列を確かめてください`)
-    }
-    const sameDayOrFuture = rows.filter((r) => /** @type {string} */ (r.date) >= today)
-    if (sameDayOrFuture.length > 0) warnings.push(`今日以降の日付の実績 ${sameDayOrFuture.length} 件があります（前日までの実績を送る想定です）`)
+  if (opts.kind === 'daily-room-data') {
+    const future = rows.filter((r) => /** @type {string} */ (r.date) > today)
+    if (future.length > 0) throw new Error(`日付が今日（${today}）より後の部屋タイプ別実績が ${future.length} 件あります。PC の日付か CSV の列を確かめてください`)
+    const sameDay = rows.filter((r) => /** @type {string} */ (r.date) === today)
+    if (sameDay.length > 0) warnings.push(`当日の部屋タイプ別実績 ${sameDay.length} 件があります（前日までの実績を送る想定です）`)
   }
+
+  if (opts.kind === 'daily-data') {
+    const future = rows.filter((r) => /** @type {string} */ (r.date) >= today)
+    if (future.length > 0) warnings.push(`今日以降の日付の実績 ${future.length} 件があります（前日までの実績を送る想定です）`)
+  }
+
+  /** @type {Record<string, unknown>} */
+  const extra = {}
+  if (opts.kind === 'otb') extra.capturedDate = opts.capturedDate ?? today
+  const parts = opts.kind === 'daily-room-data' ? chunkByDate(rows, def.maxRows, def.label) : chunk(rows, def.maxRows)
 
   if (opts.kind === 'daily-room-data') {
     const metrics = ['priceRank', 'price1P', 'price2P', 'price3P', 'soldRooms', 'revenue']
@@ -301,11 +309,6 @@ export function buildPayloads(rows, opts, now = new Date()) {
     const empty = rows.filter((row) => !metrics.some((key) => key in row))
     if (empty.length > 0) throw new Error(`部屋タイプ別の実績で、料金ランク・人数別料金・販売室数・室料売上のどれも無い行が ${empty.length} 件あります`)
   }
-
-  /** @type {Record<string, unknown>} */
-  const extra = {}
-  if (opts.kind === 'otb') extra.capturedDate = opts.capturedDate ?? today
-  const parts = opts.kind === 'daily-room-data' ? chunkByDate(rows, def.maxRows, def.label) : chunk(rows, def.maxRows)
   return {
     payloads: parts.map((part, i, all) => ({
       kind: opts.kind,
