@@ -25,6 +25,7 @@ import { useApiQuery } from "@/hooks/use-api-query"
 import { api, ApiClientError, type Hotel } from "@/lib/api"
 import { DAY_NAMES, DEFAULT_WEEKEND_DAYS, parseWeekendDays } from "@/lib/date"
 import { ifFieldsValid, zodResolver } from "@/lib/zod-resolver"
+import { hasValidMunicipalityCheckDigit } from "@shared/validation"
 import {
   canManage as canManageRole,
   HOTEL_TYPE_LABELS,
@@ -68,7 +69,12 @@ const hotelFormSchema = z.object({
   municipalityCode: z
     .string()
     .trim()
-    .refine((v) => v === "" || /^\d{6}$/.test(v), { message: "市区町村コードは6桁の数字で入力してください" }),
+    .refine((v) => v === "" || /^(0[1-9]|[1-3][0-9]|4[0-7])\d{4}$/.test(v), {
+      message: "市区町村コードは全国地方公共団体コードの6桁で入力してください",
+    })
+    .refine((v) => v === "" || !/^(0[1-9]|[1-3][0-9]|4[0-7])\d{4}$/.test(v) || hasValidMunicipalityCheckDigit(v), {
+      message: "市区町村コードの検査数字が正しくありません",
+    }),
   marketArea: z.string().trim().max(100, "観光エリアは100文字以内で入力してください"),
   // 販売開始: 宿泊日の何日前（2026-10 PDF b04）。空文字は未設定
   saleOpenDaysBefore: z

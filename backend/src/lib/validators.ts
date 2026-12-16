@@ -7,9 +7,12 @@ import {
   PASSWORD_CHAR_RULES,
   PASSWORD_MAX_LENGTH,
   PASSWORD_MIN_LENGTH,
+  hasValidMunicipalityCheckDigit,
   ifFieldsValid,
   passwordCharMessage,
 } from '@hotel-revenue-system/shared/validation'
+
+export { hasValidMunicipalityCheckDigit } from '@hotel-revenue-system/shared/validation'
 
 // ======================================
 // Common Validators
@@ -128,18 +131,6 @@ export const refreshTokenSchema = z.object({
 // コントローラ（hotelsController.createHotel）で返す。
 // ホテルタイプ（#13）。表示名は frontend の HOTEL_TYPE_LABELS
 export const hotelTypeSchema = z.enum(['FULL_SERVICE', 'LIMITED_SERVICE', 'RESORT', 'RYOKAN'])
-
-/**
- * 全国地方公共団体コードの検査数字（第6桁）。
- * 総務省の方式: 第1〜5桁に 6・5・4・3・2 を乗じた積の和を11で割り、
- * 「11 − 余り」の下1桁を検査数字とする
- */
-export function hasValidMunicipalityCheckDigit(value: string): boolean {
-  if (!/^\d{6}$/.test(value)) return false
-  const weights = [6, 5, 4, 3, 2]
-  const sum = weights.reduce((total, weight, index) => total + Number(value[index]) * weight, 0)
-  return (11 - (sum % 11)) % 10 === Number(value[5])
-}
 
 const municipalityCodeSchema = z
   .string()
