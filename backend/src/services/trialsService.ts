@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto'
-import type { Prisma, TrialKind } from '@prisma/client'
+import { Prisma, type TrialKind } from '@prisma/client'
 import { prisma } from '../lib/prisma.js'
 import { config } from '../lib/config.js'
 import { hashPassword } from '../lib/auth.js'
@@ -192,6 +192,15 @@ export async function createTrialService(
       },
     })
     return { tenantId: tenant.id, hotelId: hotel.id }
+  }).catch((error: unknown) => {
+    // 同じログイン ID の同時作成では、事前確認のあとにユーザー作成で一意制約へ当たる。
+    // テナント・ホテルはトランザクションで巻き戻るので、汎用の500ではなく事前確認と同じ409にそろえる
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+      const target = error.meta?.target
+      const fields = Array.isArray(target) ? target.join(',') : String(target ?? '')
+      if (fields.includes('email')) throw new ConflictError('このログイン ID は既に使われています')
+    }
+    throw error
   })
 
   // デモデータは件数が多いのでトランザクションの外で入れる。失敗したらテナントごと消して、やり直せるようにする

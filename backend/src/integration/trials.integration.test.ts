@@ -80,6 +80,41 @@ describeIntegration('トライアル（デモ）アカウント', () => {
     expect((await request(app).post('/api/v1/platform/trials').set(auth(tokens.admin)).send({ name: 'x', kind: 'DEALER' })).status).toBe(403)
   })
 
+  it('同じログイン ID の同時作成で一意制約に当たっても 409 になり、テナントを残さない', async () => {
+    const loginEmail = `${PREFIX}-race-login@example.com`
+    const { createTrialService } = await import('../services/trialsService.js')
+
+    // 未コミットの同じログイン ID を先に入れ、事前確認を通った作成が
+    // 一意制約の待ち合わせになる順序を作る
+    let releaseLock!: () => void
+    let lockAcquired!: () => void
+    const acquired = new Promise<void>((resolve) => { lockAcquired = resolve })
+    const release = new Promise<void>((resolve) => { releaseLock = resolve })
+    const blocker = prisma.$transaction(async (tx) => {
+      await tx.user.create({
+        data: { email: loginEmail, password: 'blocker', name: '同時作成の競合', role: 'PLATFORM_ADMIN' },
+      })
+      lockAcquired()
+      await release
+    })
+    await acquired
+
+    try {
+      const created = createTrialService({ name: `${PREFIX} 同時作成`, kind: 'DEALER', loginEmail })
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      releaseLock()
+      await expect(created).rejects.toMatchObject({
+        statusCode: 409,
+        message: 'このログイン ID は既に使われています',
+      })
+      await blocker
+      expect(await prisma.tenant.count({ where: { name: `${PREFIX} 同時作成` } })).toBe(0)
+    } finally {
+      releaseLock()
+      await blocker.catch(() => undefined)
+    }
+  })
+
   it('発行すると専用のデモホテルにログインでき、他のテナントは見えない', async () => {
     const res = await createTrial({ name: `${PREFIX} 販売店A`, kind: 'DEALER', note: '担当: 山田' })
     expect(res.status, JSON.stringify(res.body)).toBe(201)
