@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import Anthropic from '@anthropic-ai/sdk'
-import { resolveChatFocus } from './chatFacts.js'
+import { resolveChatFocus, summarizeRevenueForAdr } from './chatFacts.js'
 import { mapChatError } from '../aiChat.js'
 import { ApiError } from '../../middlewares/errorHandler.js'
 
@@ -46,6 +46,18 @@ describe('resolveChatFocus（質問から見る期間を決める）', () => {
     expect(range('価格を上げるべき日は？', { year: 2027, month: 3 })).toBe('2027-03-01..2027-03-31')
     expect(range('価格を上げるべき日は？')).toBe('2026-12-10..2026-12-23')
     expect(range('価格を上げるべき日は？', { year: 2026, month: 12 })).toBe('2026-12-10..2026-12-23')
+  })
+})
+
+describe('summarizeRevenueForAdr（前月の室料とADRの分母）', () => {
+  it('室料の無い日はADRの分母に入れず、室数の分からない室料はADRの分子に入れない', () => {
+    expect(
+      summarizeRevenueForAdr([
+        { soldRooms: 50, totalRevenue: 500_000 },
+        { soldRooms: 50, totalRevenue: null },
+        { soldRooms: null, totalRevenue: 30_000 },
+      ])
+    ).toEqual({ revenue: 530_000, revenueForAdr: 500_000, revenueRooms: 50 })
   })
 })
 
