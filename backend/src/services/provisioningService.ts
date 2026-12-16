@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client'
 import { prisma } from '../lib/prisma.js'
 import { config } from '../lib/config.js'
 import { hashPassword } from '../lib/auth.js'
@@ -70,6 +71,16 @@ export async function provisionTenantService(input: ProvisionTenantInput): Promi
       hotel: { id: hotel.id, name: hotel.name, tenantId: tenant.id, prefectureCode: hotel.prefectureCode, municipalityCode: hotel.municipalityCode, weatherAreaCode: hotel.weatherAreaCode },
       admin: { id: admin.id, email: admin.email, name: admin.name },
     }
+  }).catch((error: unknown) => {
+    // 同時立ち上げでは事前確認のあとに一意制約へ当たる。トランザクションは巻き戻るので、
+    // 負けた側には事前確認と同じ409を返し、半分できたテナントを残さない
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+      const target = error.meta?.target
+      const fields = Array.isArray(target) ? target.join(',') : String(target ?? '')
+      if (fields.includes('email')) throw new ConflictError('このメールアドレスは登録できません')
+      if (fields.includes('code')) throw new ConflictError('このテナントコードは既に使われています')
+    }
+    throw error
   })
 
   // 天気は失敗しても立ち上げを失敗にしない（翌日の外部要因ジョブで取り直す）。テストでは外に出ない

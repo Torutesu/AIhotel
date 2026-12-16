@@ -120,6 +120,19 @@ describeIntegration('新しいテナントの立ち上げと、開業直後の�
     expect(bad.status).toBe(400)
   })
 
+  it('同じテナントの立ち上げが同時でも、負けた側は汎用文言ではなく事前確認と同じ409になり何も残らない', async () => {
+    const sameEmail = { admin: { email: `${PREFIX}-race-admin@example.com`, name: '管理者' } }
+    const results = await Promise.all([
+      provision('platform', body('race-a', sameEmail)),
+      provision('platform', body('race-b', sameEmail)),
+    ])
+    expect(results.map((r) => r.status).sort()).toEqual([201, 409])
+    const rejected = results.find((r) => r.status === 409)
+    expect(rejected?.body.error).toBe('このメールアドレスは登録できません')
+    expect(await prisma.user.count({ where: { email: `${PREFIX}-race-admin@example.com` } })).toBe(1)
+    expect(await prisma.tenant.count({ where: { code: { in: [`${PREFIX}-new-race-a`, `${PREFIX}-new-race-b`] } } })).toBe(1)
+  })
+
   it('開業1年未満のホテルは、実績の基準を開業からの日数に合わせる', async () => {
     // 開業40日 × 0.8 = 32日分の実績が要る。30日分だけ入れる
     const { tenantId } = await hotelTenant()
