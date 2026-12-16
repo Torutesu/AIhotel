@@ -2,7 +2,7 @@ import type { Prisma } from '@prisma/client'
 import { prisma } from '../../lib/prisma.js'
 import { BadRequestError, NotFoundError } from '../../middlewares/errorHandler.js'
 
-// 取り込みの共通部品（D-13）。CSV・シートの取り込み（日次実績・OTB・過去の予約積上・競合価格・イベント・新規ホテル・初期設定シート）は
+// 取り込みの共通部品（D-13）。CSV・シートの取り込み（日次実績・OTB・過去の予約積上・競合価格など）は
 // どれも同じ流れなので、その流れをここにまとめる:
 //   1. 有効なホテルを読む（無ければ 404）
 //   2. 行・セルを検証する。rows 形式のエラーの field は validate() と同じ "rows.<行の添字>.<項目>"。重複は「n 行目と重複」
@@ -10,7 +10,7 @@ import { BadRequestError, NotFoundError } from '../../middlewares/errorHandler.j
 //   4. 既存の件数から作成・上書きの件数と期間をまとめる。dryRun ならここで返す
 //   5. 1トランザクションで書く（数千行の upsert は既定の5秒を超えるので IMPORT_TX_TIMEOUT_MS）
 // 新しい取り込みを足すときはこの部品で書く（取り込み経路ごとに少しずつ違う実装を増やさない）。
-// 日付の行を取り込むものは commitImport まで使う。初期設定シートのようにシート別の件数を返すものは、
+// 日付の行を取り込むものは commitImport まで使う。シートごとの件数を返すものは、
 // ホテル確認・全件失敗・トランザクション上限だけを共用する
 
 export const IMPORT_TX_TIMEOUT_MS = 60_000
