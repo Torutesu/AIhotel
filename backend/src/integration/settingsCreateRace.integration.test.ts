@@ -10,13 +10,16 @@ const HOTEL = 'srace-hotel'
 describeIntegration('設定マスタの同時作成', () => {
   let prisma: PrismaClient
   let createPriceRankService: typeof import('../services/settingsService.js').createPriceRankService
+  let deleteCompetitorService: typeof import('../services/settingsService.js').deleteCompetitorService
+  let updatePriceRankService: typeof import('../services/settingsService.js').updatePriceRankService
+  let deletePriceRankService: typeof import('../services/settingsService.js').deletePriceRankService
   let createRoomTypeService: typeof import('../services/settingsService.js').createRoomTypeService
   let updateRoomTypeService: typeof import('../services/settingsService.js').updateRoomTypeService
   let createSalesChannelService: typeof import('../services/salesChannelService.js').createSalesChannelService
   let updateSalesChannelService: typeof import('../services/salesChannelService.js').updateSalesChannelService
 
   beforeAll(async () => {
-    ;({ createPriceRankService, createRoomTypeService, updateRoomTypeService } = await import('../services/settingsService.js'))
+    ;({ createPriceRankService, updatePriceRankService, deletePriceRankService, deleteCompetitorService, createRoomTypeService, updateRoomTypeService } = await import('../services/settingsService.js'))
     ;({ createSalesChannelService, updateSalesChannelService } = await import('../services/salesChannelService.js'))
     prisma = new PrismaClient()
     await prisma.tenant.deleteMany({ where: { id: TENANT } })
@@ -60,6 +63,66 @@ describeIntegration('設定マスタの同時作成', () => {
     }
   }
 
+  async function holdPriceRankWriteLock() {
+    let releaseLock!: () => void
+    let lockAcquired!: () => void
+    const acquired = new Promise<void>((resolve) => { lockAcquired = resolve })
+    const release = new Promise<void>((resolve) => { releaseLock = resolve })
+    const lockTx = prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('price-rank-create'), hashtext(${HOTEL}))`
+      lockAcquired()
+      await release
+    })
+    await Promise.race([acquired, lockTx])
+    return { lockTx, releaseLock }
+  }
+
+  async function waitForPriceRankWriteWaiter() {
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      const waiting = await prisma.$queryRaw<Array<{ granted: boolean }>>`
+        SELECT granted
+        FROM pg_locks
+        WHERE locktype = 'advisory'
+          AND classid = hashtext('price-rank-create')
+          AND objid = hashtext(${HOTEL})
+          AND NOT granted
+      `
+      if (waiting.length > 0) return
+      if (attempt === 99) throw new Error('料金ランクの書き込みがロック待ちになりませんでした')
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    }
+  }
+
+  async function holdCompetitorWriteLock() {
+    let releaseLock!: () => void
+    let lockAcquired!: () => void
+    const acquired = new Promise<void>((resolve) => { lockAcquired = resolve })
+    const release = new Promise<void>((resolve) => { releaseLock = resolve })
+    const lockTx = prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('competitor-create'), hashtext(${HOTEL}))`
+      lockAcquired()
+      await release
+    })
+    await Promise.race([acquired, lockTx])
+    return { lockTx, releaseLock }
+  }
+
+  async function waitForCompetitorWriteWaiter() {
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      const waiting = await prisma.$queryRaw<Array<{ granted: boolean }>>`
+        SELECT granted
+        FROM pg_locks
+        WHERE locktype = 'advisory'
+          AND classid = hashtext('competitor-create')
+          AND objid = hashtext(${HOTEL})
+          AND NOT granted
+      `
+      if (waiting.length > 0) return
+      if (attempt === 99) throw new Error('競合ホテルの削除がロック待ちになりませんでした')
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    }
+  }
+
   it('同じ料金ランクを同時に作っても1件だけ成功し、残りは500ではなく重複エラーになる', async () => {
     const results = await Promise.allSettled(
       Array.from({ length: 6 }, () =>
@@ -71,6 +134,62 @@ describeIntegration('設定マスタの同時作成', () => {
     expect(rejected).toHaveLength(5)
     expect(rejected.every((r) => (r.reason as { statusCode?: number }).statusCode === 409)).toBe(true)
     expect(await prisma.priceRank.count({ where: { hotelId: HOTEL, rank: 1 } })).toBe(1)
+  })
+
+  it('料金ランクの更新・削除も作成と同じ鍵を待ち、更新前をロック取得後に読む', async () => {
+    await prisma.priceRank.deleteMany({ where: { hotelId: HOTEL, rank: 77 } })
+    const row = await prisma.priceRank.create({
+      data: { tenantId: TENANT, hotelId: HOTEL, rank: 77, label: 'R77', price1P: 10000, price2P: 18000 },
+    })
+
+    const updateLock = await holdPriceRankWriteLock()
+    try {
+      const updating = updatePriceRankService(row.id, HOTEL, { label: 'R77更新' }).then((value) => value)
+      await waitForPriceRankWriteWaiter()
+      await prisma.priceRank.update({ where: { id: row.id }, data: { price1P: 12345 } })
+      updateLock.releaseLock()
+      const updated = await updating
+      await updateLock.lockTx
+      expect(updated.before.price1P).toBe(12345)
+      expect(updated.after.label).toBe('R77更新')
+    } finally {
+      updateLock.releaseLock()
+    }
+
+    const deleteLock = await holdPriceRankWriteLock()
+    try {
+      const deleting = deletePriceRankService(row.id, HOTEL).then((value) => value)
+      await waitForPriceRankWriteWaiter()
+      await prisma.priceRank.update({ where: { id: row.id }, data: { label: 'R77削除前' } })
+      deleteLock.releaseLock()
+      const deleted = await deleting
+      await deleteLock.lockTx
+      expect(deleted.label).toBe('R77削除前')
+    } finally {
+      deleteLock.releaseLock()
+      await prisma.priceRank.deleteMany({ where: { hotelId: HOTEL, rank: 77 } })
+    }
+  })
+
+  it('競合ホテルの削除も作成と同じ鍵を待ち、削除前をロック取得後に読む', async () => {
+    await prisma.competitor.deleteMany({ where: { hotelId: HOTEL, name: '削除競合' } })
+    const row = await prisma.competitor.create({
+      data: { tenantId: TENANT, hotelId: HOTEL, name: '削除競合', address: '変更前' },
+    })
+
+    const deleteLock = await holdCompetitorWriteLock()
+    try {
+      const deleting = deleteCompetitorService(row.id, HOTEL).then((value) => value)
+      await waitForCompetitorWriteWaiter()
+      await prisma.competitor.update({ where: { id: row.id }, data: { address: '変更後' } })
+      deleteLock.releaseLock()
+      const deleted = await deleting
+      await deleteLock.lockTx
+      expect(deleted.address).toBe('変更後')
+    } finally {
+      deleteLock.releaseLock()
+      await prisma.competitor.deleteMany({ where: { hotelId: HOTEL, name: '削除競合' } })
+    }
   })
 
   it('同じ部屋タイプコードを同時に作っても1件だけ成功し、残りは500ではなく重複エラーになる', async () => {

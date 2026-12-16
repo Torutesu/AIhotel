@@ -25,6 +25,10 @@ export async function getPriceRanksService(hotelId: string) {
   })
 }
 
+async function lockPriceRankWrites(tx: Prisma.TransactionClient, hotelId: string) {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('price-rank-create'), hashtext(${hotelId}))`
+}
+
 /**
  * 料金ランク作成。
  *
@@ -38,7 +42,7 @@ export async function createPriceRankService(input: CreatePriceRankInput) {
 
   // 既存確認と作成を直列化し、同じランクの同時作成が一意制約違反（500）にならないようにする
   return prisma.$transaction(async (tx) => {
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('price-rank-create'), hashtext(${input.hotelId}))`
+    await lockPriceRankWrites(tx, input.hotelId)
     const count = await tx.priceRank.count({
       where: { hotelId: input.hotelId, isActive: true },
     })
@@ -75,20 +79,23 @@ export async function updatePriceRankService(
   hotelId: string,
   data: Partial<Omit<CreatePriceRankInput, 'hotelId' | 'rank'>>
 ) {
-  // hotelId 条件を含めることでテナント越えの参照・更新を防ぐ
-  // 監査ログの oldValue 用に更新前の行を取得しておく（S-6）
-  const before = await prisma.priceRank.findFirst({ where: { id, hotelId } })
-  if (!before) throw new NotFoundError('料金ランク')
+  return prisma.$transaction(async (tx) => {
+    // 作成・復活と同じ鍵で直列化し、監査ログの更新前をロック取得後に読む
+    await lockPriceRankWrites(tx, hotelId)
+    // hotelId 条件を含めることでテナント越えの参照・更新を防ぐ
+    const before = await tx.priceRank.findFirst({ where: { id, hotelId } })
+    if (!before) throw new NotFoundError('料金ランク')
 
-  const result = await prisma.priceRank.updateMany({
-    where: { id, hotelId },
-    data,
+    const result = await tx.priceRank.updateMany({
+      where: { id, hotelId },
+      data,
+    })
+    if (result.count === 0) throw new NotFoundError('料金ランク')
+
+    const after = await tx.priceRank.findUnique({ where: { id } })
+    if (!after) throw new NotFoundError('料金ランク')
+    return { before, after }
   })
-  if (result.count === 0) throw new NotFoundError('料金ランク')
-
-  const after = await prisma.priceRank.findUnique({ where: { id } })
-  if (!after) throw new NotFoundError('料金ランク')
-  return { before, after }
 }
 
 /**
@@ -97,16 +104,19 @@ export async function updatePriceRankService(
  * 監査ログに tenantId と oldValue を残すため、削除前の行を返す（S-6）。
  */
 export async function deletePriceRankService(id: string, hotelId: string) {
-  const before = await prisma.priceRank.findFirst({ where: { id, hotelId } })
-  if (!before) throw new NotFoundError('料金ランク')
+  return prisma.$transaction(async (tx) => {
+    await lockPriceRankWrites(tx, hotelId)
+    const before = await tx.priceRank.findFirst({ where: { id, hotelId } })
+    if (!before) throw new NotFoundError('料金ランク')
 
-  const result = await prisma.priceRank.updateMany({
-    where: { id, hotelId },
-    data: { isActive: false },
+    const result = await tx.priceRank.updateMany({
+      where: { id, hotelId },
+      data: { isActive: false },
+    })
+    if (result.count === 0) throw new NotFoundError('料金ランク')
+
+    return before
   })
-  if (result.count === 0) throw new NotFoundError('料金ランク')
-
-  return before
 }
 
 /**
@@ -367,16 +377,19 @@ export async function updateCompetitorService(
  * 料金ランクと同じく論理削除にする（CompetitorPriceData の履歴を保持するため）。
  */
 export async function deleteCompetitorService(id: string, hotelId: string) {
-  const before = await prisma.competitor.findFirst({ where: { id, hotelId, isActive: true } })
-  if (!before) throw new NotFoundError('競合ホテル')
+  return prisma.$transaction(async (tx) => {
+    await lockCompetitors(tx, hotelId)
+    const before = await tx.competitor.findFirst({ where: { id, hotelId, isActive: true } })
+    if (!before) throw new NotFoundError('競合ホテル')
 
-  const result = await prisma.competitor.updateMany({
-    where: { id, hotelId, isActive: true },
-    data: { isActive: false },
+    const result = await tx.competitor.updateMany({
+      where: { id, hotelId, isActive: true },
+      data: { isActive: false },
+    })
+    if (result.count === 0) throw new NotFoundError('競合ホテル')
+
+    return before
   })
-  if (result.count === 0) throw new NotFoundError('競合ホテル')
-
-  return before
 }
 
 // ======================================
