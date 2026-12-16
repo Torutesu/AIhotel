@@ -13,6 +13,7 @@ import { notifyIntegrationIssue, type NotifierDeps } from './integrationNotifier
  * - 失敗・中断が届いたら、その日の最初の1回だけダッシュボードのアラートを立てて、運用担当・サポートに通知する
  * - 一定時間（INTEGRATION_STALE_HOURS）データが届かなければ、job integration-watch がアラートを立てて通知する。
  *   止まっている間は最初の1回だけ通知し、データが届いたら自動で解決する（台風で1週間止まっても毎時は鳴らさない）
+ * - 受信の記録・アラートの開閉・監視の判定はホテル単位で直列化し、届いた直後に古い判定で開き直さない
  */
 
 /** データの取り込み（「届いた」に数えるもの） */
