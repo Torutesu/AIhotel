@@ -3,6 +3,7 @@ import request from 'supertest'
 import type { Express } from 'express'
 import bcrypt from 'bcryptjs'
 import { PrismaClient } from '@prisma/client'
+import { todayJst } from '../lib/date.js'
 
 // 部屋タイプ別の日次実績（DailyRoomData）の取り込み（R-4-4）の統合テスト。
 // DATABASE_URL が無ければスキップし、専用テナント（プレフィクス itdr）で検証する。
@@ -157,6 +158,25 @@ describeIntegration('部屋タイプ別の日次実績の取り込み（R-4-4）
     expect(saved[0].roomType.code).toBe('STD')
     expect(saved[1]).toMatchObject({ price2P: 36_000, soldRooms: 20, revenue: 300_000 })
     expect(saved[1].roomType.code).toBe('TWIN')
+  })
+
+  it('料金カレンダーでは外部キー用の親行を実績とみなさず予約明細を使う', async () => {
+    const today = todayJst()
+    const dateKey = today.toISOString().slice(0, 10)
+    await prisma.dailyData.create({ data: { tenantId: TENANT_B, hotelId: HOTEL_B, date: today } })
+    await prisma.reservation.create({
+      data: { tenantId: TENANT_B, hotelId: HOTEL_B, bookedDate: today, checkInDate: today, nights: 1, rooms: 10, revenue: 100_000 },
+    })
+    await prisma.bookingCurveData.create({
+      data: { tenantId: TENANT_B, hotelId: HOTEL_B, stayDate: today, daysBefore: 0, roomsBooked: 10 },
+    })
+
+    const res = await request(app)
+      .get(`/api/v1/pricing/calendar?hotelId=${HOTEL_B}&year=${today.getUTCFullYear()}&month=${today.getUTCMonth() + 1}`)
+      .set('Authorization', `Bearer ${tokens.otherManager}`)
+    expect(res.status, JSON.stringify(res.body)).toBe(200)
+    const day = res.body.data.calendar.find((d: { date: string }) => d.date === dateKey)
+    expect(day).toMatchObject({ onHandRooms: 10, onHandAdr: 10_000, currentRevenue: 100_000 })
   })
 
   it('送らなかった任意項目は既存の値を残し、null を送ると消す', async () => {
