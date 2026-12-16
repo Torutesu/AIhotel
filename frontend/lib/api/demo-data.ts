@@ -902,6 +902,7 @@ export function mockRoomTypeBreakdown(hotelId: string, year: number, month: numb
         count: t.count,
         soldRooms,
         revenue,
+        revenueRoomsSold: soldRooms,
         adr: soldRooms > 0 ? Math.round(revenue / soldRooms) : null,
         occupancy: summary.actualDays > 0 ? Number((soldRooms / (t.count * summary.actualDays)).toFixed(3)) : null,
         revenueShare: summary.roomRevenue > 0 ? Number(((revenue / summary.roomRevenue) * 100).toFixed(1)) : 0,

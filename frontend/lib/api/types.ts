@@ -876,6 +876,8 @@ export interface RoomTypeBreakdown {
     count: number
     soldRooms: number | null
     revenue: number
+    /** 室料の分かる販売室数（ADRの分母） */
+    revenueRoomsSold: number
     adr: number | null
     occupancy: number | null
     revenueShare: number

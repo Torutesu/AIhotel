@@ -457,11 +457,17 @@ export function computeLandingProjection(
   sellableRoomNights?: number
 ): LandingProjection {
   let revenue = 0
+  let revenueForAdr = 0
   let rooms = 0
+  let revenueRooms = 0
 
   for (const day of actuals) {
     revenue += day.totalRevenue ?? 0
     rooms += day.soldRooms ?? 0
+    if (day.totalRevenue != null && day.soldRooms != null && day.soldRooms > 0) {
+      revenueForAdr += day.totalRevenue
+      revenueRooms += day.soldRooms
+    }
   }
 
   let predictedDays = 0
@@ -469,8 +475,11 @@ export function computeLandingProjection(
     const adr = day.predictedAdr ?? day.recommendedPrice
     if (day.predictedOccupancy == null || adr == null) continue
     const predictedRooms = Math.round(totalRooms * day.predictedOccupancy)
-    revenue += predictedRooms * adr
+    const predictedRevenue = predictedRooms * adr
+    revenue += predictedRevenue
+    revenueForAdr += predictedRevenue
     rooms += predictedRooms
+    revenueRooms += predictedRooms
     predictedDays += 1
   }
 
@@ -479,7 +488,7 @@ export function computeLandingProjection(
   return {
     projectedRevenue: Math.round(revenue),
     projectedRooms: rooms,
-    projectedAdr: rooms > 0 ? Math.round(revenue / rooms) : null,
+    projectedAdr: revenueRooms > 0 ? Math.round(revenueForAdr / revenueRooms) : null,
     projectedOccupancy: roundRate(kpiRatio(rooms, roomNights)),
     projectedRevPar: roundYen(kpiRatio(revenue, roomNights)),
     actualDays: actuals.length,

@@ -46,6 +46,7 @@ export function RoomTypeAnalysisSection(props: AnalysisSectionProps) {
           </>
         ),
         soldRooms: t.soldRooms,
+        revenueRoomsSold: t.revenueRoomsSold,
         occupancy: t.occupancy,
         adr: t.adr,
         guestUnitPrice: null,

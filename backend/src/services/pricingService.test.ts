@@ -28,6 +28,20 @@ describe('computeLandingProjection', () => {
     expect(result.predictedDays).toBe(1)
   })
 
+  it('室料の無い実績日は着地ADRの分母に入れない', () => {
+    const result = computeLandingProjection(
+      [
+        { soldRooms: 50, totalRevenue: 500_000 },
+        { soldRooms: 50, totalRevenue: null },
+      ],
+      [],
+      totalRooms,
+      2
+    )
+    expect(result.projectedRooms).toBe(100)
+    expect(result.projectedAdr).toBe(10_000)
+  })
+
   it('予測ADRが無い日は推奨価格で代用する', () => {
     const result = computeLandingProjection(
       [],

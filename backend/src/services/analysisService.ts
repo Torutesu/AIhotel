@@ -357,6 +357,8 @@ export interface RoomTypeRow {
   /** 行はあるのに室数が無ければ不明（0室と混ぜない） */
   soldRooms: number | null
   revenue: number
+  /** 室料の分かる販売室数（ADRの分母） */
+  revenueRoomsSold: number
   adr: number | null
   /** その部屋タイプの室数に対する稼働率（実績日数ぶん） */
   occupancy: number | null
@@ -377,14 +379,22 @@ export function aggregateRoomTypes(
 ): RoomTypeRow[] {
   const sumOf = (list: typeof rows, id: string) => {
     const mine = list.filter((r) => r.roomTypeId === id)
-    const priced = mine.filter((r) => r.revenue != null && (r.revenueRoomsSold ?? r.soldRooms ?? 0) > 0)
+    let revenueRoomsSold = 0
+    let revenueForAdr = 0
+    for (const row of mine) {
+      if (row.revenue == null) continue
+      const rooms = row.revenueRoomsSold ?? row.soldRooms
+      if (rooms == null) continue
+      revenueRoomsSold += rooms
+      if (rooms > 0) revenueForAdr += row.revenue
+    }
     return {
       count: mine.length,
       // 実績行があるのに室数の無いものは「不明」。0室として足すと、売上だけの取り込みが0%稼働に見える
       soldRooms: mine.some((r) => r.soldRooms == null) ? null : mine.reduce((a, r) => a + (r.soldRooms ?? 0), 0),
       revenue: mine.reduce((a, r) => a + (r.revenue ?? 0), 0),
-      revenueRooms: priced.reduce((a, r) => a + (r.revenueRoomsSold ?? r.soldRooms ?? 0), 0),
-      revenueForAdr: priced.reduce((a, r) => a + (r.revenue ?? 0), 0),
+      revenueRoomsSold,
+      revenueForAdr,
     }
   }
   // 構成比の分母は一覧に出す部屋タイプだけ（無効にしたタイプの実績を含めると構成比の合計が100%にならない）
@@ -393,7 +403,7 @@ export function aggregateRoomTypes(
   const totalRevenue = shown.reduce((a, r) => a + (r.revenue ?? 0), 0)
   const totalRooms = shown.some((r) => r.soldRooms == null) ? null : shown.reduce((a, r) => a + (r.soldRooms ?? 0), 0)
   return roomTypes.map((t) => {
-    const { soldRooms, revenue, revenueRooms, revenueForAdr } = sumOf(rows, t.id)
+    const { soldRooms, revenue, revenueRoomsSold, revenueForAdr } = sumOf(rows, t.id)
     const ly = sumOf(lastYearRows, t.id)
     const capacity = t.count * actualDays
     return {
@@ -403,7 +413,8 @@ export function aggregateRoomTypes(
       count: t.count,
       soldRooms,
       revenue: Math.round(revenue),
-      adr: revenueRooms > 0 ? Math.round(revenueForAdr / revenueRooms) : null,
+      revenueRoomsSold,
+      adr: revenueRoomsSold > 0 ? Math.round(revenueForAdr / revenueRoomsSold) : null,
       occupancy: soldRooms != null && capacity > 0 ? Math.round((soldRooms / capacity) * 1000) / 1000 : null,
       revenueShare: sharePercent(revenue, totalRevenue),
       roomsShare: soldRooms == null || totalRooms == null ? null : sharePercent(soldRooms, totalRooms),
