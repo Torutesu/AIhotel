@@ -23,6 +23,17 @@ export async function replaceSameDayAiComments(
   const dayStart = new Date(businessDay.getTime() - 9 * 3_600_000)
   const dayEnd = addUtcDays(dayStart, 1)
   const sections = params.rows.map((row) => row.section)
+  // 生成はロックの外で時間がかかる。先に始まった生成があとから終わったとき、
+  // すでに保存された新しい生成を消さない
+  const newer = await tx.aiComment.findFirst({
+    where: {
+      hotelId: params.hotelId,
+      section: { in: sections },
+      generatedAt: { gte: dayStart, lt: dayEnd, gt: params.now },
+    },
+    select: { id: true },
+  })
+  if (newer) return
   await tx.aiComment.deleteMany({
     where: {
       hotelId: params.hotelId,

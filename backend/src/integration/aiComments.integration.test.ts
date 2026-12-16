@@ -125,6 +125,23 @@ describeIntegration('AI 解説の生成（D-13）', () => {
     expect(rows.find((r) => r.section === 'dashboard-summary')?.content).toBe(updated.dashboardSummary)
   })
 
+  it('古い生成があとから終わっても新しい同日の生成を上書きしない', async () => {
+    const businessDay = todayJst()
+    const newer = new Date(businessDay.getTime() + 14 * 3_600_000)
+    const older = new Date(newer.getTime() - 1_000)
+    await prisma.aiComment.create({
+      data: { tenantId: TENANT, hotelId: HOTEL, section: 'dashboard-summary', content: '新しい生成結果', generatedAt: newer },
+    })
+
+    try {
+      await generateAiCommentsForHotel(fakeClient(submission), HOTEL, today, older)
+
+      expect(await prisma.aiComment.count({ where: { hotelId: HOTEL, content: '新しい生成結果' } })).toBe(1)
+    } finally {
+      await prisma.aiComment.deleteMany({ where: { hotelId: HOTEL, content: '新しい生成結果' } })
+    }
+  })
+
   it('形の違う提出は保存しない', async () => {
     const before = await prisma.aiComment.count({ where: { hotelId: HOTEL } })
     await expect(generateAiCommentsForHotel(fakeClient({ dashboardSummary: '', pricingProposals: [], externalOutlook: 'x' }), HOTEL, today)).rejects.toThrow('形が想定と違います')
