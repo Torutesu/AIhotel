@@ -214,6 +214,51 @@ describeIntegration('アカウント運用（#89）', () => {
       }
     })
 
+    it('同時更新では、監査に渡す更新前を直前の値から読む', async () => {
+      const email = `${PREFIX}-before-race@example.com`
+      const target = await prisma.user.create({
+        data: {
+          email,
+          password: await bcrypt.hash(PASSWORD, 10),
+          name: '最初の名前',
+          role: 'OPERATOR',
+          tenantId: TENANT_A,
+          hotelId: HOTEL_A,
+        },
+      })
+      const { updateUserService } = await import('../services/usersService.js')
+      const adminActor = { userId: ids.admin, tenantId: TENANT_A, role: 'ADMIN' as const, hotelId: null }
+
+      let releaseLock!: () => void
+      let lockAcquired!: () => void
+      const acquired = new Promise<void>((resolve) => { lockAcquired = resolve })
+      const release = new Promise<void>((resolve) => { releaseLock = resolve })
+      const lockTx = prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`UPDATE "User" SET "updatedAt" = "updatedAt" WHERE "id" = ${target.id}`
+        lockAcquired()
+        await release
+      })
+      await acquired
+
+      try {
+        const first = updateUserService(target.id, { name: '先に保存した名前' }, adminActor)
+        const second = updateUserService(target.id, { name: 'あとで保存した名前' }, adminActor)
+        await new Promise((resolve) => setTimeout(resolve, 50))
+        releaseLock()
+        const results = await Promise.all([first, second])
+        await lockTx
+
+        // 直列化されるので、片方は初期値から、もう片方は先に確定した名前からの更新として返る。
+        // 両方が初期値を before に持つと、後から書いた監査ログの oldValue が実際の直前とずれる
+        expect(results.filter((r) => r.before.name === '最初の名前')).toHaveLength(1)
+        const firstWritten = results.find((r) => r.before.name === '最初の名前')!.after.name
+        expect(results.some((r) => r.before.name === firstWritten)).toBe(true)
+        expect(results.map((r) => r.after.name).sort()).toEqual(['あとで保存した名前', '先に保存した名前'])
+      } finally {
+        releaseLock()
+      }
+    })
+
     it('昇格が先に済んだ利用者には、古いロールで判断した一時パスワードを発行しない', async () => {
       const email = `${PREFIX}-reset-race@example.com`
       const target = await prisma.user.create({
