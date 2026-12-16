@@ -322,6 +322,42 @@ describeIntegration('需要予測と推奨価格（#76 / #77 / #90）', () => {
       }
     })
 
+    it('同時保存では監査ログに渡す更新前をロック取得後の値にする', async () => {
+      await setWeights(100, 0, 0, { minRank: 1, maxRank: 10 })
+      const { updateStrategyService } = await import('../services/pricingService.js')
+      const user = await prisma.user.findUniqueOrThrow({ where: { email: MANAGER_EMAIL } })
+
+      // 行ロックを先に取り、2つの保存がどちらも初期値を読んでから書き込みを待つ順序を作る。
+      // 直列化されていれば、後から入った保存の before は最初の保存後の値になる
+      let releaseLock!: () => void
+      let lockAcquired!: () => void
+      const acquired = new Promise<void>((resolve) => { lockAcquired = resolve })
+      const release = new Promise<void>((resolve) => { releaseLock = resolve })
+      const lockTx = prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`UPDATE "PricingStrategyConfig" SET "updatedAt" = "updatedAt" WHERE "hotelId" = ${HOTEL}`
+        lockAcquired()
+        await release
+      })
+      await acquired
+
+      try {
+        const lowerUpdate = updateStrategyService(HOTEL, { minRank: 8 }, user.id)
+        await new Promise((resolve) => setTimeout(resolve, 50))
+        const upperUpdate = updateStrategyService(HOTEL, { maxRank: 9 }, user.id)
+        await new Promise((resolve) => setTimeout(resolve, 50))
+        releaseLock()
+        const [lower, upper] = await Promise.all([lowerUpdate, upperUpdate])
+        await lockTx
+
+        const befores = [lower.before, upper.before]
+        expect(befores.filter((before) => before?.minRank === 1 && before?.maxRank === 10)).toHaveLength(1)
+        expect(befores.filter((before) => before?.minRank === 8 || before?.maxRank === 9)).toHaveLength(1)
+      } finally {
+        releaseLock()
+        await setWeights(100, 0, 0, { minRank: null, maxRank: null })
+      }
+    })
+
     it('下限を設定すると、それより下のランクは推奨しない', async () => {
       // 競合観点だけならランク2。下限4で4に引き上げる
       await setWeights(0, 0, 100, { minRank: 4 })

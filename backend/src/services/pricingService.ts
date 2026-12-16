@@ -12,6 +12,7 @@ import { loadDayTypeModel } from './dayTypeService.js'
 import { loadDayClassOverrides } from './dayClassService.js'
 import { specialDayName } from './forecast/specialDays.js'
 import { highestDemandAlert, kpiRatio, roomTypeMixFrom, roundRate, roundYen, toRoomTypeDay } from '@hotel-revenue-system/shared/pricing'
+import { lockPricingStrategyConfig } from './pricingStrategyLock.js'
 
 /** タイプ別の AI 想定値に使う、過去の販売構成を見る日数 */
 export const ROOM_TYPE_MIX_DAYS = 90
@@ -287,19 +288,9 @@ export async function updateStrategyService(hotelId: string, input: StrategyUpda
   if (!hotel) throw new NotFoundError('ホテル')
 
   return prisma.$transaction(async (tx) => {
-    const before = await tx.pricingStrategyConfig.findUnique({ where: { hotelId } })
-    // 未保存のホテルでも監査ログの before は null にするため、既定値の行だけ先に用意する。
-    // 一意制約があるので同時作成では片方だけが作り、両方ともこの後の条件つき更新へ進む
-    if (!before) {
-      const initialMinRank = input.minRank !== undefined ? input.minRank : null
-      const initialMaxRank = input.maxRank !== undefined ? input.maxRank : null
-      if (initialMinRank != null && initialMaxRank != null && initialMinRank > initialMaxRank) {
-        throw new ApiError(400, 'バリデーションエラー', [{ field: 'minRank', message: '推奨ランクの下限は上限以下にしてください' }])
-      }
-      await tx.pricingStrategyConfig.createMany({ data: [{ hotelId, tenantId: hotel.tenantId }], skipDuplicates: true })
-    }
-    const current = before ?? (await tx.pricingStrategyConfig.findUnique({ where: { hotelId } }))
-    if (!current) throw new NotFoundError('価格戦略')
+    // 監査ログへ渡す before は、ほかの保存を待ったあとの値にする。
+    // 行ロックまでは読まず、未保存なら既定値の行を作ってからロックする
+    const { before, current } = await lockPricingStrategyConfig(tx, hotelId, hotel.tenantId)
 
     const minRank = input.minRank !== undefined ? input.minRank : current.minRank
     const maxRank = input.maxRank !== undefined ? input.maxRank : current.maxRank
