@@ -1288,6 +1288,14 @@ describeIntegration('API 統合テスト', () => {
       expect(resolved?.resolvedAt).toBe(firstResolvedAt.toISOString())
       const after = await prisma.alert.findUniqueOrThrow({ where: { id: raceAlertId } })
       expect(after.resolvedAt?.toISOString()).toBe(firstResolvedAt.toISOString())
+
+      // 後から届いた解決は、実際には先の解決後の状態へ触れない。監査ログの更新前も
+      // 最初の OPEN ではなく、直前の RESOLVED にする
+      const audit = await prisma.auditLog.findFirstOrThrow({
+        where: { entity: 'Alert', entityId: raceAlertId, action: 'UPDATE' },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      })
+      expect(audit.oldValue).toMatchObject({ status: 'RESOLVED', resolvedAt: firstResolvedAt.toISOString() })
     })
 
     it('未知のステータスは 400', async () => {
