@@ -102,7 +102,7 @@ export async function importCompetitorPricesService(
   }
   if (input.dryRun) return { ...summary, priceMoveAlerts: 0 }
 
-  const written = await prisma.$transaction(
+  const priceMoveAlerts = await prisma.$transaction(
     async (tx) => {
       await tx.competitorRateObservation.createMany({
         data: input.rows.map((r) => ({
@@ -117,14 +117,11 @@ export async function importCompetitorPricesService(
           observedAt: r.observedAt ? new Date(r.observedAt) : now,
         })),
       })
-      const rebuilt = await rebuildRepresentatives(tx, hotel.tenantId, keys)
+      const { changes } = await rebuildRepresentatives(tx, hotel.tenantId, keys)
       // 取り込みで代表値が大きく動いたら、取得ジョブと同じくアラートにする（#9 段階C）
-      const alerts = await raisePriceMoveAlerts(tx, { hotelId: input.hotelId, tenantId: hotel.tenantId, changes: rebuilt.changes, now })
-      return { created: rebuilt.created, updated: rebuilt.updated, alerts }
+      return raisePriceMoveAlerts(tx, { hotelId: input.hotelId, tenantId: hotel.tenantId, changes, now })
     },
     { timeout: 60_000 }
   )
-  // 代表値の作成・更新件数は、同時実行と直列化した再構築が返した実績を使う。
-  // ロックに入る前に読んだ件数は、待っている間に別の取り込みや定期取得が同じ競合×宿泊日を作るとずれる
-  return { ...summary, created: written.created, updated: written.updated, priceMoveAlerts: written.alerts }
+  return { ...summary, priceMoveAlerts }
 }

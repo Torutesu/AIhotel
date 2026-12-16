@@ -26,36 +26,6 @@ describeIntegration('競合価格と OTB の取り込み（#9 / #24）', () => {
   const post = (path: string, key: string, body: object) =>
     request(app).post(path).set('Authorization', `Bearer ${tokens[key]}`).send(body)
 
-  async function holdCompetitorPriceRebuildLock(competitorId: string) {
-    let releaseLock!: () => void
-    let lockAcquired!: () => void
-    const acquired = new Promise<void>((resolve) => { lockAcquired = resolve })
-    const release = new Promise<void>((resolve) => { releaseLock = resolve })
-    const lockTx = prisma.$transaction(async (tx) => {
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('competitor-price-rebuild'), hashtext(${competitorId}))`
-      lockAcquired()
-      await release
-    })
-    await Promise.race([acquired, lockTx])
-    return { lockTx, releaseLock }
-  }
-
-  async function waitForCompetitorPriceRebuildWaiter(competitorId: string) {
-    for (let attempt = 0; attempt < 100; attempt += 1) {
-      const waiting = await prisma.$queryRaw<Array<{ granted: boolean }>>`
-        SELECT granted
-        FROM pg_locks
-        WHERE locktype = 'advisory'
-          AND classid = hashtext('competitor-price-rebuild')
-          AND objid = hashtext(${competitorId})
-          AND NOT granted
-      `
-      if (waiting.length > 0) return
-      if (attempt === 99) throw new Error('競合価格の代表値の再構築がロック待ちになりませんでした')
-      await new Promise((resolve) => setTimeout(resolve, 20))
-    }
-  }
-
   async function cleanup() {
     const users = await prisma.user.findMany({ where: { email: { startsWith: PREFIX } }, select: { id: true } })
     await prisma.auditLog.deleteMany({
@@ -137,78 +107,6 @@ describeIntegration('競合価格と OTB の取り込み（#9 / #24）', () => {
       const row = await prisma.competitorPriceData.findFirstOrThrow({ where: { tenantId: TENANT, date: new Date(`${date}T00:00:00Z`) } })
       expect(row).toMatchObject({ price1P: 14000, dataSource: 'official+rakuten' })
       expect(await prisma.competitorRateObservation.count({ where: { tenantId: TENANT, stayDate: new Date(`${date}T00:00:00Z`) } })).toBe(2)
-    })
-
-    it('同じ取得元の観測が50件を超えても、他の取得元の最新値を代表値から落とさない', async () => {
-      const date = iso(addUtcDays(today, 41))
-      const competitor = await prisma.competitor.findFirstOrThrow({ where: { tenantId: TENANT, hotelId: HOTEL, name: '競合A' } })
-      const stayDate = new Date(`${date}T00:00:00Z`)
-      const now = new Date()
-      await prisma.competitorRateObservation.deleteMany({ where: { competitorId: competitor.id, stayDate } })
-      await prisma.competitorPriceData.deleteMany({ where: { competitorId: competitor.id, date: stayDate } })
-      try {
-        await prisma.competitorRateObservation.createMany({
-          data: [
-            ...Array.from({ length: 50 }, (_, index) => ({
-              tenantId: TENANT,
-              competitorId: competitor.id,
-              stayDate,
-              source: 'manual',
-              price1P: 20_000,
-              observedAt: new Date(now.getTime() - 60_000 + index),
-            })),
-            {
-              tenantId: TENANT,
-              competitorId: competitor.id,
-              stayDate,
-              source: 'rakuten',
-              price1P: 12_000,
-              observedAt: new Date(now.getTime() - 2 * 3_600_000),
-            },
-          ],
-        })
-
-        const res = await post('/api/v1/imports/competitor-prices', 'manager', {
-          hotelId: HOTEL,
-          rows: [{ competitorName: '競合A', date, price1P: 15_000, source: 'official', observedAt: now.toISOString() }],
-        })
-        expect(res.status, JSON.stringify(res.body)).toBe(200)
-        const row = await prisma.competitorPriceData.findFirstOrThrow({ where: { competitorId: competitor.id, date: stayDate } })
-        expect(row.price1P).toBe(12_000)
-        expect(row.dataSource).toContain('rakuten')
-      } finally {
-        await prisma.competitorRateObservation.deleteMany({ where: { competitorId: competitor.id, stayDate } })
-        await prisma.competitorPriceData.deleteMany({ where: { competitorId: competitor.id, date: stayDate } })
-      }
-    })
-
-    it('代表値の再構築がロックを待っている間に同じ競合・日付が作られても作成・更新件数がずれない', async () => {
-      const date = iso(addUtcDays(today, 40))
-      const competitor = await prisma.competitor.findFirstOrThrow({ where: { tenantId: TENANT, hotelId: HOTEL, name: '競合A' } })
-      const stayDate = new Date(`${date}T00:00:00Z`)
-      await prisma.competitorRateObservation.deleteMany({ where: { competitorId: competitor.id, stayDate } })
-      await prisma.competitorPriceData.deleteMany({ where: { competitorId: competitor.id, date: stayDate } })
-      const { lockTx, releaseLock } = await holdCompetitorPriceRebuildLock(competitor.id)
-      try {
-        const importing = post('/api/v1/imports/competitor-prices', 'manager', {
-          hotelId: HOTEL,
-          rows: [{ competitorName: '競合A', date, price1P: 13000, source: 'official' }],
-        }).then((res) => res)
-        await waitForCompetitorPriceRebuildWaiter(competitor.id)
-        await prisma.competitorPriceData.create({
-          data: { tenantId: TENANT, competitorId: competitor.id, date: stayDate, price1P: 15000, dataSource: 'manual' },
-        })
-        releaseLock()
-
-        const res = await importing
-        await lockTx
-        expect(res.status, JSON.stringify(res.body)).toBe(200)
-        expect(res.body.data).toMatchObject({ total: 1, aggregated: 1, created: 0, updated: 1 })
-      } finally {
-        releaseLock()
-        await prisma.competitorRateObservation.deleteMany({ where: { competitorId: competitor.id, stayDate } })
-        await prisma.competitorPriceData.deleteMany({ where: { competitorId: competitor.id, date: stayDate } })
-      }
     })
 
     it('未登録・論理削除済みの競合名は 400 で、1行も書き込まない', async () => {

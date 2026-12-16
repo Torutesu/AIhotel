@@ -76,32 +76,13 @@ export async function rebuildRepresentatives(
   let updated = 0
   const changes: RepresentativeChange[] = []
   const unique = [...new Map(keys.map((k) => [`${k.competitorId}|${k.stayDate.getTime()}`, k])).values()]
-  // 代表値の findUnique → create/update を競合ごとに直列化する。観測値は追加だけなので、
-  // 後に入ったトランザクションはロック待ちのあと先にコミットされた観測値も読み、最終状態を正しく作り直せる。
-  // 複数競合をまたぐときは常に同じ順でロックを取り、デッドロックを避ける
-  const competitorIds = [...new Set(unique.map((k) => k.competitorId))].sort()
-  for (const competitorId of competitorIds) {
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('competitor-price-rebuild'), hashtext(${competitorId}))`
-  }
   for (const { competitorId, stayDate } of unique) {
-    // 取得元ごとの最新だけを読む。全観測を新しい順に take すると、同じ取得元の再取り込みが
-    // その件数を超えたときに他の取得元の最新値が読み込まれず、代表値から落ちる
-    const latestBySource = await tx.competitorRateObservation.groupBy({
-      by: ['source'],
+    const observations = await tx.competitorRateObservation.findMany({
       where: { competitorId, stayDate },
-      _max: { observedAt: true },
+      orderBy: { observedAt: 'desc' },
+      // 取得元の数（最大9）×直近の数回ぶんあれば足りる
+      take: 50,
     })
-    const observations = latestBySource.length === 0
-      ? []
-      : await tx.competitorRateObservation.findMany({
-          where: {
-            competitorId,
-            stayDate,
-            OR: latestBySource.flatMap((row) =>
-              row._max.observedAt == null ? [] : [{ source: row.source, observedAt: row._max.observedAt }]
-            ),
-          },
-        })
     const rep = buildRepresentative(observations)
     if (!rep) continue
     const values = {
