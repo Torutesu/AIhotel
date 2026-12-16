@@ -89,6 +89,8 @@ export async function commitImport<E extends object>(params: {
   existing: number
   extra?: E
   write: (tx: Prisma.TransactionClient) => Promise<void | { existing: number }>
+  /** 呼び出し側の transaction に乗せるとき。無ければ取り込みだけの transaction を開く */
+  tx?: Prisma.TransactionClient
 }): Promise<ImportSummary & E> {
   const sorted = [...params.dates].sort()
   const sortedEnds = [...(params.endDates ?? params.dates)].sort()
@@ -104,7 +106,9 @@ export async function commitImport<E extends object>(params: {
   })
   if (params.dryRun) return buildSummary(params.existing)
   // ロック待ちの間に同じ行が作られる取り込みでは、write がロックの内側で数え直した件数を返す
-  const writeResult = await prisma.$transaction(params.write, { timeout: IMPORT_TX_TIMEOUT_MS })
+  const writeResult = params.tx
+    ? await params.write(params.tx)
+    : await prisma.$transaction(params.write, { timeout: IMPORT_TX_TIMEOUT_MS })
   return buildSummary(writeResult && typeof writeResult.existing === 'number' ? writeResult.existing : params.existing)
 }
 
