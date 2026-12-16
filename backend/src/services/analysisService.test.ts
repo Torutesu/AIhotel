@@ -70,6 +70,18 @@ describe('aggregateChannels（#88。2026-10: 前年同月比・構成比・稼�
     const fromReservations = aggregateChannels([{ channel: '楽天', roomsSold: 20, revenue: 150_000, revenueRoomsSold: 10 }], [], 100)
     expect(fromReservations[0]).toMatchObject({ adr: 15_000 })
   })
+
+  it('室数の分からない室料は売上に入れるがADRの分子分母に入れない', () => {
+    const rows = aggregateChannels(
+      [
+        { channel: '楽天', roomsSold: 10, revenue: 150_000 },
+        { channel: '楽天', roomsSold: null, revenue: 30_000 },
+      ],
+      [],
+      100
+    )
+    expect(rows[0]).toMatchObject({ roomsSold: 10, revenue: 180_000, revenueRoomsSold: 10, adr: 15_000 })
+  })
 })
 
 describe('aggregateRoomTypes（#88）', () => {

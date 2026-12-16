@@ -238,8 +238,12 @@ export function aggregateChannelsDetailed(
       acc.roomsSold += row.roomsSold ?? 0
       acc.revenue += row.revenue ?? 0
       if (row.revenue != null) {
-        acc.revenueRoomsSold += row.revenueRoomsSold ?? row.roomsSold ?? 0
-        acc.revenueForAdr += row.revenue
+        const revenueRooms = row.revenueRoomsSold ?? row.roomsSold
+        if (revenueRooms != null) {
+          acc.revenueRoomsSold += revenueRooms
+          // 室数の分からない室料を分子だけに入れるとADRが高く歪む。0室の売上0は分母0で結果に影響しない
+          if (revenueRooms > 0) acc.revenueForAdr += row.revenue
+        }
       }
       sum.set(row.channel, acc)
     }
