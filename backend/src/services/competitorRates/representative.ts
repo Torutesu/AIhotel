@@ -84,12 +84,24 @@ export async function rebuildRepresentatives(
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('competitor-price-rebuild'), hashtext(${competitorId}))`
   }
   for (const { competitorId, stayDate } of unique) {
-    const observations = await tx.competitorRateObservation.findMany({
+    // 取得元ごとの最新だけを読む。全観測を新しい順に take すると、同じ取得元の再取り込みが
+    // その件数を超えたときに他の取得元の最新値が読み込まれず、代表値から落ちる
+    const latestBySource = await tx.competitorRateObservation.groupBy({
+      by: ['source'],
       where: { competitorId, stayDate },
-      orderBy: { observedAt: 'desc' },
-      // 取得元の数（最大9）×直近の数回ぶんあれば足りる
-      take: 50,
+      _max: { observedAt: true },
     })
+    const observations = latestBySource.length === 0
+      ? []
+      : await tx.competitorRateObservation.findMany({
+          where: {
+            competitorId,
+            stayDate,
+            OR: latestBySource.flatMap((row) =>
+              row._max.observedAt == null ? [] : [{ source: row.source, observedAt: row._max.observedAt }]
+            ),
+          },
+        })
     const rep = buildRepresentative(observations)
     if (!rep) continue
     const values = {
