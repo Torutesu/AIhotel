@@ -59,6 +59,18 @@ describe('aggregatePerformance', () => {
     })
   })
 
+  it('予約0室の先の日は売上0としてREV-Perの分母に入れる', () => {
+    const row = aggregatePerformance(
+      [
+        { date: d(2026, 10, 2), soldRooms: 90, revenue: 2_250_000, onHandRooms: null, availableRooms: 100 },
+        { date: d(2026, 10, 9), soldRooms: null, revenue: null, onHandRooms: 0, availableRooms: 100, onHandRevenue: { revenue: 0, rooms: 0 } },
+      ],
+      new Map(),
+      100
+    )
+    expect(row).toMatchObject({ soldRooms: 90, revenue: 2_250_000, occupancy: 0.45, adr: 25_000, revPar: 11_250 })
+  })
+
   it('前年の室料が無い日も前年ADRの分母から外す', () => {
     const row = aggregatePerformance(
       [
