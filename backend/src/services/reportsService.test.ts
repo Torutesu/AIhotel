@@ -101,6 +101,8 @@ describe('期間レポート', () => {
       roomRevenue,
       soldRooms,
       roomNights,
+      revenueSoldRooms: soldRooms,
+      revenueRoomNights: roomNights,
       adr: 0,
       occupancyRate: 0,
       revPar: 0,
@@ -116,6 +118,28 @@ describe('期間レポート', () => {
     expect(total.budgetRevenue).toBeNull()
     expect(total.budgetRatio).toBeNull()
     expect(total.lastYearRevenue).toBe(2000)
+  })
+
+  it('期間合計でも室料の分かる室数・室泊だけを ADR・RevPAR の分母にする', () => {
+    const row = {
+      year: 2026,
+      month: 1,
+      roomRevenue: 1_000_000,
+      soldRooms: 100,
+      roomNights: 200,
+      revenueSoldRooms: 50,
+      revenueRoomNights: 100,
+      adr: 0,
+      occupancyRate: 0,
+      revPar: 0,
+      guests: 100,
+      daysWithActuals: 30,
+      budgetRevenue: null,
+      budgetRatio: null,
+      lastYearRevenue: null,
+      lastYearRatio: null,
+    }
+    expect(totalPeriod([row])).toMatchObject({ adr: 20_000, occupancyRate: 0.5, revPar: 10_000 })
   })
 })
 
