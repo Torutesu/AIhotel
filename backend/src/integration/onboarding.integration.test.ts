@@ -162,6 +162,38 @@ describeIntegration('新規テナント・ホテルの立ち上げ（#81）', ()
         await lockTx.catch(() => undefined)
       }
     })
+
+    it('同じコードの同時作成で一意制約に当たっても 409 になる', async () => {
+      const code = `${PREFIX}-race-create`
+      const { createTenantService } = await import('../services/tenantsService.js')
+
+      // 未コミットの同じコードを先に入れ、createTenantService が事前確認を通ってから
+      // 一意制約の待ち合わせになる順序を作る
+      let releaseLock!: () => void
+      let lockAcquired!: () => void
+      const acquired = new Promise<void>((resolve) => { lockAcquired = resolve })
+      const release = new Promise<void>((resolve) => { releaseLock = resolve })
+      const blocker = prisma.$transaction(async (tx) => {
+        await tx.tenant.create({ data: { code, name: '同時作成の競合' } })
+        lockAcquired()
+        await release
+      })
+      await acquired
+
+      try {
+        const created = createTenantService({ name: '負けた側', code })
+        await new Promise((resolve) => setTimeout(resolve, 100))
+        releaseLock()
+        await expect(created).rejects.toMatchObject({
+          statusCode: 409,
+          message: `コード「${code}」のテナントは既に登録されています`,
+        })
+        await blocker
+      } finally {
+        releaseLock()
+        await blocker.catch(() => undefined)
+      }
+    })
   })
 
   describe('最初の ADMIN の作成', () => {

@@ -1,4 +1,4 @@
-import type { Tenant } from '@prisma/client'
+import { Prisma, type Tenant } from '@prisma/client'
 import { prisma } from '../lib/prisma.js'
 import { ConflictError, NotFoundError } from '../middlewares/errorHandler.js'
 import type { CreateTenantInput, UpdateTenantInput } from '../lib/validators.js'
@@ -50,7 +50,15 @@ export async function listTenantsService(): Promise<TenantSummary[]> {
 export async function createTenantService(input: CreateTenantInput) {
   const existing = await prisma.tenant.findUnique({ where: { code: input.code } })
   if (existing) throw new ConflictError(`コード「${input.code}」のテナントは既に登録されています`)
-  return prisma.tenant.create({ data: { name: input.name, code: input.code } })
+  return prisma.tenant.create({ data: { name: input.name, code: input.code } }).catch((error: unknown) => {
+    // 同時作成では事前確認のあとに一意制約へ当たる。汎用の500にせず、事前確認と同じ409にそろえる
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+      const target = error.meta?.target
+      const fields = Array.isArray(target) ? target.join(',') : String(target ?? '')
+      if (fields.includes('code')) throw new ConflictError(`コード「${input.code}」のテナントは既に登録されています`)
+    }
+    throw error
+  })
 }
 
 /**
