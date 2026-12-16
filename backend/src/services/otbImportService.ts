@@ -240,9 +240,9 @@ async function importReservationsWithTx(
   input: ImportReservationsInput,
   tx?: Prisma.TransactionClient
 ): Promise<ImportReservationsResult> {
-  if (tx && !input.dryRun) await lockBookingCurveImport(tx, input.hotelId)
-  const hotel = await loadImportHotel(input.hotelId)
   const db = tx ?? prisma
+  const hotel = await loadImportHotel(input.hotelId, db)
+  if (tx && !input.dryRun) await lockBookingCurveImport(tx, input.hotelId)
   const today = todayJst().toISOString().slice(0, 10)
   const upsert = input.mode === 'upsert'
   rejectRows([

@@ -24,8 +24,8 @@ export interface ImportHotel {
   compCountsAsSold: boolean
 }
 
-export async function loadImportHotel(hotelId: string): Promise<ImportHotel> {
-  const hotel = await prisma.hotel.findFirst({
+export async function loadImportHotel(hotelId: string, db: Prisma.TransactionClient | typeof prisma = prisma): Promise<ImportHotel> {
+  const hotel = await db.hotel.findFirst({
     where: { id: hotelId, isActive: true },
     select: { id: true, tenantId: true, totalRooms: true, compCountsAsSold: true },
   })
