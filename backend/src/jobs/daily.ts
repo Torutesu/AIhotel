@@ -9,9 +9,9 @@ import { purgeExpiredRefreshTokensService } from '../services/authService.js'
 import { purgeExpiredTrialsService } from '../services/trialsService.js'
 import { purgeOldAuditLogsService } from '../services/auditService.js'
 import { purgeOldIntegrationRunsService } from '../services/integrationRunService.js'
-import { purgeOldCompetitorFetchRunsService, purgeOldCompetitorRateObservationsService } from '../services/competitorRates/fetchService.js'
 import { evaluateAlertsService } from '../services/alertRulesService.js'
 import { checkDataFreshnessService } from '../services/dataFreshnessService.js'
+import { purgeOldCompetitorFetchRunsService, purgeOldCompetitorRateObservationsService } from '../services/competitorRates/fetchService.js'
 import { config } from '../lib/config.js'
 import { loadStoredHolidays } from '../services/externalSignals/holidays.js'
 import { createAgentClient } from '../services/externalSignals/agent/collect.js'
@@ -146,6 +146,21 @@ export async function runDailyJob(): Promise<{ succeeded: number; failed: number
     logger.error({ err: error }, '期限切れリフレッシュトークンの削除に失敗しました')
   }
 
+  // 競合価格の生の観測値は30日、実行の記録は400日で消す。実行記録の削除で残っている観測値の runId を
+  // 書き換えなくて済むよう、先に観測値を消す
+  let purgedCompetitorRateObservations = 0
+  try {
+    purgedCompetitorRateObservations = (await purgeOldCompetitorRateObservationsService()).deleted
+  } catch (error) {
+    logger.error({ err: error }, '保持期間を過ぎた競合価格の観測値の削除に失敗しました')
+  }
+  let purgedCompetitorFetchRuns = 0
+  try {
+    purgedCompetitorFetchRuns = (await purgeOldCompetitorFetchRunsService()).deleted
+  } catch (error) {
+    logger.error({ err: error }, '保持期間を過ぎた競合価格取得の記録の削除に失敗しました')
+  }
+
   // 期限から30日たったトライアル（デモ）のテナントを削除する
   let purgedTrials = 0
   try {
@@ -172,21 +187,6 @@ export async function runDailyJob(): Promise<{ succeeded: number; failed: number
     logger.error({ err: error }, '保持期間を過ぎた受信の記録の削除に失敗しました')
   }
 
-  // 競合価格の生の観測値は30日、実行の記録は400日で消す。実行記録の削除で残っている観測値の runId を
-  // 書き換えなくて済むよう、先に観測値を消す
-  let purgedCompetitorRateObservations = 0
-  try {
-    purgedCompetitorRateObservations = (await purgeOldCompetitorRateObservationsService()).deleted
-  } catch (error) {
-    logger.error({ err: error }, '保持期間を過ぎた競合価格の観測値の削除に失敗しました')
-  }
-  let purgedCompetitorFetchRuns = 0
-  try {
-    purgedCompetitorFetchRuns = (await purgeOldCompetitorFetchRunsService()).deleted
-  } catch (error) {
-    logger.error({ err: error }, '保持期間を過ぎた競合価格取得の記録の削除に失敗しました')
-  }
-
   const failed = results.filter((r) => r.error).length
   const succeeded = results.length - failed
 
@@ -195,12 +195,12 @@ export async function runDailyJob(): Promise<{ succeeded: number; failed: number
       succeeded,
       failed,
       durationMs: Date.now() - startedAt,
+      purgedCompetitorRateObservations,
+      purgedCompetitorFetchRuns,
       purgedRefreshTokens,
       purgedTrials,
       purgedAuditLogs,
       purgedIntegrationRuns,
-      purgedCompetitorRateObservations,
-      purgedCompetitorFetchRuns,
       aiComments: aiClient ? { failed: aiCommentFailures } : 'disabled',
       failures: results.filter((r) => r.error).map((r) => ({ hotelId: r.hotelId, error: r.error })),
     },
