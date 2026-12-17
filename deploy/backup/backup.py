@@ -96,6 +96,31 @@ def table_digest_sql(quoted):
     return "SELECT json_build_object('rows',count(*),'algorithm','xor-md5-v1','digest',coalesce(" + digest + ",'')) FROM " + quoted + ' t'
 
 
+# artifact のキーは内容の fingerprint だけにする。日付を入れると同じ実行物でも日またぎで複製され、
+# node_modules を含む大きい artifact が際限なく増える。内容が変われば fingerprint が変わり別キーになる
+def artifact_storage_key(fingerprint):
+    return 'artifacts/' + fingerprint + '.tar.gz'
+
+
+# artifact のライフサイクルは30日。最新のDBバックアップ（14日保持）から参照できるよう、
+# 同じ内容でも期限が近づけば同じキーへ置き直す。毎日は置き直さず、重複版の増加を抑える
+ARTIFACT_REFRESH_DAYS = 25
+
+
+def artifact_is_stale(head, now):
+    return now - head['LastModified'] >= datetime.timedelta(days=ARTIFACT_REFRESH_DAYS)
+
+
+def head_version_or_none(s3, bucket, key, version_id):
+    try:
+        return s3.head_object(Bucket=bucket, Key=key, VersionId=version_id)
+    except Exception as error:
+        code = getattr(error, 'response', {}).get('Error', {}).get('Code')
+        if code in ('404', 'NoSuchKey', 'NotFound'):
+            return None
+        raise
+
+
 def upload(s3, config, path, key):
     digest = sha(path)
     s3.upload_file(str(path), config['bucket'], key,
@@ -118,10 +143,16 @@ def backup(config, s3):
         tmp = pathlib.Path(temp)
         STAGE = 'artifact_backup'
         fingerprint = artifact_fingerprint()
-        artifact_key = 'artifacts/' + now.strftime('%Y-%m-%d') + '/' + fingerprint + '.tar.gz'
+        artifact_key = artifact_storage_key(fingerprint)
         state = ROOT / 'artifact.json'
         artifact = json.loads(state.read_text()) if state.exists() else {}
-        if artifact.get('key') != artifact_key:
+        reuse = False
+        if artifact.get('key') == artifact_key:
+            head = head_version_or_none(s3, config['bucket'], artifact['key'], artifact['versionId'])
+            if head is not None:
+                assert head['Metadata']['sha256'] == artifact['sha256']
+                reuse = not artifact_is_stale(head, now)
+        if not reuse:
             paths = [x for x in ARTIFACT_PATHS if pathlib.Path('/' + x).exists()]
             path = tmp / 'artifact.tar.gz'
             run(['tar','--exclude=*/.next/cache','--exclude=*/node_modules/.cache','-czf',str(path),'-C','/',*paths])
@@ -129,9 +160,6 @@ def backup(config, s3):
             artifact = upload(s3, config, path, artifact_key)
             write_json_atomic(state, artifact)
             path.unlink()
-        else:
-            head = s3.head_object(Bucket=config['bucket'], Key=artifact['key'], VersionId=artifact['versionId'])
-            assert head['Metadata']['sha256'] == artifact['sha256']
         STAGE = 'consistent_database_dump'
         pid = run(['systemctl','show','revest-backend.service','-p','MainPID','--value'],text=True).strip()
         env = dict(x.split('=',1) for x in pathlib.Path('/proc/'+pid+'/environ').read_text().split('\0') if '=' in x)

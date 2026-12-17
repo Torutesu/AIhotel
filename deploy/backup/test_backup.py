@@ -52,6 +52,19 @@ class BackupSafetyTests(unittest.TestCase):
                 self.assertEqual(backup.main(),0)
                 job.assert_not_called();cw.put_metric_data.assert_not_called()
 
+    def test_artifact_key_is_stable_while_content_is_unchanged(self):
+        self.assertEqual(backup.artifact_storage_key('abc123'),'artifacts/abc123.tar.gz')
+        self.assertEqual(backup.artifact_storage_key('abc123'),backup.artifact_storage_key('abc123'))
+        self.assertNotEqual(backup.artifact_storage_key('abc123'),backup.artifact_storage_key('def456'))
+
+    def test_artifact_is_refreshed_before_lifecycle_expiry_but_not_daily(self):
+        import datetime
+        now=datetime.datetime(2026,12,17,tzinfo=datetime.timezone.utc)
+        fresh={'LastModified':now-datetime.timedelta(days=24)}
+        stale={'LastModified':now-datetime.timedelta(days=25)}
+        self.assertFalse(backup.artifact_is_stale(fresh,now))
+        self.assertTrue(backup.artifact_is_stale(stale,now))
+
     def test_artifact_includes_runtime_assets_and_fingerprint_covers_them(self):
         with tempfile.TemporaryDirectory() as directory:
             root=pathlib.Path(directory)/'opt/revest'
