@@ -74,7 +74,14 @@ async function main() {
     { email: 'manager@demo-hotel.example.com', name: 'レベニューマネージャー', role: UserRole.MANAGER },
     { email: 'operator@demo-hotel.example.com', name: 'フロント担当', role: UserRole.OPERATOR },
   ]
-  const DEMO_LOGIN_RESET = { password: hashedPassword, passwordChangedAt: new Date(), mustChangePassword: false, failedLoginCount: 0, lockedUntil: null }
+  const DEMO_LOGIN_RESET = {
+    password: hashedPassword,
+    passwordChangedAt: new Date(),
+    mustChangePassword: false,
+    failedLoginCount: 0,
+    lockedUntil: null,
+    sessionVersion: { increment: 1 },
+  }
   await prisma.passwordHistory.deleteMany({
     where: { user: { email: { in: [...users.map((u) => u.email), 'platform@example.com'] } } },
   })

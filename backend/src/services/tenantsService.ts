@@ -63,8 +63,8 @@ export async function createTenantService(input: CreateTenantInput) {
 
 /**
  * テナントの名称変更・契約停止／再開。
- * 停止したら所属ユーザーのリフレッシュトークンを消す（アクセストークンは
- * authenticate がテナントの状態を毎リクエスト確認するので、次のリクエストから 401 になる — #78）
+ * 停止したら所属ユーザーのセッションを消す。アクセストークンは authenticate が
+ * テナントの状態とセッション版を毎リクエスト確認するので、再開後も失効前のものは使えない
  */
 export async function updateTenantService(id: string, input: UpdateTenantInput) {
   return prisma.$transaction(async (tx) => {

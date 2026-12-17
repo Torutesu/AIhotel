@@ -226,8 +226,8 @@ describeIntegration('アカウント運用（#89）', () => {
       const results = await Promise.all([change('Gen5pass!!', 'Gen6pass!!'), change('Gen5pass!!', 'Gen7pass!!')])
       const statuses = results.map((r) => r.status).sort()
       expect(statuses[0]).toBe(200)
-      // 後の方は「別の操作で変わった」（409）か、今のパスワードが合わない（400）
-      expect([400, 409]).toContain(statuses[1])
+      // 後の方は失効したトークン（401）か、「別の操作で変わった」（409）か、今のパスワードが合わない（400）
+      expect([400, 401, 409]).toContain(statuses[1])
       const history = await prisma.passwordHistory.findMany({ where: { userId } })
       expect(new Set(history.map((h) => h.passwordHash)).size).toBe(history.length)
     })

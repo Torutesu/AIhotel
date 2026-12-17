@@ -339,11 +339,9 @@ export async function loginService(input: LoginInput, ctx?: RequestContext): Pro
     }
   }
 
-  const tokens = generateTokenPair(user)
-
   // トークン発行はテナント停止・ユーザー無効化と同じ Tenant → User → RefreshToken の順で直列化する。
-  // パスワードを確かめたあとに停止が確定した場合は、ここで読み直して発行しない
-  await prisma.$transaction(async (tx) => {
+  // パスワードを確かめたあとに停止やセッション失効が確定した場合は、ここで読み直して発行しない
+  const tokens = await prisma.$transaction(async (tx) => {
     if (user.tenantId) {
       const tenant = await lockTenantForSessionMutation(tx, user.tenantId)
       if (!tenant || !tenant.isActive) throw new ApiError(401, INVALID_CREDENTIALS_MESSAGE)
@@ -355,9 +353,26 @@ export async function loginService(input: LoginInput, ctx?: RequestContext): Pro
     if (!active) throw new ApiError(401, INVALID_CREDENTIALS_MESSAGE)
     const currentUser = await tx.user.findUniqueOrThrow({
       where: { id: user.id },
-      select: { lockedUntil: true },
+      select: {
+        id: true,
+        email: true,
+        role: true,
+        tenantId: true,
+        hotelId: true,
+        lockedUntil: true,
+        password: true,
+        passwordChangedAt: true,
+        sessionVersion: true,
+      },
     })
     if (isLocked(currentUser)) throw new ApiError(401, INVALID_CREDENTIALS_MESSAGE)
+    // パスワード照合から発行までにパスワード変更や全失効が入ると、読む前の版では
+    // アクセストークンが即座に無効になる。それでもリフレッシュトークンだけ残ると
+    // 変更前のパスワードで入ったことになるため、この世代のログインはやり直させる
+    if (currentUser.sessionVersion !== user.sessionVersion || currentUser.password !== user.password) {
+      throw new ApiError(401, INVALID_CREDENTIALS_MESSAGE)
+    }
+    const pair = generateTokenPair(currentUser)
 
     // 期限切れのリフレッシュトークンを掃除する（S-9）。
     // ログアウトせずにセッションを切ると行が残り続けるため、ログインのたびに
@@ -369,7 +384,7 @@ export async function loginService(input: LoginInput, ctx?: RequestContext): Pro
     // リフレッシュトークンはハッシュのみ保存する
     await tx.refreshToken.create({
       data: {
-        tokenHash: hashToken(tokens.refreshToken),
+        tokenHash: hashToken(pair.refreshToken),
         userId: user.id,
         tenantId: user.tenantId,
         expiresAt: getRefreshTokenExpiry(),
@@ -381,6 +396,7 @@ export async function loginService(input: LoginInput, ctx?: RequestContext): Pro
       where: { id: user.id },
       data: { lastLoginAt: new Date(), failedLoginCount: 0, lockedUntil: null },
     })
+    return pair
   })
   // パスワードの期限切れ（22-5）。ログインはさせ、画面でパスワードの変更を求める
   user.mustChangePassword = await flagExpiredPassword(user)
@@ -850,6 +866,16 @@ export async function changePasswordService(
   const hashed = await hashPassword(input.newPassword)
   const { updated, tokens } = await prisma.$transaction(async (tx) => {
     if (user.tenantId) await lockTenantForSessionMutation(tx, user.tenantId)
+    await lockUserForSessionMutation(tx, user.id)
+    const currentUser = await tx.user.findUniqueOrThrow({
+      where: { id: user.id },
+      select: { sessionVersion: true },
+    })
+    // 現在のパスワードを確かめたあとに別の変更・失効が確定していたら、
+    // 失効前のセッションによる変更として通さない
+    if (currentUser.sessionVersion !== user.sessionVersion) {
+      throw new ApiError(401, 'このアカウントは現在利用できません')
+    }
     await replacePassword(tx, user, {
       password: hashed,
       mustChangePassword: false,
