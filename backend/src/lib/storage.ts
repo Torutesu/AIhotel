@@ -1,8 +1,10 @@
 import { promises as fs } from 'fs'
 import path from 'path'
 import {
+  DeleteObjectCommand,
   GetObjectCommand,
   HeadObjectCommand,
+  ListObjectsV2Command,
   PutObjectCommand,
   S3Client,
   type S3ClientConfig,
@@ -20,6 +22,8 @@ export interface StorageAdapter {
   put(key: string, data: Buffer, contentType: string): Promise<void>
   get(key: string): Promise<Buffer>
   exists(key: string): Promise<boolean>
+  list(prefix: string): Promise<string[]>
+  delete(key: string): Promise<void>
 }
 
 /**
@@ -57,11 +61,41 @@ class LocalDiskStorage implements StorageAdapter {
       return false
     }
   }
+
+  async list(prefix: string): Promise<string[]> {
+    const resolvedPrefix = this.resolveKeyPath(prefix)
+    const startDir = path.dirname(resolvedPrefix)
+    const keys: string[] = []
+    const walk = async (directory: string): Promise<void> => {
+      let entries
+      try {
+        entries = await fs.readdir(directory, { withFileTypes: true })
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
+        throw error
+      }
+      for (const entry of entries) {
+        const fullPath = path.join(directory, entry.name)
+        if (entry.isDirectory()) {
+          await walk(fullPath)
+        } else if (entry.isFile()) {
+          const key = path.relative(path.resolve(this.baseDir), fullPath).split(path.sep).join('/')
+          if (key.startsWith(prefix)) keys.push(key)
+        }
+      }
+    }
+    await walk(startDir)
+    return keys.sort()
+  }
+
+  async delete(key: string): Promise<void> {
+    await fs.rm(this.resolveKeyPath(key), { force: true })
+  }
 }
 
 /**
  * S3 互換 API への保存実装（#21）。AWS S3・Cloudflare R2・GCS の相互運用 API・MinIO で動く。
- * S3 互換の3操作（Put / Get / Head）だけを使い、クラウド固有の機能には依存しない。
+ * S3 互換の基本操作（Put / Get / Head / List / Delete）だけを使い、クラウド固有の機能には依存しない。
  */
 export class S3CompatibleStorage implements StorageAdapter {
   constructor(
@@ -76,6 +110,15 @@ export class S3CompatibleStorage implements StorageAdapter {
       throw new Error(`不正なストレージキーです: ${key}`)
     }
     return `${this.keyPrefix}${key}`
+  }
+
+  private objectPrefix(prefix: string): string {
+    // list の接頭辞はディレクトリ末尾の `/` を許す。先頭・途中の空要素と `..` は許さない
+    const parts = prefix.split('/')
+    if (parts.some((part, index) => part === '..' || (part === '' && index < parts.length - 1))) {
+      throw new Error(`不正なストレージキーです: ${prefix}`)
+    }
+    return `${this.keyPrefix}${prefix}`
   }
 
   async put(key: string, data: Buffer, contentType: string): Promise<void> {
@@ -100,6 +143,29 @@ export class S3CompatibleStorage implements StorageAdapter {
       if (status === 404) return false
       throw error
     }
+  }
+
+  async list(prefix: string): Promise<string[]> {
+    const keys: string[] = []
+    let continuationToken: string | undefined
+    do {
+      const response = await this.client.send(
+        new ListObjectsV2Command({
+          Bucket: this.bucket,
+          Prefix: this.objectPrefix(prefix),
+          ContinuationToken: continuationToken,
+        })
+      )
+      for (const object of response.Contents ?? []) {
+        if (object.Key?.startsWith(this.keyPrefix)) keys.push(object.Key.slice(this.keyPrefix.length))
+      }
+      continuationToken = response.NextContinuationToken
+    } while (continuationToken)
+    return keys
+  }
+
+  async delete(key: string): Promise<void> {
+    await this.client.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: this.objectKey(key) }))
   }
 }
 

@@ -283,6 +283,54 @@ describeIntegration('統合テストの穴埋め（#87）', () => {
       }
     })
 
+    it('過去月レポートの元データが変わると新しい版だけを残し、古いキャッシュを消す', async () => {
+      const oldDate = addUtcDays(today, -100)
+      const cacheYear = oldDate.getUTCFullYear()
+      const cacheMonth = oldDate.getUTCMonth() + 1
+      const objects = new Map<string, Buffer>()
+      const exists = vi.spyOn(storage, 'exists').mockImplementation(async (key) => objects.has(key))
+      const getObject = vi.spyOn(storage, 'get').mockImplementation(async (key) => {
+        const object = objects.get(key)
+        if (!object) throw new Error('missing')
+        return object
+      })
+      const put = vi.spyOn(storage, 'put').mockImplementation(async (key, data) => {
+        objects.set(key, Buffer.from(data))
+      })
+      const list = vi.spyOn(storage, 'list').mockImplementation(async (prefix) => [...objects.keys()].filter((key) => key.startsWith(prefix)))
+      const deleteObject = vi.spyOn(storage, 'delete').mockImplementation(async (key) => {
+        objects.delete(key)
+      })
+      try {
+        const first = await get('/api/v1/reports/monthly', tokens.operator, { hotelId: HOTEL_A, year: cacheYear, month: cacheMonth, format: 'csv' })
+        expect(first.status, first.text).toBe(200)
+        expect(objects.size).toBe(1)
+        const firstKey = [...objects.keys()][0]
+        expect(firstKey).toContain('-c0.csv')
+
+        await prisma.roomClosure.create({
+          data: { tenantId: TENANT_A, hotelId: HOTEL_A, startDate: oldDate, endDate: oldDate, rooms: 1, reason: 'cache test' },
+        })
+        const second = await get('/api/v1/reports/monthly', tokens.operator, { hotelId: HOTEL_A, year: cacheYear, month: cacheMonth, format: 'csv' })
+        expect(second.status, second.text).toBe(200)
+        expect(objects.size).toBe(1)
+        const secondKey = [...objects.keys()][0]
+        expect(secondKey).not.toBe(firstKey)
+        expect(secondKey).toContain('-c1.csv')
+
+        objects.set(firstKey, Buffer.from('stale'))
+        const third = await get('/api/v1/reports/monthly', tokens.operator, { hotelId: HOTEL_A, year: cacheYear, month: cacheMonth, format: 'csv' })
+        expect(third.status, third.text).toBe(200)
+        expect([...objects.keys()]).toEqual([secondKey])
+      } finally {
+        exists.mockRestore()
+        getObject.mockRestore()
+        put.mockRestore()
+        list.mockRestore()
+        deleteObject.mockRestore()
+      }
+    })
+
     it('四半期・年次・カスタムの期間レポートを出せる。24か月を超える期間と他テナントは断る', async () => {
       const query = { hotelId: HOTEL_A, fromYear: year, fromMonth: month, months: 3, format: 'pdf', kind: 'quarterly' }
       const pdf = await get('/api/v1/reports/period', tokens.operator, query)

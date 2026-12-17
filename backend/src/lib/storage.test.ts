@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { GetObjectCommand, HeadObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3'
+import { DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, ListObjectsV2Command, PutObjectCommand } from '@aws-sdk/client-s3'
 import { S3CompatibleStorage, buildS3ClientConfig } from './storage.js'
 
 // S3 互換の保存（#21）。実際の S3 には繋がず、送るコマンドの中身を確かめる
@@ -35,6 +35,35 @@ describe('S3CompatibleStorage (#21)', () => {
     expect(ok.send.mock.calls[0][0]).toBeInstanceOf(HeadObjectCommand)
     expect(await storage(notFound).exists('a')).toBe(false)
     await expect(storage(forbidden).exists('a')).rejects.toThrow('Forbidden')
+  })
+
+  it('list は接頭辞を外したキーを返し、delete は削除コマンドを送る', async () => {
+    const client = fakeClient((command) => {
+      if (command instanceof ListObjectsV2Command) {
+        return { Contents: [{ Key: 'prod/reports/h1/new.csv' }, { Key: 'prod/reports/h1/old.csv' }] }
+      }
+      return {}
+    })
+    const storage = new S3CompatibleStorage(client as never, 'bucket-a', 'prod/')
+    expect(await storage.list('reports/h1/')).toEqual(['reports/h1/new.csv', 'reports/h1/old.csv'])
+    expect(client.send.mock.calls[0][0]).toBeInstanceOf(ListObjectsV2Command)
+    await storage.delete('reports/h1/old.csv')
+    const deleteCommand = client.send.mock.calls[1][0] as DeleteObjectCommand
+    expect(deleteCommand).toBeInstanceOf(DeleteObjectCommand)
+    expect(deleteCommand.input).toMatchObject({ Bucket: 'bucket-a', Key: 'prod/reports/h1/old.csv' })
+  })
+
+  it('list は続きのページも読む', async () => {
+    let calls = 0
+    const client = fakeClient(() => {
+      calls += 1
+      return calls === 1
+        ? { Contents: [{ Key: 'reports/h1/a.csv' }], NextContinuationToken: 'next' }
+        : { Contents: [{ Key: 'reports/h1/b.csv' }] }
+    })
+    const storage = new S3CompatibleStorage(client as never, 'bucket-a')
+    expect(await storage.list('reports/h1/')).toEqual(['reports/h1/a.csv', 'reports/h1/b.csv'])
+    expect((client.send.mock.calls[1][0] as ListObjectsV2Command).input.ContinuationToken).toBe('next')
   })
 
   it('親ディレクトリの参照や先頭のスラッシュを含むキーは拒否する', async () => {
