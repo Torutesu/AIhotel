@@ -11,10 +11,14 @@ import { raisePriceMoveAlerts } from './competitorRates/monitoring.js'
 
 type Row = ImportCompetitorPricesInput['rows'][number]
 
+/** 取得した側とサーバーの時計のわずかなずれは許す（それを超える未来日時は入力ミスとみなす） */
+export const COMPETITOR_OBSERVED_AT_CLOCK_SKEW_MS = 5 * 60_000
+
 /** 行の検証（純関数）。field は "rows.<index>.<項目>" */
 export function findCompetitorPriceRowErrors(
   rows: Row[],
-  competitorIdByName: Map<string, string>
+  competitorIdByName: Map<string, string>,
+  now: Date = new Date()
 ): Array<{ field: string; message: string }> {
   const errors: Array<{ field: string; message: string }> = []
   const seen = new Map<string, number>()
@@ -31,6 +35,9 @@ export function findCompetitorPriceRowErrors(
     }
     if (!row.soldOut && !hasPrice) {
       errors.push({ field: `rows.${index}.price1P`, message: '料金（1〜3名のいずれか）か満室のどちらかが必要です' })
+    }
+    if (row.observedAt && new Date(row.observedAt).getTime() > now.getTime() + COMPETITOR_OBSERVED_AT_CLOCK_SKEW_MS) {
+      errors.push({ field: `rows.${index}.observedAt`, message: '取得日時が未来です。CSV の日時を確かめてください' })
     }
     const key = `${row.competitorName}|${row.date}|${row.source ?? 'manual'}`
     const first = seen.get(key)
@@ -73,7 +80,7 @@ export async function importCompetitorPricesService(
   })
   const competitorIdByName = new Map(competitors.map((c) => [c.name, c.id]))
 
-  const errors = findCompetitorPriceRowErrors(input.rows, competitorIdByName)
+  const errors = findCompetitorPriceRowErrors(input.rows, competitorIdByName, now)
   if (errors.length > 0) {
     throw new BadRequestError('取り込めない行があります。1行も取り込んでいません', errors)
   }
