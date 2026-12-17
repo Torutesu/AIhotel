@@ -1350,6 +1350,8 @@ model ExternalAgentRun {
 
   @@index([tenantId])
   @@index([hotelId, startedAt])
+  // 保持期間を過ぎた実行記録の削除で使う
+  @@index([startedAt])
 }
 
 // ======================================

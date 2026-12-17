@@ -503,6 +503,39 @@ describeIntegration('外部要因エージェント（D-13）', () => {
     expect(status.body.data.holidays.knownThrough).toBeGreaterThanOrEqual(2027)
   })
 
+  it('保持期間を過ぎた実行記録だけを消し、新しい記録は残す', async () => {
+    const now = new Date('2026-12-08T00:00:00Z')
+    const oldRun = await prisma.externalAgentRun.create({
+      data: {
+        tenantId: TENANT,
+        hotelId: HOTEL,
+        status: 'succeeded',
+        model: 'purge-test',
+        startedAt: new Date(now.getTime() - 401 * 86_400_000),
+        finishedAt: new Date(now.getTime() - 401 * 86_400_000 + 1000),
+      },
+    })
+    const recentRun = await prisma.externalAgentRun.create({
+      data: {
+        tenantId: TENANT,
+        hotelId: HOTEL,
+        status: 'succeeded',
+        model: 'purge-test',
+        startedAt: new Date(now.getTime() - 86_400_000),
+        finishedAt: new Date(now.getTime() - 86_400_000 + 1000),
+      },
+    })
+
+    const { purgeOldExternalAgentRunsService } = await import('../services/externalSignals/agent/step.js')
+    const expiredBefore = await prisma.externalAgentRun.count({
+      where: { startedAt: { lt: new Date(now.getTime() - 400 * 86_400_000) } },
+    })
+    await expect(purgeOldExternalAgentRunsService(now)).resolves.toEqual({ deleted: expiredBefore })
+    expect(await prisma.externalAgentRun.findUnique({ where: { id: oldRun.id } })).toBeNull()
+    expect(await prisma.externalAgentRun.findUnique({ where: { id: recentRun.id } })).not.toBeNull()
+    await prisma.externalAgentRun.deleteMany({ where: { id: recentRun.id } })
+  })
+
   it('要因カードに市場の動きを種類ごとに出し、週別の見通しを8週分返す', async () => {
     const res = await request(app).get(`/api/v1/external-signals/factors?hotelId=${HOTEL}`).set('Authorization', `Bearer ${tokens.operator}`)
     expect(res.status, JSON.stringify(res.body)).toBe(200)

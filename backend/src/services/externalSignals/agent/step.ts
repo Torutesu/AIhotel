@@ -13,6 +13,10 @@ import { saveAgentFindings } from './save.js'
 const DAY_MS = 86_400_000
 /** running のまま残った実行を、プロセス中断とみなして失敗に戻すまでの時間 */
 export const EXTERNAL_AGENT_RUN_STALE_MS = 2 * 3_600_000
+/** 実行記録を残す日数。受信の記録と同じく1年＋余裕を残す */
+export const EXTERNAL_AGENT_RUN_RETENTION_DAYS = 400
+/** 最初の削除でも長時間実行にならないよう、1回の削除を分ける件数 */
+export const EXTERNAL_AGENT_RUN_PURGE_BATCH_SIZE = 1000
 
 export async function runAgentForHotel(
   client: MessagesClient,
@@ -92,6 +96,24 @@ export async function runAgentForHotel(
     logger.error({ hotelId: hotel.id, error: message }, '外部要因エージェントが失敗しました')
     return 'failed'
   }
+}
+
+/** 保持期間を過ぎた外部要因エージェントの実行記録を消す（日次バッチ） */
+export async function purgeOldExternalAgentRunsService(now: Date = new Date()): Promise<{ deleted: number }> {
+  const where = { startedAt: { lt: new Date(now.getTime() - EXTERNAL_AGENT_RUN_RETENTION_DAYS * DAY_MS) } }
+  let deleted = 0
+  for (;;) {
+    const rows = await prisma.externalAgentRun.findMany({
+      where,
+      select: { id: true },
+      take: EXTERNAL_AGENT_RUN_PURGE_BATCH_SIZE,
+    })
+    if (rows.length === 0) break
+    const result = await prisma.externalAgentRun.deleteMany({ where: { id: { in: rows.map((row) => row.id) } } })
+    deleted += result.count
+    if (rows.length < EXTERNAL_AGENT_RUN_PURGE_BATCH_SIZE) break
+  }
+  return { deleted }
 }
 
 export function externalAgentStep(hotels: HotelForSignals[], client: MessagesClient | null = createAgentClient()): ExternalSignalStep | null {
