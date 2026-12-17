@@ -335,12 +335,26 @@ export async function checkStaleIntegrationsService(
   return { checked: hotels.size, stale, notified, resolved }
 }
 
+/** 保持期間の削除を1クエリに閉じ込める件数。導入後の最初の削除でも長時間ロックしないようにする */
+export const INTEGRATION_RUN_PURGE_BATCH_SIZE = 1000
+
 /** 保持期間を過ぎた受信の記録を消す（日次バッチ） */
 export async function purgeOldIntegrationRunsService(
   retentionDays: number,
   now: Date = new Date()
 ): Promise<{ deleted: number }> {
   const cutoff = new Date(now.getTime() - retentionDays * 86_400_000)
-  const result = await prisma.integrationRun.deleteMany({ where: { createdAt: { lt: cutoff } } })
-  return { deleted: result.count }
+  let deleted = 0
+  for (;;) {
+    const rows = await prisma.integrationRun.findMany({
+      where: { createdAt: { lt: cutoff } },
+      select: { id: true },
+      take: INTEGRATION_RUN_PURGE_BATCH_SIZE,
+    })
+    if (rows.length === 0) break
+    const result = await prisma.integrationRun.deleteMany({ where: { id: { in: rows.map((row) => row.id) } } })
+    deleted += result.count
+    if (rows.length < INTEGRATION_RUN_PURGE_BATCH_SIZE) break
+  }
+  return { deleted }
 }

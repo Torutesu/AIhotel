@@ -422,6 +422,7 @@ model IntegrationRun {
   createdAt        DateTime             @default(now())
 
   @@index([tenantId])
+  @@index([createdAt])
   @@index([hotelId, createdAt])
   @@index([integrationKeyId])
 }
