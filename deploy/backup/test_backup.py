@@ -91,6 +91,18 @@ class BackupSafetyTests(unittest.TestCase):
         self.assertIn('xor-md5-v1',query)
         self.assertIn('FROM "DailyData" t',query)
 
+    def test_backup_state_json_is_replaced_atomically(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path=pathlib.Path(directory)/'artifact.json'
+            backup.write_json_atomic(path,{'key':'first'})
+            backup.write_json_atomic(path,{'key':'second'})
+            self.assertEqual(json.loads(path.read_text()),{'key':'second'})
+            self.assertEqual([p for p in pathlib.Path(directory).iterdir() if p.name.startswith('artifact.json.tmp')],[])
+
+    def test_pg_dump_is_not_cut_off_before_the_service_time_budget(self):
+        import inspect
+        self.assertNotIn('timeout=300',inspect.getsource(backup.backup))
+
     def test_restore_digest_hashes_files_without_python311_file_digest(self):
         import hashlib
         with tempfile.TemporaryDirectory() as directory:

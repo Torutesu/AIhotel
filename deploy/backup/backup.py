@@ -36,6 +36,16 @@ def sha(path):
     return h.hexdigest()
 
 
+def write_json_atomic(path, value):
+    tmp = path.with_name(path.name + '.tmp-' + uuid.uuid4().hex)
+    try:
+        tmp.write_text(json.dumps(value))
+        tmp.chmod(0o600)
+        os.replace(tmp, path)
+    finally:
+        if tmp.exists(): tmp.unlink()
+
+
 # artifact として保存する実行物。backend/assets には PDF の日本語フォントがあり、
 # 欠けると復元後の PDF 生成ができない
 ARTIFACT_PATHS = [
@@ -117,7 +127,7 @@ def backup(config, s3):
             run(['tar','--exclude=*/.next/cache','--exclude=*/node_modules/.cache','-czf',str(path),'-C','/',*paths])
             assert artifact_fingerprint() == fingerprint, 'Deployment changed during artifact backup'
             artifact = upload(s3, config, path, artifact_key)
-            state.write_text(json.dumps(artifact)); state.chmod(0o600)
+            write_json_atomic(state, artifact)
             path.unlink()
         else:
             head = s3.head_object(Bucket=config['bucket'], Key=artifact['key'], VersionId=artifact['versionId'])
@@ -138,7 +148,8 @@ def backup(config, s3):
             snapshot = p.stdout.readline().strip()
             assert snapshot and all(c in '0123456789ABCDEF-' for c in snapshot.upper())
             with (tmp/'database.dump').open('xb') as out:
-                subprocess.run(['runuser','-u','postgres','--','pg_dump','-Fc','--snapshot='+snapshot,'revest'],stdout=out,stderr=subprocess.PIPE,check=True,timeout=300)
+                # systemd の TimeoutStartSec=1800 が上限。ここで短く切ると、データ量の増加後は完了できるdumpも毎回失敗する
+                subprocess.run(['runuser','-u','postgres','--','pg_dump','-Fc','--snapshot='+snapshot,'revest'],stdout=out,stderr=subprocess.PIPE,check=True)
             send("SELECT tablename FROM pg_tables WHERE schemaname='public' ORDER BY tablename; SELECT '__END__';")
             tables=[]
             for line in p.stdout:
@@ -167,7 +178,7 @@ def backup(config, s3):
                    'elapsedSeconds':round(time.monotonic()-started,2)}
         (tmp/'completed.json').write_text(json.dumps(completed))
         receipt=upload(s3,config,tmp/'completed.json',prefix+'completed.json')
-        (ROOT/'last-success.json').write_text(json.dumps({**completed,'receipt':receipt}))
+        write_json_atomic(ROOT/'last-success.json', {**completed,'receipt':receipt})
         print(json.dumps({'backup':'passed','receipt':receipt,'tables':completed['tables'],'rows':completed['rows'],'elapsedSeconds':completed['elapsedSeconds']}),flush=True)
 
 
