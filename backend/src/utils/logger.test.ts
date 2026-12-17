@@ -88,4 +88,16 @@ describe('sanitizeLogValue（S-2）', () => {
     expect(stdout).not.toContain('logger-secret')
     expect(stdout).toContain('[REDACTED]')
   })
+
+  it('child の固定項目と出力にも平文を残さない', async () => {
+    const script = "import { logger } from './src/utils/logger.js'; logger.child({ credentials: { serviceSecret: 'binding-secret' } }).info({ input: { childToken: 'child-secret' } }, 'child redaction test')"
+    const { stdout } = await execFileAsync(process.execPath, ['--import', 'tsx', '--eval', script], {
+      cwd: process.cwd(),
+      env: { ...process.env, LOG_LEVEL: 'info' },
+    })
+
+    expect(stdout).not.toContain('binding-secret')
+    expect(stdout).not.toContain('child-secret')
+    expect(stdout).toContain('[REDACTED]')
+  })
 })

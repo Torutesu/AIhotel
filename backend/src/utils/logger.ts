@@ -155,82 +155,57 @@ function sanitizeLogMeta(meta: LogMeta): LogMeta {
   return sanitizeLogValue(meta) as LogMeta
 }
 
-export const logger = {
-  /**
-   * 致命的なエラーをログ出力
-   */
-  fatal: (meta: LogMeta | string, message?: string) => {
-    if (typeof meta === 'string') {
-      pinoLogger.fatal(meta)
-    } else {
-      pinoLogger.fatal(sanitizeLogMeta(meta), message)
-    }
-  },
-
-  /**
-   * エラーをログ出力
-   */
-  error: (meta: LogMeta | string | Error, message?: string) => {
-    if (typeof meta === 'string') {
-      pinoLogger.error(meta)
-    } else if (meta instanceof Error) {
-      pinoLogger.error({ err: meta }, message || meta.message)
-    } else {
-      pinoLogger.error(sanitizeLogMeta(meta), message)
-    }
-  },
-
-  /**
-   * 警告をログ出力
-   */
-  warn: (meta: LogMeta | string, message?: string) => {
-    if (typeof meta === 'string') {
-      pinoLogger.warn(meta)
-    } else {
-      pinoLogger.warn(sanitizeLogMeta(meta), message)
-    }
-  },
-
-  /**
-   * 情報をログ出力
-   */
-  info: (meta: LogMeta | string, message?: string) => {
-    if (typeof meta === 'string') {
-      pinoLogger.info(meta)
-    } else {
-      pinoLogger.info(sanitizeLogMeta(meta), message)
-    }
-  },
-
-  /**
-   * デバッグ情報をログ出力
-   */
-  debug: (meta: LogMeta | string, message?: string) => {
-    if (typeof meta === 'string') {
-      pinoLogger.debug(meta)
-    } else {
-      pinoLogger.debug(sanitizeLogMeta(meta), message)
-    }
-  },
-
-  /**
-   * トレース情報をログ出力
-   */
-  trace: (meta: LogMeta | string, message?: string) => {
-    if (typeof meta === 'string') {
-      pinoLogger.trace(meta)
-    } else {
-      pinoLogger.trace(sanitizeLogMeta(meta), message)
-    }
-  },
-
-  /**
-   * 子ロガーを作成
-   */
-  child: (bindings: pino.Bindings) => {
-    return pinoLogger.child(bindings)
-  },
+interface SafeLogger {
+  fatal(meta: LogMeta | string, message?: string): void
+  error(meta: LogMeta | string | Error, message?: string): void
+  warn(meta: LogMeta | string, message?: string): void
+  info(meta: LogMeta | string, message?: string): void
+  debug(meta: LogMeta | string, message?: string): void
+  trace(meta: LogMeta | string, message?: string): void
+  child(bindings: pino.Bindings): SafeLogger
 }
+
+type LogLevel = 'fatal' | 'error' | 'warn' | 'info' | 'debug' | 'trace'
+
+function writeLog(instance: pino.Logger, level: LogLevel, meta: LogMeta | string | Error, message?: string): void {
+  if (typeof meta === 'string') {
+    if (level === 'fatal') instance.fatal(meta)
+    else if (level === 'error') instance.error(meta)
+    else if (level === 'warn') instance.warn(meta)
+    else if (level === 'info') instance.info(meta)
+    else if (level === 'debug') instance.debug(meta)
+    else instance.trace(meta)
+    return
+  }
+
+  if (level === 'error' && meta instanceof Error) {
+    instance.error({ err: meta }, message || meta.message)
+    return
+  }
+
+  const sanitized = sanitizeLogMeta(meta as LogMeta)
+  if (level === 'fatal') instance.fatal(sanitized, message)
+  else if (level === 'error') instance.error(sanitized, message)
+  else if (level === 'warn') instance.warn(sanitized, message)
+  else if (level === 'info') instance.info(sanitized, message)
+  else if (level === 'debug') instance.debug(sanitized, message)
+  else instance.trace(sanitized, message)
+}
+
+/** child 経由でも再帰マスクを外れないよう、pino の各レベルを同じルールで包む */
+function createSafeLogger(instance: pino.Logger): SafeLogger {
+  return {
+    fatal: (meta, message) => writeLog(instance, 'fatal', meta, message),
+    error: (meta, message) => writeLog(instance, 'error', meta, message),
+    warn: (meta, message) => writeLog(instance, 'warn', meta, message),
+    info: (meta, message) => writeLog(instance, 'info', meta, message),
+    debug: (meta, message) => writeLog(instance, 'debug', meta, message),
+    trace: (meta, message) => writeLog(instance, 'trace', meta, message),
+    child: (bindings) => createSafeLogger(instance.child(sanitizeLogValue(bindings) as pino.Bindings)),
+  }
+}
+
+export const logger = createSafeLogger(pinoLogger)
 
 // ミドルウェアが必要とする最小限の構造だけを型で表す（C-11）。
 // express の型に依存しないことで、ロガーを他の実行環境へ持ち出しやすくしている。
