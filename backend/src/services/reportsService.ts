@@ -355,6 +355,11 @@ export function dataVersionKey(...updatedAts: Array<Date | null | undefined>): s
  */
 const REPORT_CACHE_GENERATION = 'gen1'
 
+/** キャッシュのデータ版に、レポートの計算・帳票の生成版を載せる */
+export function reportCacheDataVersion(dataVersion: string): string {
+  return `${REPORT_CACHE_GENERATION}-${dataVersion}`
+}
+
 export function reportStorageKey(
   hotelId: string,
   year: number,
@@ -363,7 +368,7 @@ export function reportStorageKey(
   dataVersion: string
 ): string {
   const ext = format === 'excel' ? 'xlsx' : format === 'csv' ? 'csv' : 'pdf'
-  return `reports/${hotelId}/${year}-${month}-${REPORT_CACHE_GENERATION}-${dataVersion}.${ext}`
+  return `reports/${hotelId}/${year}-${month}-${dataVersion}.${ext}`
 }
 
 /**
@@ -412,7 +417,7 @@ export async function getMonthlyReportService(
       year,
       month,
       format,
-      `${dataVersionKey(latest._max.updatedAt, budget?.updatedAt, hotelRow?.updatedAt, closures._max.updatedAt)}-c${closures._count._all}`
+      reportCacheDataVersion(`${dataVersionKey(latest._max.updatedAt, budget?.updatedAt, hotelRow?.updatedAt, closures._max.updatedAt)}-c${closures._count._all}`)
     )
 
     if (await storage.exists(key)) {
