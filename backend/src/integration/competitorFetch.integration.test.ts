@@ -232,6 +232,52 @@ describeIntegration('競合価格の定期取得（#9 段階B）', () => {
     await prisma.competitorFetchRun.deleteMany({ where: { hotelId: HOTEL, source: 'rakuten' } })
   })
 
+  it('保持期間を過ぎた実行記録だけを消し、観測値は runId を外して残す', async () => {
+    const now = new Date('2026-12-08T00:00:00Z')
+    const oldRun = await prisma.competitorFetchRun.create({
+      data: {
+        tenantId: TENANT,
+        hotelId: HOTEL,
+        source: 'purge-test',
+        status: 'succeeded',
+        startedAt: new Date(now.getTime() - 401 * 86_400_000),
+        finishedAt: new Date(now.getTime() - 401 * 86_400_000 + 1000),
+      },
+    })
+    const recentRun = await prisma.competitorFetchRun.create({
+      data: {
+        tenantId: TENANT,
+        hotelId: HOTEL,
+        source: 'purge-test',
+        status: 'succeeded',
+        startedAt: new Date(now.getTime() - 86_400_000),
+        finishedAt: new Date(now.getTime() - 86_400_000 + 1000),
+      },
+    })
+    const observation = await prisma.competitorRateObservation.create({
+      data: {
+        tenantId: TENANT,
+        competitorId: competitorA,
+        stayDate: today,
+        source: 'purge-test',
+        price1P: 12000,
+        observedAt: oldRun.startedAt,
+        runId: oldRun.id,
+      },
+    })
+
+    const { purgeOldCompetitorFetchRunsService } = await import('../services/competitorRates/fetchService.js')
+    const expiredBefore = await prisma.competitorFetchRun.count({
+      where: { startedAt: { lt: new Date(now.getTime() - 400 * 86_400_000) } },
+    })
+    await expect(purgeOldCompetitorFetchRunsService(now)).resolves.toEqual({ deleted: expiredBefore })
+    expect(await prisma.competitorFetchRun.findUnique({ where: { id: oldRun.id } })).toBeNull()
+    expect(await prisma.competitorFetchRun.findUnique({ where: { id: recentRun.id } })).not.toBeNull()
+    expect(await prisma.competitorRateObservation.findUniqueOrThrow({ where: { id: observation.id } })).toMatchObject({ runId: null })
+    await prisma.competitorRateObservation.deleteMany({ where: { id: observation.id } })
+    await prisma.competitorFetchRun.deleteMany({ where: { id: recentRun.id } })
+  })
+
   // ジョブ全体（全ホテルが対象）は、他のテナントのデータに実行記録を作らないよう、取得元が空の場合だけを確かめる
   it('取得元が登録されていなければ何もしない', async () => {
     expect(await runCompetitorPricesJob([])).toEqual({ succeeded: 0, failed: 0 })

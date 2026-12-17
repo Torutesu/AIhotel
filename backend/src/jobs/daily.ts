@@ -9,6 +9,7 @@ import { purgeExpiredRefreshTokensService } from '../services/authService.js'
 import { purgeExpiredTrialsService } from '../services/trialsService.js'
 import { purgeOldAuditLogsService } from '../services/auditService.js'
 import { purgeOldIntegrationRunsService } from '../services/integrationRunService.js'
+import { purgeOldCompetitorFetchRunsService } from '../services/competitorRates/fetchService.js'
 import { evaluateAlertsService } from '../services/alertRulesService.js'
 import { checkDataFreshnessService } from '../services/dataFreshnessService.js'
 import { config } from '../lib/config.js'
@@ -171,6 +172,14 @@ export async function runDailyJob(): Promise<{ succeeded: number; failed: number
     logger.error({ err: error }, '保持期間を過ぎた受信の記録の削除に失敗しました')
   }
 
+  // 競合価格の観測値ではなく、実行の記録だけを保持期間で消す
+  let purgedCompetitorFetchRuns = 0
+  try {
+    purgedCompetitorFetchRuns = (await purgeOldCompetitorFetchRunsService()).deleted
+  } catch (error) {
+    logger.error({ err: error }, '保持期間を過ぎた競合価格取得の記録の削除に失敗しました')
+  }
+
   const failed = results.filter((r) => r.error).length
   const succeeded = results.length - failed
 
@@ -183,6 +192,7 @@ export async function runDailyJob(): Promise<{ succeeded: number; failed: number
       purgedTrials,
       purgedAuditLogs,
       purgedIntegrationRuns,
+      purgedCompetitorFetchRuns,
       aiComments: aiClient ? { failed: aiCommentFailures } : 'disabled',
       failures: results.filter((r) => r.error).map((r) => ({ hotelId: r.hotelId, error: r.error })),
     },

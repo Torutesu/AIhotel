@@ -1074,6 +1074,8 @@ model CompetitorRateObservation {
 
   @@index([tenantId])
   @@index([competitorId, stayDate, source, observedAt])
+  // 実行記録の保持削除で runId を外すときに使う
+  @@index([runId])
 }
 
 // 競合価格の取得ジョブの実行記録（#9 段階B）。取得元ごとに1行。監視（連続失敗の検知）に使う
@@ -1095,6 +1097,8 @@ model CompetitorFetchRun {
 
   @@index([tenantId])
   @@index([hotelId, source, startedAt])
+  // 保持期間を過ぎた実行記録の削除で使う
+  @@index([startedAt])
 }
 
 // ======================================
