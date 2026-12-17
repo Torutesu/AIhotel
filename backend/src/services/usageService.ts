@@ -2,7 +2,7 @@ import { Prisma } from '@prisma/client'
 import { prisma } from '../lib/prisma.js'
 import { addUtcDays, todayJst } from '../lib/date.js'
 import type { UsageReport, UsageEventType as UsageEvent, UsageAccount } from '@hotel-revenue-system/shared/types'
-import { writeAuditLog } from './auditService.js'
+import { deleteAuditLogsInBatches, writeAuditLog } from './auditService.js'
 
 type UsageRow = {
   hotelId: string
@@ -199,12 +199,10 @@ export async function recordUsageEventService(input: {
 
 /** 利用計測は表示期間に必要な90日分だけを保持する。認証・設定変更の監査ログ保持期間とは分ける。 */
 export async function purgeOldUsageEventsService(now = new Date()): Promise<{ deleted: number }> {
-  const { count } = await prisma.auditLog.deleteMany({
-    where: {
-      action: 'USAGE',
-      entity: { startsWith: 'Usage:' },
-      createdAt: { lt: usageWindowStart(now) },
-    },
+  const deleted = await deleteAuditLogsInBatches({
+    action: 'USAGE',
+    entity: { startsWith: 'Usage:' },
+    createdAt: { lt: usageWindowStart(now) },
   })
-  return { deleted: count }
+  return { deleted }
 }

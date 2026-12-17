@@ -123,14 +123,30 @@ export async function listAuditLogsService(query: AuditLogQuery) {
   return { items, nextCursor: hasMore ? items[items.length - 1].id : null }
 }
 
+/** 保持期間の削除を1クエリに閉じ込める件数。導入後の最初の削除でも監査証跡の書き込みを長時間止めないようにする */
+export const AUDIT_LOG_PURGE_BATCH_SIZE = 1000
+
+/** 条件に合う監査ログを、1クエリの件数を閉じ込めて消す。利用計測の保持期間削除とも共有する */
+export async function deleteAuditLogsInBatches(where: Prisma.AuditLogWhereInput): Promise<number> {
+  let deleted = 0
+  for (;;) {
+    const rows = await prisma.auditLog.findMany({ where, select: { id: true }, take: AUDIT_LOG_PURGE_BATCH_SIZE })
+    if (rows.length === 0) break
+    const result = await prisma.auditLog.deleteMany({ where: { id: { in: rows.map((row) => row.id) } } })
+    deleted += result.count
+    if (rows.length < AUDIT_LOG_PURGE_BATCH_SIZE) break
+  }
+  return deleted
+}
+
 /**
  * 保持期間を過ぎた監査ログの削除（#49-5）。日次バッチから、AUDIT_LOG_RETENTION_DAYS を設定したときだけ呼ぶ
  */
 export async function purgeOldAuditLogsService(retentionDays: number, now: Date = new Date()): Promise<{ deleted: number }> {
   const threshold = new Date(now.getTime() - retentionDays * 86_400_000)
   // 利用計測は90日の表示期間で別途削除する。監査証跡の保持期間が短くても計測期間を欠かない
-  const { count } = await prisma.auditLog.deleteMany({ where: { createdAt: { lt: threshold }, action: { not: 'USAGE' } } })
-  return { deleted: count }
+  const deleted = await deleteAuditLogsInBatches({ createdAt: { lt: threshold }, action: { not: 'USAGE' } })
+  return { deleted }
 }
 
 // ======================================
