@@ -34,7 +34,9 @@ export function jtb(html, target, date) {
 export function breakfast(html, target, date) {
   const s = strip(html)
   const text = compact(s)
-  if (!text.includes(target.title) || !text.includes(slash(date)+'-'+slash(next(date))) ||
+  // The official hotel logo identifies the property even when no plan description names it.
+  const logo = s.match(/<img\b[^>]*\balt="([^"]+)"/i)?.[1]
+  if ((logo ? compact(logo) !== target.title : !text.includes(target.title)) || !text.includes(slash(date)+'-'+slash(next(date))) ||
       !text.includes('一部屋あたりのご利用人数大人2名')) return null
   const prices = []
   for (const plan of s.split(/<h2 [^>]*data-testid="plan-card"[^>]*>/).slice(1)) {

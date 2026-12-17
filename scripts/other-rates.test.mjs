@@ -23,3 +23,9 @@ test('official: only regular breakfast with tax and service for exact stay',()=>
     assert.equal(breakfast(page.replace(bad,''),target,date),null)
   }
 })
+test('official hotel logo must match even if another hotel is named in prose',()=>{
+  const html = '2026/12/20 - 2026/12/21 一部屋あたりのご利用人数 大人2名様'+
+    '<h2 data-testid="plan-card">【ベストレート】朝食付</h2>食事: 朝食 合計金額 大人 × 2名 1泊の料金 通常価格 40,000 円 1泊の料金 消費税・サービス料込'
+  assert.equal(breakfast('<img alt="ABC ホテル">'+html,target,date),40000)
+  assert.equal(breakfast('<img alt="他館">ABCホテル'+html,target,date),null)
+})
