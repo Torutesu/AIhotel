@@ -44,8 +44,11 @@ class LocalDiskStorage implements StorageAdapter {
     const filePath = this.resolveKeyPath(key)
     await fs.mkdir(path.dirname(filePath), { recursive: true })
     // 同じレポートを2人が同時に作っても、読む側に truncate 直後や書きかけの
-    // ファイルを見せない。同じディレクトリの一時ファイルへ書き切ってから rename する
-    const temporaryPath = `${filePath}.${process.pid}.${randomUUID()}.tmp`
+    // ファイルを見せない。保存キーの一覧に混ざらない専用の仮置き場へ書き切ってから、
+    // 同じファイルシステムの中で rename する
+    const temporaryDir = path.join(path.resolve(this.baseDir), '.tmp')
+    await fs.mkdir(temporaryDir, { recursive: true })
+    const temporaryPath = path.join(temporaryDir, `${process.pid}.${randomUUID()}`)
     try {
       await fs.writeFile(temporaryPath, data)
       await fs.rename(temporaryPath, filePath)
