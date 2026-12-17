@@ -558,6 +558,7 @@ export interface CompetitorOtaUrls {
   expedia?: string | null
   agoda?: string | null
   booking?: string | null
+  jtb?: string | null
   tripcom?: string | null
   /** 公式サイト（最安値保証のため取得対象 — #9） */
   official?: string | null

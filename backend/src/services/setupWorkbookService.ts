@@ -72,6 +72,7 @@ const OTA_COLUMNS = [
   ['booking', 'Booking.com'],
   ['tripcom', 'Trip.com'],
   ['official', '公式サイト'],
+  ['jtb', 'JTB'],
 ] as const
 
 const BASIC_ROWS = [

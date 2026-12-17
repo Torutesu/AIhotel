@@ -17,6 +17,7 @@ export type CompetitorPriceSourceKey =
   | 'expedia'
   | 'agoda'
   | 'booking'
+  | 'jtb'
   | 'tripcom'
   | 'official'
 

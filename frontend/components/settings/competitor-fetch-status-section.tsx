@@ -20,6 +20,7 @@ export const COMPETITOR_SOURCE_LABELS: Record<string, string> = {
   expedia: "Expedia",
   agoda: "Agoda",
   booking: "Booking.com",
+  jtb: "JTB",
   tripcom: "Trip.com",
   official: "公式サイト",
   manual: "手入力",
@@ -34,7 +35,7 @@ const formatDateTime = (iso: string | null) => (iso ? new Date(iso).toLocaleStri
 function health(row: CompetitorFetchSourceStatus, now: number): { label: string; variant: "destructive" | "secondary" | "outline" } {
   if (row.consecutiveFailures >= 2) return { label: `${row.consecutiveFailures}回連続で失敗`, variant: "destructive" }
   if (row.lastRun?.status === "failed") return { label: "前回失敗", variant: "destructive" }
-  if (!row.automated) return { label: "CSV で取り込み", variant: "outline" }
+  if (!row.automated && !row.lastRun) return { label: "CSV で取り込み", variant: "outline" }
   if (!row.competitorsWithUrl) return { label: "URL未登録", variant: "outline" }
   if (row.lastRun?.status === "running") return { label: "取得中", variant: "secondary" }
   if (row.lastRun?.status === "succeeded" && !row.lastRun.observations) return { label: "有効な観測なし", variant: "destructive" }
@@ -93,7 +94,7 @@ export function CompetitorFetchStatusSection() {
                   return (
                     <tr key={row.source} className="border-b align-top last:border-0">
                       <td className="py-2 pr-3 font-medium">{COMPETITOR_SOURCE_LABELS[row.source] ?? row.source}</td>
-                      <td className="py-2 pr-3">{row.automated ? "自動取得" : "CSV 取り込み"}</td>
+                      <td className="py-2 pr-3">{row.automated ? "自動取得" : row.lastRun ? "取得履歴あり" : "CSV 取り込み"}</td>
                       <td className="py-2 pr-3">{row.competitorsWithUrl}社</td>
                       <td className="whitespace-nowrap py-2 pr-3">
                         {formatDateTime(row.lastRun?.startedAt ?? null)}

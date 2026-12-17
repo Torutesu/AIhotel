@@ -62,6 +62,10 @@ describe('buildRepresentative (#9 段階B)', () => {
     expect(buildRepresentative([obs('rakuten', '2026-09-23T00:00:00Z', { soldOut: true }), obs('jalan', '2026-09-23T00:00:00Z', { soldOut: true })])).toMatchObject({ soldOut: true, price1P: null })
     expect(buildRepresentative([obs('rakuten', '2026-09-23T00:00:00Z', { soldOut: true }), obs('jalan', '2026-09-23T00:00:00Z', { price1P: 9000 })])).toMatchObject({ soldOut: false, price1P: 9000 })
     expect(buildRepresentative([])).toBeNull()
+    const ref = obs('official-breakfast', '2026-09-30T00:00:00Z', { price2P: 1 })
+    expect(buildRepresentative([ref])).toBeNull()
+    expect(buildRepresentative([ref, obs('jtb', '2026-09-23T00:00:00Z', { price2P: 30000 })]))
+      .toMatchObject({ price2P: 30000, sources: ['jtb'] })
   })
 })
 

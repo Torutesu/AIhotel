@@ -354,6 +354,7 @@ export const otaUrlsSchema = z.object({
   agoda: otaUrlValue,
   // 2026-08-01 クライアントMTGで取得対象に確定したもの（#9）
   booking: otaUrlValue,
+  jtb: otaUrlValue,
   tripcom: otaUrlValue,
   official: otaUrlValue,
 })

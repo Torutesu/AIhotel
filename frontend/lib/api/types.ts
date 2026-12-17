@@ -702,6 +702,13 @@ export interface CompetitorAnalysis {
     id: string
     name: string
     category: string | null
+    breakfastReference?: { date: string; price: number; observedAt: string }[]
+    byOccupancy?: Partial<Record<number, {
+      sampleSize: number
+      minPrice: number | null
+      maxPrice: number | null
+      medianPrice: number | null
+    }>>
     sampleSize: number
     minPrice: number | null
     maxPrice: number | null

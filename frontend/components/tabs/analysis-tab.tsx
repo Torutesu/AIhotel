@@ -69,6 +69,7 @@ export function AnalysisTab({ onNavigateToPricing }: AnalysisTabProps = {}) {
   const [viewMode, setViewMode] = useState<"analysis" | "segment-settings">("analysis")
 
   // 日別テーブルの行クリックで選ばれた宿泊日（予約動向のブッキングカーブと連動する）
+  const [periodGuests, setPeriodGuests] = useState<number | null>(null)
   const [curveStayDate, setCurveStayDate] = useState<Date | undefined>(undefined)
 
   const activeViewMeta = ANALYSIS_VIEWS.find((v) => v.value === activeView)
@@ -166,8 +167,8 @@ export function AnalysisTab({ onNavigateToPricing }: AnalysisTabProps = {}) {
 
         {/* 競合比較: 日別の価格差 → 期間集計 */}
         <TabsContent value="competitor" className="space-y-4">
-          <DailyCompetitorSection />
-          <CompetitorAnalysisSection targetPeriod={targetPeriod} onTargetPeriodChange={setTargetPeriod} />
+          <DailyCompetitorSection onGuestChange={setPeriodGuests} />
+          <CompetitorAnalysisSection guests={periodGuests} onGuestChange={setPeriodGuests} targetPeriod={targetPeriod} onTargetPeriodChange={setTargetPeriod} />
           {/* 口コミ評価点（GET /analysis/reviews の実データ — X-6） */}
           <ReviewScoreSection />
         </TabsContent>

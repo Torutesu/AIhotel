@@ -16,7 +16,7 @@ import { useTargetPeriod, type AnalysisSectionProps } from "@/components/analysi
 import { api, ApiClientError, type CompetitorAnalysis } from "@/lib/api"
 import { monthRange, parseMonthStr } from "@/lib/date"
 
-export function CompetitorAnalysisSection(props: AnalysisSectionProps) {
+export function CompetitorAnalysisSection(props: AnalysisSectionProps & { guests?: number | null; onGuestChange?: (n: number) => void }) {
   const { hotelId } = useAuth()
   const { targetPeriod } = useTargetPeriod(props)
 
@@ -25,7 +25,19 @@ export function CompetitorAnalysisSection(props: AnalysisSectionProps) {
     return monthRange(year, month)
   }, [targetPeriod])
 
-  const [competitorAnalysis, setCompetitorAnalysis] = useState<CompetitorAnalysis | null>(null)
+  const [raw, setCompetitorAnalysis] = useState<CompetitorAnalysis | null>(null)
+  const [choice, setChoice] = useState<number | null>(null)
+  const guests = props.guests ?? choice ?? ([1, 2, 3].find(n =>
+    raw?.competitors.some(c => (n === 2 && c.breakfastReference?.length) || (c.byOccupancy?.[n]?.sampleSize ?? (n === 1 ? c.sampleSize : 0)) > 0)
+  ) ?? 1)
+  const competitorAnalysis = raw?.hotelId === hotelId && raw?.startDate === competitorRange.startDate &&
+    raw?.endDate === competitorRange.endDate && raw ? {
+      ...raw,
+      competitors: raw.competitors.map(c => ({
+        ...c, ...(c.byOccupancy?.[guests] ?? (guests === 1 ? c :
+          { sampleSize: 0, medianPrice: null, minPrice: null, maxPrice: null })),
+      })),
+    } : null
   const [competitorAnalysisLoading, setCompetitorAnalysisLoading] = useState(true)
   const [competitorAnalysisError, setCompetitorAnalysisError] = useState<string | null>(null)
 
@@ -49,7 +61,16 @@ export function CompetitorAnalysisSection(props: AnalysisSectionProps) {
 
   return (
     <div className="space-y-6">
-      {/* 注意事項アラート */}
+      <div className="flex flex-wrap items-center gap-3">
+        <h3 className="font-semibold">期間集計</h3>
+        <label className="text-sm">利用人数
+          <select className="ml-2 rounded-md border bg-background px-3 py-1.5" value={guests}
+            onChange={e => (props.onGuestChange ?? setChoice)(Number(e.target.value))}>
+            {[1, 2, 3].map(n => <option key={n} value={n}>{n}名利用</option>)}
+          </select>
+        </label>
+        <span className="text-xs text-muted-foreground">1室あたりの合計料金。未取得日と満室日は集計対象外です。</span>
+      </div>
       <Alert className="bg-warning/10 border-warning/30">
         <AlertTriangle className="h-4 w-4 text-warning" />
         <AlertTitle className="text-sm font-semibold text-warning">データ取り扱いに関する注意事項</AlertTitle>
@@ -113,14 +134,14 @@ export function CompetitorAnalysisSection(props: AnalysisSectionProps) {
           <Card>
             <CardHeader className="pb-3">
               <CardTitle className="text-base font-medium">競合ホテル別の価格水準（中央値）</CardTitle>
-              <p className="text-xs text-muted-foreground mt-1">対象期間中の1名料金の中央値</p>
+              <p className="text-xs text-muted-foreground mt-1">対象期間中の{guests}名料金の中央値</p>
             </CardHeader>
             <CardContent className="pt-0">
               <ResponsiveContainer width="100%" height={280}>
                 <BarChart
                   data={competitorAnalysis.competitors.map((c) => ({
                     name: c.name,
-                    medianPrice: c.medianPrice ?? 0,
+                    medianPrice: c.medianPrice,
                   }))}
                   margin={{ top: 5, right: 30, left: 20, bottom: 5 }}
                 >
@@ -187,6 +208,22 @@ export function CompetitorAnalysisSection(props: AnalysisSectionProps) {
               </div>
             </CardContent>
           </Card>
+          {guests === 2 && competitorAnalysis.competitors.map(c => c.breakfastReference?.length ? (
+            <Card key={c.id}>
+              <CardHeader><CardTitle className="text-sm">公式サイトの参考料金（朝食付き・2名）</CardTitle></CardHeader>
+              <CardContent className="space-y-2 text-sm">
+                <p>{c.name} ・ 1室1泊の通常価格（税込）</p>
+                <p className="text-xs text-muted-foreground">朝食付きのため、上の期間集計と価格提案には含めません。</p>
+                {c.breakfastReference.map(r => (
+                  <div key={r.date} className="flex flex-wrap items-center justify-between gap-2 border-t pt-2">
+                    <span>{r.date}</span>
+                    <span className="text-xs text-muted-foreground">{new Date(r.observedAt).toLocaleString("ja-JP", { timeZone: "Asia/Tokyo" })} 取得（日本時間）</span>
+                    <strong>¥{r.price.toLocaleString("ja-JP")}</strong>
+                  </div>
+                ))}
+              </CardContent>
+            </Card>
+          ) : null)}
         </>
       )}
     </div>

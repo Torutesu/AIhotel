@@ -64,7 +64,7 @@ function medianOf(rows: Array<Record<string, unknown>>, key: string): number | n
 }
 
 /** 競合ホテルとの価格比較分析（実データ: api.competitorPrices。注意事項アラートを含む） */
-export function DailyCompetitorSection() {
+export function DailyCompetitorSection({ onGuestChange }: { onGuestChange?: (n: number) => void } = {}) {
   const { hotelId } = useAuth()
   const { isWeekendDow } = useWeekend()
 
@@ -189,11 +189,13 @@ export function DailyCompetitorSection() {
                       checked={selectedOccupancies.includes(occ)}
                       onCheckedChange={(checked) => {
                         if (checked) {
+                          onGuestChange?.(occ)
                           setSelectedOccupancies([...selectedOccupancies, occ].sort())
                         } else {
                           const newOccupancies = selectedOccupancies.filter((o) => o !== occ)
                           // 少なくとも1つは選択されている必要がある
                           if (newOccupancies.length > 0) {
+                            if (newOccupancies[0] <= 3) onGuestChange?.(newOccupancies[0])
                             setSelectedOccupancies(newOccupancies)
                           }
                         }
