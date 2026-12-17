@@ -1,6 +1,10 @@
-import { describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { memoryKv } from "./kv"
+import { memoryKv, upstashKv } from "./kv"
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
 
 describe("memoryKv の期限つきロック", () => {
   it("期限までは2件目を拒否し、期限後は再取得できる", async () => {
@@ -34,5 +38,29 @@ describe("memoryKv の期限つきロック", () => {
     expect(await kv.hgetall("trials")).toEqual({})
     expect(await kv.hsetIfEquals("lock", "owner", "trials", "1", "good")).toBe(true)
     expect(await kv.hgetall("trials")).toEqual({ 1: "good" })
+  })
+})
+
+describe("upstashKv の失敗回数", () => {
+  it("加算と期限設定を分けず、1つのEVALで送る", async () => {
+    const bodies: unknown[] = []
+    vi.stubGlobal("fetch", vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body)))
+      return new Response(JSON.stringify({ result: 1 }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      })
+    }))
+
+    const kv = upstashKv({ url: "https://kv.example.test", token: "token" })
+    await expect(kv.incrWithTtl("demo:fail:scope:ip", 900)).resolves.toBe(1)
+
+    expect(bodies).toHaveLength(1)
+    const command = bodies[0] as unknown[]
+    expect(command[0]).toBe("EVAL")
+    expect(command[1]).toEqual(expect.stringContaining("INCR"))
+    expect(command[1]).toEqual(expect.stringContaining("TTL"))
+    expect(command[1]).toEqual(expect.stringContaining("EXPIRE"))
+    expect(command.slice(2)).toEqual([1, "demo:fail:scope:ip", 900])
   })
 })

@@ -90,9 +90,10 @@ export function upstashKv(config: { url: string; token: string }): DemoKv {
       return (await command<number>("EVAL", lua, 2, stringKey, hashKey, expected, field, value)) === 1
     },
     async incrWithTtl(key, ttlSeconds) {
-      const count = await command<number>("INCR", key)
-      if (count === 1) await command("EXPIRE", key, ttlSeconds)
-      return count
+      // INCR と EXPIRE を分けると、期限の設定だけが失敗したとき失敗回数が消えないまま残る。
+      // Redis 内で1つの脚本として実行し、期限の無い失敗回数（以前の途中失敗を含む）にも必ず期限を付ける
+      const lua = "local count = redis.call('INCR', KEYS[1]) if redis.call('TTL', KEYS[1]) == -1 then redis.call('EXPIRE', KEYS[1], ARGV[1]) end return count"
+      return command<number>("EVAL", lua, 1, key, ttlSeconds)
     },
     async del(key) {
       await command("DEL", key)
