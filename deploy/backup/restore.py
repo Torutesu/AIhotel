@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 import pathlib
+import posixpath
 import secrets
 import shutil
 import subprocess
@@ -31,6 +32,36 @@ def digest(path):
 
 def sql(db, query):
     return run(['runuser','-u','postgres','--','psql','-XqAt','-v','ON_ERROR_STOP=1','-d',db,'-c',query]).strip()
+
+
+def tar_path_inside(name):
+    return not posixpath.isabs(name) and name != '..' and not name.startswith('../')
+
+
+# Python 3.9系には tarfile の data filter が無い。バックアップのtarは自分で作るが、
+# S3側の改ざんや将来の作成方法の変更に備えて、展開前にパスとリンク先を検査する
+def extract_tar_safely(archive, target):
+    target = pathlib.Path(target)
+    target.mkdir(parents=True, exist_ok=True)
+    members = []
+    for member in archive.getmembers():
+        name = posixpath.normpath(member.name)
+        assert tar_path_inside(name), 'Unsafe path in backup archive'
+        if member.issym():
+            assert not posixpath.isabs(member.linkname), 'Unsafe symlink in backup archive'
+            link_target = posixpath.normpath(posixpath.join(posixpath.dirname(name), member.linkname))
+            assert tar_path_inside(link_target), 'Unsafe symlink in backup archive'
+        elif member.islnk():
+            link_name = posixpath.normpath(member.linkname)
+            assert tar_path_inside(link_name), 'Unsafe hard link in backup archive'
+        else:
+            assert member.isdir() or member.isreg(), 'Unsupported member in backup archive'
+        member.name = name
+        member.mode = (member.mode or 0) & 0o777
+        member.uid = member.gid = 0
+        member.uname = member.gname = ''
+        members.append(member)
+    archive.extractall(target, members=members)
 
 
 def legacy_table_digest_sql(quoted):
@@ -71,7 +102,7 @@ def restore(bucket, receipt_key):
             s3.download_file(bucket,info['key'],str(path),ExtraArgs={'VersionId':info['versionId']})
             assert path.stat().st_size==info['bytes'] and digest(path)==info['sha256']
             target=root/kind; target.mkdir()
-            with tarfile.open(path) as archive: archive.extractall(target,filter='data')
+            with tarfile.open(path) as archive: extract_tar_safely(archive, target)
         artifact=root/'artifact'
         shutil.copytree(artifact/'opt/revest','/opt/revest',symlinks=True)
         shutil.copy2(artifact/'usr/local/bin/node','/usr/local/bin/node')

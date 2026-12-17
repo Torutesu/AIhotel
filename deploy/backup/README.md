@@ -25,7 +25,7 @@
 
 `restore.py <bucket> <database/.../completed.json>` を新規の隔離EC2だけで実行する。`/opt/revest` または元アプリのsystemd unitが存在すれば停止する。
 
-1. S3からDBとアプリの指定バージョンをダウンロードし、実ファイルのSHA256を照合。安全なtar展開を使う。
+1. S3からDBとアプリの指定バージョンをダウンロードし、実ファイルのSHA256を照合。経路とリンク先を検査する安全なtar展開を使う（Python 3.9系でも動く）。
 2. 新規DB名だけを作成しpg_restoreする。既存DBは上書きしない。アプリ用DBパスワードとJWTは新規生成し、MFA復号鍵だけバックアップからホスト内で読み込む。元ユーザーのパスワードハッシュは保持するが、復旧先JWTは新規のため実切替後は再ログインが必要。
 3. 全テーブルの行数・内容をmanifestと照合後、隔離DB内の一時ユーザーでMFA API試験を実行する。`verify-restored-mfa.mjs` と `verify-restored-ui.mjs` は /var/tmp に配置する。新ホストのみにPlaywright ChromiumとOS依存をインストールしておく。
 4. frontend/backendは127.0.0.1だけで起動し、Chromiumで描画後のログイン、API経由ログイン、再読込の維持、frontendを経由したDBヘルスを確認。メール・外部連携・timerは動かさない。

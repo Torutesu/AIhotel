@@ -5,6 +5,7 @@ import io
 import json
 import pathlib
 import tempfile
+import tarfile
 import unittest
 from unittest.mock import Mock, patch
 import fcntl
@@ -102,6 +103,35 @@ class BackupSafetyTests(unittest.TestCase):
     def test_pg_dump_is_not_cut_off_before_the_service_time_budget(self):
         import inspect
         self.assertNotIn('timeout=300',inspect.getsource(backup.backup))
+
+    def test_restore_extracts_archives_without_python312_tar_filter_and_rejects_escape(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=pathlib.Path(directory)
+            archive_path=root/'archive.tar.gz'
+            with tarfile.open(archive_path,'w:gz') as archive:
+                data=b'ok'
+                info=tarfile.TarInfo('database/manifest.json')
+                info.size=len(data)
+                archive.addfile(info,io.BytesIO(data))
+                link=tarfile.TarInfo('database/bin/tool')
+                link.type=tarfile.SYMTYPE
+                link.linkname='../lib/tool'
+                archive.addfile(link)
+            target=root/'target'; target.mkdir()
+            with tarfile.open(archive_path) as archive:
+                restore.extract_tar_safely(archive,target)
+            self.assertEqual((target/'database/manifest.json').read_bytes(),b'ok')
+            self.assertEqual((target/'database/bin/tool').readlink(),pathlib.Path('../lib/tool'))
+
+            evil_path=root/'evil.tar.gz'
+            with tarfile.open(evil_path,'w:gz') as archive:
+                data=b'evil'
+                info=tarfile.TarInfo('../evil')
+                info.size=len(data)
+                archive.addfile(info,io.BytesIO(data))
+            with tarfile.open(evil_path) as archive, self.assertRaises(AssertionError):
+                restore.extract_tar_safely(archive,root/'evil-target')
+            self.assertFalse((root/'evil').exists())
 
     def test_restore_digest_hashes_files_without_python311_file_digest(self):
         import hashlib
