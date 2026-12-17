@@ -322,5 +322,33 @@ describeIntegration('受信の記録と通知（#141・#144）', () => {
       expect(await prisma.integrationRun.findUnique({ where: { id: old.id } })).toBeNull()
       expect(await prisma.integrationRun.count({ where: { hotelId: HOTEL_INGEST } })).toBeGreaterThan(0)
     })
+
+    it('保持期間を過ぎた失敗アラートは消え、新しいものと届いていないアラートは残る', async () => {
+      const { purgeOldIntegrationAlertsService } = await import('../services/integrationRunService.js')
+      const oldAt = new Date(Date.now() - 401 * 86_400_000)
+      const data = (ruleKey: string, detectedAt: Date, status: 'OPEN' | 'RESOLVED' = 'OPEN') => ({
+        tenantId: TENANT,
+        hotelId: HOTEL_INGEST,
+        severity: 'YELLOW' as const,
+        title: '取り込みに失敗しました',
+        message: '失敗',
+        ruleKey,
+        status,
+        detectedAt,
+        resolvedAt: status === 'RESOLVED' ? detectedAt : null,
+      })
+      const oldOpen = await prisma.alert.create({ data: data('INTEGRATION_FAILED:otb:2025-11-01', oldAt) })
+      const oldResolved = await prisma.alert.create({ data: data('INTEGRATION_FAILED:otb:2025-11-02', oldAt, 'RESOLVED') })
+      const recent = await prisma.alert.create({ data: data('INTEGRATION_FAILED:otb:2026-12-01', new Date()) })
+      const stale = await prisma.alert.create({ data: data('INTEGRATION_STALE', oldAt) })
+
+      await purgeOldIntegrationAlertsService(400)
+
+      expect(await prisma.alert.findUnique({ where: { id: oldOpen.id } })).toBeNull()
+      expect(await prisma.alert.findUnique({ where: { id: oldResolved.id } })).toBeNull()
+      expect(await prisma.alert.findUnique({ where: { id: recent.id } })).not.toBeNull()
+      expect(await prisma.alert.findUnique({ where: { id: stale.id } })).not.toBeNull()
+      await prisma.alert.deleteMany({ where: { id: { in: [recent.id, stale.id] } } })
+    })
   })
 })

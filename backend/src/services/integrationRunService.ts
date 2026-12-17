@@ -358,3 +358,32 @@ export async function purgeOldIntegrationRunsService(
   }
   return { deleted }
 }
+
+/** 保持期間の削除を1クエリに閉じ込める件数。失敗が毎日続いたホテルでも長時間ロックしないようにする */
+export const INTEGRATION_ALERT_PURGE_BATCH_SIZE = 1000
+
+/**
+ * 保持期間を過ぎた取り込み失敗のアラートを消す（日次バッチ）。
+ * 失敗のアラートは日付入りの ruleKey で増える。未解決のまま古くなったものも消すが、
+ * 失敗が続いている間は当日分が別に開くため、現場に必要な案内は残る。
+ * 「届いていない」アラート（INTEGRATION_STALE）は同じ状態を更新し続ける1件なので消さない。
+ */
+export async function purgeOldIntegrationAlertsService(
+  retentionDays: number,
+  now: Date = new Date()
+): Promise<{ deleted: number }> {
+  const cutoff = new Date(now.getTime() - retentionDays * 86_400_000)
+  let deleted = 0
+  for (;;) {
+    const rows = await prisma.alert.findMany({
+      where: { ruleKey: { startsWith: RULE_INTEGRATION_FAILED_PREFIX }, detectedAt: { lt: cutoff } },
+      select: { id: true },
+      take: INTEGRATION_ALERT_PURGE_BATCH_SIZE,
+    })
+    if (rows.length === 0) break
+    const result = await prisma.alert.deleteMany({ where: { id: { in: rows.map((row) => row.id) } } })
+    deleted += result.count
+    if (rows.length < INTEGRATION_ALERT_PURGE_BATCH_SIZE) break
+  }
+  return { deleted }
+}

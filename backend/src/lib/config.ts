@@ -220,7 +220,7 @@ const envSchema = z.object({
     .pipe(z.array(z.string().email('INTEGRATION_ALERT_EMAILS はメールアドレスをカンマ区切りで指定してください'))),
   // 通知の Webhook（チャットの受信用 URL）。{ "text": "..." } を POST する。未設定なら送らない
   INTEGRATION_ALERT_WEBHOOK_URL: z.string().url('INTEGRATION_ALERT_WEBHOOK_URL は URL で指定してください').optional(),
-  // 受信の記録の保持日数。日次バッチがこれより古い行を削除する（要件書 III 3.5「最低1年」）
+  // 受信の記録と取り込み失敗アラートの保持日数。日次バッチがこれより古い行を削除する（要件書 III 3.5「最低1年」）
   INTEGRATION_RUN_RETENTION_DAYS: z.coerce.number().int().min(366, '受信の記録は1年より長く残してください').default(400),
 
   // `job create-platform-admin` で作る運営アカウントのメールアドレス（検証・本番環境の立ち上げ用）

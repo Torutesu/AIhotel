@@ -8,7 +8,7 @@ import { recomputeForecastService } from '../services/forecast/forecastService.j
 import { purgeExpiredRefreshTokensService } from '../services/authService.js'
 import { purgeExpiredTrialsService } from '../services/trialsService.js'
 import { purgeOldAuditLogsService } from '../services/auditService.js'
-import { purgeOldIntegrationRunsService } from '../services/integrationRunService.js'
+import { purgeOldIntegrationAlertsService, purgeOldIntegrationRunsService } from '../services/integrationRunService.js'
 import { evaluateAlertsService } from '../services/alertRulesService.js'
 import { checkDataFreshnessService } from '../services/dataFreshnessService.js'
 import { config } from '../lib/config.js'
@@ -163,12 +163,14 @@ export async function runDailyJob(): Promise<{ succeeded: number; failed: number
     }
   }
 
-  // 保持期間を過ぎた受信の記録の削除（#141。INTEGRATION_RUN_RETENTION_DAYS、既定400日）
+  // 保持期間を過ぎた受信の記録と失敗アラートの削除（#141。INTEGRATION_RUN_RETENTION_DAYS、既定400日）
   let purgedIntegrationRuns = 0
+  let purgedIntegrationAlerts = 0
   try {
     purgedIntegrationRuns = (await purgeOldIntegrationRunsService(config.INTEGRATION_RUN_RETENTION_DAYS)).deleted
+    purgedIntegrationAlerts = (await purgeOldIntegrationAlertsService(config.INTEGRATION_RUN_RETENTION_DAYS)).deleted
   } catch (error) {
-    logger.error({ err: error }, '保持期間を過ぎた受信の記録の削除に失敗しました')
+    logger.error({ err: error }, '保持期間を過ぎた受信の記録・失敗アラートの削除に失敗しました')
   }
 
   const failed = results.filter((r) => r.error).length
@@ -183,6 +185,7 @@ export async function runDailyJob(): Promise<{ succeeded: number; failed: number
       purgedTrials,
       purgedAuditLogs,
       purgedIntegrationRuns,
+      purgedIntegrationAlerts,
       aiComments: aiClient ? { failed: aiCommentFailures } : 'disabled',
       failures: results.filter((r) => r.error).map((r) => ({ hotelId: r.hotelId, error: r.error })),
     },
