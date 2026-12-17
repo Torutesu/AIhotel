@@ -8,6 +8,7 @@ import { NotFoundError } from '../middlewares/errorHandler.js'
 import { APP_NAME, APP_NAME_EN } from '../lib/brand.js'
 import { DEFAULT_WEEKEND_DAYS, monthRange, todayJst } from '../lib/date.js'
 import { loadSellableRooms } from './capacity.js'
+import { logger } from '../utils/logger.js'
 
 // 月次レポート生成（F-REP-01: Excel / F-REP-02: PDF）。
 // DailyData / MonthlyBudget / MonthlyLandingSimulation を集計し、
@@ -398,16 +399,25 @@ export async function getMonthlyReportService(
       `${dataVersionKey(latest._max.updatedAt, budget?.updatedAt, hotelRow?.updatedAt, closures._max.updatedAt)}-c${closures._count._all}`
     )
 
-    if (await storage.exists(key)) {
-      const buffer = await storage.get(key)
-      return { buffer, contentType, filename }
+    try {
+      if (await storage.exists(key)) {
+        const buffer = await storage.get(key)
+        return { buffer, contentType, filename }
+      }
+    } catch (error) {
+      // キャッシュは速さだけのため。保存先の障害で、今作れるレポートまで落とさない
+      logger.warn({ err: error, hotelId, key }, 'レポートのキャッシュを読めませんでした（作り直して返します）')
     }
   }
 
   const data = await buildMonthlyReportData(hotelId, year, month)
   const buffer = format === 'csv' ? generateReportCsv(data.hotelName, [{ year, month, ...data.summary }], data.dailyRows) : format === 'excel' ? await generateExcelReport(data) : await generatePdfReport(data)
   if (key) {
-    await storage.put(key, buffer, contentType)
+    try {
+      await storage.put(key, buffer, contentType)
+    } catch (error) {
+      logger.warn({ err: error, hotelId, key }, 'レポートのキャッシュを保存できませんでした（本文は返します）')
+    }
   }
 
   return { buffer, contentType, filename }
