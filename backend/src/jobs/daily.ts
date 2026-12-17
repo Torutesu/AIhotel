@@ -16,6 +16,7 @@ import { loadStoredHolidays } from '../services/externalSignals/holidays.js'
 import { createAgentClient } from '../services/externalSignals/agent/collect.js'
 import { generateAiCommentsForHotel } from '../services/aiComments/generate.js'
 import { generateAnalysisInsightsForHotel } from '../services/aiComments/analysis.js'
+import { runWithScheduledJobLock } from '../services/scheduledJobLockService.js'
 
 // 日次バッチ（N-5）。開発時は `pnpm --filter backend job:daily`、
 // 本番コンテナ（devDependencies を含まない）では `node dist/jobs/daily.js` で実行する。
@@ -192,8 +193,9 @@ export async function runDailyJob(): Promise<{ succeeded: number; failed: number
   return { succeeded, failed }
 }
 
-runDailyJob()
-  .then(({ failed }) => {
+runWithScheduledJobLock('daily', () => runDailyJob(), 6 * 60 * 60 * 1000)
+  .then((outcome) => {
+    const failed = outcome.status === 'completed' ? outcome.result.failed : 0
     process.exitCode = failed > 0 ? 1 : 0
   })
   .catch((error) => {

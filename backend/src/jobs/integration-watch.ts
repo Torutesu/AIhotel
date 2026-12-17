@@ -2,6 +2,7 @@ import { logger } from '../utils/logger.js'
 import { disconnectDatabase } from '../services/healthService.js'
 import { checkStaleIntegrationsService } from '../services/integrationRunService.js'
 import { config } from '../lib/config.js'
+import { runWithScheduledJobLock } from '../services/scheduledJobLockService.js'
 
 // 受信の監視（#141・#144）。開発時は `pnpm --filter backend job:integration-watch`、
 // 本番コンテナでは `job integration-watch`。スケジューラから1時間ごとに呼ぶ。
@@ -20,7 +21,7 @@ export async function runIntegrationWatchJob() {
   return result
 }
 
-runIntegrationWatchJob()
+runWithScheduledJobLock('integration-watch', () => runIntegrationWatchJob(), 55 * 60 * 1000)
   .then(() => {
     process.exitCode = 0
   })
