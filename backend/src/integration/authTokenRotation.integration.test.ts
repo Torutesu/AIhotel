@@ -286,6 +286,7 @@ describeIntegration('リフレッシュトークンの回転と再利用検知�
         tokenHash: `${PREFIX}-expired-hash`,
         userId,
         tenantId: TENANT,
+        sessionId: '00000000-0000-4000-8000-000000000001',
         expiresAt: new Date(Date.now() - 60_000),
       },
     })
