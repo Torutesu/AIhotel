@@ -161,7 +161,9 @@ describeIntegration('アカウント運用（#89）', () => {
         .send({ currentPassword: temporary, newPassword: 'Operator99!' })
       expect(changed.status).toBe(200)
       expect(changed.body.data.user.mustChangePassword).toBe(false)
-      expect((await request(app).get('/api/v1/hotels').set(auth(token))).status).toBe(200)
+      expect((await request(app).get('/api/v1/hotels').set(auth(token))).status).toBe(401)
+      const renewedToken = changed.body.data.tokens.accessToken as string
+      expect((await request(app).get('/api/v1/hotels').set(auth(renewedToken))).status).toBe(200)
     })
   })
 
@@ -261,7 +263,9 @@ describeIntegration('アカウント運用（#89）', () => {
         .send({ currentPassword: PASSWORD, newPassword: 'Renewed123!' })
       expect(changed.status, JSON.stringify(changed.body)).toBe(200)
       expect(changed.body.data.user.mustChangePassword).toBe(false)
-      expect((await request(app).get('/api/v1/hotels').set(auth(token))).status).toBe(200)
+      expect((await request(app).get('/api/v1/hotels').set(auth(token))).status).toBe(401)
+      const renewedToken = changed.body.data.tokens.accessToken as string
+      expect((await request(app).get('/api/v1/hotels').set(auth(renewedToken))).status).toBe(200)
       const after = await prisma.user.findUniqueOrThrow({ where: { email } })
       expect(Date.now() - after.passwordChangedAt.getTime()).toBeLessThan(60_000)
     })

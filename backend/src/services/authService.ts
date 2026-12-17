@@ -194,7 +194,11 @@ function assertTenantCanRefresh(
  * ロール・所属は常にこの戻り値（DB の値）を正とし、トークンの中身は信用しない。
  * 主キー検索＋テナントの結合1回なので、1リクエストあたりのコストは小さい。
  */
-export async function resolveAuthSubjectService(userId: string, clientIp?: string): Promise<{
+export async function resolveAuthSubjectService(
+  userId: string,
+  clientIp: string | undefined,
+  tokenPasswordChangedAt: number
+): Promise<{
   userId: string
   email: string
   role: UserRole
@@ -222,6 +226,9 @@ export async function resolveAuthSubjectService(userId: string, clientIp?: strin
     },
   })
   if (!user || !user.isActive) return null
+  // パスワードを変えると、以前のパスワードで発行したアクセストークンはすぐ使えないようにする。
+  // 期限切れの検査などで変更時刻を過去へ補正しただけではパスワードそのものが変わらないため、後ろへ進んだときだけ無効にする
+  if (tokenPasswordChangedAt < user.passwordChangedAt.getTime()) return null
   // テナントに属するユーザーは、テナントが停止されていれば使えない（運営は tenant を持たない）
   if (user.tenant && !user.tenant.isActive) return null
   // トライアルの期限を過ぎたテナントも同じ扱い（利用中でも次のリクエストから 401 になる）
@@ -834,21 +841,22 @@ export async function changePasswordService(
   }
 
   const hashed = await hashPassword(input.newPassword)
-  const tokens = generateTokenPair(user)
-  const updated = await prisma.$transaction(async (tx) => {
+  const { updated, tokens } = await prisma.$transaction(async (tx) => {
     if (user.tenantId) await lockTenantForSessionMutation(tx, user.tenantId)
     await replacePassword(tx, user, { password: hashed, mustChangePassword: false, passwordChangedAt: new Date() })
     const next = await tx.user.findUniqueOrThrow({ where: { id: user.id } })
+    // 新しいアクセストークンには変更後の時刻を入れる。変更前の時刻で発行すると自分の変更で無効になる
+    const nextTokens = generateTokenPair(next)
     await tx.refreshToken.deleteMany({ where: { userId: user.id } })
     await tx.refreshToken.create({
       data: {
-        tokenHash: hashToken(tokens.refreshToken),
+        tokenHash: hashToken(nextTokens.refreshToken),
         userId: user.id,
         tenantId: user.tenantId,
         expiresAt: getRefreshTokenExpiry(),
       },
     })
-    return next
+    return { updated: next, tokens: nextTokens }
   })
 
   await writeAuditLog({

@@ -316,6 +316,38 @@ describeIntegration('無効化・降格・テナント停止の即時反映（#7
     expect(loggedIn.body.error).toBe('メールアドレスまたはパスワードが正しくありません')
   })
 
+  it('パスワードを変えた直後から、以前のアクセストークンが 401 になる', async () => {
+    const email = `${PREFIX}-password@example.com`
+    const user = await prisma.user.create({
+      data: {
+        email,
+        password: await bcrypt.hash(PASSWORD, 10),
+        name: '失効テストパスワード',
+        role: 'MANAGER',
+        tenantId: TENANT,
+        hotelId: HOTEL,
+      },
+    })
+    try {
+      const loggedIn = await request(app).post('/api/v1/auth/login').send({ email, password: PASSWORD })
+      expect(loggedIn.status, JSON.stringify(loggedIn.body)).toBe(200)
+      const oldAccessToken = loggedIn.body.data.tokens.accessToken as string
+      expect((await getMe(oldAccessToken)).status).toBe(200)
+
+      const changed = await request(app)
+        .put('/api/v1/auth/password')
+        .set('Authorization', `Bearer ${oldAccessToken}`)
+        .send({ currentPassword: PASSWORD, newPassword: 'Changed1234!' })
+      expect(changed.status, JSON.stringify(changed.body)).toBe(200)
+
+      expect((await getMe(oldAccessToken)).status).toBe(401)
+      const newAccessToken = changed.body.data.tokens.accessToken as string
+      expect((await getMe(newAccessToken)).status).toBe(200)
+    } finally {
+      await prisma.user.deleteMany({ where: { id: user.id } })
+    }
+  })
+
   describe('アカウント単位のロックアウト', () => {
     function attempt(password: string) {
       return request(app).post('/api/v1/auth/login').send({ email: MANAGER_EMAIL, password })

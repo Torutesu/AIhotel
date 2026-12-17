@@ -18,6 +18,7 @@ const sampleUser = {
   role: 'ADMIN' as const,
   tenantId: 'tenant_123',
   hotelId: 'hotel_123',
+  passwordChangedAt: new Date('2026-12-08T00:00:00Z'),
 }
 
 describe('hashPassword / verifyPassword', () => {
@@ -47,6 +48,7 @@ describe('generateAccessToken / verifyAccessToken', () => {
     expect(decoded.role).toBe(sampleUser.role)
     expect(decoded.tenantId).toBe(sampleUser.tenantId)
     expect(decoded.hotelId).toBe(sampleUser.hotelId)
+    expect(decoded.passwordChangedAt).toBe(sampleUser.passwordChangedAt.getTime())
   })
 
   it('改ざんされたトークンは検証に失敗する', () => {
@@ -78,6 +80,14 @@ describe('generateAccessToken / verifyAccessToken', () => {
       'test-jwt-secret-please-ignore-0123456789abcdef'
     )
     expect(() => verifyAccessToken(legacy)).toThrow('無効なトークンです')
+  })
+
+  it('パスワード変更時刻の無いアクセストークンは拒否する', () => {
+    const withoutPasswordStamp = jwt.sign(
+      { userId: sampleUser.id, email: sampleUser.email, role: sampleUser.role, type: 'access' },
+      'test-jwt-secret-please-ignore-0123456789abcdef'
+    )
+    expect(() => verifyAccessToken(withoutPasswordStamp)).toThrow('無効なトークンです')
   })
 })
 
