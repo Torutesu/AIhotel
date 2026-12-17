@@ -5,6 +5,8 @@
 
 export interface BrowserPage {
   goto(url: string, options?: { waitUntil?: 'load' | 'domcontentloaded' | 'networkidle'; timeout?: number }): Promise<unknown>
+  /** リダイレクトを辿ったあとの現在の URL（遷移先が取得元かを確かめる） */
+  url(): string
   content(): Promise<string>
   close(): Promise<void>
 }

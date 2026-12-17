@@ -49,12 +49,18 @@ function fakeClock() {
 
 function fakeFetch(routes: Record<string, Array<{ status: number; body?: string; headers?: Record<string, string> }>>) {
   const calls: string[] = []
-  const impl = (async (url: string | URL) => {
+  const impl = (async (url: string | URL, init?: RequestInit) => {
     const key = String(url)
     calls.push(key)
     const queue = routes[key]
     const next = queue?.length ? (queue.length > 1 ? queue.shift()! : queue[0]) : { status: 404 }
-    return new Response(next.body ?? '', { status: next.status, headers: next.headers })
+    const response = new Response(next.body ?? '', { status: next.status, headers: next.headers })
+    // 実際の fetch と同じく、redirect: manual でなければ 3xx を辿る（テストでも同じ挙動にする）
+    const location = response.headers.get('location')
+    if ([301, 302, 303, 307, 308].includes(response.status) && location && init?.redirect !== 'manual') {
+      return impl(new URL(location, key), init)
+    }
+    return response
   }) as unknown as typeof fetch
   return { impl, calls }
 }
@@ -85,6 +91,48 @@ describe('PoliteFetcher', () => {
     const f = new PoliteFetcher({ userAgent: UA, minIntervalMs: 1000, fetchImpl: impl, sleep: clock.sleep, now: clock.now })
     await expect(f.getText('https://down.example/x')).rejects.toBeInstanceOf(RobotsDisallowedError)
     expect(await f.getText('https://none.example/x')).toBe('ok')
+  })
+
+  it('robots.txt のリダイレクトでも別のホストへは行かない', async () => {
+    const clock = fakeClock()
+    const { impl, calls } = fakeFetch({
+      'https://a.example/robots.txt': [{ status: 302, headers: { location: 'http://169.254.169.254/latest/meta-data' } }],
+      'http://169.254.169.254/latest/meta-data': [{ status: 200, body: 'User-agent: *' }],
+    })
+    const f = new PoliteFetcher({ userAgent: UA, minIntervalMs: 1000, fetchImpl: impl, sleep: clock.sleep, now: clock.now })
+
+    await expect(f.getText('https://a.example/hotel')).rejects.toBeInstanceOf(RobotsDisallowedError)
+    expect(calls).not.toContain('http://169.254.169.254/latest/meta-data')
+  })
+
+  it('リダイレクトで別のホスト・http に移ったときは本文を読まない', async () => {
+    const clock = fakeClock()
+    const { impl, calls } = fakeFetch({
+      'https://a.example/robots.txt': [{ status: 200, body: 'User-agent: *' }],
+      'https://a.example/hotel': [{ status: 302, headers: { location: 'http://169.254.169.254/latest/meta-data' } }],
+      'http://169.254.169.254/latest/meta-data': [{ status: 200, body: 'internal-metadata' }],
+    })
+    const f = new PoliteFetcher({ userAgent: UA, minIntervalMs: 1000, fetchImpl: impl, sleep: clock.sleep, now: clock.now })
+
+    await expect(f.getText('https://a.example/hotel')).rejects.toThrow('リダイレクト先')
+    expect(calls).not.toContain('http://169.254.169.254/latest/meta-data')
+  })
+
+  it('同じ origin への相対リダイレクトは辿り、redirect 先の robots.txt も確かめる', async () => {
+    const clock = fakeClock()
+    const { impl, calls } = fakeFetch({
+      'https://a.example/robots.txt': [{ status: 200, body: 'User-agent: *\nDisallow: /ng' }],
+      'https://a.example/move': [{ status: 302, headers: { location: '/next?x=1' } }],
+      'https://a.example/next?x=1': [{ status: 200, body: 'ok' }],
+      'https://a.example/blocked-move': [{ status: 302, headers: { location: '/ng/x' } }],
+      'https://a.example/ng/x': [{ status: 200, body: 'forbidden' }],
+    })
+    const f = new PoliteFetcher({ userAgent: UA, minIntervalMs: 1000, fetchImpl: impl, sleep: clock.sleep, now: clock.now })
+
+    expect(await f.getText('https://a.example/move')).toBe('ok')
+    expect(calls).toEqual(['https://a.example/robots.txt', 'https://a.example/move', 'https://a.example/next?x=1'])
+    await expect(f.getText('https://a.example/blocked-move')).rejects.toBeInstanceOf(RobotsDisallowedError)
+    expect(calls).not.toContain('https://a.example/ng/x')
   })
 
   it('429 は Retry-After だけ待って再試行し、回数を超えたら例外', async () => {
