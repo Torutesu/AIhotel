@@ -70,7 +70,7 @@ export function toRoomTypeDay<
 >(
   day: T,
   ctx: {
-    /** このタイプの室数 */
+    /** その日に販売できるこのタイプの室数（販売停止を引いた数。停止が無いときはタイプの室数） */
     count: number
     /** ホテルの客室数（AI の予測稼働率から室数を出す） */
     hotelRooms: number

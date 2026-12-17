@@ -127,7 +127,7 @@ describeIntegration('在庫表', () => {
       .set('Authorization', `Bearer ${token}`)
     expect(res.status, JSON.stringify(res.body)).toBe(200)
     const d1 = res.body.data.calendar.find((d: { date: string }) => d.date === iso(target))
-    expect(d1).toMatchObject({ onHandRooms: 15, currentOccupancy: 0.5, onHandAdr: 4000, currentRevenue: 60000 }) // 1件 20,000円 × 3件 ÷ 15室
+    expect(d1).toMatchObject({ onHandRooms: 15, currentOccupancy: 0.536, onHandAdr: 4000, currentRevenue: 60000, availableRooms: 28 }) // 故障2室を除く28室が分母。1件 20,000円 × 3件 ÷ 15室
   })
 
   it('セグメント別クロス分析と、その設定の保存（本人の分）', async () => {

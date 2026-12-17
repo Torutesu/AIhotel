@@ -3,7 +3,7 @@ import { ApiError, NotFoundError } from '../middlewares/errorHandler.js'
 import { addUtcDays, monthRange, todayJst } from '../lib/date.js'
 import {maxOf, median, minOf} from '../lib/stats.js'
 import { loadMonthContext } from './dayContextService.js'
-import { loadSellableRooms, sellableRoomNights } from './capacity.js'
+import { loadRoomClosures, loadSellableRooms, sellableRoomNights } from './capacity.js'
 import { loadOnHandRevenue } from './onHandRevenue.js'
 import { buildDayTypeTimeline } from './forecast/dayType.js'
 import { leadDaysBetween, otbAtLead } from './forecast/pace.js'
@@ -51,7 +51,7 @@ export async function getPricingCalendarService(hotelId: string, year: number, m
   const { start, end } = monthRange(year, month)
 
   const today = todayJst()
-  const [recommendations, dailyData, priceRanks, competitorPrices, context, dayTypeModel, typeQueries, sellableOf, onHandRevenue, dayClasses] = await Promise.all([
+  const [recommendations, dailyData, priceRanks, competitorPrices, context, dayTypeModel, typeQueries, sellableOf, onHandRevenue, dayClasses, roomClosures] = await Promise.all([
     prisma.aiPriceRecommendation.findMany({
       where: { hotelId, date: { gte: start, lt: end }, roomTypeId: null },
       orderBy: { date: 'asc' },
@@ -81,9 +81,20 @@ export async function getPricingCalendarService(hotelId: string, year: number, m
     loadOnHandRevenue(hotelId, start > today ? start : today, end, hotel.compCountsAsSold),
     // ホテルが指定した休前日・休日・平日（月末の祝前日の判定に翌月1日も読む）
     loadDayClassOverrides(hotelId, start, end),
+    // タイプ別の販売可能室数にも同じ販売停止を使う（loadSellableRooms の中でもホテル全体用に読む）
+    loadRoomClosures(hotelId, start, end),
   ])
 
   const totalRooms = hotel.totalRooms
+  const typeSellableRooms = (typeId: string, total: number, dateKey: string) => {
+    // ホテル全体の販売停止はどのタイプの部屋か決められないので、タイプ別の分母には入れない
+    // （在庫表のタイプ別の故障部屋と同じ扱い。全体の分はホテル全体の販売可能室数にだけ入る）
+    const t = new Date(`${dateKey}T00:00:00Z`).getTime()
+    const closed = roomClosures
+      .filter((c) => c.roomTypeId === typeId && c.startDate.getTime() <= t && t <= c.endDate.getTime())
+      .reduce((sum, c) => sum + c.rooms, 0)
+    return Math.max(0, total - closed)
+  }
   const rankByNumber = new Map(priceRanks.map((r) => [r.rank, r]))
   const actualByDate = new Map(dailyData.map((d) => [d.date.toISOString().slice(0, 10), d]))
 
@@ -189,11 +200,17 @@ export async function getPricingCalendarService(hotelId: string, year: number, m
     const [, totals, types] = typeQueries
     const count = types.reduce((sum, t) => sum + t.count, 0)
     const mixes = types.filter(t => t.count > 0).map(t => ({
+      id: t.id,
       count: t.count, hotelRooms: totalRooms, actual: null,
       mix: roomTypeMixFrom(totals.map(v => ({roomTypeId:v.roomTypeId,soldRooms:v._sum.soldRooms ?? 0,revenue:v._sum.revenue ?? 0})), t.id, count > 0 ? t.count / count : 0),
     }))
     return { hotelId, year, month, totalRooms, maxRank, roomType: null,
-      calendar: calendar.map(day => ({ ...day, demandLevel: highestDemandAlert(mixes.map(ctx => toRoomTypeDay(day, ctx).demandLevel)) })) }
+      calendar: calendar.map(day => ({
+        ...day,
+        demandLevel: highestDemandAlert(mixes.map(ctx =>
+          toRoomTypeDay(day, { ...ctx, count: typeSellableRooms(ctx.id, ctx.count, day.date) }).demandLevel
+        )),
+      })) }
   }
 
   const [typeActuals, mixTotals, activeTypes] = typeQueries
@@ -221,15 +238,16 @@ export async function getPricingCalendarService(hotelId: string, year: number, m
     totalRooms: roomType.count,
     maxRank,
     roomType: { id: roomType.id, name: roomType.name, count: roomType.count },
-    calendar: calendar.map((day) =>
-      toRoomTypeDay(day, {
-        count: roomType.count,
+    calendar: calendar.map((day) => {
+      const sellable = typeSellableRooms(roomType.id, roomType.count, day.date)
+      return toRoomTypeDay({ ...day, availableRooms: sellable }, {
+        count: sellable,
         hotelRooms: totalRooms,
         mix,
         actual: typeActualByDate.get(day.date) ?? null,
         onHand: typeActualByDate.has(day.date) ? null : typeOnHandOf(day.date),
       })
-    ),
+    }),
   }
 }
 
