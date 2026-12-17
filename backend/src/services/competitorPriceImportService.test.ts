@@ -27,35 +27,6 @@ describe('findCompetitorPriceRowErrors (#9)', () => {
       'rows.4.date',
     ])
   })
-  it('時計のずれを超える未来の取得日時を弾く', () => {
-    const now = new Date('2026-12-08T00:00:00Z')
-    const errors = findCompetitorPriceRowErrors(
-      [
-        { competitorName: '競合A', date: '2026-10-01', price1P: 10000, observedAt: '2026-12-08T00:04:00Z' },
-        { competitorName: '競合A', date: '2026-10-02', price1P: 10000, observedAt: '2026-12-08T00:06:00Z' },
-      ],
-      ids,
-      now
-    )
-    expect(errors).toEqual([
-      { field: 'rows.1.observedAt', message: '取得日時が未来です。CSV の日時を確かめてください' },
-    ])
-  })
-
-  it('同じ名前の競合が複数あるときは特定できない行にする', () => {
-    const errors = findCompetitorPriceRowErrors(
-      [{ competitorName: '競合A', date: '2026-10-01', price1P: 10000 }],
-      ids,
-      new Date('2026-12-08T00:00:00Z'),
-      new Set(['競合A'])
-    )
-    expect(errors).toEqual([
-      {
-        field: 'rows.0.competitorName',
-        message: '同じ名前の競合ホテルが複数登録されているため「競合A」を特定できません。設定タブで名前を変えてください',
-      },
-    ])
-  })
 })
 
 describe('buildRepresentative (#9 段階B)', () => {

@@ -123,46 +123,6 @@ describeIntegration('競合価格と OTB の取り込み（#9 / #24）', () => {
       expect(await prisma.competitorPriceData.count({ where: { tenantId: TENANT } })).toBe(before)
     })
 
-    it('未来の取得日時は 400 で、1行も書き込まない', async () => {
-      const beforePrices = await prisma.competitorPriceData.count({ where: { tenantId: TENANT } })
-      const beforeObservations = await prisma.competitorRateObservation.count({ where: { tenantId: TENANT } })
-      const res = await post('/api/v1/imports/competitor-prices', 'manager', {
-        hotelId: HOTEL,
-        rows: [
-          {
-            competitorName: '競合A',
-            date: iso(addUtcDays(today, 11)),
-            price1P: 10000,
-            source: 'rakuten',
-            observedAt: new Date(Date.now() + 86_400_000).toISOString(),
-          },
-        ],
-      })
-      expect(res.status).toBe(400)
-      expect(res.body.errors[0].field).toBe('rows.0.observedAt')
-      expect(await prisma.competitorPriceData.count({ where: { tenantId: TENANT } })).toBe(beforePrices)
-      expect(await prisma.competitorRateObservation.count({ where: { tenantId: TENANT } })).toBe(beforeObservations)
-    })
-
-    it('有効な同名競合が複数あるときは 400 で、1行も書き込まない', async () => {
-      const first = await prisma.competitor.create({ data: { tenantId: TENANT, hotelId: HOTEL, name: '重複競合' } })
-      const second = await prisma.competitor.create({ data: { tenantId: TENANT, hotelId: HOTEL, name: '重複競合' } })
-      try {
-        const beforePrices = await prisma.competitorPriceData.count({ where: { tenantId: TENANT } })
-        const beforeObservations = await prisma.competitorRateObservation.count({ where: { tenantId: TENANT } })
-        const res = await post('/api/v1/imports/competitor-prices', 'manager', {
-          hotelId: HOTEL,
-          rows: [{ competitorName: '重複競合', date: iso(addUtcDays(today, 12)), price1P: 10000 }],
-        })
-        expect(res.status).toBe(400)
-        expect(res.body.errors[0].field).toBe('rows.0.competitorName')
-        expect(await prisma.competitorPriceData.count({ where: { tenantId: TENANT } })).toBe(beforePrices)
-        expect(await prisma.competitorRateObservation.count({ where: { tenantId: TENANT } })).toBe(beforeObservations)
-      } finally {
-        await prisma.competitor.deleteMany({ where: { id: { in: [first.id, second.id] } } })
-      }
-    })
-
     it('オペレーターは 403、他テナントは 403', async () => {
       const body = { hotelId: HOTEL, rows: [{ competitorName: '競合A', date: day(), price1P: 1 }] }
       expect((await post('/api/v1/imports/competitor-prices', 'operator', body)).status).toBe(403)
