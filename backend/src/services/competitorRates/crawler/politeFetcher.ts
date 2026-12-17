@@ -1,5 +1,6 @@
 import { ALLOW_ALL, DISALLOW_ALL, isAllowed, parseRobotsTxt, type RobotsRules } from './robots.js'
 import { decodeHtml, detectBlock, SiteBlockedError } from './pageSignals.js'
+import { assertPublicCrawlUrl, BlockedCrawlAddressError, crawlFetch } from './egress.js'
 
 // 競合サイトを巡回するときの HTTP（D-13 — 自前巡回の基盤）。types.ts の約束（robots.txt の尊重・数秒おき）をここで守る。
 // - サイトごとに robots.txt を読み（24時間キャッシュ）、禁止されたパスは取りに行かない（RobotsDisallowedError）
@@ -59,13 +60,15 @@ export class PoliteFetcher {
   private readonly random: () => number
 
   constructor(private readonly options: PoliteFetcherOptions) {
-    this.fetchImpl = options.fetchImpl ?? fetch
+    this.fetchImpl = options.fetchImpl ?? crawlFetch
     this.sleep = options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)))
     this.now = options.now ?? Date.now
     this.random = options.random ?? Math.random
   }
 
   private async rawRequest(url: string, init: RequestInit = {}): Promise<Response> {
+    // テストで fetch を差し替えたときも、IP 直指定の社内アドレスには robots.txt すら送らない
+    assertPublicCrawlUrl(url)
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), this.options.timeoutMs ?? 30_000)
     try {
@@ -104,7 +107,9 @@ export class PoliteFetcher {
       // 3xx を最後まで辿れなかったときも、分からないまま許可にはしない
       else if ((res.status >= 300 && res.status < 400) || res.status >= 500 || res.status === 401 || res.status === 403) rules = DISALLOW_ALL
       else rules = ALLOW_ALL
-    } catch {
+    } catch (error) {
+      // 社内アドレスを明示的に拒否した例外は「取れない」と混ぜず、設定側が分かる形で返す
+      if (error instanceof BlockedCrawlAddressError) throw error
       rules = DISALLOW_ALL
     }
     this.robots.set(origin, { rules, fetchedAt: this.now() })

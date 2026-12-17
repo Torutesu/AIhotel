@@ -118,6 +118,18 @@ describe('PoliteFetcher', () => {
     expect(calls).not.toContain('http://169.254.169.254/latest/meta-data')
   })
 
+  it('最初のURLが社内ネットワークなら robots.txt も取りに行かない', async () => {
+    const clock = fakeClock()
+    const { impl, calls } = fakeFetch({
+      'http://169.254.169.254/robots.txt': [{ status: 404 }],
+      'http://169.254.169.254/latest/meta-data': [{ status: 200, body: 'internal-metadata' }],
+    })
+    const f = new PoliteFetcher({ userAgent: UA, minIntervalMs: 1000, fetchImpl: impl, sleep: clock.sleep, now: clock.now })
+
+    await expect(f.getText('http://169.254.169.254/latest/meta-data')).rejects.toThrow('社内ネットワーク')
+    expect(calls).toEqual([])
+  })
+
   it('同じ origin への相対リダイレクトは辿り、redirect 先の robots.txt も確かめる', async () => {
     const clock = fakeClock()
     const { impl, calls } = fakeFetch({
