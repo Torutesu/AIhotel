@@ -1,7 +1,7 @@
 // @ts-check
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, writeFile, readdir, rm } from 'node:fs/promises'
+import { mkdtemp, writeFile, readdir, rm, utimes } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createApi, ApiError } from '../src/api.mjs'
@@ -172,6 +172,41 @@ test('二重起動を防ぐ', async () => {
   assert.equal(await acquireLock(join(root, 'agent.lock')), null)
   await release()
   assert.ok(await acquireLock(join(root, 'agent.lock')))
+  await rm(root, { recursive: true, force: true })
+})
+
+test('古い実行の解放は取り直したロックを消さない', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'revst-lock-owner-'))
+  const path = join(root, 'agent.lock')
+  const first = await acquireLock(path)
+  assert.ok(first)
+
+  // 長時間の実行が切り離され、別の実行がロックを取り直した状態を作る
+  await rm(path, { force: true })
+  const second = await acquireLock(path)
+  assert.ok(second)
+
+  await first()
+  assert.equal(await acquireLock(path), null)
+  await second()
+  const third = await acquireLock(path)
+  assert.ok(third)
+  await third()
+  await rm(root, { recursive: true, force: true })
+})
+
+test('作りかけのロックは壊れたファイルと取り違えない', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'revst-lock-birth-'))
+  const path = join(root, 'agent.lock')
+  await writeFile(path, '')
+
+  assert.equal(await acquireLock(path), null)
+
+  const old = new Date(Date.now() - 10_000)
+  await utimes(path, old, old)
+  const release = await acquireLock(path)
+  assert.ok(release)
+  await release()
   await rm(root, { recursive: true, force: true })
 })
 
