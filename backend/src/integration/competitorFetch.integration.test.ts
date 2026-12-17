@@ -278,6 +278,39 @@ describeIntegration('競合価格の定期取得（#9 段階B）', () => {
     await prisma.competitorFetchRun.deleteMany({ where: { id: recentRun.id } })
   })
 
+  it('保持期間を過ぎた観測値だけを消し、新しい観測値は残す', async () => {
+    const now = new Date('2026-12-08T00:00:00Z')
+    const oldObservation = await prisma.competitorRateObservation.create({
+      data: {
+        tenantId: TENANT,
+        competitorId: competitorA,
+        stayDate: today,
+        source: 'purge-test',
+        price1P: 12000,
+        observedAt: new Date(now.getTime() - 31 * 86_400_000),
+      },
+    })
+    const recentObservation = await prisma.competitorRateObservation.create({
+      data: {
+        tenantId: TENANT,
+        competitorId: competitorA,
+        stayDate: today,
+        source: 'purge-test',
+        price1P: 13000,
+        observedAt: new Date(now.getTime() - 86_400_000),
+      },
+    })
+
+    const { purgeOldCompetitorRateObservationsService } = await import('../services/competitorRates/fetchService.js')
+    const expiredBefore = await prisma.competitorRateObservation.count({
+      where: { observedAt: { lt: new Date(now.getTime() - 30 * 86_400_000) } },
+    })
+    await expect(purgeOldCompetitorRateObservationsService(now)).resolves.toEqual({ deleted: expiredBefore })
+    expect(await prisma.competitorRateObservation.findUnique({ where: { id: oldObservation.id } })).toBeNull()
+    expect(await prisma.competitorRateObservation.findUnique({ where: { id: recentObservation.id } })).not.toBeNull()
+    await prisma.competitorRateObservation.deleteMany({ where: { id: recentObservation.id } })
+  })
+
   // ジョブ全体（全ホテルが対象）は、他のテナントのデータに実行記録を作らないよう、取得元が空の場合だけを確かめる
   it('取得元が登録されていなければ何もしない', async () => {
     expect(await runCompetitorPricesJob([])).toEqual({ succeeded: 0, failed: 0 })

@@ -9,7 +9,7 @@ import { purgeExpiredRefreshTokensService } from '../services/authService.js'
 import { purgeExpiredTrialsService } from '../services/trialsService.js'
 import { purgeOldAuditLogsService } from '../services/auditService.js'
 import { purgeOldIntegrationRunsService } from '../services/integrationRunService.js'
-import { purgeOldCompetitorFetchRunsService } from '../services/competitorRates/fetchService.js'
+import { purgeOldCompetitorFetchRunsService, purgeOldCompetitorRateObservationsService } from '../services/competitorRates/fetchService.js'
 import { evaluateAlertsService } from '../services/alertRulesService.js'
 import { checkDataFreshnessService } from '../services/dataFreshnessService.js'
 import { config } from '../lib/config.js'
@@ -172,7 +172,14 @@ export async function runDailyJob(): Promise<{ succeeded: number; failed: number
     logger.error({ err: error }, '保持期間を過ぎた受信の記録の削除に失敗しました')
   }
 
-  // 競合価格の観測値ではなく、実行の記録だけを保持期間で消す
+  // 競合価格の生の観測値は30日、実行の記録は400日で消す。実行記録の削除で残っている観測値の runId を
+  // 書き換えなくて済むよう、先に観測値を消す
+  let purgedCompetitorRateObservations = 0
+  try {
+    purgedCompetitorRateObservations = (await purgeOldCompetitorRateObservationsService()).deleted
+  } catch (error) {
+    logger.error({ err: error }, '保持期間を過ぎた競合価格の観測値の削除に失敗しました')
+  }
   let purgedCompetitorFetchRuns = 0
   try {
     purgedCompetitorFetchRuns = (await purgeOldCompetitorFetchRunsService()).deleted
@@ -192,6 +199,7 @@ export async function runDailyJob(): Promise<{ succeeded: number; failed: number
       purgedTrials,
       purgedAuditLogs,
       purgedIntegrationRuns,
+      purgedCompetitorRateObservations,
       purgedCompetitorFetchRuns,
       aiComments: aiClient ? { failed: aiCommentFailures } : 'disabled',
       failures: results.filter((r) => r.error).map((r) => ({ hotelId: r.hotelId, error: r.error })),
