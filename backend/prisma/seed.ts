@@ -82,9 +82,12 @@ async function main() {
     lockedUntil: null,
     sessionVersion: { increment: 1 },
   }
+  const seedLoginEmails = [...users.map((u) => u.email), 'platform@example.com']
   await prisma.passwordHistory.deleteMany({
-    where: { user: { email: { in: [...users.map((u) => u.email), 'platform@example.com'] } } },
+    where: { user: { email: { in: seedLoginEmails } } },
   })
+  // 公開している開発用パスワードへ戻すため、以前のセッションも残さない
+  await prisma.refreshToken.deleteMany({ where: { user: { email: { in: seedLoginEmails } } } })
   for (const u of users) {
     await prisma.user.upsert({
       where: { email: u.email },
