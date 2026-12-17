@@ -57,18 +57,20 @@ export function assertEventDateRange(
  * 更新前の値も返し、呼び出し側が監査ログの oldValue に使う（S-6）
  */
 export async function updateEventService(id: string, hotelId: string, data: UpdateEventInput) {
-  const existing = await prisma.event.findFirst({ where: { id, hotelId } })
-  if (!existing) throw new NotFoundError('イベント')
+  return prisma.$transaction(async (tx) => {
+    // 開始日だけ・終了日だけの更新が同時に来ても、古い行で期間を検査しないよう、
+    // 読む前に同じ行をロックする。ロック後の値で検査すれば、後から来た側は逆転する更新を 400 にできる
+    const locked = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT "id" FROM "Event" WHERE "id" = ${id} AND "hotelId" = ${hotelId} FOR UPDATE
+    `
+    if (!locked[0]) throw new NotFoundError('イベント')
+    const existing = await tx.event.findUniqueOrThrow({ where: { id } })
 
-  assertEventDateRange(existing, data)
+    assertEventDateRange(existing, data)
 
-  const result = await prisma.event.updateMany({
-    where: { id, hotelId },
-    data,
+    const updated = await tx.event.update({ where: { id }, data })
+    return { before: existing, after: updated }
   })
-  if (result.count === 0) throw new NotFoundError('イベント')
-  const updated = await prisma.event.findUnique({ where: { id } })
-  return { before: existing, after: updated }
 }
 
 /**
@@ -76,12 +78,16 @@ export async function updateEventService(id: string, hotelId: string, data: Upda
  * 削除した行を返し、呼び出し側が監査ログの oldValue / tenantId に使う（S-6）
  */
 export async function deleteEventService(id: string, hotelId: string) {
-  const existing = await prisma.event.findFirst({ where: { id, hotelId } })
-  if (!existing) throw new NotFoundError('イベント')
-
-  const result = await prisma.event.deleteMany({ where: { id, hotelId } })
-  if (result.count === 0) throw new NotFoundError('イベント')
-  return existing
+  return prisma.$transaction(async (tx) => {
+    // 更新と同じ行ロックを先に取り、監査ログに残す oldValue を消す直前の値にする
+    const locked = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT "id" FROM "Event" WHERE "id" = ${id} AND "hotelId" = ${hotelId} FOR UPDATE
+    `
+    if (!locked[0]) throw new NotFoundError('イベント')
+    const existing = await tx.event.findUniqueOrThrow({ where: { id } })
+    await tx.event.delete({ where: { id } })
+    return existing
+  })
 }
 
 // ======================================
