@@ -57,7 +57,7 @@ export async function authenticate(req: Request, _res: Response, next: NextFunct
     // 署名が正しくても、無効化・削除されたユーザーや契約停止中のテナントは通さない。
     // ロール・所属はトークン発行時の値ではなく DB の現在値を使い、降格や異動を
     // 次のリクエストから反映する（#78）
-    const subject = await resolveAuthSubjectService(payload.userId, req.ip, payload.passwordChangedAt)
+    const subject = await resolveAuthSubjectService(payload.userId, req.ip, payload.passwordChangedAt, payload.sessionVersion)
     if (!subject) {
       throw new ApiError(401, 'このアカウントは現在利用できません')
     }

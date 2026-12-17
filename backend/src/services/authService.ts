@@ -197,7 +197,8 @@ function assertTenantCanRefresh(
 export async function resolveAuthSubjectService(
   userId: string,
   clientIp: string | undefined,
-  tokenPasswordChangedAt: number
+  tokenPasswordChangedAt: number,
+  tokenSessionVersion: number
 ): Promise<{
   userId: string
   email: string
@@ -220,6 +221,7 @@ export async function resolveAuthSubjectService(
       isActive: true,
       mustChangePassword: true,
       passwordChangedAt: true,
+      sessionVersion: true,
       tenant: {
         select: { isActive: true, trialExpiresAt: true, ipRestrictionEnabled: true, ipAllowlist: true },
       },
@@ -229,6 +231,9 @@ export async function resolveAuthSubjectService(
   // パスワードを変えると、以前のパスワードで発行したアクセストークンはすぐ使えないようにする。
   // 期限切れの検査などで変更時刻を過去へ補正しただけではパスワードそのものが変わらないため、後ろへ進んだときだけ無効にする
   if (tokenPasswordChangedAt < user.passwordChangedAt.getTime()) return null
+  // 全端末の失効（全ログアウト・MFAリセット・トークン再利用の検知など）では版を進める。
+  // リフレッシュトークンだけを消しても、アクセストークンが最長15分残るため
+  if (tokenSessionVersion !== user.sessionVersion) return null
   // テナントに属するユーザーは、テナントが停止されていれば使えない（運営は tenant を持たない）
   if (user.tenant && !user.tenant.isActive) return null
   // トライアルの期限を過ぎたテナントも同じ扱い（利用中でも次のリクエストから 401 になる）
@@ -643,6 +648,7 @@ export async function refreshTokenService(refreshToken: string, clientIp?: strin
       if (!evidence?.revokedAt || evidence.revokedAt.getTime() !== revokedAt.getTime()) {
         throw new ApiError(401, '無効なリフレッシュトークンです')
       }
+      await tx.user.update({ where: { id: storedToken.userId }, data: { sessionVersion: { increment: 1 } } })
       await tx.refreshToken.deleteMany({ where: { userId: storedToken.userId } })
     })
     await writeAuditLog({
@@ -759,6 +765,7 @@ export async function logoutAllService(
 ): Promise<void> {
   await prisma.$transaction(async (tx) => {
     await lockUserForSessionMutation(tx, actor.userId)
+    await tx.user.update({ where: { id: actor.userId }, data: { sessionVersion: { increment: 1 } } })
     await tx.refreshToken.deleteMany({ where: { userId: actor.userId } })
   })
 
@@ -843,7 +850,12 @@ export async function changePasswordService(
   const hashed = await hashPassword(input.newPassword)
   const { updated, tokens } = await prisma.$transaction(async (tx) => {
     if (user.tenantId) await lockTenantForSessionMutation(tx, user.tenantId)
-    await replacePassword(tx, user, { password: hashed, mustChangePassword: false, passwordChangedAt: new Date() })
+    await replacePassword(tx, user, {
+      password: hashed,
+      mustChangePassword: false,
+      passwordChangedAt: new Date(),
+      sessionVersion: { increment: 1 },
+    })
     const next = await tx.user.findUniqueOrThrow({ where: { id: user.id } })
     // 新しいアクセストークンには変更後の時刻を入れる。変更前の時刻で発行すると自分の変更で無効になる
     const nextTokens = generateTokenPair(next)

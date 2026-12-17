@@ -79,6 +79,8 @@ export async function updateTenantService(id: string, input: UpdateTenantInput) 
     const updated = await tx.tenant.update({ where: { id }, data: input })
     if (input.isActive === false) {
       await lockTenantUsersForSessionRevocation(tx, id)
+      // 再開したときに失効前のアクセストークンが復活しないよう、所属ユーザーの版も進める
+      await tx.user.updateMany({ where: { tenantId: id }, data: { sessionVersion: { increment: 1 } } })
       await tx.refreshToken.deleteMany({ where: { tenantId: id } })
     }
     return { before, after: updated }

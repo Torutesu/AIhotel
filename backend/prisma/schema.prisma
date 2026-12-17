@@ -112,6 +112,9 @@ model User {
   // 最後にパスワードを変えた時刻。PASSWORD_MAX_AGE_DAYS（90日）を過ぎたら mustChangePassword を立てて
   // 変更を求める（チェックシート 22-5「3か月ごとに更新」）
   passwordChangedAt  DateTime  @default(now())
+  // サーバー側でセッションを失効させるための版。リフレッシュトークンを消す操作で増やし、
+  // 発行済みのアクセストークンも次のリクエストから使えないようにする
+  sessionVersion     Int       @default(0)
   // 多要素認証（TOTP — クラウドチェック 21-3・23-2）。秘密鍵は MFA_ENCRYPTION_KEY で暗号化して持つ（平文を DB に置かない）。
   // mfaPendingSecret は設定の途中（確認コードを入れる前）の鍵。mfaLastUsedStep は同じコードの使い回しを防ぐ
   mfaEnabled         Boolean   @default(false)

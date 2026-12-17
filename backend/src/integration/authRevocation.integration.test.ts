@@ -3,6 +3,7 @@ import request from 'supertest'
 import type { Express } from 'express'
 import bcrypt from 'bcryptjs'
 import { PrismaClient } from '@prisma/client'
+import { generateAccessToken, hashToken } from '../lib/auth.js'
 
 // 無効化・降格・テナント停止の即時反映と、アカウント単位のロックアウト（#78）の統合テスト。
 // DATABASE_URL が無ければスキップし、専用テナント（プレフィクス rvtest）で検証する。
@@ -346,6 +347,99 @@ describeIntegration('無効化・降格・テナント停止の即時反映（#7
     } finally {
       await prisma.user.deleteMany({ where: { id: user.id } })
     }
+  })
+
+  it('全デバイスからログアウトした直後から、発行済みのアクセストークンが 401 になる', async () => {
+    const { accessToken } = await login()
+    expect((await getMe(accessToken)).status).toBe(200)
+
+    const loggedOut = await request(app).post('/api/v1/auth/logout-all').set('Authorization', `Bearer ${accessToken}`)
+    expect(loggedOut.status, JSON.stringify(loggedOut.body)).toBe(200)
+
+    expect((await getMe(accessToken)).status).toBe(401)
+  })
+
+  it('管理者が多要素認証を外した直後から、その利用者のアクセストークンが 401 になる', async () => {
+    const email = `${PREFIX}-mfa-reset@example.com`
+    const target = await prisma.user.create({
+      data: {
+        email,
+        password: await bcrypt.hash(PASSWORD, 10),
+        name: '失効テストMFA',
+        role: 'OPERATOR',
+        tenantId: TENANT,
+        hotelId: HOTEL,
+        mfaEnabled: true,
+      },
+    })
+    try {
+      const targetAccessToken = generateAccessToken(target)
+      expect((await getMe(targetAccessToken)).status).toBe(200)
+      const { accessToken: managerToken } = await login()
+
+      const reset = await request(app)
+        .post(`/api/v1/users/${target.id}/reset-mfa`)
+        .set('Authorization', `Bearer ${managerToken}`)
+      expect(reset.status, JSON.stringify(reset.body)).toBe(200)
+
+      expect((await getMe(targetAccessToken)).status).toBe(401)
+    } finally {
+      await prisma.user.deleteMany({ where: { id: target.id } })
+    }
+  })
+
+  it('利用者を無効化して再有効化しても、失効前のアクセストークンは復活しない', async () => {
+    const email = `${PREFIX}-reactivate@example.com`
+    const target = await prisma.user.create({
+      data: {
+        email,
+        password: await bcrypt.hash(PASSWORD, 10),
+        name: '失効テスト再有効化',
+        role: 'OPERATOR',
+        tenantId: TENANT,
+        hotelId: HOTEL,
+      },
+    })
+    try {
+      const targetAccessToken = generateAccessToken(target)
+      expect((await getMe(targetAccessToken)).status).toBe(200)
+      const { accessToken: managerToken } = await login()
+
+      const disabled = await request(app)
+        .put(`/api/v1/users/${target.id}`)
+        .set('Authorization', `Bearer ${managerToken}`)
+        .send({ isActive: false })
+      expect(disabled.status, JSON.stringify(disabled.body)).toBe(200)
+      expect((await getMe(targetAccessToken)).status).toBe(401)
+
+      const enabled = await request(app)
+        .put(`/api/v1/users/${target.id}`)
+        .set('Authorization', `Bearer ${managerToken}`)
+        .send({ isActive: true })
+      expect(enabled.status, JSON.stringify(enabled.body)).toBe(200)
+      expect((await getMe(targetAccessToken)).status).toBe(401)
+    } finally {
+      await prisma.user.deleteMany({ where: { id: target.id } })
+    }
+  })
+
+  it('盗用されたリフレッシュトークンの再利用を検知したら、発行済みのアクセストークンも 401 にする', async () => {
+    const { accessToken, refreshToken } = await login()
+    const rotated = await request(app).post('/api/v1/auth/refresh').send({ refreshToken })
+    expect(rotated.status, JSON.stringify(rotated.body)).toBe(200)
+    expect((await getMe(accessToken)).status).toBe(200)
+
+    // 回転直後の再提示は複数タブの競合と区別できないため、猶予を過ぎたことにして盗用として確かめる
+    await prisma.refreshToken.updateMany({
+      where: { tokenHash: hashToken(refreshToken) },
+      data: { revokedAt: new Date(Date.now() - 11_000) },
+    })
+    const reused = await request(app).post('/api/v1/auth/refresh').send({ refreshToken })
+    expect(reused.status).toBe(401)
+
+    expect((await getMe(accessToken)).status).toBe(401)
+    const rotatedAccessToken = rotated.body.data.tokens.accessToken as string
+    expect((await getMe(rotatedAccessToken)).status).toBe(401)
   })
 
   describe('アカウント単位のロックアウト', () => {

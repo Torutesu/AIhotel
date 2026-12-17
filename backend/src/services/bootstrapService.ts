@@ -36,6 +36,7 @@ export async function createOrResetPlatformAdminService(
         isActive: true,
         failedLoginCount: 0,
         lockedUntil: null,
+        sessionVersion: { increment: 1 },
       })
       await tx.refreshToken.deleteMany({ where: { userId: existing.id } })
     })

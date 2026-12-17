@@ -294,7 +294,7 @@ describeIntegration('新規テナント・ホテルの立ち上げ（#81）', ()
   })
 
   describe('契約停止', () => {
-    it('運営がテナントを停止すると所属ユーザーは 401、再開すると使える', async () => {
+    it('運営がテナントを停止すると所属ユーザーは 401、再開後はログインし直せる', async () => {
       const stop = await request(app)
         .put(`/api/v1/platform/tenants/${newTenantId}`)
         .set(auth(tokens.platform))
@@ -310,7 +310,10 @@ describeIntegration('新規テナント・ホテルの立ち上げ（#81）', ()
         .set(auth(tokens.platform))
         .send({ isActive: true })
       const resumed = await request(app).get('/api/v1/hotels').set(auth(tokens.newAdmin))
-      expect(resumed.status).toBe(200)
+      expect(resumed.status).toBe(401)
+      tokens.newAdmin = await login(EMAILS.newAdmin)
+      const reloggedIn = await request(app).get('/api/v1/hotels').set(auth(tokens.newAdmin))
+      expect(reloggedIn.status).toBe(200)
     })
   })
 })

@@ -144,24 +144,24 @@ export async function updateUserService(
     }
   }
 
-  const after = await prisma.user.update({
-    where: { id },
-    data: {
-      ...(input.name !== undefined && { name: input.name }),
-      ...(input.role !== undefined && { role: input.role }),
-      ...(input.isActive !== undefined && { isActive: input.isActive }),
-      // 有効化の操作はロックアウトの解除も兼ねる（#78）。ロック中の利用者を
-      // 管理者が 15 分待たせずに戻せるようにする
-      ...(input.isActive === true && { failedLoginCount: 0, lockedUntil: null }),
-    },
+  const after = await prisma.$transaction(async (tx) => {
+    const updated = await tx.user.update({
+      where: { id },
+      data: {
+        ...(input.name !== undefined && { name: input.name }),
+        ...(input.role !== undefined && { role: input.role }),
+        ...(input.isActive !== undefined && { isActive: input.isActive }),
+        // 有効化の操作はロックアウトの解除も兼ねる（#78）。ロック中の利用者を
+        // 管理者が 15 分待たせずに戻せるようにする
+        ...(input.isActive === true && { failedLoginCount: 0, lockedUntil: null }),
+        // 再有効化したときに失効前のアクセストークンが復活しないようセッション版も進める
+        ...(input.isActive === false && { sessionVersion: { increment: 1 } }),
+      },
+    })
+    // 無効化したユーザーのセッションは即座に断つ
+    if (input.isActive === false) await tx.refreshToken.deleteMany({ where: { userId: id } })
+    return updated
   })
-
-  // 無効化したユーザーのセッションは即座に断つ（リフレッシュトークンを全削除）。
-  // アクセストークンは authenticate が毎リクエスト isActive を確認するので（#78）、
-  // これで次のリクエストからすべての端末がログアウトされる
-  if (input.isActive === false) {
-    await prisma.refreshToken.deleteMany({ where: { userId: id } })
-  }
 
   return { before: stripPassword(before), after: stripPassword(after) }
 }
@@ -221,7 +221,14 @@ export async function resetUserPasswordService(
   const user = await prisma.$transaction(async (tx) => {
     // 本人のパスワードは履歴に残す（一時パスワードから元のパスワードに戻させない）
     // ロックアウト中の利用者を戻す手段も兼ねる（#78）。一時パスワードの発行時刻を期限の起点にする
-    await replacePassword(tx, target, { password, mustChangePassword: true, passwordChangedAt: new Date(), failedLoginCount: 0, lockedUntil: null })
+    await replacePassword(tx, target, {
+      password,
+      mustChangePassword: true,
+      passwordChangedAt: new Date(),
+      failedLoginCount: 0,
+      lockedUntil: null,
+      sessionVersion: { increment: 1 },
+    })
     const updated = await tx.user.findUniqueOrThrow({ where: { id } })
     // 以前のパスワードで作られたセッションはすべて断つ
     await tx.refreshToken.deleteMany({ where: { userId: id } })
