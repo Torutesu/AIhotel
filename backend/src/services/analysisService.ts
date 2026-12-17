@@ -1,3 +1,4 @@
+import { rateStatus } from './competitorRates/freshness.js'
 import { prisma } from '../lib/prisma.js'
 import { channelLookup, listSalesChannelsService } from './salesChannelService.js'
 import { getSegmentCurvesService } from './reservationAnalysis.js'
@@ -88,8 +89,10 @@ export async function getCompetitorAnalysisService(
     startDate: startDate.toISOString().slice(0, 10),
     endDate: endDate.toISOString().slice(0, 10),
     competitors: competitors.map((c) => {
+      const current = c.priceData.filter(p => rateStatus(p) === 'ok')
+      const last = c.priceData.map(p => p.observedAt ?? p.updatedAt).filter(Boolean).sort((a,b) => b.getTime()-a.getTime())[0]
       const summary = (key: 'price1P' | 'price2P' | 'price3P') => {
-        const prices = c.priceData.filter(p => !p.soldOut).map(p => p[key])
+        const prices = current.map(p => p[key])
           .filter((p): p is number => p != null && p > 0)
         return { sampleSize: prices.length, minPrice: minOf(prices), maxPrice: maxOf(prices), medianPrice: median(prices) }
       }
@@ -100,8 +103,11 @@ export async function getCompetitorAnalysisService(
         category: c.category,
         ...byOccupancy[1], // 旧クライアント向け
         byOccupancy,
+        lastObservedAt: last?.toISOString() ?? null,
+        unverified: c.priceData.filter(p => rateStatus(p) === 'unverified').length,
+        stale: c.priceData.filter(p => rateStatus(p) === 'stale').length,
         breakfastReference: (c.observations ?? []).flatMap(o => o.price2P && o.price2P > 0 ? [{
-          date: o.stayDate.toISOString().slice(0, 10), price: o.price2P, observedAt: o.observedAt.toISOString(),
+          date: o.stayDate.toISOString().slice(0, 10), price: o.price2P, stale: rateStatus({ date: o.stayDate, observedAt: o.observedAt }) !== 'ok', observedAt: o.observedAt.toISOString(),
         }] : []).sort((a, b) => a.date.localeCompare(b.date)),
       }
     }),

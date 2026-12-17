@@ -1,0 +1,192 @@
+// Run once per hotel under systemd. Only approved public hosts and exact configured identifiers.
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { setTimeout as sleep } from 'node:timers/promises'
+import assert from 'node:assert/strict'
+import { readOffers } from './jalan-room-only.mjs'
+import { jtb, breakfast } from './other-rates.mjs'
+
+export function offsets(full) {
+  return Array.from({length:full?90:7},(_,i)=>i+1)
+}
+export function links(t) {
+  assert(t.id && t.title && /^\d{7}$/.test(t.code) && Number.isSafeInteger(t.number))
+  if(t.official) assert(/^[a-f0-9-]{36}$/.test(t.official))
+  return {
+    jalan:'https://www.jalan.net/yad'+t.number+'/',
+    jtb:'https://www.jtb.co.jp/kokunai-hotel/htl/'+t.code+'/plan/',
+    official:t.official && 'https://rsv.shigira.com/booking/result?code='+t.official
+  }
+}
+export function busy(html) {
+  return /<title[^>]*>[^<]*(アクセスしにくい|混み合|メンテナンス)/i.test(html)
+}
+export function serial() {
+  let tail=Promise.resolve()
+  return task=>{const job=tail.then(task);tail=job.catch(()=>{});return job}
+}
+const iso=d=>d.toISOString().slice(0,10)
+const compact=d=>iso(d).replaceAll('-','')
+
+async function run() {
+  const {hotelId,tenantId,targets}=JSON.parse(readFileSync(process.argv[2],'utf8'))
+  assert(hotelId && tenantId && targets.length && targets.length<=5 && new Set(targets.map(t=>t.id)).size===targets.length)
+  targets.forEach(links)
+  const lib=f=>import(pathToFileURL(resolve('dist',f+'.js')).href)
+  const {prisma:db}=await lib('lib/prisma')
+  const {todayJst,addUtcDays}=await lib('lib/date')
+  const base='services/competitorRates/'
+  const {PoliteFetcher,RobotsDisallowedError}=await lib(base+'crawler/politeFetcher')
+  const {SiteBlockedError}=await lib(base+'crawler/pageSignals')
+  const {jalanPlanUrl,parseJalanPlans}=await lib(base+'crawler/sites/jalan')
+  const {isCoolingDown}=await lib(base+'fetchService')
+  const now=new Date(), today=todayJst(now)
+  const repair=process.argv.includes('--repair')
+  const fullDays=offsets(repair || process.argv.includes('--full') || (now.getUTCHours()+9)%24===3)
+  const scope={tenantId,hotelId,isActive:true,hotel:{tenantId,isActive:true,tenant:{isActive:true}}}
+  const queues={jalan:serial(),jtb:serial(),official:serial()}
+  const paused=new Set(), until=new Map()
+  const agent=new PoliteFetcher({userAgent:'Revest-RevenueBot/1.0 (+https://revenewstream.com/)',minIntervalMs:9000,jitterRatio:.2})
+  const live=async(tx,t,key)=>{
+    const row=await tx.competitor.findFirst({where:{...scope,id:t.id},select:{name:true,otaUrls:true}})
+    return row && row.otaUrls?.[key]===links(t)[key] ? row : null
+  }
+  async function notify(tx,t,name,issue) {
+    const title='競合料金の取得確認：'+name
+    const where={tenantId,hotelId,title,ruleKey:null,status:{in:['OPEN','ACKNOWLEDGED']}}
+    const old=await tx.alert.findFirst({where})
+    if(!issue) {
+      if(old) await tx.alert.update({where:{id:old.id},data:{status:'RESOLVED',resolvedAt:new Date()}})
+      return
+    }
+    const data={message:issue,detectedAt:new Date(),linkTab:'analysis',severity:'YELLOW',level:4}
+    if(old) await tx.alert.update({where:{id:old.id},data})
+    else await tx.alert.create({data:{tenantId,hotelId,title,...data}})
+  }
+  async function retrieve(t,key,date) {
+    const url=links(t)[key]
+    const day=iso(date)
+    const get=async u=>{
+      if(paused.has(key) || !await live(db,t,key)) throw new Error('pause')
+      const html=await agent.getText(u,{signal:AbortSignal.timeout(45000)})
+      if(busy(html)) {until.set(key,Date.now()+90000);throw new Error('busy')}
+      return html
+    }
+    if(key==='jalan')return readOffers(await get(jalanPlanUrl(String(t.number),day,2)+'&mealType=0'),t.number,t.title,day,2,parseJalanPlans)
+    const u=new URL(url)
+    const start=compact(date),end=compact(addUtcDays(date,1))
+    if(key==='official'){
+      u.search=new URLSearchParams({adults:'2',checkin:start,checkout:end,code:t.official,is_day_use:'false',is_including_occupied:'false',kids_tiers:'[]',mcp_currency:'JPY',order:'price_low_to_high',room_count:'1',type:'plan'})
+      return breakfast(await get(u.href),t,day)
+    }
+    u.search=new URLSearchParams({backdate:end,checkindate:start,godate:start,dateunspecified:'0',staynight:'1',room:'1',roomassign:'m2'})
+    const prices=[]
+    for(let p=1;p<=3;p++){
+      if(p>1)u.searchParams.set('page',String(p))
+      const html=await get(u.href)
+      const n=jtb(html,t,day)
+      if(n)prices.push(n)
+      if(!html.includes('&amp;page='+(p+1)+'"'))break
+    }
+    return prices.length?Math.min(...prices):null
+  }
+  async function collect(t) {
+    const order=t.official?['official']:t.first==='jtb'?['jtb','jalan']:['jalan','jtb']
+    const c=await db.competitor.findFirst({where:{...scope,id:t.id},select:{name:true}})
+    if(!c)return
+    assert(c.name.normalize('NFKC').replace(/\s/g,'').includes(t.title))
+    const days=[...fullDays]
+    if(repair){
+      const where={tenantId,competitorId:t.id,observedAt:{gte:new Date(now.getTime()-24*3600000)}}
+      const confirmed=t.official
+        ? (await db.competitorRateObservation.findMany({where:{...where,source:'official-breakfast',price2P:{gt:0}},select:{stayDate:true}})).map(r=>iso(r.stayDate))
+        : (await db.competitorPriceData.findMany({where:{...where,price2P:{gt:0},soldOut:false,reliability:'high'},select:{date:true}})).map(r=>iso(r.date))
+      const remaining=days.filter(n=>!confirmed.includes(iso(addUtcDays(today,n))))
+      if(!remaining.length)return
+      days.splice(0,days.length,...remaining)
+    }
+    const runs=new Map(), missing=[], problems=new Set()
+    let saved=0
+    const finish=async(fatal=false)=>{
+      const msg=c.name+'：'+days.length+'日中'+saved+'日取得。'+(missing.length?'未取得 '+missing.slice(0,6).join('、')+'。':'')+[...problems].join('、')
+      await db.$transaction(async tx=>{
+        for(const [key,r] of runs){
+          const bad=fatal||r.count===0||r.blocked
+          await tx.competitorFetchRun.update({where:{id:r.id},data:{finishedAt:new Date(),status:bad?'failed':'succeeded',
+            errorMessage:r.blocked?'BLOCKED: '+c.name:bad||missing.length?msg:null}})
+        }
+        if((fatal||missing.length||fullDays.length===90||paused.size) && await tx.competitor.findFirst({where:{...scope,id:t.id}}))await notify(tx,t,c.name,fatal||missing.length||[...runs.values()].some(r=>r.blocked)?msg:null)
+      })
+    }
+    try {
+      for(const n of days){
+        const date=addUtcDays(today,n)
+        let found=false
+        for(const key of order){
+          if(paused.has(key)||!await live(db,t,key)) {problems.add(key+' 休止・設定確認');continue}
+          if(!runs.has(key)){
+            const r=await db.competitorFetchRun.create({data:{tenantId,hotelId,source:key}})
+            runs.set(key,{id:r.id,count:0})
+          }
+          const r=runs.get(key)
+          const price=await queues[key](async()=>{
+            if(paused.has(key))return null
+            if(until.get(key)>Date.now()){
+              if(!repair && !t.waitOnBusy && order.length>1 && key===order[0] && !paused.has(order[1]))return null
+              await sleep(until.get(key)-Date.now())
+            }
+            try{
+              if(await isCoolingDown(key)){paused.add(key);problems.add(key+' 休止中');return null}
+              return await retrieve(t,key,date)
+            }
+            catch(e){
+              if(e instanceof SiteBlockedError||e instanceof RobotsDisallowedError){
+                paused.add(key);r.blocked=true;problems.add(key+' アクセス制限')
+              }else problems.add(key+' '+(e.message==='busy'?'混雑':e.message==='施設名不一致'?'施設名照合不可':'取得・条件照合不可'))
+              return null
+            }
+          })
+          if(!price)continue
+          const observedAt=new Date(), competitorId=t.id
+          await db.$transaction(async tx=>{
+            assert(await live(tx,t,key))
+            const reference=key==='official'
+            await tx.competitorRateObservation.create({data:{tenantId,competitorId,stayDate:date,observedAt,price2P:price,
+              source:reference?'official-breakfast':key,runId:r.id}})
+            if(!reference){
+              const values={price2P:price,observedAt,soldOut:false,dataSource:key,reliability:'high'}
+              const where={tenantId,competitorId,date}
+              const old=await tx.competitorPriceData.findFirst({where})
+              if(!old)await tx.competitorPriceData.create({data:{...where,...values}})
+              else if(old.price1P==null && old.price3P==null && /^(jalan|jtb)(\+(jalan|jtb))*$/.test(old.dataSource) && (!old.observedAt||old.observedAt<observedAt))
+                await tx.competitorPriceData.update({where:{id:old.id},data:values})
+            }
+            await tx.competitorFetchRun.update({where:{id:r.id},data:{observations:{increment:1}}})
+          },{isolationLevel:'Serializable'})
+          saved++;r.count++;found=true;break
+        }
+        if(!found){
+          if(!await db.competitor.findFirst({where:{...scope,id:t.id},select:{id:true}}))break
+          missing.push(iso(date))
+          if(t.official){
+            // Tombstone supersedes an older reference without entering recommendation prices.
+            const r=runs.get('official')
+            if(r && await live(db,t,'official'))await db.competitorRateObservation.create({data:{tenantId,competitorId:t.id,stayDate:date,
+              source:'official-breakfast',observedAt:new Date(),runId:r.id,price2P:null}})
+          }else await db.competitorPriceData.updateMany({where:{tenantId,competitorId:t.id,date,competitor:scope,
+            price1P:null,price3P:null,observedAt:{lte:now},dataSource:{in:['jalan','jtb','jalan+jtb']}},data:{reliability:'low'}})
+          if(missing.length===1)await notify(db,t,c.name,'取得中：'+iso(date)+' の条件一致を確認できません。'+[...problems].join('、'))
+        }
+      }
+      await finish()
+    } catch(e){problems.add('処理中断');await finish(true);throw e}
+  }
+  try{
+    for(const k of Object.keys(queues))if(await isCoolingDown(k))paused.add(k)
+    const results=await Promise.allSettled(targets.map(collect))
+    if(results.some(x=>x.status==='rejected'))throw new Error('incomplete')
+  }finally{await db.$disconnect()}
+}
+if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href)
+  run().catch(()=>{console.error('競合収集が中断されました。取得履歴を確認してください');process.exitCode=1})

@@ -72,6 +72,7 @@ export async function getPricingCalendarService(hotelId: string, year: number, m
         // 競合の削除は論理削除なので、isActive で絞らないと削除した競合の価格が
         // 代表値（中央値・最小・最大）に残り続ける（#90）
         competitor: { hotelId, isActive: true }, soldOut: false, tenantId: hotel.tenantId,
+        OR: [{ reliability: null }, { reliability: { not: 'low' } }],
       },
       select: { date: true, price1P: true, price2P: true, observedAt: true, updatedAt: true },
     }),

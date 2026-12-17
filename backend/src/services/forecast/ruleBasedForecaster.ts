@@ -337,6 +337,7 @@ async function loadForecastContext(input: Pick<ForecastInput, 'hotelId' | 'start
     prisma.competitorPriceData.findMany({
       where: {
         competitor: { hotelId, isActive: true }, soldOut: false, tenantId: hotel.tenantId,
+        OR: [{ reliability: null }, { reliability: { not: 'low' } }],
         date: { gte: startDate, lte: endDate },
       },
       select: { date: true, price1P: true, price2P: true, observedAt: true, updatedAt: true },

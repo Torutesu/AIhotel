@@ -3,7 +3,7 @@
 // 日別競合価格比較（U-15 で daily-analysis-tab.tsx から分割）
 // GET /daily/competitor-prices の実データを表示する。
 
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { AlertTriangle, BarChart3 } from "lucide-react"
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
@@ -75,27 +75,35 @@ export function DailyCompetitorSection({ onGuestChange }: { onGuestChange?: (n: 
     d.setDate(d.getDate() + 6)
     return toDateStr(d)
   }, [weekStart])
+  const picked = useRef(false)
+  const generation = useRef(0)
   const [selectedOccupancies, setSelectedOccupancies] = useState<number[]>([1])
   const [selectedCompetitorIds, setSelectedCompetitorIds] = useState<string[]>([])
-  const [competitorData, setCompetitorData] = useState<CompetitorPrices | null>(null)
+  const [response, setCompetitorData] = useState<CompetitorPrices | null>(null)
+  const competitorData = response?.hotelId === hotelId ? response : null
   const [competitorLoading, setCompetitorLoading] = useState(false)
   const [competitorError, setCompetitorError] = useState<string | null>(null)
 
   const loadCompetitorPrices = useCallback(async () => {
     if (!hotelId) return
+    const seq = ++generation.current
     setCompetitorLoading(true)
     setCompetitorError(null)
     try {
       const result = await api.competitorPrices(hotelId, weekStart, weekEnd)
+      if (generation.current !== seq || result.hotelId !== hotelId) return
+      if (!picked.current && (result.ownPrices.some(p => p.source2P?.startsWith("JTB")) ||
+        (result.competitors.some(c => c.prices.some(p => p.price2P)) && !result.competitors.some(c => c.prices.some(p => p.price1P))))) setSelectedOccupancies([2])
       setCompetitorData(result)
       setSelectedCompetitorIds((prev) => {
         if (prev.length > 0) return prev.filter((id) => result.competitors.some((c) => c.id === id))
         return result.competitors.slice(0, 3).map((c) => c.id)
       })
     } catch (err) {
+      if (generation.current !== seq) return
       setCompetitorError(err instanceof ApiClientError ? err.message : "競合価格の取得に失敗しました")
     } finally {
-      setCompetitorLoading(false)
+      if (generation.current === seq) setCompetitorLoading(false)
     }
   }, [hotelId, weekStart, weekEnd])
 
@@ -188,6 +196,7 @@ export function DailyCompetitorSection({ onGuestChange }: { onGuestChange?: (n: 
                       id={`occupancy-${occ}`}
                       checked={selectedOccupancies.includes(occ)}
                       onCheckedChange={(checked) => {
+                        picked.current = true
                         if (checked) {
                           onGuestChange?.(occ)
                           setSelectedOccupancies([...selectedOccupancies, occ].sort())
@@ -270,7 +279,8 @@ export function DailyCompetitorSection({ onGuestChange }: { onGuestChange?: (n: 
           <AlertDescription className="text-xs text-warning/90 mt-1 space-y-1">
             <p>• 競合データは参考値であり、実際の価格設定には複数の要因（立地、設備、サービス品質等）を総合的に考慮してください。</p>
             <p>• 表示期間: {weekStart} 〜 {weekEnd}（1週間単位）</p>
-            <p>• データ取得日時: {new Date().toLocaleString("ja-JP")}</p>
+            <p>• 公開料金は1室1泊の税込合計です。客室やキャンセル条件は異なる場合があります。取得日時は日本時間です。</p>
+            <button type="button" className="underline" onClick={loadCompetitorPrices}>日別料金を更新</button>
           </AlertDescription>
         </Alert>
 
@@ -294,8 +304,9 @@ export function DailyCompetitorSection({ onGuestChange }: { onGuestChange?: (n: 
                 <div className="flex gap-3 flex-wrap">
                   {selectedOccupancies.map((occ) => {
                     // 自館価格も利用人数別に集計する（全人数で同じ値にしない — #57）
-                    const ourAvg = medianOf(competitorComparisonData, ownKey(occ))
-                    const compAvg = medianOf(competitorComparisonData, `${comp.id}_${occ}名`)
+                    const paired = competitorComparisonData.filter(row => row[ownKey(occ)] != null && row[`${comp.id}_${occ}名`] != null)
+                    const ourAvg = medianOf(paired, ownKey(occ))
+                    const compAvg = medianOf(paired, `${comp.id}_${occ}名`)
                     const diff = ourAvg != null && compAvg != null ? ourAvg - compAvg : null
                     const diffPercent = diff != null && compAvg ? (diff / compAvg) * 100 : null
 
@@ -303,7 +314,7 @@ export function DailyCompetitorSection({ onGuestChange }: { onGuestChange?: (n: 
                       <Card key={`${comp.id}-${occ}`} className="w-full sm:min-w-[200px] sm:flex-1 sm:max-w-[250px]">
                         <CardContent className="py-2.5 px-3">
                           <p className="text-xs text-muted-foreground">{occLabel(occ)}</p>
-                          <p className="text-[10px] text-muted-foreground mb-1">期間中の中央値（自館 / 競合）</p>
+                          <p className="text-[10px] text-muted-foreground mb-1">同日比較の中央値（自館 / 競合）{paired.length}日</p>
                           <div className="text-lg font-semibold mb-0.5">
                             {yen(ourAvg)} / {yen(compAvg)}
                           </div>
@@ -348,7 +359,11 @@ export function DailyCompetitorSection({ onGuestChange }: { onGuestChange?: (n: 
                             </tr>
                           </thead>
                           <tbody>
-                            {competitorComparisonData.map((row) => {
+                            {competitorComparisonData.map((row, index) => {
+                              const own = competitorData?.ownPrices[index]
+                              const rate = comp.prices.find(p => p.date === own?.date)
+                              const status = rate?.status === "stale" ? "期限切れ" : rate?.status === "unverified" ? "再取得失敗" : rate?.status === "soldOut" ? "満室" : "未取得"
+                              const stamp = (s?: string | null) => s ? new Date(s).toLocaleString("ja-JP", {timeZone:"Asia/Tokyo"}) : ""
                               const ourPrice = row[ownKey(occ)] as number | null
                               const compPrice = row[`${comp.id}_${occ}名`] as number | null
                               const diff = ourPrice != null && compPrice != null ? ourPrice - compPrice : null
@@ -364,8 +379,12 @@ export function DailyCompetitorSection({ onGuestChange }: { onGuestChange?: (n: 
                                       {row.day}
                                     </Badge>
                                   </td>
-                                  <td className="text-right py-2 px-2 font-medium">{yen(ourPrice)}</td>
-                                  <td className="text-right py-2 px-2">{yen(compPrice)}</td>
+                                  <td className="text-right py-2 px-2 font-medium">{yen(ourPrice)}
+                                    {occ === 2 && own?.source2P && <div className="text-xs text-muted-foreground">{own.source2P} {stamp(own.publicObservedAt)}</div>}
+                                  </td>
+                                  <td className="text-right py-2 px-2">{yen(compPrice)}
+                                    <div className="text-xs text-muted-foreground">{compPrice == null ? status : rate?.source === "jalan" ? "じゃらん" : rate?.source?.toUpperCase()} {stamp(rate?.observedAt)}</div>
+                                  </td>
                                   {/* 符号付きで表示し、色だけに方向の判断を委ねない（#57） */}
                                   <td className={`text-right py-2 px-2 font-medium ${diffToneClass(diff)}`}>
                                     {formatSignedYen(diff)}
@@ -385,7 +404,7 @@ export function DailyCompetitorSection({ onGuestChange }: { onGuestChange?: (n: 
               </div>
             ))}
             <p className="text-[10px] text-muted-foreground">
-              ※ 月別表示・期間集計は各種分析タブへの移行を含めて検討中です
+              ※ 価格差と中央値は両方の料金が確認できた同じ宿泊日で計算します。未取得は満室を意味しません。
             </p>
           </div>
         )}

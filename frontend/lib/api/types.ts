@@ -656,6 +656,8 @@ export interface CompetitorPrices {
    * `price1P`〜`price3P` は利用人数別の価格（#57）。値が無い人数は null。
    */
   ownPrices: Array<{
+    source2P?: string | null
+    publicObservedAt?: string | null
     date: string
     price: number | null
     isActual: boolean
@@ -673,6 +675,9 @@ export interface CompetitorPrices {
       price2P: number | null
       price3P: number | null
       reliability: string | null
+      source?: string
+      status?: string
+      observedAt?: string
     }>
   }>
 }
@@ -702,7 +707,10 @@ export interface CompetitorAnalysis {
     id: string
     name: string
     category: string | null
-    breakfastReference?: { date: string; price: number; observedAt: string }[]
+    lastObservedAt?: string | null
+    stale?: number
+    unverified?: number
+    breakfastReference?: { stale?: boolean; date: string; price: number; observedAt: string }[]
     byOccupancy?: Partial<Record<number, {
       sampleSize: number
       minPrice: number | null

@@ -20,10 +20,16 @@ export function CompetitorAnalysisSection(props: AnalysisSectionProps & { guests
   const { hotelId } = useAuth()
   const { targetPeriod } = useTargetPeriod(props)
 
+  const [horizon, setHorizon] = useState(false)
   const competitorRange = useMemo(() => {
+    if (horizon) {
+      const jst = Date.now() + 9 * 3600000
+      const day = (n: number) => new Date(jst + n * 86400000).toISOString().slice(0,10)
+      return { startDate: day(1), endDate: day(90) }
+    }
     const { year, month } = parseMonthStr(targetPeriod)
     return monthRange(year, month)
-  }, [targetPeriod])
+  }, [targetPeriod, horizon])
 
   const [raw, setCompetitorAnalysis] = useState<CompetitorAnalysis | null>(null)
   const [choice, setChoice] = useState<number | null>(null)
@@ -63,20 +69,23 @@ export function CompetitorAnalysisSection(props: AnalysisSectionProps & { guests
     <div className="space-y-6">
       <div className="flex flex-wrap items-center gap-3">
         <h3 className="font-semibold">期間集計</h3>
+        <button type="button" className="rounded-md border px-3 py-1.5 text-sm hover:bg-muted" aria-pressed={horizon}
+          onClick={() => setHorizon(v => !v)}>{horizon ? "月別に戻る" : "明日から90日間"}</button>
+        <button type="button" className="text-sm underline" onClick={loadCompetitorAnalysis}>集計を更新</button>
         <label className="text-sm">利用人数
           <select className="ml-2 rounded-md border bg-background px-3 py-1.5" value={guests}
             onChange={e => (props.onGuestChange ?? setChoice)(Number(e.target.value))}>
             {[1, 2, 3].map(n => <option key={n} value={n}>{n}名利用</option>)}
           </select>
         </label>
-        <span className="text-xs text-muted-foreground">1室あたりの合計料金。未取得日と満室日は集計対象外です。</span>
+        <span className="text-xs text-muted-foreground">1室あたりの合計料金。未取得・満室・再確認が必要な料金と、本日以降の宿泊で取得から48時間を超えた料金は除外します。</span>
       </div>
       <Alert className="bg-warning/10 border-warning/30">
         <AlertTriangle className="h-4 w-4 text-warning" />
         <AlertTitle className="text-sm font-semibold text-warning">データ取り扱いに関する注意事項</AlertTitle>
         <AlertDescription className="text-xs text-warning/90 mt-1 space-y-1">
           <p>• 競合データは参考値であり、実際の価格設定には複数の要因（立地、設備、サービス品質等）を総合的に考慮してください。</p>
-          <p>• 対象期間: {competitorRange.startDate} 〜 {competitorRange.endDate}（上部の対象期間セレクタで選択した月）</p>
+          <p>• 対象期間: {competitorRange.startDate} 〜 {competitorRange.endDate}{horizon ? "（明日から90日間）" : "（選択月）"}</p>
         </AlertDescription>
       </Alert>
 
@@ -193,9 +202,15 @@ export function CompetitorAnalysisSection(props: AnalysisSectionProps & { guests
                   <tbody>
                     {competitorAnalysis.competitors.map((c) => (
                       <tr key={c.id} className="border-b hover:bg-muted/50">
-                        <td className="py-2 px-2 font-medium">{c.name}</td>
+                        <td className="py-2 px-2 font-medium">{c.name}
+                          <div className="text-xs text-muted-foreground">
+                            {c.lastObservedAt ? "最終取得 " + new Date(c.lastObservedAt).toLocaleString("ja-JP", { timeZone: "Asia/Tokyo" }) : c.breakfastReference?.length ? "朝食付きは別枠" : "未取得"}
+                          </div>
+                          {!!c.unverified && <div className="text-xs text-amber-600">再取得失敗・要確認 {c.unverified}日</div>}
+                          {!!c.stale && <div className="text-xs text-amber-600">期限切れ {c.stale}日</div>}
+                        </td>
                         <td className="py-2 px-2">{c.category ?? "-"}</td>
-                        <td className="text-right py-2 px-2">{c.sampleSize}件</td>
+                        <td className="text-right py-2 px-2">{horizon ? c.sampleSize + " / 90日" : c.sampleSize + "件"}</td>
                         <td className="text-right py-2 px-2">{c.minPrice != null ? `¥${c.minPrice.toLocaleString()}` : "-"}</td>
                         <td className="text-right py-2 px-2">{c.maxPrice != null ? `¥${c.maxPrice.toLocaleString()}` : "-"}</td>
                         <td className="text-right py-2 px-2 font-medium">
@@ -210,7 +225,7 @@ export function CompetitorAnalysisSection(props: AnalysisSectionProps & { guests
           </Card>
           {guests === 2 && competitorAnalysis.competitors.map(c => c.breakfastReference?.length ? (
             <Card key={c.id}>
-              <CardHeader><CardTitle className="text-sm">公式サイトの参考料金（朝食付き・2名）</CardTitle></CardHeader>
+              <CardHeader><CardTitle className="text-sm">公式サイトの参考料金（朝食付き・2名）{horizon && "　" + c.breakfastReference.filter(r => !r.stale).length + " / 90日"}</CardTitle></CardHeader>
               <CardContent className="space-y-2 text-sm">
                 <p>{c.name} ・ 1室1泊の通常価格（税込）</p>
                 <p className="text-xs text-muted-foreground">朝食付きのため、上の期間集計と価格提案には含めません。</p>
@@ -218,7 +233,7 @@ export function CompetitorAnalysisSection(props: AnalysisSectionProps & { guests
                   <div key={r.date} className="flex flex-wrap items-center justify-between gap-2 border-t pt-2">
                     <span>{r.date}</span>
                     <span className="text-xs text-muted-foreground">{new Date(r.observedAt).toLocaleString("ja-JP", { timeZone: "Asia/Tokyo" })} 取得（日本時間）</span>
-                    <strong>¥{r.price.toLocaleString("ja-JP")}</strong>
+                    <strong>{r.stale ? "期限切れ" : "¥" + r.price.toLocaleString("ja-JP")}</strong>
                   </div>
                 ))}
               </CardContent>
