@@ -40,13 +40,17 @@ async function proxy(request: NextRequest, path: string[]): Promise<Response> {
   const hasBody = request.method !== 'GET' && request.method !== 'HEAD'
   let upstream: Response
   try {
-    upstream = await fetch(target, {
+    const init: RequestInit & { duplex?: 'half' } = {
       method: request.method,
       headers: upstreamRequestHeaders(request),
-      body: hasBody ? await request.arrayBuffer() : undefined,
+      // 本文を一度 ArrayBuffer にすると、大きいリクエストが全量メモリに乗る。
+      // Node runtime では stream をそのまま中継し、backend 側の body 制限に任せる
+      body: hasBody ? request.body : undefined,
       redirect: 'manual',
       cache: 'no-store',
-    })
+    }
+    if (hasBody) init.duplex = 'half'
+    upstream = await fetch(target, init)
   } catch {
     // バックエンドに到達できない場合も API 契約どおりの JSON を返す。
     // これによりクライアント側は「サーバーエラー(502)」ではなく通常のエラー表示ができる。
@@ -57,9 +61,9 @@ async function proxy(request: NextRequest, path: string[]): Promise<Response> {
     )
   }
 
-  // PDF / Excel などバイナリもそのまま返せるよう ArrayBuffer で受け渡す。
-  const body = await upstream.arrayBuffer()
-  return new Response(body, {
+  // PDF / Excel などバイナリも、そのまま stream で返す。ArrayBuffer にすると
+  // 大きい応答が全量メモリに乗り、同時接続数だけ frontend のメモリを使う
+  return new Response(upstream.body, {
     status: upstream.status,
     statusText: upstream.statusText,
     headers: filterHeaders(upstream.headers),
