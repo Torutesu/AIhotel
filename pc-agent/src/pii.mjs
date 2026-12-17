@@ -4,17 +4,22 @@
 
 const PII_PATTERNS = [
   /氏名|名前|姓名|お名前|宿泊者名|お客様名|利用者名|ゲスト名|代表者|予約者|ﾌﾘｶﾞﾅ|フリガナ|カナ|ｶﾅ|ローマ字/,
-  /住所|郵便|〒|所在地/,
-  /電話|TEL|携帯|FAX/i,
+  // 英語の見出しは「客・利用者などを示す語 ＋ name」だけを止める。
+  // Room Type Name・Plan Name・Company Name は個人情報ではないので、name 単独では止めない
+  /\b(?:guest|customer|client|occupant|passenger|visitor|booker|representative|contact)\b.*\bname\b|\bname\b.*\b(?:guest|customer|client|occupant|passenger|visitor|booker|representative|contact)\b|\bfull\s+name\b/i,
+  /住所|郵便|〒|所在地|\baddress\d*\b|\bpostal\b|\bzip\s+code\b/i,
+  /電話|TEL|携帯|FAX|\bphone\b|\bmobile\b/i,
   /メール|e-?mail|mail/i,
   /カード|クレジット|card/i,
-  /会員番号|会員ID|会員ＩＤ|会員No|会員Ｎｏ|会員ナンバー/i,
+  /会員番号|会員ID|会員ＩＤ|会員No|会員Ｎｏ|会員ナンバー|\bmember\s+(?:id|no|number)\b/i,
   /OTA.*(予約)?番号|サイト.*予約番号|予約サイト番号|外部予約番号/i,
   /備考|メモ|コメント|要望|note|remark/i,
-  /生年月日|誕生日|性別|国籍|旅券|パスポート/,
+  /生年月日|誕生日|性別|国籍|旅券|パスポート|\bdate\s+of\s+birth\b|\bbirth\s*date\b|\bbirthday\b|\bgender\b|\bsex\b|\bnationality\b|\bpassport\b/i,
 ]
 
 /** @param {string} header */
 export function isPiiHeader(header) {
-  return PII_PATTERNS.some((p) => p.test(header))
+  // GuestName・dateOfBirth のような camelCase でも単語の切れ目を見られるようにする
+  const normalized = header.replace(/[_-]+/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2')
+  return PII_PATTERNS.some((p) => p.test(normalized))
 }
