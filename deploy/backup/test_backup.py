@@ -12,6 +12,9 @@ import fcntl
 spec=importlib.util.spec_from_file_location('backup',pathlib.Path(__file__).with_name('backup.py'))
 backup=importlib.util.module_from_spec(spec)
 spec.loader.exec_module(backup)
+restore_spec=importlib.util.spec_from_file_location('restore',pathlib.Path(__file__).with_name('restore.py'))
+restore=importlib.util.module_from_spec(restore_spec)
+restore_spec.loader.exec_module(restore)
 
 
 class BackupSafetyTests(unittest.TestCase):
@@ -79,6 +82,28 @@ class BackupSafetyTests(unittest.TestCase):
             self.assertIn('opt/revest/backend/assets',backup.ARTIFACT_PATHS)
             self.assertNotEqual(first,after_migration)
             self.assertNotEqual(after_migration,after_asset)
+
+    def test_table_digest_sql_scans_rows_without_concatenating_table(self):
+        query=backup.table_digest_sql('"DailyData"')
+        self.assertNotIn('string_agg',query)
+        self.assertNotIn('ORDER BY',query)
+        self.assertIn('bit_xor',query)
+        self.assertIn('xor-md5-v1',query)
+        self.assertIn('FROM "DailyData" t',query)
+
+    def test_restore_digest_hashes_files_without_python311_file_digest(self):
+        import hashlib
+        with tempfile.TemporaryDirectory() as directory:
+            path=pathlib.Path(directory)/'backup.tar.gz'
+            data=b'a'*(1024*1024+17)
+            path.write_bytes(data)
+            self.assertEqual(restore.digest(path),hashlib.sha256(data).hexdigest())
+
+    def test_restore_accepts_new_digest_and_keeps_legacy_manifest_readable(self):
+        self.assertEqual(restore.table_digest_sql('"DailyData"','xor-md5-v1'),backup.table_digest_sql('"DailyData"'))
+        legacy=restore.table_digest_sql('"DailyData"',None)
+        self.assertIn('string_agg',legacy)
+        with self.assertRaises(ValueError):restore.table_digest_sql('"DailyData"','unknown')
 
     def test_upload_rejects_checksum_metadata_mismatch(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -24,11 +24,15 @@ def run(args, **kw):
     return subprocess.check_output(args, stderr=subprocess.PIPE, **kw)
 
 
-def sha(path):
-    h = hashlib.sha256()
+def update_hash(h, path):
     with open(path, 'rb') as stream:
         for chunk in iter(lambda: stream.read(1024 * 1024), b''):
             h.update(chunk)
+
+
+def sha(path):
+    h = hashlib.sha256()
+    update_hash(h, path)
     return h.hexdigest()
 
 
@@ -65,8 +69,21 @@ def artifact_fingerprint(root=pathlib.Path('/opt/revest'), node_path=pathlib.Pat
     if node_path.is_file(): entries.append(('usr/local/bin/node', node_path))
     h = hashlib.sha256()
     for label, path in sorted(entries):
-        h.update(label.encode()); h.update(b'\0'); h.update(path.read_bytes()); h.update(b'\0')
+        h.update(label.encode()); h.update(b'\0'); update_hash(h, path); h.update(b'\0')
     return h.hexdigest()
+
+
+# manifest の内容ダイジェスト。string_agg で全行を連結・ソートすると大きい表でDBのメモリと時間を使うため、
+# 行ごとの md5 を 32bit×4 に分けて XOR で集計する。全表に一意の主キーがあり同一行の重複が無い前提で、
+# 順序に依らず一定になる
+def table_digest_sql(quoted):
+    row_hash = "md5(row_to_json(t)::text)"
+    chunks = []
+    for start in (1, 9, 17, 25):
+        expr = f"bit_xor(('x'||substr({row_hash},{start},8))::bit(32)::int)"
+        chunks.append(f"lpad(to_hex({expr}),8,'0')")
+    digest = 'concat(' + ','.join(chunks) + ')'
+    return "SELECT json_build_object('rows',count(*),'algorithm','xor-md5-v1','digest',coalesce(" + digest + ",'')) FROM " + quoted + ' t'
 
 
 def upload(s3, config, path, key):
@@ -130,7 +147,7 @@ def backup(config, s3):
             manifest={}
             for table in tables:
                 quoted='"'+table.replace('"','""')+'"'
-                send("SELECT json_build_object('rows',count(*),'digest',md5(coalesce(string_agg(row_to_json(t)::text,'' ORDER BY row_to_json(t)::text),''))) FROM "+quoted+' t;')
+                send(table_digest_sql(quoted)+';')
                 manifest[table]=json.loads(p.stdout.readline())
             send('COMMIT;'); p.stdin.close()
             assert p.wait(timeout=30)==0
