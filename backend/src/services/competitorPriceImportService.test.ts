@@ -64,6 +64,7 @@ describe('buildRepresentative (#9 段階B)', () => {
     expect(buildRepresentative([])).toBeNull()
     const ref = obs('official-breakfast', '2026-09-30T00:00:00Z', { price2P: 1 })
     expect(buildRepresentative([ref])).toBeNull()
+    expect(buildRepresentative([{...ref,source:'jtb-breakfast'}])).toBeNull()
     expect(buildRepresentative([ref, obs('jtb', '2026-09-23T00:00:00Z', { price2P: 30000 })]))
       .toMatchObject({ price2P: 30000, sources: ['jtb'] })
   })

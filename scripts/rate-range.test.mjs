@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {offsets,links,busy,serial} from './rate-range.mjs'
+import {offsets,links,busy,serial,congestion} from './rate-range.mjs'
 test('days 1 to 90 including the last day and seven-day refresh',()=>{
   assert.deepEqual(offsets(true),Array.from({length:90},(_,i)=>i+1))
   assert.deepEqual(offsets(false),[1,2,3,4,5,6,7])
@@ -14,4 +14,14 @@ test('same-host requests stay serialized after a failure',async()=>{
   const queue=serial(), history=[]
   await Promise.allSettled([queue(async()=>{history.push(1);await Promise.resolve();history.push(2);throw Error()}),queue(()=>history.push(3))])
   assert.deepEqual(history,[1,2,3])
+})
+test('repeated congestion pauses only the affected origin and successful responses reset counts',()=>{
+  const stop=congestion()
+  assert.equal(stop('jalan',true),false)
+  assert.equal(stop('jalan',true),false)
+  assert.equal(stop('jalan',false),false)
+  assert.equal(stop('jalan',true),false)
+  assert.equal(stop('jalan',true),false)
+  assert.equal(stop('jtb',true),false)
+  assert.equal(stop('jalan',true),true)
 })

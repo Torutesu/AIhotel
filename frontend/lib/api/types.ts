@@ -710,7 +710,7 @@ export interface CompetitorAnalysis {
     lastObservedAt?: string | null
     stale?: number
     unverified?: number
-    breakfastReference?: { stale?: boolean; date: string; price: number; observedAt: string }[]
+    breakfastReference?: { source?: string; stale?: boolean; date: string; price: number; observedAt: string }[]
     byOccupancy?: Partial<Record<number, {
       sampleSize: number
       minPrice: number | null

@@ -16,14 +16,15 @@ function amount(text) {
 }
 const lowest = prices => prices.length ? Math.min(...prices) : null
 
-export function jtb(html, target, date) {
+export function jtb(html, target, date, meal = '食事なし') {
+  assert(meal === '食事なし' || meal === '朝食のみ')
   const s = strip(html)
   if (!s.includes('value="'+slash(date)+' - 1泊"') || !s.includes('/htl/'+target.code+'/') ||
       !s.includes('checkindate='+date.replaceAll('-','')) || !s.includes('roomassign=m2') ||
       !compact(s.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] || '').includes(target.title)) return null
   const prices = []
   for (const card of s.split('<h2 class="f-list-card-name">').slice(1)) {
-    if (!card.includes('f-list-card-special__text">食事なし</span>')) continue
+    if (!card.includes('f-list-card-special__text">'+meal+'</span>')) continue
     const total = card.match(/<p class="f-list-card-price-total-text">([\s\S]*?)<p class="f-list-card-price-person-text">/)?.[1]
     const value = amount(compact(total || '').match(/^おとな2名1泊1部屋合計税込([\d,]+)円$/)?.[1])
     if (value) prices.push(value)

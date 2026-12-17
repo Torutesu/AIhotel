@@ -38,7 +38,7 @@ export function buildRepresentative(observations: ObservationLike[]): Representa
   if (observations.length === 0) return null
   const latestBySource = new Map<string, ObservationLike>()
   for (const o of observations) {
-    if (o.source === 'official-breakfast') continue
+    if (o.source.endsWith('-breakfast')) continue
     const current = latestBySource.get(o.source)
     if (!current || o.observedAt > current.observedAt) latestBySource.set(o.source, o)
   }
@@ -80,7 +80,7 @@ export async function rebuildRepresentatives(
   const unique = [...new Map(keys.map((k) => [`${k.competitorId}|${k.stayDate.getTime()}`, k])).values()]
   for (const { competitorId, stayDate } of unique) {
     const observations = await tx.competitorRateObservation.findMany({
-      where: { tenantId, competitorId, stayDate, source: { not: 'official-breakfast' } },
+      where: { tenantId, competitorId, stayDate, NOT: { source: { endsWith: '-breakfast' } } },
       orderBy: { observedAt: 'desc' },
       // 取得元の数（最大9）×直近の数回ぶんあれば足りる
       take: 50,
