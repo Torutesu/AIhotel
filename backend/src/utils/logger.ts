@@ -83,6 +83,78 @@ interface LogMeta {
   [key: string]: unknown
 }
 
+const REDACTED = '[REDACTED]'
+const EXACT_SENSITIVE_KEYS = new Set([
+  'password',
+  'token',
+  'secret',
+  'apikey',
+  'integrationkey',
+  'authorization',
+  'cookie',
+  'set-cookie',
+  'otpauthuri',
+  'recoverycode',
+  'recoverycodes',
+])
+const SENSITIVE_KEY_WORDS = new Set(['password', 'token', 'secret', 'authorization', 'cookie', 'otpauth'])
+// 値ではなく状態を表す項目までは隠さない（監査・障害調査に必要）
+const NON_SECRET_KEYS = new Set([
+  'passwordchangedat',
+  'passwordexpireson',
+  'passworddaysleft',
+  'integrationkeyid',
+  'apikeyid',
+])
+
+/** パスワード・トークン・鍵を持ちそうな項目名か。camelCase と区切り文字の両方を見る */
+export function isSensitiveLogKey(key: string): boolean {
+  const normalized = key.toLowerCase()
+  if (NON_SECRET_KEYS.has(normalized)) return false
+  if (EXACT_SENSITIVE_KEYS.has(normalized)) return true
+  const words = key
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+  return words.some((word) => SENSITIVE_KEY_WORDS.has(word))
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== 'object' || value === null) return false
+  const prototype = Object.getPrototypeOf(value)
+  return prototype === Object.prototype || prototype === null
+}
+
+/**
+ * ログへ渡すオブジェクトの機微な項目を再帰的に隠す。
+ * pino の redact は決まった深さのパス指定なので、配列の中や任意の深さに入った値まではカバーできない。
+ * Error・Date・Express の req/res のようなクラス由来のオブジェクトはシリアライザに任せ、そのまま返す。
+ */
+export function sanitizeLogValue(value: unknown, seen = new WeakSet<object>()): unknown {
+  if (Array.isArray(value)) {
+    if (seen.has(value)) return '[Circular]'
+    seen.add(value)
+    const result = value.map((item) => sanitizeLogValue(item, seen))
+    seen.delete(value)
+    return result
+  }
+  if (!isPlainObject(value)) return value
+  if (seen.has(value)) return '[Circular]'
+  seen.add(value)
+  const result = Object.fromEntries(
+    Object.entries(value).map(([key, item]) => [
+      key,
+      isSensitiveLogKey(key) ? REDACTED : sanitizeLogValue(item, seen),
+    ])
+  )
+  seen.delete(value)
+  return result
+}
+
+function sanitizeLogMeta(meta: LogMeta): LogMeta {
+  return sanitizeLogValue(meta) as LogMeta
+}
+
 export const logger = {
   /**
    * 致命的なエラーをログ出力
@@ -91,7 +163,7 @@ export const logger = {
     if (typeof meta === 'string') {
       pinoLogger.fatal(meta)
     } else {
-      pinoLogger.fatal(meta, message)
+      pinoLogger.fatal(sanitizeLogMeta(meta), message)
     }
   },
 
@@ -104,7 +176,7 @@ export const logger = {
     } else if (meta instanceof Error) {
       pinoLogger.error({ err: meta }, message || meta.message)
     } else {
-      pinoLogger.error(meta, message)
+      pinoLogger.error(sanitizeLogMeta(meta), message)
     }
   },
 
@@ -115,7 +187,7 @@ export const logger = {
     if (typeof meta === 'string') {
       pinoLogger.warn(meta)
     } else {
-      pinoLogger.warn(meta, message)
+      pinoLogger.warn(sanitizeLogMeta(meta), message)
     }
   },
 
@@ -126,7 +198,7 @@ export const logger = {
     if (typeof meta === 'string') {
       pinoLogger.info(meta)
     } else {
-      pinoLogger.info(meta, message)
+      pinoLogger.info(sanitizeLogMeta(meta), message)
     }
   },
 
@@ -137,7 +209,7 @@ export const logger = {
     if (typeof meta === 'string') {
       pinoLogger.debug(meta)
     } else {
-      pinoLogger.debug(meta, message)
+      pinoLogger.debug(sanitizeLogMeta(meta), message)
     }
   },
 
@@ -148,7 +220,7 @@ export const logger = {
     if (typeof meta === 'string') {
       pinoLogger.trace(meta)
     } else {
-      pinoLogger.trace(meta, message)
+      pinoLogger.trace(sanitizeLogMeta(meta), message)
     }
   },
 
