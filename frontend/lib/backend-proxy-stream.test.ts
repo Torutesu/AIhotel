@@ -50,4 +50,19 @@ describe("API中継のストリーム転送", () => {
     expect(response.body).toBe(upstreamBody)
     expect(await response.text()).toBe("large response")
   })
+
+  it("Node fetch が展開したgzip応答の content-encoding はブラウザへ返さない", async () => {
+    // Node/undici の fetch は gzip を展開した body を返し、元の content-encoding は残る。
+    // そのまま中継するとブラウザが二重に展開しようとするため、中継側で外す
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(streamOf("hello"), {
+      headers: { "content-type": "text/plain", "content-encoding": "gzip" },
+    })))
+
+    const request = new NextRequest("https://example.test/api/v1/auth/login")
+    const response = await GET(request, context)
+
+    expect(response.status).toBe(200)
+    expect(response.headers.get("content-encoding")).toBeNull()
+    expect(await response.text()).toBe("hello")
+  })
 })

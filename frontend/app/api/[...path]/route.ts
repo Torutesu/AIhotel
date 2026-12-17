@@ -28,8 +28,10 @@ function filterHeaders(source: Headers): Headers {
   const out = new Headers()
   source.forEach((value, key) => {
     const lower = key.toLowerCase()
-    // 到達不能の目印はこの中継だけが付ける。上流の同名ヘッダーは中継しない
-    if (!HOP_BY_HOP.has(lower) && lower !== BACKEND_UNREACHABLE_HEADER) out.append(key, value)
+    // 到達不能の目印はこの中継だけが付ける。上流の同名ヘッダーは中継しない。
+    // content-encoding は Node/undici の fetch がbodyを展開した後でも残るため、
+    // そのまま返すとブラウザが二重に展開しようとする。展開済みのbodyに合わせて外す
+    if (!HOP_BY_HOP.has(lower) && lower !== BACKEND_UNREACHABLE_HEADER && lower !== 'content-encoding') out.append(key, value)
   })
   return out
 }
