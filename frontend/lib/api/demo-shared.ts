@@ -122,8 +122,8 @@ export const demoShared = {
   async deleteTrial(id: string): Promise<void> {
     await call(`/api/demo/trials/${encodeURIComponent(id)}`, { method: "DELETE" })
   },
-  /** 該当するトライアルが無ければ null */
-  trialLogin(email: string, password: string, trialId?: string): Promise<{ email: string; name: string; expiresAt: string } | null> {
+  /** 認証できなければ 401 の ApiClientError */
+  trialLogin(email: string, password: string, trialId?: string): Promise<{ email: string; name: string; expiresAt: string }> {
     return call("/api/demo/trial-session", { method: "POST", body: JSON.stringify({ email, password, trialId }) })
   },
   trialSession(trialId?: string): Promise<{ active: true; name: string; expiresAt: string; email: string } | { active: false; message: string }> {

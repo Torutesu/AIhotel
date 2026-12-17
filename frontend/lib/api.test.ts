@@ -405,6 +405,22 @@ describe("共有保存のログイン", () => {
     expect(result.user.trial?.expiresAt).toBe("2026-10-28")
     expect(fetcher.mock.calls.some(([url]) => url === "/api/demo/admin/session")).toBe(false)
   })
+
+  it("運営用 URL でも運営認証が401ならトライアルとして認証する", async () => {
+    vi.stubEnv("NEXT_PUBLIC_DEMO_ADMIN_CONSOLE", "true")
+    const fetcher = vi.fn(async (url: string) => {
+      if (url === "/api/demo/status") return ok({ shared: true })
+      if (url === "/api/demo/admin/session") return fail(401, "メールアドレスまたはパスワードが正しくありません")
+      if (url === "/api/demo/trial-session") return ok({ name: "お客様", expiresAt: "2026-10-28" })
+      return proxyUnreachable()
+    })
+    vi.stubGlobal("fetch", fetcher)
+    const result = await api.login("trial@example.test", "test-only-password")
+    expect(result.user.role).toBe("ADMIN")
+    expect(result.user.trial?.expiresAt).toBe("2026-10-28")
+    expect(fetcher.mock.calls.some(([url]) => url === "/api/demo/admin/session")).toBe(true)
+    expect(fetcher.mock.calls.some(([url]) => url === "/api/demo/trial-session")).toBe(true)
+  })
 })
 
 describe("運営セッションの復元", () => {

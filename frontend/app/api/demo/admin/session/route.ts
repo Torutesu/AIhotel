@@ -2,7 +2,7 @@
 
 import { NextResponse, type NextRequest } from "next/server"
 
-import { DemoTrialError } from "@/lib/demo-trials/core"
+import { DemoTrialError, LOGIN_FAILED_MESSAGE } from "@/lib/demo-trials/core"
 import {
   ADMIN_COOKIE, clearSessionCookie, clientIp, handle, isAdminConsole, ok, readJson, setSessionCookie,
 } from "@/lib/demo-trials/server/http"
@@ -24,24 +24,27 @@ export async function POST(request: NextRequest) {
       throw new DemoTrialError(400, "パスワードを入力してください")
     }
     const loginEmail = email.trim().toLowerCase()
-    let cookie: string | null
+    let cookie: string
     if (loginEmail === adminEmail) {
       cookie = await adminLogin(kv, password, clientIp(request))
     } else {
-      cookie = await additionalAdminLogin(kv, loginEmail, password, clientIp(request))
-      if (!cookie) {
+      try {
+        cookie = await additionalAdminLogin(kv, loginEmail, password, clientIp(request))
+      } catch (operatorError) {
+        if (!(operatorError instanceof DemoTrialError && operatorError.status === 401)) throw operatorError
+        // 運営と代理店のどちらのアカウントが有るか分からないように、
+        // 運営で認証できなかったときも代理店側を同じ手順で試す
         try {
           const agency = await agencyLogin(kv, loginEmail, password, clientIp(request))
           cookie = agency.cookie
-        } catch (error) {
-          if (!(error instanceof DemoTrialError && error.status === 401)) throw error
-          cookie = null
+        } catch (agencyError) {
+          if (!(agencyError instanceof DemoTrialError && agencyError.status === 401)) throw agencyError
+          throw operatorError
         }
       }
     }
-    if (!cookie) return ok({ loggedIn: false })
     const identity = await operationsSession(kv, cookie)
-    if (!identity) return ok({ loggedIn: false })
+    if (!identity) throw new DemoTrialError(401, LOGIN_FAILED_MESSAGE)
     const response = ok({ loggedIn: true, email: identity.email, identity })
     setSessionCookie(response, request, ADMIN_COOKIE, cookie, ADMIN_SESSION_SECONDS)
     return response

@@ -106,11 +106,17 @@ async function demoLogin(email: string, password: string): Promise<LoginResult> 
   const trialId = currentTrialId()
   if ((await demoSharedStatus()).shared) {
     if (isDemoAdminConsole() && !trialId) {
-      const result = await demoShared.adminLogin(loginEmail, password)
-      if (result.loggedIn && result.identity) return demoOperationsResult(result.identity)
+      try {
+        const result = await demoShared.adminLogin(loginEmail, password)
+        if (result.loggedIn && result.identity) return demoOperationsResult(result.identity)
+      } catch (error) {
+        // 運営・代理店アカウントでなければトライアルとして試す。判別できないよう、
+        // サーバーはアカウントの有無・誤ったパスワードを同じ401にそろえる
+        if (!(error instanceof ApiClientError && error.status === 401)) throw error
+      }
     }
     const trial = await demoShared.trialLogin(loginEmail, password, trialId ?? undefined)
-    if (trial) return demoTrialResult(trial.email, trial)
+    return demoTrialResult(trial.email, trial)
   } else {
     if (trialId) throw new ApiClientError(503, "トライアルの共有保存に接続できません。時間をおいて再度お試しください")
     const trial = demoAdmin.trialLogin(loginEmail, password)

@@ -55,6 +55,10 @@ export async function verifyPassword(password: string, stored: string): Promise<
   return timingSafeEqual(actual, expected)
 }
 
+// アカウントが無いときも同じ scrypt の仕事をするためのダミー。
+// 実際のパスワードではなく、照合の計算量だけをそろえる固定値
+const MISSING_ACCOUNT_PASSWORD_HASH = `s1$${"0".repeat(32)}$${"0".repeat(64)}`
+
 function sign(key: string, payload: string): string {
   return createHmac("sha256", key).update(payload).digest("base64url")
 }
@@ -319,7 +323,6 @@ function trialSignature(admin: AdminRecord, record: DemoTrialRecord, exp: number
   return sign(admin.signingKey, `trial:${record.id}:${exp}:${record.secret}`)
 }
 
-/** 一致するトライアルが無ければ null（呼び出し側はデモの固定アカウントを試す） */
 export async function trialLogin(
   kv: DemoKv,
   email: string,
@@ -327,7 +330,7 @@ export async function trialLogin(
   ip: string | null,
   now = Date.now(),
   trialId?: string,
-): Promise<TrialLoginSuccess | null> {
+): Promise<TrialLoginSuccess> {
   return trialLoginAttempt(kv, email, password, ip, now, trialId, 0)
 }
 
@@ -339,16 +342,14 @@ async function trialLoginAttempt(
   now: number,
   trialId: string | undefined,
   retry: number,
-): Promise<TrialLoginSuccess | null> {
+): Promise<TrialLoginSuccess> {
   const loginEmail = email.trim().toLowerCase()
   await guardFailures(kv, "trial", ip)
   const entry = (await readTrialEntries(kv)).find(({ record: t }) => trialId ? t.id === trialId : t.loginEmail === loginEmail)
   const record = entry?.record
-  if (!entry || !record) {
-    await recordFailure(kv, "trial", ip)
-    return null
-  }
-  if (!(await verifyPassword(password, record.secret))) {
+  // アカウントの有無で応答・計算時間を分けない。無いときも同じ scrypt を通す
+  const passwordMatches = await verifyPassword(password, record?.secret ?? MISSING_ACCOUNT_PASSWORD_HASH)
+  if (!entry || !record || !passwordMatches) {
     await recordFailure(kv, "trial", ip)
     throw new DemoTrialError(401, LOGIN_FAILED_MESSAGE)
   }
@@ -428,13 +429,14 @@ export async function activateAdditionalAdmin(kv: DemoKv, id: string, token: str
   return { email: record.email }
 }
 
-export async function additionalAdminLogin(kv: DemoKv, email: string, password: string, ip: string | null, now = Date.now()): Promise<string | null> {
+export async function additionalAdminLogin(kv: DemoKv, email: string, password: string, ip: string | null, now = Date.now()): Promise<string> {
   const id = operatorId(email)
   await guardFailures(kv, `operator-login:${id}`, ip)
   const raw = await kv.get(operatorKey(id))
-  if (!raw) return null
-  const record = JSON.parse(raw) as AdditionalAdminRecord
-  if (record.disabled || !(await verifyPassword(password, record.passwordHash))) {
+  const record = raw ? JSON.parse(raw) as AdditionalAdminRecord : null
+  // 無いアカウント・停止中のアカウントでも同じ scrypt を通し、応答と時間をそろえる
+  const passwordMatches = await verifyPassword(password, record?.passwordHash ?? MISSING_ACCOUNT_PASSWORD_HASH)
+  if (!record || record.disabled || !passwordMatches) {
     await recordFailure(kv, `operator-login:${id}`, ip)
     throw new DemoTrialError(401, LOGIN_FAILED_MESSAGE)
   }

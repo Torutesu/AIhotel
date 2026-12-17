@@ -75,7 +75,7 @@ describe("トライアル", () => {
     expect(trial).toMatchObject({ status: "ACTIVE", daysLeft: 30 })
     expect(JSON.stringify(await kv.hgetall("demo:trials"))).not.toContain(password)
 
-    expect(await trialLogin(kv, "unknown@example.com", password, null)).toBeNull()
+    await expect(trialLogin(kv, "unknown@example.com", password, null)).rejects.toThrow("正しくありません")
     await expect(trialLogin(kv, trial.loginEmail!, "wrong", null)).rejects.toThrow("正しくありません")
     const login = await trialLogin(kv, trial.loginEmail!.toUpperCase(), password, null)
     expect(login).toMatchObject({ name: "○○販売店", expiresAt: trial.expiresAt })
