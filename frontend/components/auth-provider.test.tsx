@@ -236,9 +236,7 @@ describe("AuthProvider", () => {
     await waitFor(() => expect(screen.getByTestId("user")).toHaveTextContent(USER.email))
     mockApi.me.mockRejectedValueOnce(new ApiClientError(503, "共有保存に接続できません"))
     await act(async () => { window.dispatchEvent(new Event("focus")) })
-    await waitFor(() =>
-      expect(screen.getByTestId("restore-error")).toHaveTextContent("共有保存に接続できません")
-    )
+    await waitFor(() => expect(screen.getByTestId("restore-error")).toHaveTextContent("共有保存に接続できません"))
     expect(screen.getByTestId("user")).toHaveTextContent(USER.email)
     await act(async () => { window.dispatchEvent(new Event("focus")) })
     await waitFor(() => expect(screen.getByTestId("restore-error")).toHaveTextContent("なし"))
