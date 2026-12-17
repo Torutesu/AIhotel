@@ -3,8 +3,8 @@
 // 多要素認証（TOTP — クラウドチェック 21-3・23-2）。どのロールでも自分のアカウントに設定できる。
 //
 // 設定の流れ: 「設定を始める」→ 認証アプリ（Google Authenticator・Microsoft Authenticator など）で QR コードを読む
-// → 表示された6桁のコードを入れて有効にする → 回復コードを10個、この1回だけ見せる。
-// 無効にするときはパスワードとコード（か回復コード）の両方を求める。端末をなくして回復コードも無いときは、管理者が外す。
+// → パスワードと表示された6桁のコードを入れて有効にする → 回復コードを10個、この1回だけ見せる。
+// 有効にするときも無効にするときもパスワードを再確認する。端末をなくして回復コードも無いときは、管理者が外す。
 
 import { useEffect, useState, type FormEvent } from "react"
 import { Loader2, ShieldCheck } from "lucide-react"
@@ -71,6 +71,7 @@ function RecoveryCodesDialog({ codes, onClose }: { codes: string[] | null; onClo
 /** 設定の途中（QR コードとコードの入力） */
 function SetupPanel({ setup, onEnabled, onCancel }: { setup: MfaSetup; onEnabled: (codes: string[]) => void; onCancel: () => void }) {
   const [qr, setQr] = useState<string | null>(null)
+  const [password, setPassword] = useState("")
   const [code, setCode] = useState("")
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -91,7 +92,7 @@ function SetupPanel({ setup, onEnabled, onCancel }: { setup: MfaSetup; onEnabled
     setSaving(true)
     setError(null)
     try {
-      const { recoveryCodes } = await api.enableMfa(code.trim())
+      const { recoveryCodes } = await api.enableMfa(password, code.trim())
       onEnabled(recoveryCodes)
     } catch (err) {
       setError(errorMessage(err, "有効にできませんでした"))
@@ -117,7 +118,17 @@ function SetupPanel({ setup, onEnabled, onCancel }: { setup: MfaSetup; onEnabled
         {setup.secret.replace(/(.{4})/g, "$1 ").trim()}
       </code>
       <div className="space-y-2">
-        <Label htmlFor="mfa-setup-code">2. アプリに表示された6桁のコード</Label>
+        <Label htmlFor="mfa-setup-password">2. パスワード</Label>
+        <PasswordInput
+          id="mfa-setup-password"
+          autoComplete="current-password"
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          required
+        />
+      </div>
+      <div className="space-y-2">
+        <Label htmlFor="mfa-setup-code">3. アプリに表示された6桁のコード</Label>
         <Input
           id="mfa-setup-code"
           className="w-40 font-mono tracking-widest"

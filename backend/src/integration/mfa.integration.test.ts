@@ -75,7 +75,7 @@ describeIntegration('多要素認証（21-3・23-2）', () => {
     const res = await request(app)
       .post('/api/v1/auth/mfa/enable')
       .set('Authorization', `Bearer ${token}`)
-      .send({ code: totpCode(secret, step) })
+      .send({ password: PASSWORD, code: totpCode(secret, step) })
     expect(res.status, JSON.stringify(res.body)).toBe(200)
     return { secret, step, recoveryCodes: res.body.data.recoveryCodes as string[] }
   }
@@ -122,9 +122,48 @@ describeIntegration('多要素認証（21-3・23-2）', () => {
     const setup = await request(app).post('/api/v1/auth/mfa/setup').set('Authorization', `Bearer ${token}`)
     expect(setup.status).toBe(200)
     expect(setup.body.data.otpauthUri).toContain('otpauth://totp/')
-    const wrong = await request(app).post('/api/v1/auth/mfa/enable').set('Authorization', `Bearer ${token}`).send({ code: totpCode(setup.body.data.secret, totpStep() + 5) })
+    const wrong = await request(app).post('/api/v1/auth/mfa/enable').set('Authorization', `Bearer ${token}`).send({ password: PASSWORD, code: totpCode(setup.body.data.secret, totpStep() + 5) })
     expect(wrong.status).toBe(400)
     expect((await prisma.user.findUniqueOrThrow({ where: { id: ids[OPERATOR_A] } })).mfaEnabled).toBe(false)
+  })
+
+  it('パスワードなしでは正しいコードでも有効にできない', async () => {
+    const token = tokens[OPERATOR_A]
+    const setup = await request(app).post('/api/v1/auth/mfa/setup').set('Authorization', `Bearer ${token}`)
+    expect(setup.status).toBe(200)
+
+    const res = await request(app)
+      .post('/api/v1/auth/mfa/enable')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ code: totpCode(setup.body.data.secret, totpStep()) })
+    expect(res.status).toBe(400)
+    expect(JSON.stringify(res.body)).toContain('password')
+    expect((await prisma.user.findUniqueOrThrow({ where: { id: ids[OPERATOR_A] } })).mfaEnabled).toBe(false)
+  })
+
+  it('パスワードが違うと正しいコードでも有効にできず、失敗として数える', async () => {
+    const email = `${PREFIX}-enable-password@example.com`
+    const user = await prisma.user.create({
+      data: {
+        email,
+        password: await bcrypt.hash(PASSWORD, 10),
+        name: '有効化パスワード確認',
+        role: 'OPERATOR',
+        tenantId: TENANT_A,
+      },
+    })
+    const token = await login(email)
+    const setup = await request(app).post('/api/v1/auth/mfa/setup').set('Authorization', `Bearer ${token}`)
+    expect(setup.status).toBe(200)
+
+    const res = await request(app)
+      .post('/api/v1/auth/mfa/enable')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ password: 'Wrong123456', code: totpCode(setup.body.data.secret, totpStep()) })
+    expect(res.status).toBe(400)
+    expect(JSON.stringify(res.body)).toContain('パスワードが正しくありません')
+    const stored = await prisma.user.findUniqueOrThrow({ where: { id: user.id }, select: { mfaEnabled: true, failedLoginCount: true } })
+    expect(stored).toMatchObject({ mfaEnabled: false, failedLoginCount: 1 })
   })
 
   it('同時に有効化されても片方だけが成功し、返した回復コードだけが残る', async () => {
@@ -154,8 +193,8 @@ describeIntegration('多要素認証（21-3・23-2）', () => {
     await acquired
 
     try {
-      const first = enableMfaService(user.id, code)
-      const second = enableMfaService(user.id, code)
+      const first = enableMfaService(user.id, PASSWORD, code)
+      const second = enableMfaService(user.id, PASSWORD, code)
       await new Promise((resolve) => setTimeout(resolve, 200))
       releaseLock()
       const results = await Promise.allSettled([first, second])

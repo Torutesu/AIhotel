@@ -9,6 +9,7 @@ import {
   refreshTokenSchema,
   changePasswordSchema,
   mfaCodeSchema,
+  mfaEnableSchema,
   mfaDisableSchema,
 } from '../lib/validators.js'
 import { disableMfa, enableMfa, getMfaStatus, regenerateRecoveryCodes, startMfaSetup } from '../controllers/mfaController.js'
@@ -73,7 +74,7 @@ router.put('/password', authenticate, validate(changePasswordSchema), changePass
 // コードの総当たりを防ぐため、コードを確かめるものはログインと同じ厳しいレート制限をかける
 router.get('/mfa', authenticate, getMfaStatus)
 router.post('/mfa/setup', authenticate, startMfaSetup)
-router.post('/mfa/enable', authenticate, loginLimiter, validate(mfaCodeSchema), enableMfa)
+router.post('/mfa/enable', authenticate, loginLimiter, validate(mfaEnableSchema), enableMfa)
 router.post('/mfa/disable', authenticate, loginLimiter, validate(mfaDisableSchema), disableMfa)
 router.post('/mfa/recovery-codes', authenticate, loginLimiter, validate(mfaCodeSchema), regenerateRecoveryCodes)
 

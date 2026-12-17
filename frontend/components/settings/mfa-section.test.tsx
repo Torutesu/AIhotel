@@ -31,7 +31,7 @@ describe("MfaSection（21-3・23-2）", () => {
     expect(screen.queryByRole("button", { name: "設定を始める" })).toBeNull()
   })
 
-  it("QR コードと鍵を出し、コードで有効にすると回復コードを1回だけ見せる", async () => {
+  it("QR コードと鍵を出し、パスワードとコードで有効にすると回復コードを1回だけ見せる", async () => {
     mocks.mfaStatus.mockResolvedValueOnce(off).mockResolvedValue(on)
     mocks.startMfaSetup.mockResolvedValue({ secret: "ABCDEFGHABCDEFGH", otpauthUri: "otpauth://totp/x?secret=ABCDEFGHABCDEFGH" })
     mocks.enableMfa.mockResolvedValue({ recoveryCodes: ["aaaa-bbbb", "cccc-dddd"] })
@@ -41,9 +41,10 @@ describe("MfaSection（21-3・23-2）", () => {
     expect((await screen.findByLabelText("セットアップキー")).textContent).toBe("ABCD EFGH ABCD EFGH")
     expect(await screen.findByAltText("認証アプリに読ませる QR コード")).toBeTruthy()
 
+    fireEvent.change(screen.getByLabelText("2. パスワード"), { target: { value: "Secret123!" } })
     fireEvent.change(screen.getByLabelText(/6桁のコード/), { target: { value: "123456" } })
     fireEvent.click(screen.getByRole("button", { name: "有効にする" }))
-    await waitFor(() => expect(mocks.enableMfa).toHaveBeenCalledWith("123456"))
+    await waitFor(() => expect(mocks.enableMfa).toHaveBeenCalledWith("Secret123!", "123456"))
     const list = await screen.findByRole("list", { name: "回復コード" })
     expect(list.textContent).toContain("aaaa-bbbb")
     fireEvent.click(screen.getByRole("button", { name: "控えました" }))

@@ -10,7 +10,7 @@ import {
   resetUserMfaService,
   startMfaSetupService,
 } from '../services/mfaService.js'
-import type { MfaCodeInput, MfaDisableInput } from '../lib/validators.js'
+import type { MfaCodeInput, MfaDisableInput, MfaEnableInput } from '../lib/validators.js'
 
 // 多要素認証（21-3・23-2）。本人の設定は /api/v1/auth/mfa/*、管理者のリセットは /api/v1/users/:id/reset-mfa
 
@@ -36,10 +36,10 @@ export const startMfaSetup = asyncHandler(async (req: Request, res: Response) =>
   sendSuccess(res, await startMfaSetupService(req.user!.userId))
 })
 
-/** POST /api/v1/auth/mfa/enable — コードを確かめて有効にする。回復コードはこの応答で1回だけ返す */
+/** POST /api/v1/auth/mfa/enable — パスワードとコードを確かめて有効にする。回復コードはこの応答で1回だけ返す */
 export const enableMfa = asyncHandler(async (req: Request, res: Response) => {
-  const { code } = req.body as MfaCodeInput
-  const result = await enableMfaService(req.user!.userId, code)
+  const { password, code } = req.body as MfaEnableInput
+  const result = await enableMfaService(req.user!.userId, password, code, { ipAddress: req.ip, userAgent: req.headers['user-agent'] })
   await auditSelf(req, 'MFA_ENABLED')
   sendSuccess(res, result, 200, '多要素認証を有効にしました')
 })

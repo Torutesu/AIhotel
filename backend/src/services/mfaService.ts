@@ -81,37 +81,58 @@ export async function startMfaSetupService(userId: string): Promise<{ secret: st
   return { secret, otpauthUri: otpauthUri(secret, user.email, APP_NAME) }
 }
 
-/** 認証アプリのコードを確かめて有効にする。回復コードを返す（この1回だけ） */
-export async function enableMfaService(userId: string, code: string): Promise<{ recoveryCodes: string[] }> {
+/** パスワードを再確認し、認証アプリのコードを確かめて有効にする。回復コードを返す（この1回だけ） */
+export async function enableMfaService(userId: string, password: string, code: string, ctx?: RequestContext): Promise<{ recoveryCodes: string[] }> {
   const key = encryptionKey()
   const user = await prisma.user.findUnique({
     where: { id: userId },
-    select: { mfaEnabled: true, mfaPendingSecret: true },
+    select: { id: true, tenantId: true, email: true },
   })
   if (!user) throw new NotFoundError('ユーザー')
-  if (user.mfaEnabled) throw new ApiError(409, '多要素認証は既に有効です')
-  if (!user.mfaPendingSecret) throw new BadRequestError('先に「設定を始める」で QR コードを表示してください')
-  const secret = decryptSecret(user.mfaPendingSecret, key)
-  const step = verifyTotp(secret, code)
-  if (step === null) {
+
+  const result = await prisma.$transaction(async (tx): Promise<{ ok: true; recoveryCodes: string[] } | { ok: false; reason: 'password' | 'code' }> => {
+    // パスワードの確認から有効化までを同じ行ロックで直列化する。パスワード変更・設定のやり直しと
+    // 入れ違って、読んだ時点のパスワードや pending secret で後から有効化しない
+    const locked = await tx.$queryRaw<{ id: string }[]>`
+      SELECT "id" FROM "User" WHERE "id" = ${userId} FOR UPDATE
+    `
+    if (!locked[0]) throw new NotFoundError('ユーザー')
+    const current = await tx.user.findUniqueOrThrow({
+      where: { id: userId },
+      select: { lockedUntil: true, password: true, mfaEnabled: true, mfaPendingSecret: true },
+    })
+    if (current.mfaEnabled) throw new ApiError(409, '多要素認証は既に有効です')
+    if (!current.mfaPendingSecret) throw new BadRequestError('先に「設定を始める」で QR コードを表示してください')
+    if (isLocked(current)) throw new ApiError(429, LOCKED_MESSAGE)
+    // セッションだけを盗んだ人が多要素認証を勝手に有効にして本人を締め出せないようにする。
+    // パスワード・コードの誤りはログインと同じ失敗として数え、ここを総当たりに使えないようにする
+    if (!(await verifyPassword(password, current.password))) return { ok: false, reason: 'password' }
+    const secret = decryptSecret(current.mfaPendingSecret, key)
+    const step = verifyTotp(secret, code)
+    if (step === null) return { ok: false, reason: 'code' }
+    const recoveryCodes = generateRecoveryCodes()
+    await tx.user.update({
+      where: { id: userId },
+      data: {
+        mfaEnabled: true,
+        mfaEnabledAt: new Date(),
+        mfaSecret: current.mfaPendingSecret,
+        mfaPendingSecret: null,
+        mfaLastUsedStep: step,
+        mfaRecoveryCodes: recoveryCodes.map((c) => hashRecoveryCode(c, key)),
+      },
+    })
+    return { ok: true, recoveryCodes }
+  })
+
+  if (!result.ok) {
+    await registerFailedAttempt(user, ctx)
+    if (result.reason === 'password') {
+      throw new ApiError(400, 'パスワードが正しくありません', [{ field: 'password', message: 'パスワードが正しくありません' }])
+    }
     throw new ApiError(400, MFA_CODE_INVALID_MESSAGE, [{ field: 'code', message: '認証アプリに出ている6桁のコードを入力してください（時計がずれていると合いません）' }])
   }
-  const recoveryCodes = generateRecoveryCodes()
-  const enabled = await prisma.user.updateMany({
-    where: { id: userId, mfaEnabled: false, mfaPendingSecret: user.mfaPendingSecret },
-    data: {
-      mfaEnabled: true,
-      mfaEnabledAt: new Date(),
-      mfaSecret: user.mfaPendingSecret,
-      mfaPendingSecret: null,
-      mfaLastUsedStep: step,
-      mfaRecoveryCodes: recoveryCodes.map((c) => hashRecoveryCode(c, key)),
-    },
-  })
-  if (enabled.count === 0) {
-    throw new ConflictError('別の操作で多要素認証の設定が変わりました。画面を開き直して確認してください')
-  }
-  return { recoveryCodes }
+  return { recoveryCodes: result.recoveryCodes }
 }
 
 type MfaDb = Prisma.TransactionClient | typeof prisma
