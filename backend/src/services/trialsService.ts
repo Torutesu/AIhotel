@@ -355,8 +355,17 @@ export async function purgeExpiredTrialsService(now: Date = new Date()): Promise
     select: { id: true },
   })
   let deleted = 0
+  const failures: Array<{ id: string; error: unknown }> = []
   for (const { id } of stale) {
-    if (await deleteTenantCompletely(id, { onlyIfExpiredBefore: threshold })) deleted += 1
+    try {
+      if (await deleteTenantCompletely(id, { onlyIfExpiredBefore: threshold })) deleted += 1
+    } catch (error) {
+      // 1件の不整合で後続のトライアルが永久に残らないように最後まで進め、
+      // 失敗があったことは日次バッチへエラーとして返す
+      failures.push({ id, error })
+      logger.error({ tenantId: id, err: error }, '期限切れトライアルの削除に失敗しました')
+    }
   }
+  if (failures.length > 0) throw new Error(`期限切れトライアルの削除に${failures.length}件失敗しました`)
   return { deleted }
 }
