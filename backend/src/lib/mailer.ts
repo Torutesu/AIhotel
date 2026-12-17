@@ -38,6 +38,26 @@ export class MemoryMailer implements Mailer {
 
 type SmtpTransport = Pick<Transporter, 'sendMail'>
 
+/** nodemailer に渡す SMTP 設定（テストから確かめられるよう純関数にする） */
+export function smtpTransportOptions(input: {
+  host: string
+  port: number
+  secure: boolean
+  user?: string
+  pass?: string
+}) {
+  return {
+    host: input.host,
+    port: input.port,
+    secure: input.secure,
+    // 587 番では、サーバーが STARTTLS を広告しない（または広告を削られた）接続でも
+    // nodemailer は平文のまま送れるため、STARTTLS を必須にする。
+    // 一時パスワードを載せるメールを、暗号化できない接続では送らない
+    requireTLS: !input.secure,
+    ...(input.user ? { auth: { user: input.user, pass: input.pass! } } : {}),
+  }
+}
+
 export class SmtpMailer implements Mailer {
   readonly enabled = true
   constructor(
@@ -58,12 +78,15 @@ function createMailer(): Mailer {
       return new MemoryMailer()
     case 'smtp': {
       // 必須項目は config の superRefine で検証済み
-      const transport = nodemailer.createTransport({
-        host: config.SMTP_HOST!,
-        port: config.SMTP_PORT,
-        secure: config.SMTP_SECURE,
-        ...(config.SMTP_USER ? { auth: { user: config.SMTP_USER, pass: config.SMTP_PASS! } } : {}),
-      })
+      const transport = nodemailer.createTransport(
+        smtpTransportOptions({
+          host: config.SMTP_HOST!,
+          port: config.SMTP_PORT,
+          secure: config.SMTP_SECURE,
+          user: config.SMTP_USER,
+          pass: config.SMTP_PASS,
+        })
+      )
       return new SmtpMailer(transport, config.MAIL_FROM!)
     }
     default: {

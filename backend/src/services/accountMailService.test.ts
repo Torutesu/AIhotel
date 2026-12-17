@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { MemoryMailer, SmtpMailer, type Mailer } from '../lib/mailer.js'
+import { MemoryMailer, SmtpMailer, smtpTransportOptions, type Mailer } from '../lib/mailer.js'
 import { buildTemporaryPasswordMail, sendTemporaryPasswordMail } from './accountMailService.js'
 
 // 招待・一時パスワードのメール（#89）。実際の SMTP には繋がない
@@ -39,6 +39,26 @@ describe('sendTemporaryPasswordMail', () => {
   it('送信に失敗しても投げずに false（画面での伝達に切り替える）', async () => {
     const failing: Mailer = { enabled: true, send: vi.fn().mockRejectedValue(new Error('SMTP down')) }
     expect(await sendTemporaryPasswordMail(MAIL, { mailer: failing })).toBe(false)
+  })
+})
+
+describe('smtpTransportOptions', () => {
+  it('587 番の STARTTLS を必須にし、465 番の implicit TLS では二重に要求しない', () => {
+    expect(smtpTransportOptions({ host: 'smtp.example.com', port: 587, secure: false })).toMatchObject({
+      secure: false,
+      requireTLS: true,
+    })
+    expect(smtpTransportOptions({ host: 'smtp.example.com', port: 465, secure: true })).toMatchObject({
+      secure: true,
+      requireTLS: false,
+    })
+  })
+
+  it('SMTP 認証があるときだけ auth を付ける', () => {
+    expect(smtpTransportOptions({ host: 'smtp.example.com', port: 587, secure: false, user: 'u', pass: 'p' })).toMatchObject({
+      auth: { user: 'u', pass: 'p' },
+    })
+    expect(smtpTransportOptions({ host: 'smtp.example.com', port: 587, secure: false })).not.toHaveProperty('auth')
   })
 })
 
