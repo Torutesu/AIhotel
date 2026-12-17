@@ -1,0 +1,15 @@
+[Unit]
+Description=Revest room only rate collection
+After=network-online.target
+[Service]
+Type=oneshot
+User=revest
+WorkingDirectory=/opt/revest/backend
+EnvironmentFile=/etc/revest/prod-api
+ExecStart=/usr/local/bin/node /usr/local/lib/revest/jalan-room-only.mjs /etc/revest/%i-jalan.json
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+MemoryMax=320M
+TimeoutStartSec=30min
