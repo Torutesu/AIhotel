@@ -25,17 +25,47 @@ def run(args, **kw):
 
 
 def sha(path):
-    with open(path, 'rb') as stream:
-        return hashlib.file_digest(stream, 'sha256').hexdigest()
-
-
-def artifact_fingerprint():
-    paths = sorted(pathlib.Path('/opt/revest/backend/dist').rglob('*.js'))
-    paths += sorted(pathlib.Path('/opt/revest/shared/dist').rglob('*.js'))
-    paths += [pathlib.Path('/opt/revest/frontend/.next/BUILD_ID'), pathlib.Path('/opt/revest/pnpm-lock.yaml')]
     h = hashlib.sha256()
-    for path in paths:
-        h.update(str(path).encode()); h.update(path.read_bytes())
+    with open(path, 'rb') as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b''):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+# artifact として保存する実行物。backend/assets には PDF の日本語フォントがあり、
+# 欠けると復元後の PDF 生成ができない
+ARTIFACT_PATHS = [
+    'opt/revest/package.json','opt/revest/pnpm-lock.yaml','opt/revest/node_modules',
+    'opt/revest/backend/dist','opt/revest/backend/package.json','opt/revest/backend/node_modules',
+    'opt/revest/backend/assets','opt/revest/backend/prisma',
+    'opt/revest/shared/dist','opt/revest/shared/package.json','opt/revest/shared/node_modules',
+    'opt/revest/frontend/.next','opt/revest/frontend/public','opt/revest/frontend/package.json',
+    'opt/revest/frontend/node_modules','opt/revest/frontend/next.config.mjs',
+    'usr/local/bin/node'
+]
+
+
+def artifact_fingerprint(root=pathlib.Path('/opt/revest'), node_path=pathlib.Path('/usr/local/bin/node')):
+    entries = []
+    for relative in [
+        'package.json','pnpm-lock.yaml',
+        'backend/package.json','shared/package.json','frontend/package.json','frontend/next.config.mjs',
+        'frontend/.next/BUILD_ID',
+    ]:
+        path = root / relative
+        if path.is_file(): entries.append((relative, path))
+    for directory in ['backend/dist', 'backend/assets', 'backend/prisma', 'shared/dist', 'frontend/public']:
+        base = root / directory
+        if base.exists():
+            entries += [
+                (str(path.relative_to(root)), path)
+                for path in sorted(base.rglob('*'))
+                if path.is_file()
+            ]
+    if node_path.is_file(): entries.append(('usr/local/bin/node', node_path))
+    h = hashlib.sha256()
+    for label, path in sorted(entries):
+        h.update(label.encode()); h.update(b'\0'); h.update(path.read_bytes()); h.update(b'\0')
     return h.hexdigest()
 
 
@@ -65,13 +95,7 @@ def backup(config, s3):
         state = ROOT / 'artifact.json'
         artifact = json.loads(state.read_text()) if state.exists() else {}
         if artifact.get('key') != artifact_key:
-            paths = ['opt/revest/package.json','opt/revest/pnpm-lock.yaml','opt/revest/node_modules',
-                     'opt/revest/backend/dist','opt/revest/backend/package.json','opt/revest/backend/node_modules',
-                     'opt/revest/shared/dist','opt/revest/shared/package.json','opt/revest/shared/node_modules',
-                     'opt/revest/frontend/.next','opt/revest/frontend/public','opt/revest/frontend/package.json',
-                     'opt/revest/frontend/node_modules','opt/revest/frontend/next.config.mjs',
-                     'opt/revest/backend/prisma','usr/local/bin/node']
-            paths = [x for x in paths if pathlib.Path('/' + x).exists()]
+            paths = [x for x in ARTIFACT_PATHS if pathlib.Path('/' + x).exists()]
             path = tmp / 'artifact.tar.gz'
             run(['tar','--exclude=*/.next/cache','--exclude=*/node_modules/.cache','-czf',str(path),'-C','/',*paths])
             assert artifact_fingerprint() == fingerprint, 'Deployment changed during artifact backup'

@@ -48,6 +48,38 @@ class BackupSafetyTests(unittest.TestCase):
                 self.assertEqual(backup.main(),0)
                 job.assert_not_called();cw.put_metric_data.assert_not_called()
 
+    def test_artifact_includes_runtime_assets_and_fingerprint_covers_them(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=pathlib.Path(directory)/'opt/revest'
+            node=pathlib.Path(directory)/'node'
+            files={
+                'backend/dist/app.js':'app',
+                'backend/assets/fonts/NotoSansJP-Regular.ttf':'font-v1',
+                'backend/prisma/migrations/001_init/migration.sql':'create table t(id int)',
+                'shared/dist/index.js':'shared',
+                'frontend/.next/BUILD_ID':'build-v1',
+                'frontend/public/logo.svg':'logo-v1',
+                'backend/package.json':'{}',
+                'shared/package.json':'{}',
+                'frontend/package.json':'{}',
+                'frontend/next.config.mjs':'export default {}',
+                'package.json':'{}',
+                'pnpm-lock.yaml':'lock-v1',
+            }
+            for relative,content in files.items():
+                path=root/relative;path.parent.mkdir(parents=True,exist_ok=True);path.write_text(content)
+            node.write_text('node-v1')
+
+            first=backup.artifact_fingerprint(root,node)
+            (root/'backend/prisma/migrations/001_init/migration.sql').write_text('create table t(id bigint)')
+            after_migration=backup.artifact_fingerprint(root,node)
+            (root/'backend/assets/fonts/NotoSansJP-Regular.ttf').write_text('font-v2')
+            after_asset=backup.artifact_fingerprint(root,node)
+
+            self.assertIn('opt/revest/backend/assets',backup.ARTIFACT_PATHS)
+            self.assertNotEqual(first,after_migration)
+            self.assertNotEqual(after_migration,after_asset)
+
     def test_upload_rejects_checksum_metadata_mismatch(self):
         with tempfile.TemporaryDirectory() as directory:
             path=pathlib.Path(directory)/'data';path.write_bytes(b'backup')
