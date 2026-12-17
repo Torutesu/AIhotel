@@ -4,7 +4,7 @@ import { config } from '../../lib/config.js'
 import { prisma } from '../../lib/prisma.js'
 import type { MessagesClient } from '../externalSignals/agent/collect.js'
 import { buildHotelFacts, type HotelFacts } from './facts.js'
-import { replaceSameDayAiComments } from './replace.js'
+import { currentDatabaseTime, replaceSameDayAiComments } from './replace.js'
 
 // AI 解説の文章の生成（D-13 — Claude API による AI コメント）。日次バッチがホテルごとに1日1回呼ぶ。
 // 材料は facts.ts の事実の束だけ（Web 検索はしない）。1回の呼び出しで3つを作り、決まった形（strict のツール）で受け取る:
@@ -88,7 +88,8 @@ export async function generateComments(client: MessagesClient, facts: HotelFacts
 }
 
 /** 1ホテルの AI 解説を作って保存する（3つのセクション）。古いものは消す */
-export async function generateAiCommentsForHotel(client: MessagesClient, hotelId: string, today: Date, now: Date = new Date()): Promise<GeneratedComments> {
+export async function generateAiCommentsForHotel(client: MessagesClient, hotelId: string, today: Date, now?: Date): Promise<GeneratedComments> {
+  const startedAt = now ?? (await currentDatabaseTime())
   const hotel = await prisma.hotel.findFirstOrThrow({ where: { id: hotelId }, select: { tenantId: true } })
   const facts = await buildHotelFacts(hotelId, today)
   const generated = await generateComments(client, facts)
@@ -102,10 +103,10 @@ export async function generateAiCommentsForHotel(client: MessagesClient, hotelId
       hotelId,
       tenantId: hotel.tenantId,
       rows: rows.map((r) => ({ ...r, modelVersion: generated.model })),
-      now,
+      now: startedAt,
     })
     await tx.aiComment.deleteMany({
-      where: { hotelId, generatedAt: { lt: new Date(now.getTime() - AI_COMMENT_RETENTION_DAYS * 86_400_000) } },
+      where: { hotelId, generatedAt: { lt: new Date(startedAt.getTime() - AI_COMMENT_RETENTION_DAYS * 86_400_000) } },
     })
   })
   return generated

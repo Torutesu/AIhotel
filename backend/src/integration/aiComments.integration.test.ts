@@ -138,7 +138,32 @@ describeIntegration('AI 解説の生成（D-13）', () => {
 
       expect(await prisma.aiComment.count({ where: { hotelId: HOTEL, content: '新しい生成結果' } })).toBe(1)
     } finally {
-      await prisma.aiComment.deleteMany({ where: { hotelId: HOTEL, content: '新しい生成結果' } })
+      await prisma.aiComment.deleteMany({
+        where: { hotelId: HOTEL, OR: [{ content: '新しい生成結果' }, { generatedAt: older }] },
+      })
+    }
+  })
+
+  it('同じ開始時刻の生成が先に保存されていれば、あとから終わった生成は上書きしない', async () => {
+    const businessDay = todayJst()
+    const same = new Date(businessDay.getTime() + 14 * 3_600_000)
+    const tieSubmission = { ...submission, dashboardSummary: '【当月】同時刻の後勝ち確認です。\n【先々】同時刻の後勝ち確認です。' }
+    await prisma.aiComment.create({
+      data: { tenantId: TENANT, hotelId: HOTEL, section: 'dashboard-summary', content: '同じ開始時刻で先に保存された生成結果', generatedAt: same },
+    })
+
+    try {
+      await generateAiCommentsForHotel(fakeClient(tieSubmission), HOTEL, today, same)
+
+      expect(await prisma.aiComment.count({ where: { hotelId: HOTEL, content: '同じ開始時刻で先に保存された生成結果' } })).toBe(1)
+      expect(await prisma.aiComment.count({ where: { hotelId: HOTEL, content: tieSubmission.dashboardSummary } })).toBe(0)
+    } finally {
+      await prisma.aiComment.deleteMany({
+        where: {
+          hotelId: HOTEL,
+          OR: [{ content: { in: ['同じ開始時刻で先に保存された生成結果', tieSubmission.dashboardSummary] } }, { generatedAt: same }],
+        },
+      })
     }
   })
 

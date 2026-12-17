@@ -1,5 +1,12 @@
 import type { Prisma } from '@prisma/client'
 import { addUtcDays, todayJst } from '../../lib/date.js'
+import { prisma } from '../../lib/prisma.js'
+
+/** 生成開始の順番をアプリの時計ではなく DB の時計でそろえる（複数コンテナでずれないように） */
+export async function currentDatabaseTime(): Promise<Date> {
+  const rows = await prisma.$queryRaw<{ now: Date }[]>`SELECT now() AS now`
+  return rows[0].now
+}
 
 export interface AiCommentRowForSave {
   section: string
@@ -24,12 +31,12 @@ export async function replaceSameDayAiComments(
   const dayEnd = addUtcDays(dayStart, 1)
   const sections = params.rows.map((row) => row.section)
   // 生成はロックの外で時間がかかる。先に始まった生成があとから終わったとき、
-  // すでに保存された新しい生成を消さない
+  // すでに保存された新しい生成を消さない。開始時刻が同じなら先に保存できた方を残す
   const newer = await tx.aiComment.findFirst({
     where: {
       hotelId: params.hotelId,
       section: { in: sections },
-      generatedAt: { gte: dayStart, lt: dayEnd, gt: params.now },
+      generatedAt: { lt: dayEnd, gte: params.now },
     },
     select: { id: true },
   })
