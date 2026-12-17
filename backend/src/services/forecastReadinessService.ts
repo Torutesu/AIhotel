@@ -108,7 +108,7 @@ export async function getForecastReadinessService(hotelId: string) {
           ? `${COMPETITOR_PRICE_MAX_AGE_HOURS} 時間以内の競合価格が ${freshCompetitors} 件あります`
           : competitors > 0
             ? `競合は登録済みですが、${COMPETITOR_PRICE_MAX_AGE_HOURS} 時間以内の価格がありません（推奨から外れます）`
-            : '競合が登録されていません',
+            : '価格比較の対象になっている競合はありません',
     },
     {
       key: 'weather',

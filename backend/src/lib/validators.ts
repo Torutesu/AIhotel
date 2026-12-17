@@ -366,7 +366,7 @@ export const createCompetitorSchema = z.object({
   otaUrls: otaUrlsSchema.nullable().optional(),
 })
 
-export const updateCompetitorSchema = createCompetitorSchema.omit({ hotelId: true }).partial()
+export const updateCompetitorSchema = createCompetitorSchema.omit({ hotelId: true }).partial().extend({ collectionPaused: z.boolean().optional() })
 
 // ======================================
 // Audit Log Validators（#89）

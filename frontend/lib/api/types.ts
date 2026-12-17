@@ -787,7 +787,7 @@ export interface CreateCompetitorInput {
 }
 
 /** PUT /api/v1/settings/competitors/:id のリクエスト（hotelId はクエリで渡す） */
-export type UpdateCompetitorInput = Partial<Omit<CreateCompetitorInput, "hotelId">>
+export type UpdateCompetitorInput = Partial<Omit<CreateCompetitorInput, "hotelId">> & { collectionPaused?: boolean }
 
 /** ダッシュボードの表示設定（#51-2。サーバ保存され端末間で共有される） */
 export interface DashboardPreference {

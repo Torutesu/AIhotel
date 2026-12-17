@@ -175,7 +175,8 @@ export const putDailyBudgets = asyncHandler(async (req: Request, res: Response) 
  */
 export const getCompetitors = asyncHandler(async (req: Request, res: Response) => {
   const { hotelId } = req.query as unknown as { hotelId: string }
-  const result = await getCompetitorsService(hotelId)
+  res.vary('X-Revest-Include-Paused')
+  const result = await getCompetitorsService(hotelId, req.get('X-Revest-Include-Paused') === '1')
   sendSuccess(res, result)
 })
 

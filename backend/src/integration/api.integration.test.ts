@@ -984,6 +984,28 @@ describeIntegration('API 統合テスト', () => {
       expect(row?.isActive).toBe(false)
     })
 
+    it('停止中は設定だけに表示し、編集、再開、停止中の削除と復活拒否を区別する', async () => {
+      const path = '/api/v1/settings/competitors'
+      const auth = 'Bearer ' + tokens.manager
+      const created = await request(app).post(path).set('Authorization', auth)
+        .send({ hotelId: HOTEL_A, name: '状態確認', otaUrls: { jalan: 'https://example.org/j' } })
+      const id = created.body.data.id
+      const url = path + '/' + id + '?hotelId=' + HOTEL_A
+      const change = (collectionPaused: boolean) => request(app).put(url).set('Authorization', auth).send({ collectionPaused })
+      const list = async (include: boolean) => (await request(app).get(path + '?hotelId=' + HOTEL_A)
+        .set('Authorization', auth).set('X-Revest-Include-Paused', include ? '1' : '0')).body.data
+      expect((await change(true)).status).toBe(200)
+      expect(await list(false)).toEqual([])
+      expect(await list(true)).toMatchObject([{ id, isActive: false }])
+      await request(app).put(url).set('Authorization', auth).send({ name: '更新' }).expect(200)
+      expect(await list(false)).toEqual([])
+      expect((await change(false)).body.data).toMatchObject({ isActive: true, name: '更新', otaUrls: { jalan: 'https://example.org/j' } })
+      await change(true).expect(200)
+      await request(app).delete(url).set('Authorization', auth).expect(200)
+      expect(await list(true)).toEqual([])
+      await change(false).expect(404)
+    })
+
     it('6社目の登録は 400（上限5社）', async () => {
       const ids: string[] = []
       for (let i = 0; i < 5; i++) {

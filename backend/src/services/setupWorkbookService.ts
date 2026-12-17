@@ -737,6 +737,11 @@ export async function importSetupWorkbookService(input: {
       return false
     })
   }
+  // 取込で停止・削除を解除しない。通常取込は該当行を明示して中止する。
+  const inactiveNames = new Set(competitors.filter(c => !c.isActive).map(c => c.name))
+  for (const c of content.competitors) {
+    if (inactiveNames.has(c.name)) errors.push({ field: SHEETS.competitors, message: c.name + ' は収集停止中または削除済みです。競合設定を確認してください' })
+  }
   // 競合の上限（F-SET-03）は、取り込み後に有効になる件数で判定する
   const activeNames = new Set(competitors.filter((c) => c.isActive).map((c) => c.name))
   const afterImport = new Set([...activeNames, ...content.competitors.map((c) => c.name)])
@@ -807,7 +812,7 @@ export async function importSetupWorkbookService(input: {
         const existing = competitorByName.get(c.name)
         if (existing) {
           await tx.competitor.update({
-            where: { id: existing.id },
+            where: { id: existing.id, hotelId, isActive: true },
             data: {
               ...keepBlanks({ category: c.category, address: c.address }),
               otaUrls: input.partial ? { ...(existing.otaUrls as Record<string, string> | null),

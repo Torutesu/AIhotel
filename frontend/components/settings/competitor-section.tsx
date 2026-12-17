@@ -24,12 +24,13 @@ import {
 import { api, ApiClientError, type CompetitorSetting } from "@/lib/api"
 import { MAX_COMPETITORS_PER_HOTEL, canManage as canManageRole, ROLE_LABELS } from "@shared/types"
 
-const LIMIT_REASON = `競合ホテルは最大${MAX_COMPETITORS_PER_HOTEL}件までです。不要な競合を削除してから追加してください`
+const LIMIT_REASON = `競合ホテルは最大${MAX_COMPETITORS_PER_HOTEL}件までです。別の競合の収集を停止してから追加してください`
 
 export function CompetitorSection() {
   const { hotelId, user } = useAuth()
   const canManage = canManageRole(user?.role)
 
+  const [toggle, setToggle] = useState<CompetitorSetting | null>(null)
   const [saving, setSaving] = useState(false)
   const [dialogOpen, setDialogOpen] = useState(false)
   /** 編集対象。null なら新規追加 */
@@ -48,7 +49,8 @@ export function CompetitorSection() {
     [hotelId],
     "競合ホテルの取得に失敗しました",
   )
-  const competitors = useMemo(() => competitorsData ?? [], [competitorsData])
+  const competitors = useMemo(() => (competitorsData ?? []).filter(c => c.isActive !== false), [competitorsData])
+  const paused = (competitorsData ?? []).filter(c => c.isActive === false)
 
   const atLimit = competitors.length >= MAX_COMPETITORS_PER_HOTEL
 
@@ -104,6 +106,54 @@ export function CompetitorSection() {
     }
   }
 
+  const changeCollection = async (item: CompetitorSetting) => {
+    if (!hotelId || item.hotelId !== hotelId || saving || !canManage) return
+    setSaving(true)
+    try {
+      const result = await api.updateCompetitor(item.id, hotelId, { collectionPaused: item.isActive })
+      if (result.isActive === item.isActive) throw new Error()
+      toast.success(item.isActive ? "収集を停止しました" : "収集を再開しました")
+    } catch (err) {
+      toast.error(err instanceof ApiClientError ? err.message : "収集状態を変更できませんでした")
+    } finally {
+      await load()
+      setSaving(false)
+    }
+  }
+
+  const actions = (competitor: CompetitorSetting) => canManage && (
+    <div className="flex items-center gap-1">
+      <Button size="sm" variant="outline" disabled={saving || (!competitor.isActive && atLimit)}
+        title={!competitor.isActive && atLimit ? LIMIT_REASON : undefined}
+        aria-label={`${competitor.name} の収集を${competitor.isActive ? "停止" : "再開"}`}
+        onClick={() => setToggle(competitor)}>
+        {competitor.isActive ? "収集を停止" : "収集を再開"}
+      </Button>
+      <Button
+        variant="ghost"
+        size="sm"
+        disabled={!canManage}
+        onClick={() => openEdit(competitor)}
+        aria-label={`競合ホテル ${competitor.name} を編集`}
+      >
+        <Edit2 className="h-4 w-4" aria-hidden />
+      </Button>
+      <Button
+        variant="ghost"
+        size="sm"
+        disabled={!canManage || deletingId === competitor.id}
+        onClick={() => setPendingDelete(competitor)}
+        aria-label={`競合ホテル ${competitor.name} を削除`}
+      >
+        {deletingId === competitor.id ? (
+          <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
+        ) : (
+          <Trash2 className="h-4 w-4 text-muted-foreground" aria-hidden />
+        )}
+      </Button>
+    </div>
+  )
+
   return (
     <Card>
       <CardHeader>
@@ -111,8 +161,8 @@ export function CompetitorSection() {
           <div>
             <CardTitle>競合ホテル</CardTitle>
             <CardDescription>
-              価格比較の対象となる競合ホテルを最大{MAX_COMPETITORS_PER_HOTEL}件まで登録します（現在{" "}
-              {competitors.length} 件）
+              価格比較の対象 {competitors.length} / {MAX_COMPETITORS_PER_HOTEL} 件
+              {paused.length > 0 && ` ・ 収集停止中 ${paused.length} 件`}
               {!canManage && `（編集には${ROLE_LABELS.MANAGER}以上の権限が必要です）`}
             </CardDescription>
           </div>
@@ -142,7 +192,7 @@ export function CompetitorSection() {
           <Skeleton className="h-48 w-full" />
         ) : error ? (
           <ErrorState message={error} onRetry={load} />
-        ) : competitors.length === 0 ? (
+        ) : competitors.length === 0 ? paused.length ? null : (
           <p className="py-8 text-center text-sm text-muted-foreground">
             競合ホテルが登録されていません。
           </p>
@@ -192,28 +242,7 @@ export function CompetitorSection() {
                       </td>
                       <td className="px-3 py-2 text-center">
                         <div className="flex items-center justify-center gap-1">
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            disabled={!canManage}
-                            onClick={() => openEdit(competitor)}
-                            aria-label={`競合ホテル ${competitor.name} を編集`}
-                          >
-                            <Edit2 className="h-4 w-4" aria-hidden />
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            disabled={!canManage || deletingId === competitor.id}
-                            onClick={() => setPendingDelete(competitor)}
-                            aria-label={`競合ホテル ${competitor.name} を削除`}
-                          >
-                            {deletingId === competitor.id ? (
-                              <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
-                            ) : (
-                              <Trash2 className="h-4 w-4 text-muted-foreground" aria-hidden />
-                            )}
-                          </Button>
+                          {actions(competitor)}
                         </div>
                       </td>
                     </tr>
@@ -222,6 +251,23 @@ export function CompetitorSection() {
               </tbody>
             </table>
           </div>
+        )}
+        {!loading && !error && paused.length > 0 && (
+          <section aria-label="収集停止中の競合ホテル" className="rounded-lg border">
+            <div className="border-b bg-muted/30 px-3 py-3">
+              <h4 className="text-sm font-medium">停止中の競合ホテル（{paused.length}件）</h4>
+              <p className="mt-1 text-xs text-muted-foreground">料金の自動収集を停止しています。価格比較や推奨料金の計算には含まれません。</p>
+            </div>
+            <ul className="divide-y">
+              {paused.map(c => (
+                <li key={c.id} className="flex flex-wrap items-center gap-3 px-3 py-3 text-sm">
+                  <span className="mr-auto">{c.name}</span>
+                  <span className="shrink-0 rounded-full bg-muted px-2 py-1 text-xs text-muted-foreground">収集停止中</span>
+                  {actions(c)}
+                </li>
+              ))}
+            </ul>
+          </section>
         )}
       </CardContent>
 
@@ -236,6 +282,17 @@ export function CompetitorSection() {
         onSubmit={handleSubmit}
       />
 
+      <ConfirmDialog
+        open={toggle !== null}
+        onOpenChange={open => { if (!open) setToggle(null) }}
+        title={toggle?.isActive ? "収集を停止しますか？" : "収集を再開しますか？"}
+        description={toggle?.isActive
+          ? `「${toggle.name}」の設定と履歴を残し、次回の収集と価格比較から外します。`
+          : `「${toggle?.name}」を価格比較の対象に戻します。自動収集には取得元のURLと収集処理の設定が必要です。`}
+        destructive={false}
+        confirmLabel={toggle?.isActive ? "停止する" : "再開する"}
+        onConfirm={() => { if (toggle) void changeCollection(toggle); setToggle(null) }}
+      />
       {/* 削除の確認（F-5） */}
       <ConfirmDialog
         open={pendingDelete !== null}
@@ -245,7 +302,7 @@ export function CompetitorSection() {
         title="競合ホテルを削除しますか？"
         description={
           pendingDelete
-            ? `「${pendingDelete.name}」を削除します。価格比較の対象から外れます。`
+            ? `「${pendingDelete.name}」を一覧から削除します。過去の価格履歴は残りますが、収集を再開するには再登録が必要です。`
             : undefined
         }
         confirmLabel="削除する"

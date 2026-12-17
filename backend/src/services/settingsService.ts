@@ -243,14 +243,25 @@ export async function upsertMonthlyBudgetsService(input: UpsertBudgetsInput) {
 /** 1ホテルあたりに登録できる競合の上限（F-SET-03: 最大5社） */
 export const MAX_COMPETITORS = 5
 
-/**
- * 競合ホテル一覧（N-2）。論理削除済み（isActive=false）は返さない。
- */
-export async function getCompetitorsService(hotelId: string) {
-  return prisma.competitor.findMany({
-    where: { hotelId, isActive: true },
-    orderBy: { createdAt: 'asc' },
+// 収集設定の予約キーは保存時だけ使用。旧 inactive 行（印なし）は論理削除。
+// API の URL スキーマは OTA 名の許可リストで、予約キーを受け付けない。
+const registered = {
+  OR: [{ isActive: true }, { otaUrls: { path: ['_collectionPaused'], equals: true } }],
+} satisfies Prisma.CompetitorWhereInput
+
+function publicCompetitor<T extends { otaUrls: Prisma.JsonValue }>(row: T) {
+  if (!row.otaUrls || typeof row.otaUrls !== 'object' || Array.isArray(row.otaUrls)) return row
+  const urls = { ...row.otaUrls }
+  delete urls._collectionPaused
+  return { ...row, otaUrls: Object.keys(urls).length ? urls : null }
+}
+
+export async function getCompetitorsService(hotelId: string, includePaused = false) {
+  const rows = await prisma.competitor.findMany({
+    where: { hotelId, ...(includePaused ? registered : { isActive: true }) },
+    orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
   })
+  return rows.map(publicCompetitor)
 }
 
 /**
@@ -271,7 +282,7 @@ export async function createCompetitorService(input: CreateCompetitorInput) {
       })
       if (count >= MAX_COMPETITORS) {
         throw new BadRequestError(
-          `競合ホテルは最大${MAX_COMPETITORS}件までです。不要な競合を削除してから追加してください`
+          `競合ホテルは最大${MAX_COMPETITORS}件までです。別の競合の収集を停止してから追加してください`
         )
       }
 
@@ -299,40 +310,36 @@ export async function updateCompetitorService(
   hotelId: string,
   input: UpdateCompetitorInput
 ) {
-  const before = await prisma.competitor.findFirst({ where: { id, hotelId, isActive: true } })
-  if (!before) throw new NotFoundError('競合ホテル')
-
-  const result = await prisma.competitor.updateMany({
-    where: { id, hotelId, isActive: true },
-    data: {
-      ...(input.name !== undefined && { name: input.name }),
-      ...(input.address !== undefined && { address: input.address }),
-      ...(input.category !== undefined && { category: input.category }),
-      ...(input.otaUrls !== undefined && { otaUrls: input.otaUrls ?? Prisma.DbNull }),
-    },
-  })
-  if (result.count === 0) throw new NotFoundError('競合ホテル')
-
-  const after = await prisma.competitor.findUnique({ where: { id } })
-  if (!after) throw new NotFoundError('競合ホテル')
-  return { before, after }
+  return changeCompetitor(id, hotelId, input)
 }
 
-/**
- * 競合ホテル削除（N-2）。
- * 料金ランクと同じく論理削除にする（CompetitorPriceData の履歴を保持するため）。
- */
+// null は削除。停止・再開や URL 変更を同一トランザクションで行う。
+async function changeCompetitor(id: string, hotelId: string, input: UpdateCompetitorInput | null) {
+  return prisma.$transaction(async tx => {
+    const row = await tx.competitor.findFirst({ where: { id, hotelId, ...registered } })
+    if (!row) throw new NotFoundError('競合ホテル')
+    const before = publicCompetitor(row)
+    const paused = input !== null && (input.collectionPaused ?? !row.isActive)
+    const isActive = input !== null && !paused
+    if (isActive && !row.isActive) {
+      const count = await tx.competitor.count({ where: { hotelId, isActive: true } })
+      if (count >= MAX_COMPETITORS) throw new BadRequestError('価格比較の上限です。別の競合の収集を停止してから再開してください')
+    }
+    const urls = (input?.otaUrls === undefined ? before.otaUrls : input.otaUrls) as Record<string, string | null> | null
+    const updated = await tx.competitor.update({
+      where: { id, hotelId, tenantId: row.tenantId },
+      data: {
+        name: input?.name, address: input?.address, category: input?.category,
+        isActive, otaUrls: paused ? { ...urls, _collectionPaused: true } : urls ?? Prisma.DbNull,
+      },
+    })
+    return { before, after: publicCompetitor(updated) }
+  }, { isolationLevel: 'Serializable' })
+}
+
+// 削除しても価格履歴は保持する。停止フラグは残さない。
 export async function deleteCompetitorService(id: string, hotelId: string) {
-  const before = await prisma.competitor.findFirst({ where: { id, hotelId, isActive: true } })
-  if (!before) throw new NotFoundError('競合ホテル')
-
-  const result = await prisma.competitor.updateMany({
-    where: { id, hotelId, isActive: true },
-    data: { isActive: false },
-  })
-  if (result.count === 0) throw new NotFoundError('競合ホテル')
-
-  return before
+  return (await changeCompetitor(id, hotelId, null)).before
 }
 
 // ======================================
