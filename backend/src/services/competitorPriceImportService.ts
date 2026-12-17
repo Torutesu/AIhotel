@@ -18,12 +18,18 @@ export const COMPETITOR_OBSERVED_AT_CLOCK_SKEW_MS = 5 * 60_000
 export function findCompetitorPriceRowErrors(
   rows: Row[],
   competitorIdByName: Map<string, string>,
-  now: Date = new Date()
+  now: Date = new Date(),
+  ambiguousCompetitorNames: ReadonlySet<string> = new Set()
 ): Array<{ field: string; message: string }> {
   const errors: Array<{ field: string; message: string }> = []
   const seen = new Map<string, number>()
   rows.forEach((row, index) => {
-    if (!competitorIdByName.has(row.competitorName)) {
+    if (ambiguousCompetitorNames.has(row.competitorName)) {
+      errors.push({
+        field: `rows.${index}.competitorName`,
+        message: `同じ名前の競合ホテルが複数登録されているため「${row.competitorName}」を特定できません。設定タブで名前を変えてください`,
+      })
+    } else if (!competitorIdByName.has(row.competitorName)) {
       errors.push({
         field: `rows.${index}.competitorName`,
         message: `競合ホテル「${row.competitorName}」が登録されていません（設定タブの競合ホテル名と一致させてください）`,
@@ -79,8 +85,17 @@ export async function importCompetitorPricesService(
     select: { id: true, name: true },
   })
   const competitorIdByName = new Map(competitors.map((c) => [c.name, c.id]))
+  // 同名競合があると Map の後勝ちで別の競合へ書き込むことがある。
+  // 価格を誤った競合へ入れないよう、取り込み対象に同名があるときは利用者に直してもらう
+  const nameCounts = new Map<string, number>()
+  for (const competitor of competitors) {
+    nameCounts.set(competitor.name, (nameCounts.get(competitor.name) ?? 0) + 1)
+  }
+  const ambiguousCompetitorNames = new Set(
+    [...nameCounts.entries()].filter(([, count]) => count > 1).map(([name]) => name)
+  )
 
-  const errors = findCompetitorPriceRowErrors(input.rows, competitorIdByName, now)
+  const errors = findCompetitorPriceRowErrors(input.rows, competitorIdByName, now, ambiguousCompetitorNames)
   if (errors.length > 0) {
     throw new BadRequestError('取り込めない行があります。1行も取り込んでいません', errors)
   }
