@@ -33,19 +33,49 @@ export function referencedColumns(spec) {
 }
 
 /**
+ * 1つの列参照を確かめる
+ * @param {string} target
+ * @param {string} col
+ * @param {string[]} headers
+ * @param {string[]} problems
+ * @param {boolean} checkPii
+ */
+function checkColumnReference(target, col, headers, problems, checkPii = true) {
+  const index = columnIndex(col, headers)
+  // #5 のような列番号でも、見出しのある CSV では実際の見出しで個人情報か確かめる
+  const header = index >= 0 && /^#(\d+)$/.test(col) ? headers[index] : col
+  const label = header && header !== col ? `${col}（${header}）` : col
+  if (checkPii && header && isPiiHeader(header)) problems.push(`「${target}」が個人情報の列「${label}」を指しています。個人情報は送れません`)
+  if (index < 0) problems.push(`「${target}」の列「${col}」が CSV にありません`)
+  // 同じ見出しが複数あるとき indexOf は先頭の列を黙って使う。違う列を取り込むと気付けないので、
+  // 名前で指されているときだけ設定エラーにする（#3 のような列番号なら一意に指定できる）
+  if (index >= 0 && !/^#(\d+)$/.test(col) && headers.filter((h) => h === col).length > 1) {
+    problems.push(`「${target}」の列「${col}」の見出しが CSV に複数あります。列番号（#1 など）で指定してください`)
+  }
+}
+
+/**
  * 対応表が CSV の列と合っているか、個人情報の列を指していないかを確かめる
  * @param {Record<string, ColumnSpec>} columns
  * @param {string[]} headers
  * @param {Record<string, FieldDef>} fields
+ * @param {SkipRule[]} [skip]
  * @returns {string[]} 問題の一覧（空なら OK）
  */
-export function checkMapping(columns, headers, fields) {
+export function checkMapping(columns, headers, fields, skip = []) {
   const problems = []
   for (const [target, spec] of Object.entries(columns)) {
     if (!fields[target]) problems.push(`「${target}」は送る項目にありません（${Object.keys(fields).join('・')}）`)
     for (const col of referencedColumns(spec)) {
-      if (isPiiHeader(col)) problems.push(`「${target}」が個人情報の列「${col}」を指しています。個人情報は送れません`)
-      if (columnIndex(col, headers) < 0) problems.push(`「${target}」の列「${col}」が CSV にありません`)
+      checkColumnReference(target, col, headers, problems)
+    }
+  }
+  for (const [i, rule] of skip.entries()) {
+    if (typeof rule?.column !== 'string' || rule.column === '') {
+      problems.push(`送らない条件${i + 1}には列を指定してください`)
+    } else {
+      // 条件に使った値は送らず、その行を捨てる判断だけに使う。個人情報の列でも送る項目にしない限り止めない
+      checkColumnReference(`送らない条件${i + 1}`, rule.column, headers, problems, false)
     }
   }
   for (const [name, def] of Object.entries(fields)) {
