@@ -10,11 +10,34 @@ import { overlapsStayRange } from './imports/reservationCurve.js'
 
 const TIMEOUT = 120_000
 const iso = (d: Date) => d.toISOString().slice(0, 10)
+// PC の outbox の既定保持（14日）に合わせる。確定した観測は予約残高比較が使うので消さない
+const STALE_RESERVATION_CAPTURE_DAYS = 14
+const STALE_RESERVATION_CAPTURE_BATCH_SIZE = 100
 
 // Serialize captures for this facility, including retries across multiple API replicas.
 async function lockHotel(tx: Prisma.TransactionClient, hotelId: string) {
   const rows = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM "Hotel" WHERE id = ${hotelId} AND "isActive" = true FOR UPDATE`
   if (!rows.length) throw new NotFoundError('ホテル')
+}
+
+/** 途中で止まった予約スナップショットを消す（integration-watch から呼ぶ）。明細本文を載せた chunk は cascade で一緒に消える */
+export async function purgeStaleReservationCapturesService(now = new Date()): Promise<{ deleted: number; olderThanDays: number }> {
+  const cutoff = new Date(now.getTime() - STALE_RESERVATION_CAPTURE_DAYS * 86_400_000)
+  let deleted = 0
+  for (;;) {
+    const rows = await prisma.reservationCapture.findMany({
+      where: { status: 'STAGING', createdAt: { lt: cutoff } },
+      select: { id: true },
+      orderBy: { createdAt: 'asc' },
+      take: STALE_RESERVATION_CAPTURE_BATCH_SIZE,
+    })
+    if (rows.length === 0) break
+    const result = await prisma.reservationCapture.deleteMany({
+      where: { status: 'STAGING', id: { in: rows.map((row) => row.id) } },
+    })
+    deleted += result.count
+  }
+  return { deleted, olderThanDays: STALE_RESERVATION_CAPTURE_DAYS }
 }
 
 export async function stageReservationCapture(input: ReservationCaptureChunkInput) {

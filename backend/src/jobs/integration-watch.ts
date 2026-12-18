@@ -2,6 +2,7 @@ import { logger } from '../utils/logger.js'
 import { disconnectDatabase } from '../services/healthService.js'
 import { checkStaleIntegrationsService } from '../services/integrationRunService.js'
 import { purgeStaleReservationImportBatchesService } from '../services/reservationImportBatchService.js'
+import { purgeStaleReservationCapturesService } from '../services/reservationCaptureService.js'
 import { config } from '../lib/config.js'
 import { checkSiteControllerWatchService } from '../services/siteControllerWatchService.js'
 import { runWithScheduledJobLock } from '../services/scheduledJobLockService.js'
@@ -18,9 +19,11 @@ export async function runIntegrationWatchJob(siteControllerOnly = false) {
   const startedAt = Date.now()
   const pms = siteControllerOnly ? null : await checkStaleIntegrationsService()
   const siteController = await checkSiteControllerWatchService()
-  const purgedBatches = siteControllerOnly || (config.isProduction && config.ENABLE_ADDITIONAL_RETENTION !== 'true') ? 0 : await purgeStaleReservationImportBatchesService()
+  const purgeEnabled = !siteControllerOnly && (!config.isProduction || config.ENABLE_ADDITIONAL_RETENTION === 'true')
+  const purgedBatches = purgeEnabled ? await purgeStaleReservationImportBatchesService() : 0
+  const purgedCaptures = purgeEnabled ? await purgeStaleReservationCapturesService() : 0
   logger.info(
-    { purgedBatches, pms, siteController, staleHours: config.INTEGRATION_STALE_HOURS, durationMs: Date.now() - startedAt },
+    { purgedBatches, purgedCaptures, pms, siteController, staleHours: config.INTEGRATION_STALE_HOURS, durationMs: Date.now() - startedAt },
     '受信の監視が完了しました',
   )
   if (siteController.failed > 0) throw new Error('TLリンカーンの受信監視が一部失敗しました')
