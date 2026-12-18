@@ -612,8 +612,9 @@ export async function recomputeSimulationService(hotelId: string, year: number, 
       }),
     ])
 
-    // 実績がある日は実績を優先し、AI 予測は「実績がまだ無い日」にだけ使う
-    const actuals = dailyData.filter((d) => d.totalRevenue != null)
+    // 実績がある日は実績を優先し、AI 予測は「実績がまだ無い日」にだけ使う。
+    // 室料が未取り込みでも販売室数は実績なので、その日の室数を予測で置き換えない
+    const actuals = dailyData.filter((d) => d.totalRevenue != null || d.soldRooms != null)
     const actualDates = new Set(actuals.map((d) => d.date.toISOString().slice(0, 10)))
     const predictions = recommendations.filter(
       (r) => !actualDates.has(r.date.toISOString().slice(0, 10))
