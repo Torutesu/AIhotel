@@ -21,6 +21,8 @@ export interface AuditLogEntry {
     // 本人によるパスワード変更・管理者による一時パスワードの発行（#89）。パスワード自体は記録しない
     | 'PASSWORD_CHANGED'
     | 'PASSWORD_RESET'
+    // 利用状況の計測（本文・入力値を持たない固定イベント）
+    | 'USAGE'
     // パスワードの有効期限切れで変更を求めた（チェックシート 22-5）
     | 'PASSWORD_EXPIRED'
     // 運営（PLATFORM_ADMIN）がテナントのホテルのデータを開いた（要件書 I-5・クラウドチェック 9-4「当社が閲覧したときの操作履歴」）
@@ -108,7 +110,8 @@ export async function listAuditLogsService(query: AuditLogQuery) {
   const rows = await prisma.auditLog.findMany({
     where: {
       tenantId: hotel.tenantId,
-      ...(query.action && { action: query.action }),
+      // 高頻度の利用計測で認証・設定変更の監査証跡が埋もれないよう、明示指定がない一覧からは外す
+      ...(query.action ? { action: query.action } : { action: { not: 'USAGE' } }),
       ...((query.from || query.to) && { createdAt }),
     },
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
@@ -122,13 +125,30 @@ export async function listAuditLogsService(query: AuditLogQuery) {
   return { items, nextCursor: hasMore ? items[items.length - 1].id : null }
 }
 
+/** 保持期間の削除を1クエリに閉じ込める件数。導入後の最初の削除でも監査証跡の書き込みを長時間止めないようにする */
+export const AUDIT_LOG_PURGE_BATCH_SIZE = 1000
+
+/** 条件に合う監査ログを、1クエリの件数を閉じ込めて消す。利用計測の保持期間削除とも共有する */
+export async function deleteAuditLogsInBatches(where: Prisma.AuditLogWhereInput): Promise<number> {
+  let deleted = 0
+  for (;;) {
+    const rows = await prisma.auditLog.findMany({ where, select: { id: true }, take: AUDIT_LOG_PURGE_BATCH_SIZE })
+    if (rows.length === 0) break
+    const result = await prisma.auditLog.deleteMany({ where: { id: { in: rows.map((row) => row.id) } } })
+    deleted += result.count
+    if (rows.length < AUDIT_LOG_PURGE_BATCH_SIZE) break
+  }
+  return deleted
+}
+
 /**
  * 保持期間を過ぎた監査ログの削除（#49-5）。日次バッチから、AUDIT_LOG_RETENTION_DAYS を設定したときだけ呼ぶ
  */
 export async function purgeOldAuditLogsService(retentionDays: number, now: Date = new Date()): Promise<{ deleted: number }> {
   const threshold = new Date(now.getTime() - retentionDays * 86_400_000)
-  const { count } = await prisma.auditLog.deleteMany({ where: { createdAt: { lt: threshold } } })
-  return { deleted: count }
+  // 利用計測は90日の表示期間で別途削除する。監査証跡の保持期間が短くても計測期間を欠かない
+  const deleted = await deleteAuditLogsInBatches({ createdAt: { lt: threshold }, action: { not: 'USAGE' } })
+  return { deleted }
 }
 
 // ======================================
