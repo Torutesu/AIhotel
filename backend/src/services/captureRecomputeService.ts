@@ -11,37 +11,59 @@ import { evaluateAlertsService } from './alertRulesService.js'
 import { createAgentClient } from './externalSignals/agent/collect.js'
 import { generateAiCommentsForHotel } from './aiComments/generate.js'
 import { generateAnalysisInsightsForHotel } from './aiComments/analysis.js'
+import { logger } from '../utils/logger.js'
+
+/** DB には入力を含み得るエラー本文を残さず、原因はサーバーログへ同じ照会IDで残す */
+export function captureRecomputeFailureMessage(error: unknown, context: { captureId: string; captureIds?: string[]; hotelId: string }): string {
+  const reference = randomUUID()
+  logger.error({ err: error, captureId: context.captureId, captureIds: context.captureIds ?? [context.captureId], hotelId: context.hotelId, reference }, '受信後の再計算に失敗しました')
+  return `再計算に失敗しました。照会ID: ${reference}`
+}
 
 // A durable queue on the committed capture. Crashed workers can be reclaimed after the lease.
 export async function processCaptureRecomputations() {
   const cutoff = new Date(Date.now() - 30 * 60_000)
+  const claimable = [{ recomputeStatus: { in: ['PENDING', 'FAILED'] } }, { recomputeStatus: 'RUNNING', recomputeLease: { lt: cutoff } }]
   const pending = await prisma.reservationCapture.findMany({
     where: { status: 'APPLIED', hotel: { isActive: true, tenant: { isActive: true, OR: [{ trialExpiresAt: null }, { trialExpiresAt: { gt: new Date() } }] } },
-      OR: [{ recomputeStatus: { in: ['PENDING', 'FAILED'] } }, { recomputeStatus: 'RUNNING', recomputeLease: { lt: cutoff } }] },
+      OR: claimable },
     orderBy: { capturedAt: 'asc' }, take: 50,
   })
-  const results: Array<{ captureId: string; hotelId: string; ok: boolean }> = []
+  const results: Array<{ captureId: string; captureIds: string[]; captures: number; hotelId: string; ok: boolean }> = []
+  const handledHotels = new Set<string>()
   for (const capture of pending) {
+    if (handledHotels.has(capture.hotelId)) continue
+    handledHotels.add(capture.hotelId)
     const lease = new Date()
-    // One worker per facility, across replicas. A transaction lock makes checking and claiming atomic.
+    // One worker per facility, across replicas. The hotel row lock also serializes commits,
+    // so every capture claimed here was already reflected in the rows used by the recompute.
     const claimed = await prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM "Hotel" WHERE id = ${capture.hotelId} FOR UPDATE`
       const busy = await tx.reservationCapture.findFirst({ where: { hotelId: capture.hotelId, recomputeStatus: 'RUNNING', recomputeLease: { gte: cutoff } } })
-      if (busy) return false
-      const claim = await tx.reservationCapture.updateMany({ where: { id: capture.id, OR: [{ recomputeStatus: { in: ['PENDING', 'FAILED'] } }, { recomputeStatus: 'RUNNING', recomputeLease: { lt: cutoff } }] }, data: { recomputeStatus: 'RUNNING', recomputeLease: lease } })
-      return claim.count === 1
+      if (busy) return null
+      await tx.reservationCapture.updateMany({ where: { hotelId: capture.hotelId, status: 'APPLIED', OR: claimable }, data: { recomputeStatus: 'RUNNING', recomputeLease: lease } })
+      const rows = await tx.reservationCapture.findMany({
+        where: { hotelId: capture.hotelId, recomputeStatus: 'RUNNING', recomputeLease: lease },
+        select: { id: true, tenantId: true, stayTo: true },
+        orderBy: { capturedAt: 'asc' },
+      })
+      return rows.length ? rows : null
     })
     if (!claimed) continue
+    const first = claimed[0]
+    const captureIds = claimed.map((row) => row.id)
+    const stayTo = claimed.reduce((latest, row) => row.stayTo > latest ? row.stayTo : latest, first.stayTo)
     try {
-      await recomputeCapturedHotel(capture.hotelId, capture.stayTo)
-      await recordIntegrationRunService({ tenantId: capture.tenantId, hotelId: capture.hotelId, integrationKeyId: null, kind: 'recompute', status: 'SUCCEEDED', message: '受信後の予測・着地・集計の再計算が完了しました' })
-      await prisma.reservationCapture.updateMany({ where: { id: capture.id, recomputeLease: lease }, data: { recomputeStatus: 'SUCCEEDED', recomputeError: null } })
-      results.push({ captureId: capture.id, hotelId: capture.hotelId, ok: true })
-    } catch {
-      await recordIntegrationRunService({ tenantId: capture.tenantId, hotelId: capture.hotelId, integrationKeyId: null, kind: 'recompute', status: 'FAILED', message: '受信後の再計算に失敗しました。次のジョブで再試行します' }).catch(() => undefined)
-      // Only an opaque reference is retained; provider/DB errors can contain sensitive inputs.
-      await prisma.reservationCapture.updateMany({ where: { id: capture.id, recomputeLease: lease }, data: { recomputeStatus: 'FAILED', recomputeError: `再計算に失敗しました。照会ID: ${randomUUID()}` } })
-      results.push({ captureId: capture.id, hotelId: capture.hotelId, ok: false })
+      await recomputeCapturedHotel(capture.hotelId, stayTo)
+      await recordIntegrationRunService({ tenantId: first.tenantId, hotelId: capture.hotelId, integrationKeyId: null, kind: 'recompute', status: 'SUCCEEDED', message: '受信後の予測・着地・集計の再計算が完了しました' })
+      await prisma.reservationCapture.updateMany({ where: { id: { in: captureIds }, recomputeLease: lease }, data: { recomputeStatus: 'SUCCEEDED', recomputeError: null } })
+      results.push({ captureId: first.id, captureIds, captures: captureIds.length, hotelId: capture.hotelId, ok: true })
+    } catch (error) {
+      await recordIntegrationRunService({ tenantId: first.tenantId, hotelId: capture.hotelId, integrationKeyId: null, kind: 'recompute', status: 'FAILED', message: '受信後の再計算に失敗しました。次のジョブで再試行します' }).catch(() => undefined)
+      // 照会IDだけをDBへ残し、入力を含み得る本文は残さない。詳細は同じ照会IDのサーバーログで調べる
+      const recomputeError = captureRecomputeFailureMessage(error, { captureId: first.id, captureIds, hotelId: capture.hotelId })
+      await prisma.reservationCapture.updateMany({ where: { id: { in: captureIds }, recomputeLease: lease }, data: { recomputeStatus: 'FAILED', recomputeError } })
+      results.push({ captureId: first.id, captureIds, captures: captureIds.length, hotelId: capture.hotelId, ok: false })
     }
   }
   return results
