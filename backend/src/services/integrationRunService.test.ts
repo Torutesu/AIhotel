@@ -10,11 +10,15 @@ vi.mock('../lib/prisma.js', () => ({
       findMany: vi.fn(),
       deleteMany: vi.fn(),
     },
+    integrationKey: {
+      findMany: vi.fn(),
+    },
+    $transaction: vi.fn(),
   },
 }))
 
 import { prisma } from '../lib/prisma.js'
-import { purgeOldIntegrationAlertsService, purgeOldIntegrationRunsService } from './integrationRunService.js'
+import { checkStaleIntegrationsService, purgeOldIntegrationAlertsService, purgeOldIntegrationRunsService } from './integrationRunService.js'
 
 const integrationRun = prisma.integrationRun as unknown as {
   findMany: ReturnType<typeof vi.fn>
@@ -25,6 +29,11 @@ const alert = prisma.alert as unknown as {
   findMany: ReturnType<typeof vi.fn>
   deleteMany: ReturnType<typeof vi.fn>
 }
+
+const integrationKey = prisma.integrationKey as unknown as {
+  findMany: ReturnType<typeof vi.fn>
+}
+const transaction = prisma.$transaction as unknown as ReturnType<typeof vi.fn>
 
 describe('purgeOldIntegrationRunsService', () => {
   beforeEach(() => {
@@ -102,5 +111,20 @@ describe('purgeOldIntegrationAlertsService', () => {
     await expect(purgeOldIntegrationAlertsService(400, now)).resolves.toEqual({ deleted: 2001 })
     expect(alert.deleteMany).toHaveBeenCalledTimes(3)
     expect(rows.map((row) => row.id)).toEqual(['stale', 'recent'])
+  })
+})
+
+describe('checkStaleIntegrationsService', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it('ホテル単位の監視が失敗した件数を返す', async () => {
+    integrationKey.findMany.mockResolvedValue([
+      { hotelId: 'hotel-1', tenantId: 'tenant-1', createdAt: new Date('2026-12-01T00:00:00Z'), tenant: { trialExpiresAt: null } },
+    ])
+    transaction.mockRejectedValue(new Error('database unavailable'))
+
+    await expect(checkStaleIntegrationsService({ now: new Date('2026-12-08T00:00:00Z') })).resolves.toMatchObject({ checked: 1, failed: 1 })
   })
 })

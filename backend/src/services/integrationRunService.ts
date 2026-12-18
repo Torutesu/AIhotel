@@ -365,7 +365,7 @@ export async function getIntegrationRunsService(
  */
 export async function checkStaleIntegrationsService(
   deps: RunServiceDeps = {}
-): Promise<{ checked: number; stale: number; notified: number; resolved: number }> {
+): Promise<{ checked: number; stale: number; notified: number; resolved: number; failed: number }> {
   const now = deps.now ?? new Date()
   const hours = config.INTEGRATION_STALE_HOURS
   const keys = await prisma.integrationKey.findMany({
@@ -384,6 +384,7 @@ export async function checkStaleIntegrationsService(
   let stale = 0
   let notified = 0
   let resolved = 0
+  let failed = 0
   for (const [hotelId, { tenantId, firstKeyCreatedAt }] of hotels) {
     try {
       const outcome = await prisma.$transaction(async (tx) => {
@@ -421,10 +422,11 @@ export async function checkStaleIntegrationsService(
         await sendNotice(hotelId, outcome.title, outcome.message, { ...deps, awaitNotify: true })
       }
     } catch (error) {
+      failed += 1
       logger.error({ err: error, hotelId }, '受信の監視に失敗しました')
     }
   }
-  return { checked: hotels.size, stale, notified, resolved }
+  return { checked: hotels.size, stale, notified, resolved, failed }
 }
 
 /** 保持期間の削除を1クエリに閉じ込める件数。導入後の最初の削除でも長時間ロックしないようにする */

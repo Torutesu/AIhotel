@@ -23,7 +23,7 @@ export async function runIntegrationWatchJob(siteControllerOnly = false) {
     { purgedBatches, pms, siteController, staleHours: config.INTEGRATION_STALE_HOURS, durationMs: Date.now() - startedAt },
     '受信の監視が完了しました',
   )
-  if (siteController.failed > 0) throw new Error('TLリンカーンの受信監視が一部失敗しました')
+  if ((pms?.failed ?? 0) > 0 || siteController.failed > 0) throw new Error('連携の受信監視が一部失敗しました')
   return { pms, siteController }
 }
 
