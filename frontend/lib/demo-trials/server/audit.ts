@@ -2,7 +2,7 @@
 export function authAudit(input: {
   requestId: string
   operation: "session" | "activate" | "operators" | "trial-session" | "protected-operation"
-  method?: "GET" | "POST" | "DELETE" | "OTHER"
+  method?: "GET" | "POST" | "PUT" | "DELETE" | "OTHER"
   action?: "invite" | "reset" | "disable" | "enable" | "invite_completed" | "reset_completed"
   subjectId?: string
   status: number

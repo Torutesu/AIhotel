@@ -29,8 +29,6 @@ export async function POST(request: NextRequest) {
       throw new DemoTrialError(400, "入力が正しくありません")
     }
     const result = await trialLogin(kv, email, password, clientIp(request), Date.now(), trialId as string | undefined)
-    // 該当するトライアルが無いときは data: null（画面は一般的な認証エラーを表示）
-    if (!result) return ok(null)
     const response = ok({ email: result.email, name: result.name, expiresAt: result.expiresAt })
     setSessionCookie(response, request, TRIAL_COOKIE, result.cookie, TRIAL_SESSION_SECONDS)
     return response
