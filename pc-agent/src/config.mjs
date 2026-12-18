@@ -126,8 +126,8 @@ function extraKeys(value, allowed) {
   return Object.keys(value).filter((key) => !allowed.includes(key))
 }
 
-const TOP_LEVEL_KEYS = ['apiBaseUrl', 'credential', 'workDir', 'stateDir', 'afterSend', 'maxSourceAgeHours', 'outboxMaxDays', 'logRetentionDays', 'businessDate', 'datasets']
-const DATASET_KEYS = ['kind', 'file', 'encoding', 'delimiter', 'headerRow', 'required', 'mode', 'window', 'columns', 'skip']
+const TOP_LEVEL_KEYS = ['expectedHotelId', 'tlScreen', 'reservationSnapshots', 'apiBaseUrl', 'credential', 'workDir', 'stateDir', 'afterSend', 'maxSourceAgeHours', 'outboxMaxDays', 'logRetentionDays', 'businessDate', 'datasets']
+const DATASET_KEYS = ['rateGroupCode', 'roomTypeCode', 'kind', 'file', 'encoding', 'delimiter', 'headerRow', 'required', 'mode', 'window', 'columns', 'skip']
 
 /**
  * @param {unknown} raw

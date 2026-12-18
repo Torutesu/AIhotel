@@ -34,6 +34,23 @@ describeIntegration('初期設定（#13）', () => {
   }
   const item = (s: Awaited<ReturnType<typeof status>>, key: string) => s.items.find((i) => i.key === key)!
 
+  async function holdHotelRowLock(hotelId: string, deactivate = false) {
+    let releaseLock!: () => void
+    let lockAcquired!: () => void
+    const acquired = new Promise<void>((resolve) => { lockAcquired = resolve })
+    const release = new Promise<void>((resolve) => { releaseLock = resolve })
+    const lockTx = prisma.$transaction(async (tx) => {
+      const locked = deactivate
+        ? await tx.$executeRaw`UPDATE "Hotel" SET "isActive" = false WHERE "id" = ${hotelId}`
+        : await tx.$executeRaw`UPDATE "Hotel" SET "name" = "name" WHERE "id" = ${hotelId}`
+      if (locked !== 1) throw new Error(`行ロックの対象が ${locked} 件でした`)
+      lockAcquired()
+      await release
+    })
+    await Promise.race([acquired, lockTx])
+    return { lockTx, releaseLock }
+  }
+
   async function cleanup() {
     const users = await prisma.user.findMany({ where: { email: { startsWith: PREFIX } }, select: { id: true } })
     await prisma.auditLog.deleteMany({
@@ -132,6 +149,54 @@ describeIntegration('初期設定（#13）', () => {
     expect(s.ready).toBe(true)
     // 予算は任意なので、未登録でも ready に影響しない
     expect(item(s, 'budget').done).toBe(false)
+  })
+
+  it('ホテルの同時更新では、監査ログへ渡す更新前が実際の直前の値になる', async () => {
+    const hotelId = `${PREFIX}-hotel-update-race`
+    await prisma.hotel.create({ data: { id: hotelId, tenantId: TENANT, name: '更新前のホテル', totalRooms: 10 } })
+    const { lockTx, releaseLock } = await holdHotelRowLock(hotelId)
+
+    try {
+      const first = request(app).put(`/api/v1/hotels/${hotelId}`).set(auth('admin')).send({ name: 'ホテル更新A' }).then((res) => res)
+      const second = request(app).put(`/api/v1/hotels/${hotelId}`).set(auth('admin')).send({ name: 'ホテル更新B' }).then((res) => res)
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      releaseLock()
+      const results = await Promise.all([first, second])
+      await lockTx
+
+      expect(results.map((res) => res.status)).toEqual([200, 200])
+      const audits = await prisma.auditLog.findMany({
+        where: { entity: 'Hotel', entityId: hotelId, action: 'UPDATE' },
+      })
+      expect(audits).toHaveLength(2)
+      const beforeNames = audits.map((log) => (log.oldValue as { name?: string } | null)?.name)
+      expect(beforeNames.filter((name) => name === '更新前のホテル')).toHaveLength(1)
+      expect(beforeNames.filter((name) => name === 'ホテル更新A' || name === 'ホテル更新B')).toHaveLength(1)
+    } finally {
+      releaseLock()
+      await lockTx.catch(() => undefined)
+    }
+  })
+
+  it('ホテル削除と更新が重なっても、削除済みホテルを更新しない', async () => {
+    const hotelId = `${PREFIX}-hotel-delete-race`
+    await prisma.hotel.create({ data: { id: hotelId, tenantId: TENANT, name: '削除するホテル', totalRooms: 10 } })
+    const { lockTx, releaseLock } = await holdHotelRowLock(hotelId, true)
+
+    try {
+      const updating = request(app).put(`/api/v1/hotels/${hotelId}`).set(auth('admin')).send({ name: '削除後の更新' }).then((res) => res)
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      releaseLock()
+      const res = await updating
+      await lockTx
+
+      expect(res.status, JSON.stringify(res.body)).toBe(404)
+      const stored = await prisma.hotel.findUniqueOrThrow({ where: { id: hotelId } })
+      expect(stored).toMatchObject({ isActive: false, name: '削除するホテル' })
+    } finally {
+      releaseLock()
+      await lockTx.catch(() => undefined)
+    }
   })
 
   describe('連携先の記録（#13）', () => {
@@ -326,6 +391,59 @@ describeIntegration('初期設定（#13）', () => {
         .post(`/api/v1/hotels/${hotelId}/setup-workbook`)
         .set(auth('admin'))
         .send({ dryRun, partial, fileBase64: Buffer.from(await wb.xlsx.writeBuffer()).toString('base64') })
+
+    async function holdHotelLock(hotelId: string) {
+      let releaseLock!: () => void
+      let lockAcquired!: () => void
+      const acquired = new Promise<void>((resolve) => { lockAcquired = resolve })
+      const release = new Promise<void>((resolve) => { releaseLock = resolve })
+      const lockTx = prisma.$transaction(async (tx) => {
+        const locked = await tx.$executeRaw`UPDATE "Hotel" SET "name" = "name" WHERE "id" = ${hotelId}`
+        if (locked !== 1) throw new Error(`行ロックの対象が ${locked} 件でした`)
+        lockAcquired()
+        await release
+      })
+      await Promise.race([acquired, lockTx])
+      return { lockTx, releaseLock }
+    }
+
+    async function waitForHotelLockWaiter() {
+      for (let attempt = 0; attempt < 100; attempt += 1) {
+        const waiting = await prisma.$queryRaw<Array<{ count: number }>>`
+          SELECT COUNT(*)::int AS count FROM pg_stat_activity
+          WHERE wait_event_type = 'Lock' AND state = 'active' AND query LIKE '%Hotel%'
+        `
+        if ((waiting[0]?.count ?? 0) > 0) return
+        if (attempt === 99) throw new Error('取り込みがホテル行のロックを待ちませんでした')
+        await new Promise((resolve) => setTimeout(resolve, 20))
+      }
+    }
+
+    async function holdAdvisoryLock(key: string, hotelId: string) {
+      let releaseLock!: () => void
+      let lockAcquired!: () => void
+      const acquired = new Promise<void>((resolve) => { lockAcquired = resolve })
+      const release = new Promise<void>((resolve) => { releaseLock = resolve })
+      const lockTx = prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${key}), hashtext(${hotelId}))`
+        lockAcquired()
+        await release
+      })
+      await Promise.race([acquired, lockTx])
+      return { lockTx, releaseLock }
+    }
+
+    async function waitForAdvisoryLockWaiter() {
+      for (let attempt = 0; attempt < 100; attempt += 1) {
+        const waiting = await prisma.$queryRaw<Array<{ count: number }>>`
+          SELECT COUNT(*)::int AS count FROM pg_stat_activity
+          WHERE wait_event_type = 'Lock' AND state = 'active' AND query LIKE '%pg_advisory_xact_lock%'
+        `
+        if ((waiting[0]?.count ?? 0) > 0) return
+        if (attempt === 99) throw new Error('取り込みが advisory lock を待ちませんでした')
+        await new Promise((resolve) => setTimeout(resolve, 20))
+      }
+    }
 
     it('現在の設定が埋まったシートを出力し、書き換えて取り込むと差分が反映される', async () => {
       const wb = await download(HOTEL)
@@ -528,7 +646,242 @@ describeIntegration('初期設定（#13）', () => {
       }
     })
 
+    it('初期設定シートと手動登録が同時でも競合5社を超えない', async () => {
+      await prisma.competitor.deleteMany({ where: { hotelId: NEW_HOTEL } })
+      const wb = await download(NEW_HOTEL)
+      for (const n of [1, 2, 3, 4, 5]) wb.getWorksheet('競合')!.addRow([`シート競合${n}`, '', ''])
+
+      const { lockTx, releaseLock } = await holdHotelLock(NEW_HOTEL)
+      try {
+        const imported = upload(NEW_HOTEL, wb).then((res) => res)
+        await waitForHotelLockWaiter()
+        const manual = request(app)
+          .post('/api/v1/settings/competitors')
+          .set(auth('admin'))
+          .send({ hotelId: NEW_HOTEL, name: '手動競合' })
+          .then((res) => res)
+        await new Promise((resolve) => setTimeout(resolve, 200))
+        releaseLock()
+
+        const [importRes, manualRes] = await Promise.all([imported, manual])
+        await lockTx
+        expect([importRes.status, manualRes.status].sort()).toEqual([200, 400])
+        expect(await prisma.competitor.count({ where: { hotelId: NEW_HOTEL, isActive: true } })).toBeLessThanOrEqual(5)
+      } finally {
+        releaseLock()
+      }
+    })
+
+    it('同じ名前の競合があるときは初期設定シートを取り込まない', async () => {
+      await prisma.competitor.deleteMany({ where: { hotelId: NEW_HOTEL } })
+      const wb = await download(NEW_HOTEL)
+      for (const n of [1, 2, 3]) wb.getWorksheet('競合')!.addRow([`シート競合${n}`, '', ''])
+      await prisma.competitor.createMany({
+        data: [
+          { tenantId: TENANT, hotelId: NEW_HOTEL, name: '重複競合' },
+          { tenantId: TENANT, hotelId: NEW_HOTEL, name: '重複競合' },
+          { tenantId: TENANT, hotelId: NEW_HOTEL, name: '既存競合' },
+        ],
+      })
+      try {
+        const res = await upload(NEW_HOTEL, wb)
+        expect(res.status, JSON.stringify(res.body)).toBe(400)
+        expect(JSON.stringify(res.body.errors)).toContain('同じ名前')
+        // 名前の重複を1件に数えて上限を通り、6件目を作らないこと
+        expect(await prisma.competitor.count({ where: { hotelId: NEW_HOTEL, isActive: true } })).toBe(3)
+      } finally {
+        await prisma.competitor.deleteMany({ where: { hotelId: NEW_HOTEL } })
+      }
+    })
+
+    it('削除済みと同じ名前の競合があっても有効な行を更新する', async () => {
+      await prisma.competitor.deleteMany({ where: { hotelId: NEW_HOTEL } })
+      const active = await prisma.competitor.create({
+        data: { tenantId: TENANT, hotelId: NEW_HOTEL, name: '再利用競合', category: '有効' },
+      })
+      const inactive = await prisma.competitor.create({
+        data: { tenantId: TENANT, hotelId: NEW_HOTEL, name: '再利用競合', category: '削除済み', isActive: false },
+      })
+      try {
+        const wb = await download(NEW_HOTEL)
+        wb.getWorksheet('競合')!.getRow(2).getCell(2).value = 'シート区分'
+        const res = await upload(NEW_HOTEL, wb)
+        expect(res.status, JSON.stringify(res.body)).toBe(200)
+        expect((await prisma.competitor.findUniqueOrThrow({ where: { id: active.id } })).category).toBe('シート区分')
+        expect(await prisma.competitor.findUniqueOrThrow({ where: { id: inactive.id } })).toMatchObject({
+          category: '削除済み',
+          isActive: false,
+        })
+        expect(await prisma.competitor.count({ where: { hotelId: NEW_HOTEL, name: '再利用競合', isActive: true } })).toBe(1)
+      } finally {
+        await prisma.competitor.deleteMany({ where: { hotelId: NEW_HOTEL } })
+      }
+    })
+
+    it('初期設定シートと手動登録が同時でも同じ販売チャネルを二重に作らない', async () => {
+      await prisma.competitor.deleteMany({ where: { hotelId: NEW_HOTEL } })
+      await prisma.salesChannel.deleteMany({ where: { hotelId: NEW_HOTEL, code: 'RACE_CH' } })
+      const wb = await download(NEW_HOTEL)
+      wb.getWorksheet('販売チャネル')!.addRow(['RACE_CH', 'シートのチャネル', 'OTA', 10])
+
+      const { lockTx, releaseLock } = await holdHotelLock(NEW_HOTEL)
+      try {
+        const imported = upload(NEW_HOTEL, wb).then((res) => res)
+        await waitForHotelLockWaiter()
+        const manual = request(app)
+          .post('/api/v1/settings/sales-channels')
+          .set(auth('admin'))
+          .send({ hotelId: NEW_HOTEL, code: 'RACE_CH', name: '手動のチャネル' })
+          .then((res) => res)
+        await new Promise((resolve) => setTimeout(resolve, 200))
+        releaseLock()
+
+        const [importRes, manualRes] = await Promise.all([imported, manual])
+        await lockTx
+        expect([importRes.status, manualRes.status].sort()).toEqual([200, 400])
+        expect(await prisma.salesChannel.count({ where: { hotelId: NEW_HOTEL, code: 'RACE_CH' } })).toBe(1)
+      } finally {
+        releaseLock()
+      }
+    })
+
+    it('取り込み中に登録された同じ販売チャネルをシートで上書きしない', async () => {
+      await prisma.competitor.deleteMany({ where: { hotelId: NEW_HOTEL } })
+      await prisma.salesChannel.deleteMany({ where: { hotelId: NEW_HOTEL, code: 'RACE_CH' } })
+      const wb = await download(NEW_HOTEL)
+      wb.getWorksheet('販売チャネル')!.addRow(['RACE_CH', 'シートのチャネル', 'OTA', 10])
+
+      const { lockTx, releaseLock } = await holdAdvisoryLock('sales-channel-write', NEW_HOTEL)
+      try {
+        const imported = upload(NEW_HOTEL, wb).then((res) => res)
+        await waitForAdvisoryLockWaiter()
+        // 取り込み前の確認のあとに行ができる状態を再現し、読み直しで検出できることを確かめる
+        await prisma.salesChannel.create({
+          data: { tenantId: TENANT, hotelId: NEW_HOTEL, code: 'RACE_CH', name: '手動のチャネル', category: '直販', commissionRate: null },
+        })
+        releaseLock()
+
+        const importRes = await imported
+        await lockTx
+        expect(importRes.status).toBe(409)
+        const saved = await prisma.salesChannel.findFirstOrThrow({ where: { hotelId: NEW_HOTEL, code: 'RACE_CH' } })
+        expect(saved).toMatchObject({ name: '手動のチャネル', category: '直販' })
+      } finally {
+        releaseLock()
+      }
+    })
+
+    it('初期設定シートと手動登録が同時でも同じ部屋タイプを二重に作らない', async () => {
+      await prisma.roomType.deleteMany({ where: { hotelId: NEW_HOTEL, code: 'RACE_RT' } })
+      const wb = await download(NEW_HOTEL)
+      wb.getWorksheet('部屋タイプ')!.addRow(['RACE_RT', 'シートの部屋タイプ', 2, 4])
+
+      const { lockTx, releaseLock } = await holdHotelLock(NEW_HOTEL)
+      try {
+        const imported = upload(NEW_HOTEL, wb).then((res) => res)
+        await waitForHotelLockWaiter()
+        const manual = request(app)
+          .post('/api/v1/settings/room-types')
+          .set(auth('admin'))
+          .send({ hotelId: NEW_HOTEL, code: 'RACE_RT', name: '手動の部屋タイプ', capacity: 1, count: 2 })
+          .then((res) => res)
+        await new Promise((resolve) => setTimeout(resolve, 200))
+        releaseLock()
+
+        const [importRes, manualRes] = await Promise.all([imported, manual])
+        await lockTx
+        expect([importRes.status, manualRes.status].sort()).toEqual([200, 409])
+        expect(await prisma.roomType.count({ where: { hotelId: NEW_HOTEL, code: 'RACE_RT' } })).toBe(1)
+        const saved = await prisma.roomType.findFirstOrThrow({ where: { hotelId: NEW_HOTEL, code: 'RACE_RT' } })
+        expect(saved).toMatchObject({ name: 'シートの部屋タイプ', capacity: 2, count: 4 })
+      } finally {
+        releaseLock()
+        await prisma.roomType.deleteMany({ where: { hotelId: NEW_HOTEL, code: 'RACE_RT' } })
+      }
+    })
+
+    it('初期設定シートと手動登録が同時でも同じ料金ランクを二重に作らない', async () => {
+      await prisma.priceRank.deleteMany({ where: { hotelId: NEW_HOTEL, rank: 99 } })
+      const wb = await download(NEW_HOTEL)
+      wb.getWorksheet('料金ランク')!.addRow([99, 'シート', 30_000, 50_000])
+
+      const { lockTx, releaseLock } = await holdHotelLock(NEW_HOTEL)
+      try {
+        const imported = upload(NEW_HOTEL, wb).then((res) => res)
+        await waitForHotelLockWaiter()
+        const manual = request(app)
+          .post('/api/v1/settings/price-ranks')
+          .set(auth('admin'))
+          .send({ hotelId: NEW_HOTEL, rank: 99, label: '手動', price1P: 20_000, price2P: 40_000 })
+          .then((res) => res)
+        await new Promise((resolve) => setTimeout(resolve, 200))
+        releaseLock()
+
+        const [importRes, manualRes] = await Promise.all([imported, manual])
+        await lockTx
+        expect([importRes.status, manualRes.status].sort()).toEqual([200, 409])
+        expect(await prisma.priceRank.count({ where: { hotelId: NEW_HOTEL, rank: 99 } })).toBe(1)
+        const saved = await prisma.priceRank.findFirstOrThrow({ where: { hotelId: NEW_HOTEL, rank: 99 } })
+        expect(saved).toMatchObject({ label: 'シート', price1P: 30_000, price2P: 50_000 })
+      } finally {
+        releaseLock()
+        await prisma.priceRank.deleteMany({ where: { hotelId: NEW_HOTEL, rank: 99 } })
+      }
+    })
+
+    it('月次予算の手動登録は初期設定シートと同じ鍵を待つ', async () => {
+      await prisma.monthlyBudget.deleteMany({ where: { hotelId: NEW_HOTEL, year: 2032 } })
+      const { lockTx, releaseLock } = await holdAdvisoryLock('budget-write', NEW_HOTEL)
+      try {
+        let settled = false
+        const saving = request(app)
+          .put('/api/v1/settings/budgets')
+          .set(auth('admin'))
+          .send({ hotelId: NEW_HOTEL, year: 2032, months: [{ month: 1, budgetRevenue: 1_000_000 }] })
+          .then((res) => {
+            settled = true
+            return res
+          })
+        await new Promise((resolve) => setTimeout(resolve, 200))
+        expect(settled).toBe(false)
+        releaseLock()
+
+        const res = await saving
+        await lockTx
+        expect(res.status, JSON.stringify(res.body)).toBe(200)
+        expect(await prisma.monthlyBudget.count({ where: { hotelId: NEW_HOTEL, year: 2032, month: 1 } })).toBe(1)
+      } finally {
+        releaseLock()
+        await prisma.monthlyBudget.deleteMany({ where: { hotelId: NEW_HOTEL, year: 2032 } })
+      }
+    })
+
+    it('初期設定シートの予算件数はロックの内側で再集計する', async () => {
+      await prisma.monthlyBudget.deleteMany({ where: { hotelId: NEW_HOTEL, year: 2033 } })
+      const wb = await download(NEW_HOTEL)
+      wb.getWorksheet('予算')!.addRow([2033, 1, 2_000_000, 100, 20_000, 80])
+
+      const { lockTx, releaseLock } = await holdAdvisoryLock('budget-write', NEW_HOTEL)
+      try {
+        const imported = upload(NEW_HOTEL, wb).then((res) => res)
+        await waitForAdvisoryLockWaiter()
+        await prisma.monthlyBudget.create({
+          data: { tenantId: TENANT, hotelId: NEW_HOTEL, year: 2033, month: 1, budgetRevenue: 1_000_000 },
+        })
+        releaseLock()
+
+        const res = await imported
+        await lockTx
+        expect(res.status, JSON.stringify(res.body)).toBe(200)
+        expect(res.body.data.budgets).toEqual({ created: 0, updated: 1 })
+      } finally {
+        releaseLock()
+        await prisma.monthlyBudget.deleteMany({ where: { hotelId: NEW_HOTEL, year: 2033 } })
+      }
+    })
+
     it('不正な行があればシート名と行番号つきで 400 になり、何も書き込まない', async () => {
+      await prisma.competitor.deleteMany({ where: { hotelId: NEW_HOTEL } })
       const wb = await download(NEW_HOTEL)
       wb.getWorksheet('部屋タイプ')!.addRow(['BAD CODE', '', 0, 1])
       wb.getWorksheet('競合')!.addRow(['競合X', '', '', 'not-a-url'])

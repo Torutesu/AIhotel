@@ -1,5 +1,4 @@
-import { Prisma } from '@prisma/client'
-import type { MonthlyBudget } from '@prisma/client'
+import { Prisma, type Hotel, type MonthlyBudget } from '@prisma/client'
 import { prisma } from '../lib/prisma.js'
 import { monthRange } from '../lib/date.js'
 import { NotFoundError, BadRequestError, ConflictError } from '../middlewares/errorHandler.js'
@@ -25,6 +24,10 @@ export async function getPriceRanksService(hotelId: string) {
   })
 }
 
+async function lockPriceRankWrites(tx: Prisma.TransactionClient, hotelId: string) {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('price-rank-create'), hashtext(${hotelId}))`
+}
+
 /**
  * 料金ランク作成。
  *
@@ -36,30 +39,34 @@ export async function createPriceRankService(input: CreatePriceRankInput) {
   const hotel = await prisma.hotel.findFirst({ where: { id: input.hotelId, isActive: true } })
   if (!hotel) throw new NotFoundError('ホテル')
 
-  const count = await prisma.priceRank.count({
-    where: { hotelId: input.hotelId, isActive: true },
-  })
-  if (count >= MAX_PRICE_RANKS) {
-    throw new BadRequestError(`料金ランクは最大${MAX_PRICE_RANKS}段階までです`)
-  }
-
-  const existing = await prisma.priceRank.findUnique({
-    where: { hotelId_rank: { hotelId: input.hotelId, rank: input.rank } },
-  })
-
-  if (existing) {
-    // 有効な行が既にある場合だけ重複エラー。論理削除済みなら入力値で上書きして復活させる
-    if (existing.isActive) {
-      throw new ConflictError(`ランク${input.rank}は既に登録されています`)
-    }
-    return prisma.priceRank.update({
-      where: { id: existing.id },
-      data: { ...input, tenantId: hotel.tenantId, isActive: true },
+  // 既存確認と作成を直列化し、同じランクの同時作成が一意制約違反（500）にならないようにする
+  return prisma.$transaction(async (tx) => {
+    await lockPriceRankWrites(tx, input.hotelId)
+    const count = await tx.priceRank.count({
+      where: { hotelId: input.hotelId, isActive: true },
     })
-  }
+    if (count >= MAX_PRICE_RANKS) {
+      throw new BadRequestError(`料金ランクは最大${MAX_PRICE_RANKS}段階までです`)
+    }
 
-  return prisma.priceRank.create({
-    data: { ...input, tenantId: hotel.tenantId },
+    const existing = await tx.priceRank.findUnique({
+      where: { hotelId_rank: { hotelId: input.hotelId, rank: input.rank } },
+    })
+
+    if (existing) {
+      // 有効な行が既にある場合だけ重複エラー。論理削除済みなら入力値で上書きして復活させる
+      if (existing.isActive) {
+        throw new ConflictError(`ランク${input.rank}は既に登録されています`)
+      }
+      return tx.priceRank.update({
+        where: { id: existing.id },
+        data: { ...input, tenantId: hotel.tenantId, isActive: true },
+      })
+    }
+
+    return tx.priceRank.create({
+      data: { ...input, tenantId: hotel.tenantId },
+    })
   })
 }
 
@@ -71,20 +78,23 @@ export async function updatePriceRankService(
   hotelId: string,
   data: Partial<Omit<CreatePriceRankInput, 'hotelId' | 'rank'>>
 ) {
-  // hotelId 条件を含めることでテナント越えの参照・更新を防ぐ
-  // 監査ログの oldValue 用に更新前の行を取得しておく（S-6）
-  const before = await prisma.priceRank.findFirst({ where: { id, hotelId } })
-  if (!before) throw new NotFoundError('料金ランク')
+  return prisma.$transaction(async (tx) => {
+    // 作成・復活と同じ鍵で直列化し、監査ログの更新前をロック取得後に読む
+    await lockPriceRankWrites(tx, hotelId)
+    // hotelId 条件を含めることでテナント越えの参照・更新を防ぐ
+    const before = await tx.priceRank.findFirst({ where: { id, hotelId } })
+    if (!before) throw new NotFoundError('料金ランク')
 
-  const result = await prisma.priceRank.updateMany({
-    where: { id, hotelId },
-    data,
+    const result = await tx.priceRank.updateMany({
+      where: { id, hotelId },
+      data,
+    })
+    if (result.count === 0) throw new NotFoundError('料金ランク')
+
+    const after = await tx.priceRank.findUnique({ where: { id } })
+    if (!after) throw new NotFoundError('料金ランク')
+    return { before, after }
   })
-  if (result.count === 0) throw new NotFoundError('料金ランク')
-
-  const after = await prisma.priceRank.findUnique({ where: { id } })
-  if (!after) throw new NotFoundError('料金ランク')
-  return { before, after }
 }
 
 /**
@@ -93,31 +103,40 @@ export async function updatePriceRankService(
  * 監査ログに tenantId と oldValue を残すため、削除前の行を返す（S-6）。
  */
 export async function deletePriceRankService(id: string, hotelId: string) {
-  const before = await prisma.priceRank.findFirst({ where: { id, hotelId } })
-  if (!before) throw new NotFoundError('料金ランク')
+  return prisma.$transaction(async (tx) => {
+    await lockPriceRankWrites(tx, hotelId)
+    const before = await tx.priceRank.findFirst({ where: { id, hotelId } })
+    if (!before) throw new NotFoundError('料金ランク')
 
-  const result = await prisma.priceRank.updateMany({
-    where: { id, hotelId },
-    data: { isActive: false },
+    const result = await tx.priceRank.updateMany({
+      where: { id, hotelId },
+      data: { isActive: false },
+    })
+    if (result.count === 0) throw new NotFoundError('料金ランク')
+
+    return before
   })
-  if (result.count === 0) throw new NotFoundError('料金ランク')
-
-  return before
 }
 
 /**
  * ホテル設定更新（名称・住所・連絡先・部屋数・週末定義 — F-SET-01）
  */
 export async function updateHotelSettingsService(id: string, data: UpdateHotelSettingsInput) {
-  const before = await prisma.hotel.findFirst({ where: { id, isActive: true } })
-  if (!before) throw new NotFoundError('ホテル')
+  return prisma.$transaction(async (tx) => {
+    // 監査ログへ渡す更新前は、ほかの設定更新を待ったあとの値にする
+    const rows = await tx.$queryRaw<Hotel[]>`
+      SELECT * FROM "Hotel" WHERE "id" = ${id} AND "isActive" = true FOR UPDATE
+    `
+    const before = rows[0]
+    if (!before) throw new NotFoundError('ホテル')
 
-  const after = await prisma.hotel.update({
-    where: { id },
-    data,
+    const after = await tx.hotel.update({
+      where: { id },
+      data,
+    })
+
+    return { before, after }
   })
-
-  return { before, after }
 }
 
 // ======================================
@@ -136,11 +155,12 @@ export interface BudgetYearMonth {
  * 指定年の月次予算を1〜12月ぶん返す（N-1）。
  * 未登録の月も必ず要素として含め、budget を null にする。
  */
-export async function getMonthlyBudgetsService(
+async function getMonthlyBudgets(
+  db: Prisma.TransactionClient | typeof prisma,
   hotelId: string,
   year: number
 ): Promise<{ hotelId: string; year: number; months: BudgetYearMonth[] }> {
-  const rows = await prisma.monthlyBudget.findMany({
+  const rows = await db.monthlyBudget.findMany({
     where: { hotelId, year },
     orderBy: { month: 'asc' },
   })
@@ -154,6 +174,13 @@ export async function getMonthlyBudgetsService(
       budget: byMonth.get(i + 1) ?? null,
     })),
   }
+}
+
+export async function getMonthlyBudgetsService(
+  hotelId: string,
+  year: number
+): Promise<{ hotelId: string; year: number; months: BudgetYearMonth[] }> {
+  return getMonthlyBudgets(prisma, hotelId, year)
 }
 
 /**
@@ -197,43 +224,47 @@ export async function upsertMonthlyBudgetsService(input: UpsertBudgetsInput) {
   })
   if (!hotel) throw new NotFoundError('ホテル')
 
-  const before = await getMonthlyBudgetsService(input.hotelId, input.year)
-
-  const operations = input.months.map((m) => {
+  const rows = input.months.map((m) => {
     const { daysInMonth } = monthRange(input.year, m.month)
-    const values = {
-      budgetRevenue: m.budgetRevenue ?? null,
-      budgetAdr: m.budgetAdr ?? null,
-      budgetOccupancy: m.budgetOccupancy ?? null,
-      budgetGuests: m.budgetGuests ?? null,
-      budgetRooms: deriveBudgetRooms(m, hotel.totalRooms, daysInMonth),
-      lastYearRevenue: m.lastYearRevenue ?? null,
-      lastYearAdr: m.lastYearAdr ?? null,
-      lastYearOccupancy: m.lastYearOccupancy ?? null,
-      lastYearGuests: m.lastYearGuests ?? null,
-      lastYearRooms: deriveLastYearRooms(m, hotel.totalRooms, daysInMonth),
+    return {
+      month: m.month,
+      values: {
+        budgetRevenue: m.budgetRevenue ?? null,
+        budgetAdr: m.budgetAdr ?? null,
+        budgetOccupancy: m.budgetOccupancy ?? null,
+        budgetGuests: m.budgetGuests ?? null,
+        budgetRooms: deriveBudgetRooms(m, hotel.totalRooms, daysInMonth),
+        lastYearRevenue: m.lastYearRevenue ?? null,
+        lastYearAdr: m.lastYearAdr ?? null,
+        lastYearOccupancy: m.lastYearOccupancy ?? null,
+        lastYearGuests: m.lastYearGuests ?? null,
+        lastYearRooms: deriveLastYearRooms(m, hotel.totalRooms, daysInMonth),
+      },
     }
-
-    return prisma.monthlyBudget.upsert({
-      where: {
-        hotelId_year_month: { hotelId: input.hotelId, year: input.year, month: m.month },
-      },
-      update: values,
-      create: {
-        hotelId: input.hotelId,
-        tenantId: hotel.tenantId,
-        year: input.year,
-        month: m.month,
-        ...values,
-      },
-    })
   })
 
-  // 12件までの upsert を1トランザクションにまとめる（部分適用を防ぐ）
-  await prisma.$transaction(operations)
-
-  const after = await getMonthlyBudgetsService(input.hotelId, input.year)
-  return { tenantId: hotel.tenantId, before, after }
+  // 12件までの upsert を1トランザクションにまとめ、初期設定シートの取り込みと同じ鍵で直列化する
+  return prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('budget-write'), hashtext(${input.hotelId}))`
+    const before = await getMonthlyBudgets(tx, input.hotelId, input.year)
+    for (const { month, values } of rows) {
+      await tx.monthlyBudget.upsert({
+        where: {
+          hotelId_year_month: { hotelId: input.hotelId, year: input.year, month },
+        },
+        update: values,
+        create: {
+          hotelId: input.hotelId,
+          tenantId: hotel.tenantId,
+          year: input.year,
+          month,
+          ...values,
+        },
+      })
+    }
+    const after = await getMonthlyBudgets(tx, input.hotelId, input.year)
+    return { tenantId: hotel.tenantId, before, after }
+  })
 }
 
 // ======================================
@@ -264,6 +295,28 @@ export async function getCompetitorsService(hotelId: string, includePaused = fal
   return rows.map(publicCompetitor)
 }
 
+async function lockCompetitors(tx: Prisma.TransactionClient, hotelId: string): Promise<void> {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('competitor-create'), hashtext(${hotelId}))`
+}
+
+/** 有効な競合の名前は、価格取り込みと初期設定シートのキーなので重複させない */
+async function ensureCompetitorNameFree(
+  tx: Prisma.TransactionClient,
+  hotelId: string,
+  name: string,
+  excludeId?: string
+): Promise<void> {
+  const duplicate = await tx.competitor.findFirst({
+    where: { hotelId, name, isActive: true, ...(excludeId ? { id: { not: excludeId } } : {}) },
+    select: { id: true },
+  })
+  if (duplicate) {
+    throw new BadRequestError('同じ名前の競合ホテルが登録されています', [
+      { field: 'name', message: `競合ホテル「${name}」は既に登録されています` },
+    ])
+  }
+}
+
 /**
  * 競合ホテル作成（N-2）。
  * 有効な競合が上限（5社）に達している場合は 400 を返す。
@@ -273,32 +326,31 @@ export async function createCompetitorService(input: CreateCompetitorInput) {
   if (!hotel) throw new NotFoundError('ホテル')
 
   // 件数確認と作成を1トランザクションにまとめ、同時リクエストで上限を超えないようにする。
-  // Serializable にすることで、並行トランザクションが互いの count を見落として
-  // 両方とも作成に成功する事態を防ぐ（R-3）
-  return prisma.$transaction(
-    async (tx) => {
-      const count = await tx.competitor.count({
-        where: { hotelId: input.hotelId, isActive: true },
-      })
-      if (count >= MAX_COMPETITORS) {
-        throw new BadRequestError(
-          `競合ホテルは最大${MAX_COMPETITORS}件までです。別の競合の収集を停止してから追加してください`
-        )
-      }
+  // Serializable でも上限超過は防げるが、負けた側が serialization failure（500）になる。
+  // ホテル単位の advisory lock で直列化し、後から来た側は通常の上限エラー（400）を返す（R-3）
+  return prisma.$transaction(async (tx) => {
+    await lockCompetitors(tx, input.hotelId)
+    await ensureCompetitorNameFree(tx, input.hotelId, input.name)
+    const count = await tx.competitor.count({
+      where: { hotelId: input.hotelId, isActive: true },
+    })
+    if (count >= MAX_COMPETITORS) {
+      throw new BadRequestError(
+        `競合ホテルは最大${MAX_COMPETITORS}件までです。別の競合の収集を停止してから追加してください`
+      )
+    }
 
-      return tx.competitor.create({
-        data: {
-          hotelId: input.hotelId,
-          tenantId: hotel.tenantId,
-          name: input.name,
-          address: input.address ?? null,
-          category: input.category ?? null,
-          otaUrls: input.otaUrls ?? undefined,
-        },
-      })
-    },
-    { isolationLevel: 'Serializable' }
-  )
+    return tx.competitor.create({
+      data: {
+        hotelId: input.hotelId,
+        tenantId: hotel.tenantId,
+        name: input.name,
+        address: input.address ?? null,
+        category: input.category ?? null,
+        otaUrls: input.otaUrls ?? undefined,
+      },
+    })
+  })
 }
 
 /**
@@ -316,11 +368,13 @@ export async function updateCompetitorService(
 // null は削除。停止・再開や URL 変更を同一トランザクションで行う。
 async function changeCompetitor(id: string, hotelId: string, input: UpdateCompetitorInput | null) {
   return prisma.$transaction(async tx => {
+    await lockCompetitors(tx, hotelId)
     const row = await tx.competitor.findFirst({ where: { id, hotelId, ...registered } })
     if (!row) throw new NotFoundError('競合ホテル')
     const before = publicCompetitor(row)
     const paused = input !== null && (input.collectionPaused ?? !row.isActive)
     const isActive = input !== null && !paused
+    if (isActive) await ensureCompetitorNameFree(tx, hotelId, input?.name ?? row.name, id)
     if (isActive && !row.isActive) {
       const count = await tx.competitor.count({ where: { hotelId, isActive: true } })
       if (count >= MAX_COMPETITORS) throw new BadRequestError('価格比較の上限です。別の競合の収集を停止してから再開してください')
@@ -334,7 +388,7 @@ async function changeCompetitor(id: string, hotelId: string, input: UpdateCompet
       },
     })
     return { before, after: publicCompetitor(updated) }
-  }, { isolationLevel: 'Serializable' })
+  })
 }
 
 // 削除しても価格履歴は保持する。停止フラグは残さない。
@@ -365,13 +419,6 @@ export async function createRoomTypeService(input: CreateRoomTypeInput) {
   const hotel = await prisma.hotel.findFirst({ where: { id: input.hotelId, isActive: true } })
   if (!hotel) throw new NotFoundError('ホテル')
 
-  const existing = await prisma.roomType.findUnique({
-    where: { hotelId_code: { hotelId: input.hotelId, code: input.code } },
-  })
-  if (existing?.isActive) {
-    throw new ConflictError(`コード「${input.code}」の部屋タイプは既に登録されています`)
-  }
-
   const data = {
     name: input.name,
     code: input.code,
@@ -379,14 +426,25 @@ export async function createRoomTypeService(input: CreateRoomTypeInput) {
     count: input.count,
     sortOrder: input.sortOrder ?? 0,
   }
-  if (existing) {
-    return prisma.roomType.update({
-      where: { id: existing.id },
-      data: { ...data, tenantId: hotel.tenantId, isActive: true },
+  // 既存確認と作成を直列化し、同じコードの同時作成が一意制約違反（500）にならないようにする
+  return prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('room-type-create'), hashtext(${input.hotelId}))`
+    const existing = await tx.roomType.findUnique({
+      where: { hotelId_code: { hotelId: input.hotelId, code: input.code } },
     })
-  }
-  return prisma.roomType.create({
-    data: { ...data, hotelId: input.hotelId, tenantId: hotel.tenantId },
+    if (existing?.isActive) {
+      throw new ConflictError(`コード「${input.code}」の部屋タイプは既に登録されています`)
+    }
+
+    if (existing) {
+      return tx.roomType.update({
+        where: { id: existing.id },
+        data: { ...data, tenantId: hotel.tenantId, isActive: true },
+      })
+    }
+    return tx.roomType.create({
+      data: { ...data, hotelId: input.hotelId, tenantId: hotel.tenantId },
+    })
   })
 }
 
@@ -394,37 +452,45 @@ export async function createRoomTypeService(input: CreateRoomTypeInput) {
  * 部屋タイプ更新。hotelId 条件を必ず含めてテナント越えを防ぐ
  */
 export async function updateRoomTypeService(id: string, hotelId: string, input: UpdateRoomTypeInput) {
-  const before = await prisma.roomType.findFirst({ where: { id, hotelId, isActive: true } })
-  if (!before) throw new NotFoundError('部屋タイプ')
+  // 作成・復活と同じ鍵で直列化し、別行の同時変更が一意制約違反（500）にならないようにする
+  return prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('room-type-create'), hashtext(${hotelId}))`
+    const before = await tx.roomType.findFirst({ where: { id, hotelId, isActive: true } })
+    if (!before) throw new NotFoundError('部屋タイプ')
 
-  if (input.code !== undefined && input.code !== before.code) {
-    const clash = await prisma.roomType.findUnique({
-      where: { hotelId_code: { hotelId, code: input.code } },
-    })
-    if (clash) {
-      throw new ConflictError(`コード「${input.code}」の部屋タイプは既に登録されています（削除済みを含む）`)
+    if (input.code !== undefined && input.code !== before.code) {
+      const clash = await tx.roomType.findUnique({
+        where: { hotelId_code: { hotelId, code: input.code } },
+      })
+      if (clash) {
+        throw new ConflictError(`コード「${input.code}」の部屋タイプは既に登録されています（削除済みを含む）`)
+      }
     }
-  }
 
-  const result = await prisma.roomType.updateMany({ where: { id, hotelId, isActive: true }, data: input })
-  if (result.count === 0) throw new NotFoundError('部屋タイプ')
+    const result = await tx.roomType.updateMany({ where: { id, hotelId, isActive: true }, data: input })
+    if (result.count === 0) throw new NotFoundError('部屋タイプ')
 
-  const after = await prisma.roomType.findUnique({ where: { id } })
-  if (!after) throw new NotFoundError('部屋タイプ')
-  return { before, after }
+    const after = await tx.roomType.findUnique({ where: { id } })
+    if (!after) throw new NotFoundError('部屋タイプ')
+    return { before, after }
+  })
 }
 
 /**
  * 部屋タイプ削除（論理削除。部屋タイプ別の実績・推奨の履歴を残すため）
  */
 export async function deleteRoomTypeService(id: string, hotelId: string) {
-  const before = await prisma.roomType.findFirst({ where: { id, hotelId, isActive: true } })
-  if (!before) throw new NotFoundError('部屋タイプ')
+  // 削除済み行の復活やコード変更と直列化し、確認だけが古い状態で行われないようにする
+  return prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('room-type-create'), hashtext(${hotelId}))`
+    const before = await tx.roomType.findFirst({ where: { id, hotelId, isActive: true } })
+    if (!before) throw new NotFoundError('部屋タイプ')
 
-  const result = await prisma.roomType.updateMany({
-    where: { id, hotelId, isActive: true },
-    data: { isActive: false },
+    const result = await tx.roomType.updateMany({
+      where: { id, hotelId, isActive: true },
+      data: { isActive: false },
+    })
+    if (result.count === 0) throw new NotFoundError('部屋タイプ')
+    return before
   })
-  if (result.count === 0) throw new NotFoundError('部屋タイプ')
-  return before
 }

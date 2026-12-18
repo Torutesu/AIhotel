@@ -628,6 +628,34 @@ function preparePartial(wb: ExcelJS.Workbook) {
   return deferred
 }
 
+function duplicateActiveCompetitorNames(competitors: Array<{ name: string; isActive: boolean }>): string[] {
+  const seen = new Set<string>()
+  const duplicates = new Set<string>()
+  for (const competitor of competitors) {
+    if (!competitor.isActive) continue
+    if (seen.has(competitor.name)) duplicates.add(competitor.name)
+    seen.add(competitor.name)
+  }
+  return [...duplicates]
+}
+
+function duplicateCompetitorNamesError(names: string[]): FieldError {
+  return {
+    field: `${SHEETS.competitors}!全体`,
+    message: `競合ホテル「${names.join('・')}」が同じ名前で複数登録されています。設定タブで名前を変えてください`,
+  }
+}
+
+/** 同じ名前に有効・削除済みの両方があるときは、画面に見えている有効な行を更新する */
+function competitorByNamePreferringActive<T extends { id: string; name: string; isActive: boolean }>(competitors: T[]): Map<string, T> {
+  const byName = new Map<string, T>()
+  for (const competitor of competitors) {
+    const existing = byName.get(competitor.name)
+    if (!existing || (competitor.isActive && !existing.isActive)) byName.set(competitor.name, competitor)
+  }
+  return byName
+}
+
 export interface SetupImportResult {
   deferred?: string[]
   dryRun: boolean
@@ -744,6 +772,11 @@ export async function importSetupWorkbookService(input: {
   for (const c of content.competitors) {
     if (inactiveNames.has(c.name)) errors.push({ field: SHEETS.competitors, message: c.name + ' は収集停止中または削除済みです。競合設定を確認してください' })
   }
+  // 競合は名前を取り込みのキーに使う。同じ名前が複数あると、どれを更新するか決められず、
+  // 上限の件数も実際の行数より少なく見えてしまう
+  const duplicateNames = content.competitors.length > 0 ? duplicateActiveCompetitorNames(competitors) : []
+  if (duplicateNames.length > 0) errors.push(duplicateCompetitorNamesError(duplicateNames))
+
   // 競合の上限（F-SET-03）は、取り込み後に有効になる件数で判定する
   const activeNames = new Set(competitors.filter((c) => c.isActive).map((c) => c.name))
   const afterImport = new Set([...activeNames, ...content.competitors.map((c) => c.name)])
@@ -763,7 +796,7 @@ export async function importSetupWorkbookService(input: {
   }
   const roomCodes = new Set(roomTypes.map((r) => r.code))
   const rankSet = new Set(priceRanks.map((r) => r.rank))
-  const competitorByName = new Map(competitors.map((c) => [c.name, c]))
+  const competitorByName = competitorByNamePreferringActive(competitors)
   const budgetKeys = new Set(budgets.map((b) => `${b.year}-${b.month}`))
   // 予約明細のチャネルは大文字・小文字を区別せずに引くので、既存の行も同じく突き合わせる
   const channelByCode = new Map(salesChannels.map((c) => [c.code.toLowerCase(), c]))
@@ -793,8 +826,69 @@ export async function importSetupWorkbookService(input: {
     input.partial ? Object.fromEntries(Object.entries(values).filter(([, value]) => value != null)) as Partial<T> : values
   const tenantId = hotel.tenantId
   const hotelId = hotel.id
-  await prisma.$transaction(
+  const committedCounts = await prisma.$transaction(
     async (tx) => {
+      // 手動登録と同じ鍵で直列化し、取り込み前に確認した設定が書き込みまでに変わらないようにする
+      if (content.roomTypes.length > 0) {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('room-type-create'), hashtext(${hotelId}))`
+      }
+      if (content.priceRanks.length > 0) {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('price-rank-create'), hashtext(${hotelId}))`
+      }
+      if (content.competitors.length > 0) {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('competitor-create'), hashtext(${hotelId}))`
+      }
+      if (content.salesChannels.length > 0) {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('sales-channel-write'), hashtext(${hotelId}))`
+      }
+      if (content.budgets.length > 0) {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('budget-write'), hashtext(${hotelId}))`
+      }
+
+      const [lockedRoomTypes, lockedPriceRanks, lockedCompetitors, lockedSalesChannels, lockedBudgets] = await Promise.all([
+        content.roomTypes.length > 0 ? tx.roomType.findMany({ where: { hotelId }, select: { code: true } }) : [],
+        content.priceRanks.length > 0 ? tx.priceRank.findMany({ where: { hotelId }, select: { rank: true } }) : [],
+        content.competitors.length > 0
+          ? tx.competitor.findMany({ where: { hotelId }, select: { id: true, name: true, isActive: true } })
+          : [],
+        content.salesChannels.length > 0 ? tx.salesChannel.findMany({ where: { hotelId }, select: { id: true, code: true } }) : [],
+        content.budgets.length > 0 ? tx.monthlyBudget.findMany({ where: { hotelId }, select: { year: true, month: true } }) : [],
+      ])
+      if (content.competitors.length > 0) {
+        const lockedDuplicateNames = duplicateActiveCompetitorNames(lockedCompetitors)
+        if (lockedDuplicateNames.length > 0) {
+          throw new BadRequestError('取り込めない箇所があります。何も取り込んでいません', [duplicateCompetitorNamesError(lockedDuplicateNames)])
+        }
+        const lockedActiveNames = new Set(lockedCompetitors.filter((c) => c.isActive).map((c) => c.name))
+        const lockedAfterImport = new Set([...lockedActiveNames, ...content.competitors.map((c) => c.name)])
+        if (lockedAfterImport.size > MAX_COMPETITORS) {
+          throw new BadRequestError('取り込めない箇所があります。何も取り込んでいません', [
+            {
+              field: `${SHEETS.competitors}!全体`,
+              message: `取り込むと競合が ${lockedAfterImport.size} 社になります（最大${MAX_COMPETITORS}社）。不要な競合を設定タブで削除してください`,
+            },
+          ])
+        }
+      }
+      const lockedRoomCodes = new Set(lockedRoomTypes.map((r) => r.code))
+      const lockedRankSet = new Set(lockedPriceRanks.map((r) => r.rank))
+      const lockedCompetitorByName = competitorByNamePreferringActive(lockedCompetitors)
+      const lockedChannelByCode = new Map(lockedSalesChannels.map((c) => [c.code.toLowerCase(), c]))
+      const lockedBudgetKeys = new Set(lockedBudgets.map((b) => `${b.year}-${b.month}`))
+      // 取り込み前には無かった行が直列化後に現れたときは、手動登録をシートの値で上書きせず競合として止める
+      if (content.roomTypes.some((r) => !roomCodes.has(r.code) && lockedRoomCodes.has(r.code))) {
+        throw new ConflictError('ほかの操作で同じ部屋タイプが登録されました。画面を読み込み直してからやり直してください')
+      }
+      if (content.priceRanks.some((r) => !rankSet.has(r.rank) && lockedRankSet.has(r.rank))) {
+        throw new ConflictError('ほかの操作で同じ料金ランクが登録されました。画面を読み込み直してからやり直してください')
+      }
+      if (content.competitors.some((c) => !competitorByName.has(c.name) && lockedCompetitorByName.has(c.name))) {
+        throw new ConflictError('ほかの操作で同じ競合ホテルが登録されました。画面を読み込み直してからやり直してください')
+      }
+      if (content.salesChannels.some((c) => !channelByCode.has(c.code.toLowerCase()) && lockedChannelByCode.has(c.code.toLowerCase()))) {
+        throw new ConflictError('ほかの操作で同じ販売チャネルが登録されました。画面を読み込み直してからやり直してください')
+      }
+
       if (result.basicUpdated) await tx.hotel.update({ where: { id: hotelId }, data: content.basic })
       for (const r of content.roomTypes) {
         await tx.roomType.upsert({
@@ -811,7 +905,7 @@ export async function importSetupWorkbookService(input: {
         })
       }
       for (const c of content.competitors) {
-        const existing = competitorByName.get(c.name)
+        const existing = lockedCompetitorByName.get(c.name)
         if (existing) {
           await tx.competitor.update({
             where: { id: existing.id, hotelId, isActive: true },
@@ -835,7 +929,7 @@ export async function importSetupWorkbookService(input: {
         })
       }
       for (const c of content.salesChannels) {
-        const existing = channelByCode.get(c.code.toLowerCase())
+        const existing = lockedChannelByCode.get(c.code.toLowerCase())
         if (existing) await tx.salesChannel.update({ where: { id: existing.id }, data: keepBlanks(c) })
         else await tx.salesChannel.create({ data: { tenantId, hotelId, ...c } })
       }
@@ -866,8 +960,15 @@ export async function importSetupWorkbookService(input: {
           throw new ConflictError('ほかの操作で推奨ランクの下限・上限が変わりました。画面を読み込み直してからやり直してください')
         }
       }
+      return {
+        roomTypes: count(content.roomTypes, (r) => lockedRoomCodes.has(r.code)),
+        priceRanks: count(content.priceRanks, (r) => lockedRankSet.has(r.rank)),
+        competitors: count(content.competitors, (c) => lockedCompetitorByName.has(c.name)),
+        budgets: count(content.budgets, (b) => lockedBudgetKeys.has(`${b.year}-${b.month}`)),
+        salesChannels: count(content.salesChannels, (c) => lockedChannelByCode.has(c.code.toLowerCase())),
+      }
     },
     { timeout: 60_000 }
   )
-  return { ...result, strategyChange }
+  return { ...result, ...committedCounts, strategyChange }
 }
