@@ -90,4 +90,11 @@ describeIntegration('PMS販売停止取り込みの室数上限', () => {
     expect(res.status, JSON.stringify(res.body)).toBe(400)
     expect(await prisma.roomClosure.count({ where: { hotelId: HOTEL, externalCode: { in: ['CAP3', 'CAP4'] } } })).toBe(0)
   })
+
+  it('ホテル全体の停止だけなら、タイプの室数より大きくても客室数まで取り込める', async () => {
+    const res = await send([{ externalCode: 'CAP5', startDate: '2027-04-10', endDate: '2027-04-20', rooms: 30 }])
+
+    expect(res.status, JSON.stringify(res.body)).toBe(200)
+    expect(await prisma.roomClosure.count({ where: { hotelId: HOTEL, externalCode: 'CAP5' } })).toBe(1)
+  })
 })

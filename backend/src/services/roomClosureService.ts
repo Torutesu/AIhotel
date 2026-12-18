@@ -181,6 +181,8 @@ interface CapacitySpan {
   endDate: Date
   rooms: number
   roomTypeId: string | null
+  /** タイプ別の入力行か。画面登録と同じく、この行のある日だけタイプの上限を確かめる */
+  validateType?: boolean
 }
 
 interface CapacityRoomType {
@@ -195,7 +197,7 @@ type CapacityViolation =
 
 /** 重なりを日ごとに展開せず、境界だけで合計を確かめる（取り込みは最大2000行・期間は長くなりうる） */
 function firstCapacityViolation(spans: CapacitySpan[], totalRooms: number, roomTypes: CapacityRoomType[]): CapacityViolation | null {
-  const events: Array<{ at: number; total: number; hotelWide: number; typeId: string | null; typeRooms: number }> = []
+  const events: Array<{ at: number; total: number; hotelWide: number; typeId: string | null; typeRooms: number; incomingTypeRooms: number }> = []
   for (const span of spans) {
     for (const sign of [1, -1]) {
       const at = sign === 1 ? span.startDate.getTime() : span.endDate.getTime() + DAY_MS
@@ -206,6 +208,7 @@ function firstCapacityViolation(spans: CapacitySpan[], totalRooms: number, roomT
         hotelWide: span.roomTypeId == null ? rooms : 0,
         typeId: span.roomTypeId,
         typeRooms: span.roomTypeId == null ? 0 : rooms,
+        incomingTypeRooms: span.roomTypeId == null || !span.validateType ? 0 : rooms,
       })
     }
   }
@@ -214,6 +217,7 @@ function firstCapacityViolation(spans: CapacitySpan[], totalRooms: number, roomT
   let total = 0
   let hotelWide = 0
   const byType = new Map<string, number>()
+  const incomingByType = new Map<string, number>()
   let index = 0
   while (index < events.length) {
     const at = events[index].at
@@ -221,12 +225,16 @@ function firstCapacityViolation(spans: CapacitySpan[], totalRooms: number, roomT
       const event = events[index]
       total += event.total
       hotelWide += event.hotelWide
-      if (event.typeId) byType.set(event.typeId, (byType.get(event.typeId) ?? 0) + event.typeRooms)
+      if (event.typeId) {
+        byType.set(event.typeId, (byType.get(event.typeId) ?? 0) + event.typeRooms)
+        incomingByType.set(event.typeId, (incomingByType.get(event.typeId) ?? 0) + event.incomingTypeRooms)
+      }
       index += 1
     }
     const date = iso(new Date(at))
     if (total > totalRooms) return { kind: 'total', date, closed: total, limit: totalRooms }
     for (const type of roomTypes) {
+      if ((incomingByType.get(type.id) ?? 0) <= 0) continue
       const closed = hotelWide + (byType.get(type.id) ?? 0)
       if (closed > type.count) return { kind: 'roomType', date, closed, limit: type.count, code: type.code }
     }
@@ -274,6 +282,7 @@ async function assertImportCapacity(
     endDate: toDate(row.endDate),
     rooms: row.rooms,
     roomTypeId: row.roomTypeCode ? (typeOf.get(row.roomTypeCode.toUpperCase())?.id ?? null) : null,
+    validateType: row.roomTypeCode != null,
   }))
   throwIfCapacityViolation([...retained, ...incoming], hotel.totalRooms, roomTypes)
 }
