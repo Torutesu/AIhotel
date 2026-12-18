@@ -1,5 +1,6 @@
 import { loadRecommendationHold } from './recommendationHold.js'
 import { loadSiteControllerDays } from './siteControllerCaptureService.js'
+import { Prisma } from '@prisma/client'
 import { prisma } from '../lib/prisma.js'
 import { resolveCompetitorOccupancy, COMPETITOR_PRICE_MAX_AGE_HOURS } from './forecast/strategyWeighting.js'
 import { Prisma } from '@prisma/client'
@@ -413,6 +414,10 @@ export async function listPriceBoundsService(hotelId: string) {
   })
 }
 
+async function lockPriceBounds(tx: Prisma.TransactionClient, hotelId: string): Promise<void> {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('price-bound-write'), hashtext(${hotelId}))`
+}
+
 export async function createPriceBoundService(
   input: {
     hotelId: string
@@ -427,15 +432,30 @@ export async function createPriceBoundService(
 ) {
   const hotel = await prisma.hotel.findFirst({ where: { id: input.hotelId, isActive: true } })
   if (!hotel) throw new NotFoundError('ホテル')
-  return prisma.priceBoundPeriod.create({
-    data: {
-      ...input,
-      weekdays: [...input.weekdays].sort((a, b) => a - b),
-      minRank: input.minRank ?? null,
-      maxRank: input.maxRank ?? null,
-      tenantId: hotel.tenantId,
-      createdByUserId,
-    },
+  return prisma.$transaction(async (tx) => {
+    // createdAt はトランザクション開始時刻になるため、ロック待ちした登録が先に作られた行より古くなる。
+    // 重なった期間は「後から登録したもの優先」なので、直列化したうえで登録順に増える時刻を入れる
+    await lockPriceBounds(tx, input.hotelId)
+    const latest = await tx.priceBoundPeriod.findFirst({
+      where: { hotelId: input.hotelId },
+      orderBy: { createdAt: 'desc' },
+      select: { createdAt: true },
+    })
+    const now = new Date()
+    const createdAt = latest && latest.createdAt.getTime() >= now.getTime()
+      ? new Date(latest.createdAt.getTime() + 1)
+      : now
+    return tx.priceBoundPeriod.create({
+      data: {
+        ...input,
+        weekdays: [...input.weekdays].sort((a, b) => a - b),
+        minRank: input.minRank ?? null,
+        maxRank: input.maxRank ?? null,
+        tenantId: hotel.tenantId,
+        createdByUserId,
+        createdAt,
+      },
+    })
   })
 }
 

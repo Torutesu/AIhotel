@@ -5,6 +5,7 @@ import bcrypt from 'bcryptjs'
 import { PrismaClient } from '@prisma/client'
 import { addUtcDays, todayJst } from '../lib/date.js'
 import { ruleBasedForecaster } from '../services/forecast/ruleBasedForecaster.js'
+import { resolvePriceBounds } from '../services/forecast/strategyWeighting.js'
 
 // 需要予測・推奨価格の統合テスト（#76 / #77 / #90）。
 // DATABASE_URL が無ければスキップし、専用テナント（プレフィクス ftest）で検証する。
@@ -497,6 +498,37 @@ describeIntegration('需要予測と推奨価格（#76 / #77 / #90）', () => {
   describe('IDeaS の運用を参考にした調整（D-11）', () => {
     const iso = (d: Date) => d.toISOString().slice(0, 10)
     const auth = () => ({ Authorization: `Bearer ${token}` })
+
+    async function holdPriceBoundLock() {
+      let releaseLock!: () => void
+      let lockAcquired!: () => void
+      const acquired = new Promise<void>((resolve) => { lockAcquired = resolve })
+      const release = new Promise<void>((resolve) => { releaseLock = resolve })
+      const lockTx = prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('price-bound-write'), hashtext(${HOTEL}))`
+        lockAcquired()
+        await release
+      })
+      await Promise.race([acquired, lockTx])
+      return { lockTx, releaseLock }
+    }
+
+    async function waitForPriceBoundWaiter() {
+      for (let attempt = 0; attempt < 100; attempt += 1) {
+        const waiting = await prisma.$queryRaw<Array<{ granted: boolean }>>`
+          SELECT granted
+          FROM pg_locks
+          WHERE locktype = 'advisory'
+            AND classid = hashtext('price-bound-write')
+            AND objid = hashtext(${HOTEL})
+            AND NOT granted
+        `
+        if (waiting.length > 0) return
+        if (attempt === 99) throw new Error('価格の幅の登録がロック待ちになりませんでした')
+        await new Promise((resolve) => setTimeout(resolve, 20))
+      }
+    }
+
     const readRationales = async () =>
       (
         await prisma.aiPriceRecommendation.findMany({ where: { hotelId: HOTEL, roomTypeId: null }, orderBy: { date: 'asc' } })
@@ -550,6 +582,34 @@ describeIntegration('需要予測と推奨価格（#76 / #77 / #90）', () => {
           .set(auth())
           .send({ hotelId: HOTEL, startDate: iso(today), endDate: iso(endDate), ...body })
         expect(res.status, JSON.stringify(body)).toBe(400)
+      }
+    })
+
+    it('同時登録でも後から登録した価格の幅が優先される', async () => {
+      const { lockTx, releaseLock } = await holdPriceBoundLock()
+      try {
+        const creating = request(app)
+          .post('/api/v1/pricing/bounds')
+          .set(auth())
+          .send({ hotelId: HOTEL, startDate: iso(today), endDate: iso(endDate), minRank: 6 })
+          .then((res) => res)
+        await waitForPriceBoundWaiter()
+        const existing = await prisma.priceBoundPeriod.create({
+          data: { tenantId: TENANT, hotelId: HOTEL, startDate: today, endDate, weekdays: [], minRank: 4 },
+        })
+        releaseLock()
+
+        const res = await creating
+        await lockTx
+        expect(res.status, JSON.stringify(res.body)).toBe(201)
+        const saved = await prisma.priceBoundPeriod.findUniqueOrThrow({ where: { id: res.body.data.id } })
+        expect(saved.createdAt.getTime()).toBeGreaterThan(existing.createdAt.getTime())
+
+        const bounds = await prisma.priceBoundPeriod.findMany({ where: { hotelId: HOTEL } })
+        expect(resolvePriceBounds(bounds, today, { minRank: null, maxRank: null }).minRank).toBe(6)
+      } finally {
+        releaseLock()
+        await prisma.priceBoundPeriod.deleteMany({ where: { hotelId: HOTEL } })
       }
     })
 
