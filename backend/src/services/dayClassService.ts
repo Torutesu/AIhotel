@@ -60,6 +60,11 @@ export async function listDayClassesService(q: DayClassesQuery) {
   return rows.map(toView)
 }
 
+async function lockDayClass(tx: Prisma.TransactionClient, hotelId: string, date: Date): Promise<void> {
+  const key = `${hotelId}:${iso(date)}`
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('day-class-write'), hashtext(${key}))`
+}
+
 /**
  * 1日の区分を指定する。dayClass が null なら指定を外して自動の判定に戻す。
  * 戻り値の before / after は監査ログ用（無ければ null）
@@ -69,17 +74,21 @@ export async function setDayClassService(input: SetDayClassInput) {
   if (!hotel) throw new NotFoundError('ホテル')
   const date = toDate(input.date)
   const where = { hotelId_date: { hotelId: input.hotelId, date } }
-  const existing = await prisma.dayClassOverride.findUnique({ where })
-  const before = existing ? toView(existing) : null
-  if (input.dayClass == null) {
-    // 同時に外されていても 500 にしない（deleteMany は無くてもよい）
-    if (existing) await prisma.dayClassOverride.deleteMany({ where: { hotelId: input.hotelId, date } })
-    return { tenantId: hotel.tenantId, before, after: null }
-  }
-  const saved = await prisma.dayClassOverride.upsert({
-    where,
-    create: { tenantId: hotel.tenantId, hotelId: input.hotelId, date, dayClass: input.dayClass, note: input.note ?? null },
-    update: { dayClass: input.dayClass, note: input.note ?? null },
+  return prisma.$transaction(async (tx) => {
+    // 同じ日の指定・解除を直列化し、監査ログの種別（作成/更新/解除）と更新前の値を実際の書き込みに合わせる
+    await lockDayClass(tx, input.hotelId, date)
+    const existing = await tx.dayClassOverride.findUnique({ where })
+    const before = existing ? toView(existing) : null
+    if (input.dayClass == null) {
+      // 同時に外されていても 500 にしない（deleteMany は無くてもよい）
+      if (existing) await tx.dayClassOverride.deleteMany({ where: { hotelId: input.hotelId, date } })
+      return { tenantId: hotel.tenantId, before, after: null }
+    }
+    const saved = await tx.dayClassOverride.upsert({
+      where,
+      create: { tenantId: hotel.tenantId, hotelId: input.hotelId, date, dayClass: input.dayClass, note: input.note ?? null },
+      update: { dayClass: input.dayClass, note: input.note ?? null },
+    })
+    return { tenantId: hotel.tenantId, before, after: toView(saved) }
   })
-  return { tenantId: hotel.tenantId, before, after: toView(saved) }
 }
