@@ -154,14 +154,14 @@ export async function resolveIntegrationAlerts(
   })
 }
 
-async function sendNotice(hotelId: string, title: string, message: string, deps: RunServiceDeps) {
+async function sendNotice(hotelId: string, title: string, message: string, deps: RunServiceDeps, useDgapDelivery = false) {
   const hotel = await prisma.hotel.findUnique({
     where: { id: hotelId },
     select: { tenantId: true, name: true, tenant: { select: { name: true } } },
   })
   if (!hotel) return
   const dgap = config.DGAP_SETTINGS.find(x => x.hotelId === hotelId && x.tenantId === hotel.tenantId)
-  const delivery = title.startsWith('DGAP') ? {
+  const delivery = useDgapDelivery ? {
     ...deps.notifier, mailer: deps.notifier?.mailer ?? dgapMailer, emails: deps.notifier?.emails ?? [...new Set(dgap?.emails ?? [])], webhookUrl: '',
   } : deps.notifier
   const task = notifyIntegrationIssue({ hotelName: hotel.name, tenantName: hotel.tenant.name, title, message }, delivery)
@@ -240,10 +240,10 @@ export async function recordIntegrationRunService(
       alertCreated,
       staleResolved: 0,
       failedResolved: 0,
-      notice: alertCreated ? { title, message: alertMessage } : null,
+      notice: alertCreated ? { title, message: alertMessage, useDgapDelivery: input.kind === 'agent-report' || input.kind === 'dgap-logon' } : null,
     }
   })
-  if (outcome.notice) await sendNotice(input.hotelId, outcome.notice.title, outcome.notice.message, deps)
+  if (outcome.notice) await sendNotice(input.hotelId, outcome.notice.title, outcome.notice.message, deps, outcome.notice.useDgapDelivery)
   const { notice: _notice, ...result } = outcome
   return result
 }

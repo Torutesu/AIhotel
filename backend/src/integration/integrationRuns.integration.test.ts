@@ -528,6 +528,35 @@ describeIntegration('受信の記録と通知（#141・#144）', () => {
       await prisma.alert.deleteMany({ where: { id: { in: [recent.id, stale.id] } } })
     })
   })
+  it('DGAP実行の失敗も施設別のDGAP宛先へ通知する', async () => {
+    const { recordIntegrationRunService } = await import('../services/integrationRunService.js')
+    const { mailer } = await import('../lib/mailer.js')
+    const { config } = await import('../lib/config.js')
+    const memory = mailer as unknown as { sent: Array<{ to: string }> }
+    const hotelId = `${PREFIX}-hotel-dgap-agent`
+    const generic = 'generic-ops@example.test'
+    const recipients = ['dgap-ops-a@example.test', 'dgap-ops-b@example.test']
+    const originalEmails = [...config.INTEGRATION_ALERT_EMAILS]
+    const before = memory.sent.length
+    await prisma.hotel.create({ data: { id: hotelId, tenantId: TENANT, name: hotelId, totalRooms: 50 } })
+    config.INTEGRATION_ALERT_EMAILS.splice(0, config.INTEGRATION_ALERT_EMAILS.length, generic)
+    config.DGAP_SETTINGS.push({ tenantId: TENANT, hotelId, emails: recipients, individualPricing: false })
+    try {
+      await recordIntegrationRunService({
+        tenantId: TENANT,
+        hotelId,
+        integrationKeyId: null,
+        kind: 'agent-report',
+        status: 'FAILED',
+      }, { notifier: { webhookUrl: '' }, awaitNotify: true })
+      expect(memory.sent.slice(before).map((m) => m.to)).toEqual(recipients)
+    } finally {
+      config.INTEGRATION_ALERT_EMAILS.splice(0, config.INTEGRATION_ALERT_EMAILS.length, ...originalEmails)
+      config.DGAP_SETTINGS = config.DGAP_SETTINGS.filter((setting) => setting.hotelId !== hotelId)
+      await prisma.hotel.deleteMany({ where: { id: hotelId } })
+    }
+  })
+
   it('DGAPの未ログオンを施設別の二宛先に一度だけ通知し復旧時は監視だけ解決', async () => {
     const { recordIntegrationRunService } = await import('../services/integrationRunService.js')
     const { MemoryMailer } = await import('../lib/mailer.js')
