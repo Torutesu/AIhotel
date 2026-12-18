@@ -373,16 +373,29 @@ describe("operations agency isolation", () => {
         { headers: { cookie: `demo_admin=${cookie}` } },
       );
     const params = { params: Promise.resolve({ id: c.id }) };
+    await kv.setIfAbsent(
+      `usage:trial:${own.trial.id}`,
+      JSON.stringify([
+        {
+          day: "2099-01-01",
+          counts: { view_dashboard: 1 },
+          lastAt: "2099-01-01T00:00:00.000Z",
+        },
+      ]),
+    );
     expect((await getCustomerDetail(req(bb.cookie), params)).status).toBe(404);
-    expect(
-      (await (await getCustomerDetail(req(aa.cookie), params)).json()).data
-        .trials,
-    ).toHaveLength(1);
+    const detail = (await (await getCustomerDetail(req(aa.cookie), params)).json())
+      .data;
+    expect(detail.trials).toHaveLength(1);
+    expect(detail.report.accounts.map((account: { id: string }) => account.id)).toEqual([
+      own.trial.id,
+    ]);
     await assignTrial(kv, own.trial.id, bb.identity.id);
     const after = (
       await (await getCustomerDetail(req(aa.cookie), params)).json()
     ).data;
     expect(after.trials).toEqual([]);
+    expect(after.report.accounts).toEqual([]);
     const unrelatedEdit = await saveCustomer(
       kv,
       aa.identity,

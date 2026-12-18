@@ -2,6 +2,7 @@ import type { NextRequest } from "next/server";
 import { handle, ok, readJson } from "@/lib/demo-trials/server/http";
 import { DemoTrialError } from "@/lib/demo-trials/core";
 import { listTrials } from "@/lib/demo-trials/server/service";
+import { usageReport } from "@/lib/demo-trials/server/usage";
 import {
   listCustomers,
   saveCustomer,
@@ -38,6 +39,16 @@ export async function GET(
         customer.trialIds?.includes(t.id) &&
         (t.agencyId ?? null) === customer.agencyId,
     );
-    return ok({ customer, trials });
+    const report = await usageReport(kv, actor);
+    return ok({
+      customer,
+      trials,
+      report: {
+        ...report,
+        accounts: report.accounts.filter((account) =>
+          trials.some((trial) => trial.id === account.id),
+        ),
+      },
+    });
   });
 }

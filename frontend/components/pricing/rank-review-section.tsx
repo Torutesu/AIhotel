@@ -22,6 +22,7 @@ import { formatYen } from "@/lib/format"
 import { downloadCsv } from "@/lib/csv-export"
 import { RankTotalComparison } from "./rank-total-comparison"
 import { holidayNameOf } from "./pricing-constants"
+import { trackUsage } from "@/lib/api/usage"
 
 export function RankReviewSection({ hotelId, year, month, days }: { hotelId: string; year: number; month: number; days: PricingCalendarDay[] }) {
   const { user, hotel } = useAuth()
@@ -114,6 +115,7 @@ export function RankReviewSection({ hotelId, year, month, days }: { hotelId: str
       const result: RankApprovalState = await api.approveRanks({ hotelId, year, month, expectedVersion: data.approvals.version, password, changes })
       query.setData(old => old ? { ...old, approvals: result } : old)
       setDrafts({}); setPassword(""); setConfirmOpen(false)
+      void trackUsage("pricing_saved", hotelId)
       toast.success(`${changes.length}件を一括承認しました`, { description: "アプリに保存しました。サイトコントローラーには送信していません。" })
     } catch (error) {
       setSaveError(error instanceof ApiClientError ? error.message : "承認に失敗しました。通信状況を確認してください")

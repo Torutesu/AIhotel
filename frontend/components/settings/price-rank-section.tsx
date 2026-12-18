@@ -5,6 +5,7 @@
 // 人数別価格は 1名 ≤ 2名 ≤ 3名 ≤ 4名 を zod でインライン検証する。
 
 import { useState, useMemo } from "react"
+import { trackUsage } from "@/lib/api/usage"
 import { useForm } from "react-hook-form"
 import { Edit2, Loader2, Plus, Save, Trash2 } from "lucide-react"
 import { toast } from "sonner"
@@ -164,9 +165,11 @@ export function PriceRankSection() {
           return
         }
         await api.createPriceRank({ hotelId, rank: nextRankNumber, ...values })
+        void trackUsage("pricing_saved", hotelId)
         toast.success("料金ランクを追加しました")
       } else {
         await api.updatePriceRank(target.id, hotelId, values)
+        void trackUsage("pricing_saved", hotelId)
         toast.success("料金ランクを更新しました")
       }
       setTarget(null)
