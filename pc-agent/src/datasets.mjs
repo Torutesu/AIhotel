@@ -169,6 +169,18 @@ export const DATASETS = {
       observedAt: { type: 'dateTime' },
     },
   },
+  'review-scores': {
+    label: '口コミ評価点',
+    path: '/api/v1/integrations/imports/review-scores',
+    order: 8,
+    maxRows: 1000,
+    fields: {
+      capturedDate: { type: 'date', required: true },
+      source: { type: 'string', required: true, maxLength: 100 },
+      score: { type: 'number', required: true, min: 1, max: 5 },
+      reviewCount: { type: 'int', min: 0, nullable: true },
+    },
+  },
 }
 
 /** 予約明細の1回の範囲（stayTo − stayFrom の日数。サーバーは62日まで） */

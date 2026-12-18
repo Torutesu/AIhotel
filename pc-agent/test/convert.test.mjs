@@ -305,3 +305,44 @@ test('既存値を残す取り込みでは、sum の列が行に無ければ送�
   const legacy = convertRows(table, columns, DATASETS['ota-channel-data'].fields)
   assert.equal(legacy.rows[0].revenue, null)
 })
+
+test('review-scores: 行が短く終わった任意項目は送らず、末尾の空欄だけを null にする', () => {
+  const t = toTable(parseCsv('取得日,取得元,評価点,口コミ件数\n2026/12/01,rakuten,4.2\n2026/12/01,google,4.1,\n'), 1)
+  const columns = { capturedDate: '取得日', source: '取得元', score: '評価点', reviewCount: '口コミ件数' }
+  const { rows, errors } = convertRows(t, columns, DATASETS['review-scores'].fields, [], true)
+  assert.deepEqual(errors, [])
+  assert.deepEqual(rows, [
+    { capturedDate: '2026-12-01', source: 'rakuten', score: 4.2 },
+    { capturedDate: '2026-12-01', source: 'google', score: 4.1, reviewCount: null },
+  ])
+  assert.equal('reviewCount' in rows[0], false)
+})
+
+test('review-scores: concat の一部が行に無ければ口コミ件数を送らない', () => {
+  const table = {
+    headers: ['取得日', '取得元', '評価点', '件数A', '件数B'],
+    records: [
+      { cells: ['2026/12/01', 'rakuten', '4.2'], line: 2 },
+      { cells: ['2026/12/01', 'google', '4.1', '12'], line: 3 },
+      { cells: ['2026/12/01', 'jalan', '4.0', '', ''], line: 4 },
+    ],
+  }
+  const columns = { capturedDate: '取得日', source: '取得元', score: '評価点', reviewCount: { concat: ['件数A', '件数B'], separator: '' } }
+  const { rows, errors } = convertRows(table, columns, DATASETS['review-scores'].fields, [], true)
+  assert.deepEqual(errors, [])
+  assert.equal('reviewCount' in rows[0], false)
+  assert.equal('reviewCount' in rows[1], false)
+  assert.equal(rows[2].reviewCount, null)
+})
+
+
+test('review-scores: 必須のconcatは末尾の枝番が無くても基礎の値で送る', () => {
+  const table = {
+    headers: ['取得日', '取得元', '評価点', '枝番'],
+    records: [{ cells: ['2026/12/01', 'rakuten', '4.2'], line: 2 }],
+  }
+  const columns = { capturedDate: '取得日', source: { concat: ['取得元', '枝番'] }, score: '評価点' }
+  const { rows, errors } = convertRows(table, columns, DATASETS['review-scores'].fields, [], true)
+  assert.deepEqual(errors, [])
+  assert.deepEqual(rows, [{ capturedDate: '2026-12-01', source: 'rakuten', score: 4.2 }])
+})

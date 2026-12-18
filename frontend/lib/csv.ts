@@ -101,7 +101,7 @@ export function readCsvTable<K extends string>(
   text: string,
   aliases: Record<K, string[]>,
   required: Array<NoInfer<K>>
-): { index: Record<K, number>; lines: Array<{ line: number; cells: string[] }>; errors: CsvParseError[] } {
+): { index: Record<K, number>; width: number; lines: Array<{ line: number; cells: string[] }>; errors: CsvParseError[] } {
   const all = splitCsvRecords(text.replace(/^﻿/, ""))
   const header = splitCsvLine(all[0]?.raw ?? "").map((h) => h.toLowerCase())
   const index = {} as Record<K, number>
@@ -113,6 +113,7 @@ export function readCsvTable<K extends string>(
     return {
       index,
       lines: [],
+      width: header.length,
       errors: [
         {
           line: 1,
@@ -125,5 +126,5 @@ export function readCsvTable<K extends string>(
     .slice(1)
     .filter(({ raw }) => raw.trim() !== "")
     .map(({ line, raw }) => ({ line, cells: splitCsvLine(raw).map(unescapeCsvCell) }))
-  return { index, lines, errors: lines.length === 0 ? [{ line: 1, message: "データ行がありません" }] : [] }
+  return { index, width: header.length, lines, errors: lines.length === 0 ? [{ line: 1, message: "データ行がありません" }] : [] }
 }

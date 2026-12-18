@@ -764,6 +764,23 @@ export const importBookingCurveSchema = z.object({
 })
 export type ImportBookingCurveInput = z.infer<typeof importBookingCurveSchema>
 
+// 口コミ評価点の取り込み（F-ANA-04 / R-4-4）。取得日は月ごとの観測値として扱い、同じ月・取得元は上書きする
+export const importReviewScoresSchema = z.object({
+  hotelId: entityIdSchema,
+  dryRun: z.boolean().optional(),
+  rows: z
+    .array(
+      z.object({
+        capturedDate: importDateSchema,
+        source: z.string().trim().min(1, '取得元は必須です').max(100, '取得元は100文字以内で入力してください'),
+        score: z.number({ error: '評価点は数値で入力してください' }).min(1, '評価点は1以上で入力してください').max(5, '評価点は5以下で入力してください'),
+        reviewCount: z.number({ error: '口コミ件数は数値で入力してください' }).int('口コミ件数は整数で入力してください').min(0, '口コミ件数は0以上で入力してください').nullable().optional(),
+      }).strict()
+    )
+    .min(1, '取り込む行がありません')
+    .max(MAX_IMPORT_ROWS, `1回に取り込めるのは${MAX_IMPORT_ROWS}行までです`),
+}).strict()
+
 /**
  * 予約明細の取り込み（D-13 — 過去の予約の推移を作る推奨の方法）。stayFrom〜stayTo の泊にかかる予約をすべて含めて送る
  * （月ごとに分けて送れるよう、範囲は62日まで）。明細から宿泊日 × 残日数の予約室数を作って予約積上に入れる
@@ -1470,6 +1487,7 @@ export type OtaAccountInput = z.infer<typeof otaAccountSchema>
 export type ImportOtaPromotionsInput = z.infer<typeof importOtaPromotionsSchema>
 export type ImportCompetitorPricesInput = z.infer<typeof importCompetitorPricesSchema>
 export type ImportOtbInput = z.infer<typeof importOtbSchema>
+export type ImportReviewScoresInput = z.infer<typeof importReviewScoresSchema>
 export type ImportEventsInput = z.infer<typeof importEventsSchema>
 export type CreateNewHotelInput = z.infer<typeof createNewHotelSchema>
 export type UpdateNewHotelInput = z.infer<typeof updateNewHotelSchema>

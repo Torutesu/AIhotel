@@ -124,10 +124,12 @@ export async function getCompetitorAnalysisService(
  * 口コミ評価点（F-ANA-04）
  */
 export async function getReviewScoresService(hotelId: string) {
+  // 画面は取得元ごとの最新値と月ごとの推移を出す。全体で件数を絞ると、
+  // 更新が止まった取得元が新しい行へ埋もれて一覧から消える。
+  // 月×取得元で一意なので、ホテル分をそのまま返しても件数は限られる
   return prisma.reviewScore.findMany({
     where: { hotelId },
     orderBy: { capturedAt: 'desc' },
-    take: 50,
   })
 }
 

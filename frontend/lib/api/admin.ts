@@ -73,6 +73,21 @@ export const adminEndpoints = {
   },
 
   /**
+   * 口コミ評価点の一括取り込み（F-ANA-04 / R-4-4。MANAGER 以上、1回1,000行まで）。
+   * 取得日は月ごとの観測値として月初にそろえ、同じ月・取得元の評価点は上書きされる
+   */
+  importReviewScores(
+    hotelId: string,
+    rows: Array<{ capturedDate: string; source: string; score: number; reviewCount?: number | null }>,
+    dryRun: boolean,
+  ): Promise<{ dryRun: boolean; total: number; created: number; updated: number; startDate: string; endDate: string }> {
+    return rawRequest("/api/v1/imports/review-scores", {
+      method: "POST",
+      body: JSON.stringify({ hotelId, rows, dryRun }),
+    })
+  },
+
+  /**
    * 競合価格の一括取り込み（#9。MANAGER 以上、1回5,000行まで）。
    * 同じ競合・同じ日に複数の取得元があれば、人数ごとの最安値にまとめて保存される（aggregated がその件数）
    */

@@ -535,9 +535,8 @@ export async function populateDemoHotelData(
   })
 
   // 14. 口コミ評価点（F-ANA-04 / N-7）
-  // ReviewScore には一意制約が無いため、冪等性は「削除して作り直す」方式で担保する
-  // （競合・アラートと同じパターン）。
-  // 実運用ではOTAスクレイピング（Phase 4）が書き込む想定のテーブル。
+  // デモの口コミは推移を毎回同じ形にするため、削除して作り直す。
+  // 実運用では CSV/API の取り込み（R-4-4）か、将来の自動収集（Phase 4）が書き込む
   await db.reviewScore.deleteMany({ where: { hotelId } })
   const reviewSources = [
     { source: 'rakuten', base: 4.32, reviewCount: 1840 },

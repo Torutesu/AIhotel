@@ -18,8 +18,8 @@ import { notifyIntegrationIssue, type NotifierDeps } from './integrationNotifier
 /** データの取り込み（「届いた」に数えるもの） */
 export const INGEST_KINDS = ['reservations', 'otb', 'daily-data'] as const
 export type IngestKind = (typeof INGEST_KINDS)[number]
-/** 受け口で記録するもの（販売停止・団体・部屋タイプ別・チャネル別の実績など、任意の種類は「届いた」には数えない） */
-export type RecordedKind = IngestKind | 'site-controller-rates' | 'reservation-stage' | 'recompute' | 'room-closures' | 'groups' | 'ota-promotions' | 'competitor-prices' | 'booking-curve' | 'daily-room-data' | 'ota-channel-data'
+/** 受け口で記録するもの（販売停止・団体・部屋タイプ別・チャネル別の実績・口コミなど、任意の種類は「届いた」には数えない） */
+export type RecordedKind = IngestKind | 'site-controller-rates' | 'reservation-stage' | 'recompute' | 'room-closures' | 'groups' | 'ota-promotions' | 'competitor-prices' | 'booking-curve' | 'daily-room-data' | 'ota-channel-data' | 'review-scores'
 export type IntegrationRunKind = RecordedKind | 'agent-report' | 'dgap-logon'
 
 const KIND_LABELS: Record<IntegrationRunKind, string> = {
@@ -36,6 +36,7 @@ const KIND_LABELS: Record<IntegrationRunKind, string> = {
   'competitor-prices': '競合価格',
   'booking-curve': '過去の予約積上',
   'ota-channel-data': 'チャネル別の日次実績',
+  'review-scores': '口コミ評価点',
   'agent-report': 'DGAP の実行',
   'dgap-logon': 'DGAP のWindowsログオン監視',
 }

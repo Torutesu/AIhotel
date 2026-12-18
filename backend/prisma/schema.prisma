@@ -1127,8 +1127,8 @@ model ReviewScore {
   reviewCount Int?
   capturedAt  DateTime @default(now())
 
+  @@unique([hotelId, source, capturedAt])
   @@index([tenantId])
-  @@index([hotelId, source, capturedAt])
 }
 
 // ======================================
