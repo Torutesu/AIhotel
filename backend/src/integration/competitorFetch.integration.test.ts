@@ -143,6 +143,12 @@ describeIntegration('競合価格の定期取得（#9 段階B）', () => {
     const first = await fetchCompetitorRatesForHotel(HOTEL, [blocked])
     expect(first[0]).toMatchObject({ status: 'failed' })
     expect(first[0].errorMessage).toMatch(/^BLOCKED: /)
+    // 長時間かかった取得でも、休止は開始時刻ではなくブロックに気づいて失敗した時刻から数える
+    const run = await prisma.competitorFetchRun.findFirstOrThrow({ where: { hotelId: HOTEL, source: 'official', status: 'failed' } })
+    await prisma.competitorFetchRun.update({
+      where: { id: run.id },
+      data: { startedAt: new Date(Date.now() - 25 * 3600_000), finishedAt: new Date(Date.now() - 3600_000) },
+    })
     const second = await fetchCompetitorRatesForHotel(HOTEL, [blocked])
     expect(second[0]).toMatchObject({ status: 'skipped' })
     expect(calls).toBe(1)
