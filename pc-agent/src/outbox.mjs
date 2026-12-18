@@ -56,12 +56,23 @@ export function createOutbox(dir, integrationKey) {
     return JSON.parse(plain.toString('utf8'))
   }
 
+  /** @returns {Promise<string[]>} 消した書きかけファイル */
+  async function cleanTemporary() {
+    try {
+      const files = (await readdir(dir)).filter((f) => f.endsWith('.bin.tmp'))
+      await Promise.all(files.map((f) => rm(join(dir, f), { force: true })))
+      return files
+    } catch {
+      return []
+    }
+  }
+
   /** @param {string} file */
   async function remove(file) {
     await rm(join(dir, file), { force: true })
   }
 
-  return { put, list, read, remove }
+  return { put, list, read, remove, cleanTemporary }
 }
 
 /**

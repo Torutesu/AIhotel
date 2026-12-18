@@ -133,6 +133,8 @@ export async function runAgent(config, deps) {
   /** @type {string[]} */
   const pendingOutbox = []
   if (!deps.serverDryRun) {
+    // put() の rename 前に止まった書きかけは再送できない。agent.lock を取った起動時なので書込中ではなく、残さず消す
+    for (const file of await outbox.cleanTemporary()) logger.warn(`書きかけの未送信データを消しました（${file}）`)
     const expiry = now.getTime() - config.outboxMaxDays * 86_400_000
     for (const file of await outbox.list()) {
       const created = createdAtOf(file)

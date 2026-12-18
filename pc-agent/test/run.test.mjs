@@ -1,7 +1,7 @@
 // @ts-check
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, writeFile, readdir, rm, utimes } from 'node:fs/promises'
+import { mkdtemp, mkdir, writeFile, readdir, rm, utimes } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { observationCsv, checkObservation } from '../src/observation.mjs'
@@ -194,6 +194,21 @@ test('回線が切れたままでも、期限を過ぎた未送信データは�
   assert(!remaining.includes('daily-data'), '期限切れの実績データは残さない')
   assert(remaining.includes('otb'), '期限内のデータは回線が戻るまで残す')
   assert(remaining.includes('runs'), '今回の実行報告は新しいデータとしてためる')
+  await rm(root, { recursive: true, force: true })
+})
+
+test('書きかけの未送信データは次の実行で消す', async () => {
+  const { root, config } = await setup()
+  const outboxDir = join(config.stateDir, 'outbox')
+  await mkdir(outboxDir, { recursive: true })
+  await writeFile(join(outboxDir, '2026-12-09T00-00-00-000Z_000000_abcd1234.bin.tmp'), 'RVO1 incomplete')
+  const offline = fakeServer(() => 'network')
+  const result = await runAgent(
+    { ...config, datasets: [], businessDate: { type: 'none' } },
+    { api: offline.api, outbox: createOutbox(outboxDir, 'rsk_test'), logger: createLogger(join(root, 'logs'), { quiet: true }), now: NOW }
+  )
+  assert.equal(result.code, EXIT.QUEUED)
+  assert.deepEqual((await readdir(outboxDir)).filter((f) => f.endsWith('.bin.tmp')), [])
   await rm(root, { recursive: true, force: true })
 })
 
