@@ -1,0 +1,50 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "DGAP Cloudflare SMTP outbound only",
+  "Parameters": {
+    "AppGroup": {
+      "Type": "AWS::EC2::SecurityGroup::Id"
+    }
+  },
+  "Resources": {
+    "SMTP26": {
+      "Type": "AWS::EC2::SecurityGroupEgress",
+      "Properties": {
+        "GroupId": {
+          "Ref": "AppGroup"
+        },
+        "CidrIp": "162.159.205.26/32",
+        "IpProtocol": "tcp",
+        "FromPort": 465,
+        "ToPort": 465,
+        "Description": "DGAP SMTP to smtp.mx.cloudflare.net"
+      }
+    },
+    "SMTP27": {
+      "Type": "AWS::EC2::SecurityGroupEgress",
+      "Properties": {
+        "GroupId": {
+          "Ref": "AppGroup"
+        },
+        "CidrIp": "162.159.205.27/32",
+        "IpProtocol": "tcp",
+        "FromPort": 465,
+        "ToPort": 465,
+        "Description": "DGAP SMTP to smtp.mx.cloudflare.net"
+      }
+    },
+    "SMTP28": {
+      "Type": "AWS::EC2::SecurityGroupEgress",
+      "Properties": {
+        "GroupId": {
+          "Ref": "AppGroup"
+        },
+        "CidrIp": "162.159.205.28/32",
+        "IpProtocol": "tcp",
+        "FromPort": 465,
+        "ToPort": 465,
+        "Description": "DGAP SMTP to smtp.mx.cloudflare.net"
+      }
+    }
+  }
+}

@@ -146,7 +146,8 @@ const envSchema = z.object({
   // 'none' は送信しない（一時パスワードは画面で管理者に1回だけ見せる）。
   // 'memory' は送信内容をプロセス内に貯めるだけ（テスト用。本番では使えない）。
   // 'smtp' はどのクラウドでも使える SMTP で送る（#21 の推奨）
-  MAIL_DRIVER: z.enum(['none', 'memory', 'smtp']).default('none'),
+  // dgap-smtp は DGAP の通知のみ。招待・仮パスワード・他の運用メールは無効のまま。
+  MAIL_DRIVER: z.enum(['none', 'memory', 'smtp', 'dgap-smtp']).default('none'),
   // 差出人（例: "AIレベニュー管理 <no-reply@example.com>"）。フォールバック値は持たない
   MAIL_FROM: z.string().min(1).optional(),
   SMTP_HOST: z.string().min(1).optional(),
@@ -302,10 +303,10 @@ const envSchema = z.object({
         })
       }
     }
-    if (env.MAIL_DRIVER === 'smtp') {
+    if (env.MAIL_DRIVER === 'smtp' || env.MAIL_DRIVER === 'dgap-smtp') {
       for (const key of ['MAIL_FROM', 'SMTP_HOST'] as const) {
         if (!env[key]) {
-          ctx.addIssue({ code: z.ZodIssueCode.custom, path: [key], message: `MAIL_DRIVER=smtp では ${key} が必須です` })
+          ctx.addIssue({ code: z.ZodIssueCode.custom, path: [key], message: `MAIL_DRIVER=${env.MAIL_DRIVER} では ${key} が必須です` })
         }
       }
       // 認証情報は片方だけでは使えない

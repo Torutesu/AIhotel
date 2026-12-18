@@ -64,7 +64,9 @@ export async function sendOpsNotice(
         await m.send({ to, subject, text })
         mailed += 1
       } catch (error) {
-        logger.warn({ err: error }, '運用担当への通知メールを送れませんでした')
+        // SMTPエラーの本文に宛先・認証情報を含めない。
+        const code = (error as { responseCode?: unknown } | null)?.responseCode
+        logger.warn({ smtpStatus: typeof code === 'number' ? code : undefined }, '運用担当への通知メールを送れませんでした')
       }
     }
   }

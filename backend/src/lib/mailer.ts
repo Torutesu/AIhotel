@@ -76,6 +76,7 @@ function createMailer(): Mailer {
       return new DisabledMailer()
     case 'memory':
       return new MemoryMailer()
+    case 'dgap-smtp':
     case 'smtp': {
       // 必須項目は config の superRefine で検証済み
       const transport = nodemailer.createTransport(
@@ -96,4 +97,5 @@ function createMailer(): Mailer {
   }
 }
 
-export const mailer: Mailer = createMailer()
+export const dgapMailer: Mailer = createMailer()
+export const mailer: Mailer = config.MAIL_DRIVER === 'dgap-smtp' ? new DisabledMailer() : dgapMailer

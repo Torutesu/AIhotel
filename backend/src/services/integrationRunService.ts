@@ -4,6 +4,7 @@ import { config } from '../lib/config.js'
 import { todayJst } from '../lib/date.js'
 import { logger } from '../utils/logger.js'
 import { isTrialExpired } from './authService.js'
+import { dgapMailer } from '../lib/mailer.js'
 import { notifyIntegrationIssue, type NotifierDeps } from './integrationNotifier.js'
 
 /**
@@ -161,7 +162,7 @@ async function sendNotice(hotelId: string, title: string, message: string, deps:
   if (!hotel) return
   const dgap = config.DGAP_SETTINGS.find(x => x.hotelId === hotelId && x.tenantId === hotel.tenantId)
   const delivery = title.startsWith('DGAP') ? {
-    ...deps.notifier, emails: deps.notifier?.emails ?? [...new Set(dgap?.emails ?? [])], webhookUrl: '',
+    ...deps.notifier, mailer: deps.notifier?.mailer ?? dgapMailer, emails: deps.notifier?.emails ?? [...new Set(dgap?.emails ?? [])], webhookUrl: '',
   } : deps.notifier
   const task = notifyIntegrationIssue({ hotelName: hotel.name, tenantName: hotel.tenant.name, title, message }, delivery)
   if (deps.awaitNotify) {
