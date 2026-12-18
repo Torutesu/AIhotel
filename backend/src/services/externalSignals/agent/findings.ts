@@ -175,14 +175,52 @@ export function sanitizeFindings(
   // 台風・災害・基準から外す期間は、終わったものだけ（これからの台風を「需要が増える日」として入れない）
   const pastOnly = (e: { type: string; endDate: string; excludeFromHistory: boolean }) =>
     !(e.type === 'weather' || e.excludeFromHistory) || options.today == null || e.endDate < options.today
+  const optionalText = (text: string | null, max: number) => {
+    if (text == null) return null
+    return tidyText(text, max) || null
+  }
+  const clean = <T>(items: T[], tidy: (item: T) => T | null): T[] => {
+    const result: T[] = []
+    for (const item of items) {
+      const cleaned = tidy(item)
+      if (cleaned) result.push(cleaned)
+      else dropped++
+    }
+    return result
+  }
   const findings: AgentFindings = {
-    events: keep(input.events, agentEventSchema, (e) => inWindow(e.startDate, e.endDate) && sourced(e.sourceUrl) && pastOnly(e))
-      .map((e) => ({ ...e, description: tidyText(e.description, 300) }))
-      .slice(0, 60),
-    newHotelOpenings: keep(input.newHotelOpenings, agentOpeningSchema, (o) => sourced(o.sourceUrl)).slice(0, 20),
-    marketSignals: keep(input.marketSignals, agentSignalSchema, (s) => inWindow(s.periodStart, s.periodEnd) && sourced(s.sourceUrl))
-      .map((s) => ({ ...s, summary: tidyText(s.summary, 300) }))
-      .slice(0, 20),
+    events: clean(
+      keep(input.events, agentEventSchema, (e) => inWindow(e.startDate, e.endDate) && sourced(e.sourceUrl) && pastOnly(e)),
+      (e) => {
+        const cleaned = {
+          ...e,
+          name: tidyText(e.name, 200),
+          location: optionalText(e.location, 200),
+          description: tidyText(e.description, 300),
+        }
+        return cleaned.name && cleaned.description ? cleaned : null
+      }
+    ).slice(0, 60),
+    newHotelOpenings: clean(
+      keep(input.newHotelOpenings, agentOpeningSchema, (o) => sourced(o.sourceUrl)),
+      (o) => {
+        const cleaned = {
+          ...o,
+          name: tidyText(o.name, 200),
+          category: optionalText(o.category, 100),
+          location: optionalText(o.location, 200),
+          notes: tidyText(o.notes, 300),
+        }
+        return cleaned.name ? cleaned : null
+      }
+    ).slice(0, 20),
+    marketSignals: clean(
+      keep(input.marketSignals, agentSignalSchema, (s) => inWindow(s.periodStart, s.periodEnd) && sourced(s.sourceUrl)),
+      (s) => {
+        const cleaned = { ...s, title: tidyText(s.title, 200), summary: tidyText(s.summary, 300) }
+        return cleaned.title && cleaned.summary ? cleaned : null
+      }
+    ).slice(0, 20),
   }
   return { findings, dropped }
 }
