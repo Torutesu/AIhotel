@@ -466,6 +466,21 @@ test('review-scores: 必須のconcatは末尾の枝番が無くても基礎の�
   assert.deepEqual(rows, [{ capturedDate: '2026-12-01', source: 'rakuten', score: 4.2 }])
 })
 
+test('競合価格の取得日時はPCのタイムゾーンではなく日本時間で読む', () => {
+  const table = {
+    headers: ['施設', '日付', '取得日時'],
+    records: [
+      { cells: ['競合A', '2026/12/20', '2026/12/08 10:00'], line: 2 },
+      { cells: ['競合A', '2026/12/21', '2026-12-08T10:00:00Z'], line: 3 },
+    ],
+  }
+  const columns = { competitorName: '施設', date: '日付', observedAt: '取得日時' }
+  const { rows, errors } = convertRows(table, columns, DATASETS['competitor-prices'].fields)
+  assert.deepEqual(errors, [])
+  assert.equal(rows[0].observedAt, '2026-12-08T01:00:00.000Z')
+  assert.equal(rows[1].observedAt, '2026-12-08T10:00:00.000Z')
+})
+
 test('競合価格は取得日時が無ければ実行時刻を入れ、入っているものは残す', () => {
   const now = new Date('2026-12-09T01:02:03.456Z')
   const rows = /** @type {Record<string, unknown>[]} */ (buildPayloads([
