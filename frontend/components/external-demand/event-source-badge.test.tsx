@@ -1,7 +1,8 @@
 import { describe, it, expect } from "vitest"
 import { render, screen } from "@testing-library/react"
 
-import { EventSourceBadge, safeExternalUrl } from "@/components/external-demand/event-source-badge"
+import { EventSourceBadge } from "@/components/external-demand/event-source-badge"
+import { safeExternalUrl } from "@/lib/url"
 
 describe("EventSourceBadge（D-13）", () => {
   it("エージェントが集めたイベントに「AI収集」と根拠のリンク（新しいタブ・noopener）を出す", () => {

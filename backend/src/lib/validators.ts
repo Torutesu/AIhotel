@@ -344,7 +344,21 @@ export type UpsertDailyBudgetsInput = z.infer<typeof upsertDailyBudgetsSchema>
  * スクレイピング側の想定と乖離するため、対応OTAのキーに固定する。
  * null は「登録を解除する」意図として許可する。
  */
-const otaUrlValue = z.string().url('URLの形式が不正です').max(500).nullable().optional()
+const otaUrlValue = z
+  .string()
+  .url('URLの形式が不正です')
+  .max(500)
+  // zod の url() は javascript: や ftp: も通す。リンク・巡回に使う URL は http(s) に限る
+  .refine((value) => {
+    try {
+      const protocol = new URL(value).protocol
+      return protocol === 'https:' || protocol === 'http:'
+    } catch {
+      return false
+    }
+  }, 'URLは http:// または https:// で指定してください')
+  .nullable()
+  .optional()
 
 export const otaUrlsSchema = z.object({
   rakuten: otaUrlValue,

@@ -1044,13 +1044,19 @@ describeIntegration('API 統合テスト', () => {
       expect(other.status).toBe(403)
     })
 
-    it('OTA URL が URL 形式でなければ 400', async () => {
-      const res = await request(app)
-        .post('/api/v1/settings/competitors')
-        .set('Authorization', `Bearer ${tokens.manager}`)
-        .send({ hotelId: HOTEL_A, name: 'URL不正', otaUrls: { rakuten: 'not-a-url' } })
+    it('OTA URL が http(s) でなければ 400', async () => {
+      for (const [name, rakuten] of [
+        ['URL不正', 'not-a-url'],
+        ['javascriptスキーム', 'javascript:alert(1)'],
+        ['ftpスキーム', 'ftp://example.com/a'],
+      ]) {
+        const res = await request(app)
+          .post('/api/v1/settings/competitors')
+          .set('Authorization', `Bearer ${tokens.manager}`)
+          .send({ hotelId: HOTEL_A, name, otaUrls: { rakuten } })
 
-      expect(res.status).toBe(400)
+        expect(res.status).toBe(400)
+      }
     })
   })
 
