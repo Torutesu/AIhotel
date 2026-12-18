@@ -266,6 +266,28 @@ describeIntegration('リフレッシュトークンの回転と再利用検知�
     expect(audit).toBe(0)
   })
 
+  it('パスワード変更の確認を5回間違えるとアカウントをロックする', async () => {
+    const session = await login()
+    const wrongChange = () => request(app)
+      .put('/api/v1/auth/password')
+      .set('Authorization', `Bearer ${session.accessToken}`)
+      .send({ currentPassword: 'wrong-password', newPassword: 'NewPass123!' })
+
+    try {
+      for (let i = 0; i < 5; i++) {
+        expect((await wrongChange()).status).toBe(400)
+      }
+      const locked = await prisma.user.findUniqueOrThrow({
+        where: { id: userId },
+        select: { lockedUntil: true },
+      })
+      expect(locked.lockedUntil).not.toBeNull()
+      expect((await wrongChange()).status).toBe(429)
+    } finally {
+      await prisma.user.update({ where: { id: userId }, data: { failedLoginCount: 0, lockedUntil: null } })
+    }
+  })
+
   it('アクセストークンや不正な文字列をリフレッシュに使うと 401 になる（500 にしない）', async () => {
     const session = await login()
     const accessTokenRes = await request(app)
