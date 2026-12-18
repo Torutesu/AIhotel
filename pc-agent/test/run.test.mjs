@@ -406,6 +406,53 @@ test('履歴モードは全分割を送ってから確定し、各送信に施�
   await rm(root, { recursive: true, force: true })
 })
 
+test('履歴送信の途中で切れたら送り終わった分割もためる', async () => {
+  const { root, config } = await setup()
+  const rows = ['予約番号,受付日,到着日,泊数,室数']
+  for (let i = 1; i <= 10_001; i++) rows.push(`A${i},2026/12/09,2027/01/03,1,1`)
+  await writeFile(join(config.workDir, 'rsv_1210.csv'), rows.join('\n'))
+  await utimes(join(config.workDir, 'rsv_1210.csv'), NOW, new Date(+NOW - 60000))
+  let snapshotCalls = 0
+  const offline = fakeServer((path) => {
+    if (path.endsWith('/reservation-snapshots')) {
+      snapshotCalls++
+      if (snapshotCalls >= 2) return 'network'
+    }
+    return { status: 200 }
+  })
+  const outbox = createOutbox(join(config.stateDir, 'outbox'), 'rsk_test')
+  const result = await runAgent(
+    { ...config, reservationSnapshots: true },
+    { api: offline.api, outbox, logger: createLogger(join(root, 'logs'), { quiet: true }), now: NOW }
+  )
+  assert.equal(result.code, EXIT.QUEUED, result.message)
+  const entries = []
+  for (const file of await outbox.list()) entries.push(await outbox.read(file))
+  const chunks = entries.filter((e) => e.path.endsWith('/reservation-snapshots'))
+  assert.equal(chunks.length, 2)
+  assert.deepEqual(chunks.map((e) => e.body.chunkIndex).sort(), [0, 1])
+  const commit = entries.find((e) => e.path.endsWith('/reservation-snapshots/commit'))
+  assert.ok(commit)
+  assert.equal(new Set([...chunks, commit].map((e) => e.body.runId)).size, 1)
+
+  // 再送中に確定だけが切れても、サーバー側の一時保存が消えたときに備えて分割は手元に残す
+  const interruptedReplay = fakeServer((path) => {
+    if (path.endsWith('/reservation-snapshots/commit')) return 'network'
+    if (path.endsWith('/reservation-snapshots')) return { status: 200, json: { success: true, data: { status: 'STAGING' } } }
+    return { status: 200 }
+  })
+  const replay = await runAgent(
+    { ...config, datasets: [], businessDate: { type: 'none' } },
+    { api: interruptedReplay.api, outbox, logger: createLogger(join(root, 'logs'), { quiet: true }), now: NOW }
+  )
+  assert.equal(replay.code, EXIT.QUEUED, replay.message)
+  const remaining = []
+  for (const file of await outbox.list()) remaining.push(await outbox.read(file))
+  assert.equal(remaining.filter((e) => e.path.endsWith('/reservation-snapshots')).length, 2)
+  assert(remaining.some((e) => e.path.endsWith('/reservation-snapshots/commit')))
+  await rm(root, { recursive: true, force: true })
+})
+
 
 test('TLが認証待ちならCSVと最新値を触らず、中断を施設ID付きで報告する', async () => {
   const { root, config } = await setup()

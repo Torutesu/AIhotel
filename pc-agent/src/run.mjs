@@ -75,9 +75,11 @@ const describe = (p) => `${DATASETS[p.kind]?.label ?? p.kind}${p.note ? `（${p.
 /** @param {Record<string, unknown>} body */
 const batchIdOfBody = (body) => {
   const batch = body.batch
-  return batch && typeof batch === 'object' && typeof /** @type {Record<string, unknown>} */ (batch).id === 'string'
-    ? /** @type {string} */ (/** @type {Record<string, unknown>} */ (batch).id)
-    : null
+  if (batch && typeof batch === 'object' && typeof /** @type {Record<string, unknown>} */ (batch).id === 'string') {
+    return /** @type {string} */ (/** @type {Record<string, unknown>} */ (batch).id)
+  }
+  // 履歴送信（reservation-snapshots）は batch ではなく runId で分割と確定を結ぶ
+  return typeof body.runId === 'string' ? body.runId : null
 }
 
 /**
@@ -279,9 +281,10 @@ export async function runAgent(config, deps) {
       try {
         const result = await api.post(entry.path, entry.body)
         logger.info('再送の受領確認', { result: summarizeResult(result) })
-        // 202（分割の途中）は受け付けられていても、batch が確定するまで手元に残す。
+        // 202（分割の途中）・履歴送信の STAGING は受け付けられていても、確定するまで手元に残す。
         // 先に消すと、サーバー側の一時保存が消えたときに同じ論理取り込みを再構成できない
-        if (batchId && result && typeof result === 'object' && typeof result.receivedChunks === 'number') continue
+        if (batchId && result && typeof result === 'object' &&
+          (typeof result.receivedChunks === 'number' || result.status === 'STAGING')) continue
         if (batchId) completedBatches.add(batchId)
         await outbox.remove(file)
         sent.push(`再送 ${entry.kind === 'runs' ? '実行の報告' : describe(entry)}`)
