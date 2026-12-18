@@ -6,7 +6,8 @@ const PII_PATTERNS = [
   /氏名|名前|姓名|お名前|宿泊者名|お客様名|利用者名|ゲスト名|代表者|予約者|ﾌﾘｶﾞﾅ|フリガナ|カナ|ｶﾅ|ローマ字/,
   // 英語の見出しは「客・利用者などを示す語 ＋ name」だけを止める。
   // Room Type Name・Plan Name・Company Name は個人情報ではないので、name 単独では止めない
-  /\b(?:guest|customer|client|occupant|passenger|visitor|booker|representative|contact)\b.*\bname\b|\bname\b.*\b(?:guest|customer|client|occupant|passenger|visitor|booker|representative|contact)\b|\bfull\s+name\b/i,
+  /\b(?:guest|customer|client|occupant|passenger|traveler|visitor|booker|representative|contact)\b.*\bname\b|\bname\b.*\b(?:guest|customer|client|occupant|passenger|traveler|visitor|booker|representative|contact)\b|\bfull\s+name\b/i,
+  /\b(?:first|last|given|family)\s+name\b|\bsurname\b|\bkana\b/i,
   /住所|郵便|〒|所在地|\baddress\d*\b|\bpostal\b|\bzip\s+code\b/i,
   /電話|TEL|携帯|FAX|\bphone\b|\bmobile\b/i,
   /メール|e-?mail|mail/i,

@@ -204,7 +204,8 @@ test('個人情報らしい見出しを見分ける', () => {
   for (const h of [
     '宿泊者氏名', 'カナ氏名', 'お客様名', '利用者名', 'ゲスト名', '住所1', '電話番号', 'TEL', 'メールアドレス',
     'OTA予約番号', '会員No', '会員ナンバー', '備考',
-    'Guest Name', 'CustomerFullName', 'Phone Number', 'Mobile', 'Address1', 'Zip Code', 'Member ID',
+    'Guest Name', 'CustomerFullName', 'First Name', 'Last Name', 'Surname', 'Given Name', 'Family Name', 'Traveler Name', 'Kana Name',
+    'Phone Number', 'Mobile', 'Address1', 'Zip Code', 'Member ID',
     'Date of Birth', 'Passport Number', 'Nationality', 'Gender',
     'OTA Confirmation Number', 'OTA Reservation No', 'External Reservation Number', 'Site Reservation Number',
     'Expedia Confirmation Number', 'Booking.com Confirmation Number', 'Agoda Booking ID', 'Rakuten Confirmation No',
