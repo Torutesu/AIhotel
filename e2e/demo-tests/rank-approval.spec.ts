@@ -7,6 +7,7 @@ test("room-type batch approval: confirmation, persistence, isolation, mobile dar
   await page.getByLabel("メールアドレス", { exact: true }).fill("owner@example.test")
   await page.getByLabel("パスワード", { exact: true }).fill("local-e2e-owner-pass")
   await page.getByRole("button", { name: "ログイン", exact: true }).click()
+  await expect(page.getByRole("heading", { name: "概要", exact: true })).toBeVisible()
   await expect(page.getByRole("button", { name: "ログアウト", exact: true })).toBeVisible()
 
   const issue = async (name: string) => {

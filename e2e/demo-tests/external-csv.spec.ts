@@ -7,6 +7,15 @@ test('外部要因の画面とダウンロードCSVが一致し、日本語・�
   await page.getByLabel('メールアドレス',{exact:true}).fill('owner@example.test')
   await page.getByLabel('パスワード',{exact:true}).fill('local-e2e-owner-pass')
   await page.getByRole('button',{name:'ログイン',exact:true}).click()
+  await expect(page.getByRole('button',{name:'ログアウト',exact:true})).toBeVisible()
+  const issuedResponse=await page.request.post('/api/demo/trials',{data:{name:'外部需要確認ホテル',kind:'PROSPECT_HOTEL',days:30}})
+  expect(issuedResponse.status()).toBe(201)
+  const issued=(await issuedResponse.json()).data
+  await page.context().clearCookies()
+  await page.goto('http://localhost:3100/'+new URL(issued.loginUrl).search)
+  await page.getByLabel('パスワード',{exact:true}).fill(issued.password)
+  await page.getByRole('button',{name:'ログイン',exact:true}).click()
+  await expect(page.getByRole('heading',{name:'KPI進捗状況',exact:true})).toBeVisible()
   await page.getByRole('button',{name:'外部需要動向',exact:true}).click()
   for (const category of ['気候要因','インバウンド動向','アクセス']) {
     await page.getByRole('button',{name:`${category}の一覧を開く`,exact:true}).click()
