@@ -1,6 +1,6 @@
 import type { Prisma } from '@prisma/client'
 import { prisma } from '../lib/prisma.js'
-import { MAX_RESERVATION_IMPORT_BATCH_ROWS, type IntegrationImportReservationsInput } from '../lib/validators.js'
+import { MAX_RESERVATION_IMPORT_BATCH_ROWS, type ImportReservationsWithBatchInput } from '../lib/validators.js'
 import { BadRequestError } from '../middlewares/errorHandler.js'
 import { importReservationsService } from './otbImportService.js'
 import { IMPORT_TX_TIMEOUT_MS, loadImportHotel, toDate } from './imports/importKit.js'
@@ -15,10 +15,10 @@ const STALE_BATCH_DAYS = 14
 // batch の行のロック・chunk の確定・予約の取り込みを同じ transaction に乗せ、完了記録だけ残る状態を作らない
 const BATCH_TX_TIMEOUT_MS = IMPORT_TX_TIMEOUT_MS + 10_000
 
-type BatchInput = NonNullable<IntegrationImportReservationsInput['batch']>
+type BatchInput = NonNullable<ImportReservationsWithBatchInput['batch']>
 type ImportResult = Awaited<ReturnType<typeof importReservationsService>>
 
-export type ReservationIntegrationImportResult =
+export type ReservationBatchImportResult =
   | {
       status: 'PENDING'
       tenantId: string
@@ -31,7 +31,7 @@ export type ReservationIntegrationImportResult =
       deduplicated: boolean
     })
 
-function normalizedMode(mode: IntegrationImportReservationsInput['mode']): string {
+function normalizedMode(mode: ImportReservationsWithBatchInput['mode']): string {
   return mode ?? 'replace'
 }
 
@@ -39,9 +39,26 @@ function batchMismatch(): BadRequestError {
   return new BadRequestError('分割取り込みの情報が、最初に受け取った分と違います。同じIDでは同じ範囲・方式・分割数で送ってください')
 }
 
+/** JSONB に保存した chunk と再送された本文が同じか（オブジェクトのキー順は問わない） */
+function sameJson(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true
+  if (Array.isArray(a) || Array.isArray(b)) {
+    return Array.isArray(a) && Array.isArray(b)
+      && a.length === b.length
+      && a.every((value, index) => sameJson(value, b[index]))
+  }
+  if (a && b && typeof a === 'object' && typeof b === 'object') {
+    const av = a as Record<string, unknown>
+    const bv = b as Record<string, unknown>
+    const keys = Object.keys(av)
+    return keys.length === Object.keys(bv).length && keys.every((key) => key in bv && sameJson(av[key], bv[key]))
+  }
+  return false
+}
+
 function assertBatchMeta(
   batch: { chunkCount: number; mode: string; dryRun: boolean; stayFrom: Date; stayTo: Date },
-  input: IntegrationImportReservationsInput,
+  input: ImportReservationsWithBatchInput,
   batchInput: BatchInput
 ): void {
   if (
@@ -53,7 +70,7 @@ function assertBatchMeta(
   ) throw batchMismatch()
 }
 
-function assertStoredPayloads(payloads: IntegrationImportReservationsInput[], batchInput: BatchInput, input: IntegrationImportReservationsInput): void {
+function assertStoredPayloads(payloads: ImportReservationsWithBatchInput[], batchInput: BatchInput, input: ImportReservationsWithBatchInput): void {
   const mode = normalizedMode(input.mode)
   const dryRun = Boolean(input.dryRun)
   for (const payload of payloads) {
@@ -69,7 +86,7 @@ function assertStoredPayloads(payloads: IntegrationImportReservationsInput[], ba
   }
 }
 
-function mergeRows(payloads: IntegrationImportReservationsInput[]): IntegrationImportReservationsInput['rows'] {
+function mergeRows(payloads: ImportReservationsWithBatchInput[]): ImportReservationsWithBatchInput['rows'] {
   return payloads.flatMap((payload) => payload.rows)
 }
 
@@ -86,10 +103,10 @@ export async function purgeStaleReservationImportBatchesService(now = new Date()
 }
 
 /**
- * 連携キー経由の予約明細の取り込み。batch が無ければ従来どおり即時に処理し、
+ * 予約明細の取り込み。batch が無ければ従来どおり即時に処理し、
  * batch があれば全部そろうまで本文を保持して、最後に1回の論理取り込みとして処理する
  */
-export async function importReservationsIntegrationService(input: IntegrationImportReservationsInput): Promise<ReservationIntegrationImportResult> {
+export async function importReservationsBatchService(input: ImportReservationsWithBatchInput): Promise<ReservationBatchImportResult> {
   const batchInput = input.batch
   if (!batchInput) {
     return { ...(await importReservationsService(input)), status: 'COMPLETED', batch: null, deduplicated: false }
@@ -141,6 +158,10 @@ export async function importReservationsIntegrationService(input: IntegrationImp
     const locked = lockedRows[0]
     if (!locked) throw batchMismatch()
 
+    // 完了済みでも先に照合する。同じIDで別の範囲・方式を送ったときに、
+    // 保存済みの結果を新しい入力へ適用したように見せない
+    assertBatchMeta(batch, input, batchInput)
+
     if (locked.status === 'COMPLETED') {
       if (!locked.result || typeof locked.result !== 'object') throw new BadRequestError('完了した分割取り込みの結果を読めません')
       return {
@@ -151,12 +172,14 @@ export async function importReservationsIntegrationService(input: IntegrationImp
       }
     }
 
-    assertBatchMeta(batch, input, batchInput)
-
+    const payload = input as unknown as Prisma.InputJsonValue
     const existingChunk = await tx.integrationImportChunk.findUnique({
       where: { batchId_chunkIndex: { batchId: batch.id, chunkIndex: batchInput.chunkIndex }, tenantId: hotel.tenantId },
-      select: { rowCount: true },
+      select: { rowCount: true, payload: true },
     })
+    if (existingChunk && !sameJson(existingChunk.payload, payload)) {
+      throw new BadRequestError('同じ分割取り込みID・番号では同じ内容を送ってください。直すときは別のIDで送ってください')
+    }
     const storedRows = await tx.integrationImportChunk.aggregate({
       where: { batchId: batch.id, tenantId: hotel.tenantId },
       _sum: { rowCount: true },
@@ -166,7 +189,6 @@ export async function importReservationsIntegrationService(input: IntegrationImp
       throw new BadRequestError(`分割前の予約明細は${MAX_RESERVATION_IMPORT_BATCH_ROWS}行までです`)
     }
 
-    const payload = input as unknown as Prisma.InputJsonValue
     await tx.integrationImportChunk.upsert({
       where: { batchId_chunkIndex: { batchId: batch.id, chunkIndex: batchInput.chunkIndex }, tenantId: hotel.tenantId },
       update: { payload, rowCount: input.rows.length },
@@ -198,7 +220,7 @@ export async function importReservationsIntegrationService(input: IntegrationImp
       throw new BadRequestError('分割取り込みの番号がそろっていません。最初から送り直してください')
     }
 
-    const payloads = stored.map((chunk) => chunk.payload as unknown as IntegrationImportReservationsInput)
+    const payloads = stored.map((chunk) => chunk.payload as unknown as ImportReservationsWithBatchInput)
     assertStoredPayloads(payloads, batchInput, input)
     const mergedRows = mergeRows(payloads)
 

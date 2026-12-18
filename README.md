@@ -724,6 +724,8 @@ seed を流し直すと、seed のアカウントの期限は数え直す。
 - `POST /api/v1/imports/otb` - その時点の予約積上室数（OTB）の取り込み（**MANAGER以上**、1,000行まで — #24 E2）。
   提供側が毎日自動で呼ぶ（運営のアカウントでも実行できる）
 - `POST /api/v1/imports/review-scores` - 口コミ評価点の一括取り込み（**MANAGER以上**、1,000行まで。取得日は月ごとの観測値として月初にそろえ、同じ月・取得元の評価点は上書き — R-4-4）
+- `POST /api/v1/imports/reservations` - 予約明細から過去の予約の推移を作る取り込み（**MANAGER以上**。予約番号で更新。部屋タイプ・個人/団体・団体コード・COMP/ハウスユース・ノーショー・地域）。
+  `batch` を付けた分割送信は全部そろってから1回の取り込みとして確定する（手動CSVは本文サイズに合わせて自動で分ける — P0-5）
 
 ### Integrations（取得 PC の受け口 — 連携キーで認証） (`backend/src/routes/integrations.ts`)
 
