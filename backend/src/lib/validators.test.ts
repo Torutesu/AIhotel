@@ -14,6 +14,10 @@ import {
   eventsQuerySchema,
   competitorPricesQuerySchema,
   createPriceBoundSchema,
+  analysisPreferenceSchema,
+  updateAnalysisPreferenceSchema,
+  roomClosuresQuerySchema,
+  groupBookingsQuerySchema,
 } from './validators.js'
 import { addUtcDays, todayJst } from './date.js'
 
@@ -376,5 +380,45 @@ describe('80段階施設の一括承認', () => {
   it('80・100を許可し、101は拒否する', () => {
     for (const rank of [80,100]) expect(approveRanksSchema.safeParse({...input,changes:[{...input.changes[0],rank}]}).success).toBe(true)
     expect(approveRanksSchema.safeParse({...input,changes:[{...input.changes[0],rank:101}]}).success).toBe(false)
+  })
+})
+
+describe('期間の逆転を拒否する', () => {
+  const hotelId = 'demo-hotel-001'
+
+  it('販売停止と団体の一覧取得で from が to より後なら拒否する', () => {
+    for (const schema of [roomClosuresQuerySchema, groupBookingsQuerySchema]) {
+      expect(schema.safeParse({ hotelId, from: '2026-10-01', to: '2026-09-30' }).success).toBe(false)
+      expect(schema.safeParse({ hotelId, from: '2026-09-01', to: '2026-09-30' }).success).toBe(true)
+      expect(schema.safeParse({ hotelId, from: '2026-09-01' }).success).toBe(true)
+    }
+  })
+
+  it('クロス分析の保存設定で開始日が終了日より後なら拒否する', () => {
+    const item = {
+      selection: '全体',
+      showRooms: true,
+      showGuests: true,
+      showADR: true,
+      showReservations: true,
+      individualGroupTotal: 'total',
+    }
+    const analysis = {
+      dateFrom: '2026-10-01',
+      dateTo: '2026-09-30',
+      displayMode: 'table',
+      graphType: 'total',
+      channelAnalysis: item,
+      regionAnalysis: item,
+      groupAnalysis: item,
+      cancelAnalysis: item,
+      otherAnalysis: item,
+      reservationTypeView: 'reservation',
+      includeBatch: true,
+    }
+    expect(updateAnalysisPreferenceSchema.safeParse({ hotelId, analysis }).success).toBe(false)
+    expect(updateAnalysisPreferenceSchema.safeParse({ hotelId, analysis: { ...analysis, dateFrom: '2026-09-01' } }).success).toBe(true)
+    // 保存済みの古い値は読める形に残す。期間だけの不正で表示項目などの設定まで消さない
+    expect(analysisPreferenceSchema.safeParse(analysis).success).toBe(true)
   })
 })

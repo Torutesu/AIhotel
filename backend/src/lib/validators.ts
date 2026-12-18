@@ -465,11 +465,13 @@ export const createRoomClosureSchema = z
 export const updateRoomClosureSchema = z
   .object({ hotelId: entityIdSchema, ...roomClosureFields })
   .refine(closureOrder, { ...ifFieldsValid, path: ['endDate'], message: '終了日は開始日以降にしてください' })
-export const roomClosuresQuerySchema = z.object({
-  hotelId: entityIdSchema,
-  from: importDateSchema.optional(),
-  to: importDateSchema.optional(),
-})
+export const roomClosuresQuerySchema = z
+  .object({
+    hotelId: entityIdSchema,
+    from: importDateSchema.optional(),
+    to: importDateSchema.optional(),
+  })
+  .refine((d) => !d.from || !d.to || d.from <= d.to, { ...ifFieldsValid, path: ['to'], message: '終了日は開始日以降にしてください' })
 /**
  * 取得 PC からの販売停止の取り込み。externalCode（PMS の故障部屋の番号など）で更新し、
  * replaceFrom〜replaceTo にかかる登録のうち、送らなかった externalCode のものは消す（PMS で解除された故障部屋）
@@ -514,11 +516,13 @@ const groupOrder = (d: { stayStartDate: string; stayEndDate: string }) => d.stay
 export const groupBookingSchema = z
   .object({ hotelId: entityIdSchema, ...groupFields })
   .refine(groupOrder, { ...ifFieldsValid, path: ['stayEndDate'], message: 'チェックアウト日は到着日以降にしてください' })
-export const groupBookingsQuerySchema = z.object({
-  hotelId: entityIdSchema,
-  from: importDateSchema.optional(),
-  to: importDateSchema.optional(),
-})
+export const groupBookingsQuerySchema = z
+  .object({
+    hotelId: entityIdSchema,
+    from: importDateSchema.optional(),
+    to: importDateSchema.optional(),
+  })
+  .refine((d) => !d.from || !d.to || d.from <= d.to, { ...ifFieldsValid, path: ['to'], message: '終了日は開始日以降にしてください' })
 /** 取得 PC からの団体の取り込み（団体コードで更新。送らなかった団体は消さない） */
 export const importGroupBookingsSchema = z.object({
   hotelId: entityIdSchema,
@@ -1335,7 +1339,9 @@ export const analysisPreferenceSchema = z.object({
   reservationTypeView: z.enum(['reservation', 'group']),
   includeBatch: z.boolean(),
 })
-export const updateAnalysisPreferenceSchema = z.object({ hotelId: entityIdSchema, analysis: analysisPreferenceSchema })
+export const updateAnalysisPreferenceSchema = z
+  .object({ hotelId: entityIdSchema, analysis: analysisPreferenceSchema })
+  .refine((d) => d.analysis.dateFrom <= d.analysis.dateTo, { ...ifFieldsValid, path: ['analysis', 'dateTo'], message: '終了日は開始日以降にしてください' })
 export type AnalysisPreference = z.infer<typeof analysisPreferenceSchema>
 export type UpdateAnalysisPreferenceInput = z.infer<typeof updateAnalysisPreferenceSchema>
 
