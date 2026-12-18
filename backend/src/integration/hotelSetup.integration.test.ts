@@ -638,6 +638,32 @@ describeIntegration('初期設定（#13）', () => {
       expect(await prisma.priceRank.count({ where: { hotelId: NEW_HOTEL, rank: 88 } })).toBe(0)
     })
 
+    it('停止済みの部屋タイプ・料金ランクを通常取込で復活させない', async () => {
+      const hotelId = `${PREFIX}-hotel-inactive-import`
+      await prisma.hotel.create({ data: { id: hotelId, tenantId: TENANT, name: '停止行の取込確認', totalRooms: 10 } })
+      await prisma.roomType.create({
+        data: { tenantId: TENANT, hotelId, name: '旧シングル', code: 'S', capacity: 1, count: 5, isActive: false },
+      })
+      await prisma.priceRank.create({
+        data: { tenantId: TENANT, hotelId, rank: 1, label: '旧R1', price1P: 1000, price2P: 2000, isActive: false },
+      })
+      const wb = new ExcelJS.Workbook()
+      wb.addWorksheet('説明').getCell('B1').value = JSON.stringify([TENANT, hotelId])
+      const roomTypes = wb.addWorksheet('部屋タイプ')
+      roomTypes.addRow(['コード', '名称', '定員', '室数'])
+      roomTypes.addRow(['S', '新シングル', 1, 6])
+      const priceRanks = wb.addWorksheet('料金ランク')
+      priceRanks.addRow(['ランク', 'ラベル', '1名料金', '2名料金'])
+      priceRanks.addRow([1, 'R1', 3000, 5000])
+      const { importSetupWorkbookService } = await import('../services/setupWorkbookService.js')
+
+      await expect(
+        importSetupWorkbookService({ hotelId, fileBase64: Buffer.from(await wb.xlsx.writeBuffer()).toString('base64') })
+      ).rejects.toMatchObject({ statusCode: 400 })
+      expect(await prisma.roomType.findFirstOrThrow({ where: { hotelId, code: 'S' } })).toMatchObject({ name: '旧シングル', count: 5, isActive: false })
+      expect(await prisma.priceRank.findFirstOrThrow({ where: { hotelId, rank: 1 } })).toMatchObject({ label: '旧R1', price1P: 1000, isActive: false })
+    })
+
     it('販売チャネル・価格戦略・売上の定義などの施設ごとの定義もシートで入れられる（はいむるぶし導入計画）', async () => {
       const wb = await download(HOTEL)
       const basic = wb.getWorksheet('基本情報')!
