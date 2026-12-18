@@ -211,6 +211,15 @@ describeIntegration('AI 解説の生成（D-13）', () => {
   })
 
   it('分析インサイト: 当月の集計を材料にし、切り口ごとに1件の JSON を保存する', async () => {
+    await prisma.aiComment.create({
+      data: {
+        tenantId: TENANT,
+        hotelId: HOTEL,
+        section: 'dashboard-summary',
+        content: '保持期間を過ぎたAIコメント',
+        generatedAt: new Date(Date.now() - 31 * 86_400_000),
+      },
+    })
     const facts = await analysis.buildAnalysisFacts(HOTEL, today.getUTCFullYear(), today.getUTCMonth() + 1, today)
     expect(facts.guestCounts.map((g) => g.segment)).toEqual(expect.arrayContaining(['1名', '2名']))
     expect(facts.leadTimes.length).toBeGreaterThan(0)
@@ -244,6 +253,7 @@ describeIntegration('AI 解説の生成（D-13）', () => {
     expect(await analysis.generateAnalysisInsightsForHotel(client, HOTEL, today)).toBe(true)
     expect(calls[0].messages[0].content).toContain('guestCounts')
     expect(await prisma.aiComment.count({ where: { hotelId: HOTEL, section: 'analysis-insights' } })).toBe(1)
+    expect(await prisma.aiComment.count({ where: { hotelId: HOTEL, content: '保持期間を過ぎたAIコメント' } })).toBe(0)
     const row = await prisma.aiComment.findFirstOrThrow({ where: { hotelId: HOTEL, section: 'analysis-insights' } })
     const content = JSON.parse(row.content)
     expect(content).toMatchObject({ year: today.getUTCFullYear(), month: today.getUTCMonth() + 1, composition: ['需要構成のコメントです。'] })

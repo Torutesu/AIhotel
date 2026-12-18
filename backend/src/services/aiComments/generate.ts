@@ -4,7 +4,7 @@ import { config } from '../../lib/config.js'
 import { prisma } from '../../lib/prisma.js'
 import type { MessagesClient } from '../externalSignals/agent/collect.js'
 import { buildHotelFacts, type HotelFacts } from './facts.js'
-import { currentDatabaseTime, replaceSameDayAiComments } from './replace.js'
+import { currentDatabaseTime, deleteExpiredAiComments, replaceSameDayAiComments } from './replace.js'
 
 // AI 解説の文章の生成（D-13 — Claude API による AI コメント）。日次バッチがホテルごとに1日1回呼ぶ。
 // 材料は facts.ts の事実の束だけ（Web 検索はしない）。1回の呼び出しで3つを作り、決まった形（strict のツール）で受け取る:
@@ -14,8 +14,6 @@ import { currentDatabaseTime, replaceSameDayAiComments } from './replace.js'
 // 文章の中の数字は事実の束からしか使わせない。受け取った文章は長さを確かめてから保存する。
 
 export const AI_COMMENT_SECTIONS = ['dashboard-summary', 'pricing', 'external-outlook'] as const
-/** 古い AI 解説を消すまでの日数 */
-export const AI_COMMENT_RETENTION_DAYS = 30
 
 const SYSTEM = `あなたはホテルのレベニューマネージャーを手伝うアナリストです。渡された事実（JSON）だけをもとに、日本語で短い解説と提案を書き、submit_comments ツールで1回だけ提出します。
 守ること:
@@ -106,9 +104,7 @@ export async function generateAiCommentsForHotel(client: MessagesClient, hotelId
       rows: rows.map((r) => ({ ...r, modelVersion: generated.model })),
       now: startedAt,
     })
-    await tx.aiComment.deleteMany({
-      where: { hotelId, generatedAt: { lt: new Date(startedAt.getTime() - AI_COMMENT_RETENTION_DAYS * 86_400_000) } },
-    })
+    await deleteExpiredAiComments(tx, hotelId, startedAt)
   })
   return generated
 }
