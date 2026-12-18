@@ -16,7 +16,7 @@ import { ACCOUNT_LOCK_MINUTES, MAX_FAILED_LOGIN_ATTEMPTS, isLocked, registerFail
 import { consumeMfaCode, MFA_CODE_INVALID_MESSAGE, MFA_CODE_REQUIRED_MESSAGE } from './mfaService.js'
 import { generateTemporaryPassword } from './usersService.js'
 import { logger } from '../utils/logger.js'
-import type { UserRole } from '@prisma/client'
+import type { Prisma, UserRole } from '@prisma/client'
 import { PASSWORD_HISTORY_GENERATIONS, PASSWORD_MAX_AGE_DAYS } from '@hotel-revenue-system/shared/validation'
 import { isPasswordExpired, isReusedPassword, replacePassword } from './passwordHistory.js'
 
@@ -66,6 +66,17 @@ export const INVALID_CREDENTIALS_MESSAGE = 'メールアドレスまたはパス
 export { MAX_FAILED_LOGIN_ATTEMPTS, ACCOUNT_LOCK_MINUTES }
 
 export { isPasswordExpired }
+
+/**
+ * セッションを消す操作と回転を直列化するため、User 行を先にロックする。
+ * RefreshToken だけを先に掴むと、User を持った回転と互いに待ち合うことがある
+ */
+async function lockUserForSessionMutation(tx: Prisma.TransactionClient, userId: string): Promise<boolean> {
+  const rows = await tx.$queryRaw<{ isActive: boolean }[]>`
+    SELECT "isActive" FROM "User" WHERE "id" = ${userId} FOR UPDATE
+  `
+  return rows[0]?.isActive ?? false
+}
 
 /**
  * 期限切れなら変更待ち（mustChangePassword）にする。一度立てたら本人が変えるまで残るので、書き込みは期限が切れた1回だけ。
@@ -515,11 +526,24 @@ export async function refreshTokenService(refreshToken: string, clientIp?: strin
   // 猶予を過ぎてからの再提示は盗用として扱い、正規利用者ごとセッションを切る
   // （どちらが提示したか区別できない以上、攻撃者だけを切ることはできない）。
   if (storedToken.revokedAt) {
-    if (Date.now() - storedToken.revokedAt.getTime() <= REFRESH_REUSE_GRACE_MS) {
+    const revokedAt = storedToken.revokedAt
+    if (Date.now() - revokedAt.getTime() <= REFRESH_REUSE_GRACE_MS) {
       throw new ApiError(401, '無効なリフレッシュトークンです')
     }
 
-    await prisma.refreshToken.deleteMany({ where: { userId: storedToken.userId } })
+    await prisma.$transaction(async (tx) => {
+      await lockUserForSessionMutation(tx, storedToken.userId)
+      // 読み出しからロック取得までにパスワード変更などが全消去と再発行を済ませた場合は、
+      // その新しい世代まで消さない。消えていない証拠の行があるときだけ全失効に進む
+      const evidence = await tx.refreshToken.findUnique({
+        where: { id: storedToken.id },
+        select: { revokedAt: true },
+      })
+      if (!evidence?.revokedAt || evidence.revokedAt.getTime() !== revokedAt.getTime()) {
+        throw new ApiError(401, '無効なリフレッシュトークンです')
+      }
+      await tx.refreshToken.deleteMany({ where: { userId: storedToken.userId } })
+    })
     await writeAuditLog({
       tenantId: storedToken.user.tenantId,
       userId: storedToken.userId,
@@ -559,6 +583,13 @@ export async function refreshTokenService(refreshToken: string, clientIp?: strin
   }
 
   const tokens = await prisma.$transaction(async (tx) => {
+    // 無効化・パスワード変更・MFAリセットは User を書き換えてから RefreshToken を消す。
+    // ここでも先に User 行をロックして同じ順序にし、削除と回転が重なって新しいトークンだけ残るのを防ぐ
+    const active = await lockUserForSessionMutation(tx, storedToken.userId)
+    if (!active) {
+      throw new ApiError(401, 'このアカウントは無効化されています')
+    }
+
     // revokedAt: null を条件に含めることで、同時に届いた2本目のリフレッシュ要求は
     // count 0 になり、トークンが二重に発行されない（更新は行ロックで直列化される）。
     const revoked = await tx.refreshToken.updateMany({
@@ -623,8 +654,9 @@ export async function logoutAllService(
   actor: { userId: string; tenantId: string | null },
   ctx?: RequestContext
 ): Promise<void> {
-  await prisma.refreshToken.deleteMany({
-    where: { userId: actor.userId },
+  await prisma.$transaction(async (tx) => {
+    await lockUserForSessionMutation(tx, actor.userId)
+    await tx.refreshToken.deleteMany({ where: { userId: actor.userId } })
   })
 
   await writeAuditLog({
