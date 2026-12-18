@@ -1,8 +1,10 @@
 import { loadRecommendationHold } from './recommendationHold.js'
 import { loadSiteControllerDays } from './siteControllerCaptureService.js'
 import { prisma } from '../lib/prisma.js'
-import { ApiError, NotFoundError } from '../middlewares/errorHandler.js'
 import { resolveCompetitorOccupancy, COMPETITOR_PRICE_MAX_AGE_HOURS } from './forecast/strategyWeighting.js'
+import { Prisma } from '@prisma/client'
+import { lockPricingStrategyConfig } from './pricingStrategyLock.js'
+import { ApiError, ConflictError, NotFoundError } from '../middlewares/errorHandler.js'
 import { addUtcDays, monthRange, todayJst } from '../lib/date.js'
 import {maxOf, median, minOf} from '../lib/stats.js'
 import { loadMonthContext } from './dayContextService.js'
@@ -329,22 +331,40 @@ export async function updateStrategyService(hotelId: string, input: StrategyUpda
   const hotel = await prisma.hotel.findFirst({ where: { id: hotelId, isActive: true } })
   if (!hotel) throw new NotFoundError('ホテル')
 
-  const before = await prisma.pricingStrategyConfig.findUnique({ where: { hotelId } })
+  return prisma.$transaction(async (tx) => {
+    // 監査ログへ渡す before は、ほかの保存を待ったあとの値にする。
+    // 行ロックまでは読まず、未保存なら既定値の行を作ってからロックする
+    const { before, current } = await lockPricingStrategyConfig(tx, hotelId, hotel.tenantId)
 
-  const minRank = input.minRank !== undefined ? input.minRank : (before?.minRank ?? null)
-  const maxRank = input.maxRank !== undefined ? input.maxRank : (before?.maxRank ?? null)
-  if (minRank != null && maxRank != null && minRank > maxRank) {
-    throw new ApiError(400, 'バリデーションエラー', [{ field: 'minRank', message: '推奨ランクの下限は上限以下にしてください' }])
-  }
+    const minRank = input.minRank !== undefined ? input.minRank : current.minRank
+    const maxRank = input.maxRank !== undefined ? input.maxRank : current.maxRank
+    if (minRank != null && maxRank != null && minRank > maxRank) {
+      throw new ApiError(400, 'バリデーションエラー', [{ field: 'minRank', message: '推奨ランクの下限は上限以下にしてください' }])
+    }
 
-  const data = Object.fromEntries(Object.entries(input).filter(([, v]) => v !== undefined)) as StrategyUpdate
-  const config = await prisma.pricingStrategyConfig.upsert({
-    where: { hotelId },
-    update: { ...data, updatedByUserId },
-    create: { hotelId, tenantId: hotel.tenantId, ...data, updatedByUserId },
+    const data = Object.fromEntries(Object.entries(input).filter(([, v]) => v !== undefined)) as StrategyUpdate
+    // 送らなかった側の下限・上限は、書き込み時点の値と合わせても逆転しないときだけ更新する。
+    // PostgreSQL は行ロック待ちのあと WHERE を評価し直すので、同時更新で逆転する組合せは片方がここで止まる
+    const invariantWheres: Prisma.PricingStrategyConfigWhereInput[] = []
+    if (input.minRank !== undefined && input.maxRank === undefined && minRank != null) {
+      invariantWheres.push({ OR: [{ maxRank: null }, { maxRank: { gte: minRank } }] })
+    }
+    if (input.maxRank !== undefined && input.minRank === undefined && maxRank != null) {
+      invariantWheres.push({ OR: [{ minRank: null }, { minRank: { lte: maxRank } }] })
+    }
+
+    const updated = await tx.pricingStrategyConfig.updateMany({
+      where: { hotelId, ...(invariantWheres.length > 0 ? { AND: invariantWheres } : {}) },
+      data: { ...data, updatedByUserId },
+    })
+    if (updated.count !== 1) {
+      throw new ConflictError('ほかの操作で推奨ランクの下限・上限が変わりました。画面を読み込み直してからやり直してください')
+    }
+    // 同じトランザクションで読み、コミット前に別の保存が入った値をこの保存の結果として返さない
+    const config = await tx.pricingStrategyConfig.findUniqueOrThrow({ where: { hotelId } })
+
+    return { before, after: config }
   })
-
-  return { before, after: config }
 }
 
 // ======================================

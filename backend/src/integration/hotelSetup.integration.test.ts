@@ -415,6 +415,106 @@ describeIntegration('初期設定（#13）', () => {
       expect(JSON.stringify(bad.body.errors)).toContain('価格戦略')
     })
 
+    it('価格戦略の同時取り込みで推奨ランクの下限・上限を逆転させない', async () => {
+      const hotelId = `${PREFIX}-hotel-strategy-race`
+      await prisma.hotel.create({ data: { id: hotelId, tenantId: TENANT, name: '価格戦略レース', totalRooms: 10 } })
+      await prisma.pricingStrategyConfig.create({ data: { tenantId: TENANT, hotelId, minRank: 1, maxRank: 10 } })
+      const { importSetupWorkbookService } = await import('../services/setupWorkbookService.js')
+
+      const workbook = async (label: '推奨ランクの下限' | '推奨ランクの上限', value: number, fiscalMonth: number) => {
+        const wb = new ExcelJS.Workbook()
+        const basic = wb.addWorksheet('基本情報')
+        basic.addRow(['項目', '値'])
+        basic.addRow(['年度の起算月', fiscalMonth])
+        const strategy = wb.addWorksheet('価格戦略')
+        strategy.addRow(['項目', '値', '書き出したときの値'])
+        strategy.addRow([label, value, null])
+        return Buffer.from(await wb.xlsx.writeBuffer()).toString('base64')
+      }
+      const lower = await workbook('推奨ランクの下限', 8, 3)
+      const upper = await workbook('推奨ランクの上限', 5, 11)
+
+      // 2件とも同じ下限1・上限10を読んで検証したあと、ホテル行の書き込みで待たせる。
+      // ロックを外すと、片方が書き終わってからもう片方が進む
+      let releaseLock!: () => void
+      let lockAcquired!: () => void
+      const acquired = new Promise<void>((resolve) => { lockAcquired = resolve })
+      const release = new Promise<void>((resolve) => { releaseLock = resolve })
+      const lockTx = prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`UPDATE "Hotel" SET "updatedAt" = "updatedAt" WHERE "id" = ${hotelId}`
+        lockAcquired()
+        await release
+      })
+      await acquired
+
+      try {
+        const first = importSetupWorkbookService({ hotelId, fileBase64: lower })
+        const second = importSetupWorkbookService({ hotelId, fileBase64: upper })
+        await new Promise((resolve) => setTimeout(resolve, 200))
+        releaseLock()
+        const results = await Promise.allSettled([first, second])
+        await lockTx
+
+        const fulfilled = results.filter((r) => r.status === 'fulfilled')
+        const rejected = results.filter((r): r is PromiseRejectedResult => r.status === 'rejected')
+        expect(fulfilled).toHaveLength(1)
+        expect(rejected).toHaveLength(1)
+        expect((rejected[0].reason as { statusCode?: number }).statusCode).toBe(409)
+        const stored = await prisma.pricingStrategyConfig.findUniqueOrThrow({ where: { hotelId } })
+        expect(stored.minRank).not.toBeNull()
+        expect(stored.maxRank).not.toBeNull()
+        expect(stored.minRank!).toBeLessThanOrEqual(stored.maxRank!)
+      } finally {
+        releaseLock()
+        await lockTx.catch(() => undefined)
+      }
+    })
+
+    it('価格戦略の同時取り込みでは監査ログの更新前をロック取得後の値にする', async () => {
+      const hotelId = `${PREFIX}-hotel-strategy-audit-race`
+      await prisma.hotel.create({ data: { id: hotelId, tenantId: TENANT, name: '価格戦略監査レース', totalRooms: 10 } })
+      await prisma.pricingStrategyConfig.create({ data: { tenantId: TENANT, hotelId, minRank: 1, maxRank: 10 } })
+      const { importSetupWorkbookService } = await import('../services/setupWorkbookService.js')
+
+      const workbook = async (value: number) => {
+        const wb = new ExcelJS.Workbook()
+        const strategy = wb.addWorksheet('価格戦略')
+        strategy.addRow(['項目', '値', '書き出したときの値'])
+        strategy.addRow(['推奨ランクの上限', value, null])
+        return Buffer.from(await wb.xlsx.writeBuffer()).toString('base64')
+      }
+      const firstFile = await workbook(8)
+      const secondFile = await workbook(9)
+
+      // 先に行ロックを取り、2件とも初期値を読んでから書き込みを待つ順序を作る
+      let releaseLock!: () => void
+      let lockAcquired!: () => void
+      const acquired = new Promise<void>((resolve) => { lockAcquired = resolve })
+      const release = new Promise<void>((resolve) => { releaseLock = resolve })
+      const lockTx = prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`UPDATE "PricingStrategyConfig" SET "updatedAt" = "updatedAt" WHERE "hotelId" = ${hotelId}`
+        lockAcquired()
+        await release
+      })
+      await acquired
+
+      try {
+        const first = importSetupWorkbookService({ hotelId, fileBase64: firstFile })
+        const second = importSetupWorkbookService({ hotelId, fileBase64: secondFile })
+        await new Promise((resolve) => setTimeout(resolve, 200))
+        releaseLock()
+        const [firstResult, secondResult] = await Promise.all([first, second])
+        await lockTx
+
+        const befores = [firstResult.strategyChange?.before.maxRank, secondResult.strategyChange?.before.maxRank]
+        expect(befores.filter((value) => value === 10)).toHaveLength(1)
+        expect(befores.filter((value) => value === 8 || value === 9)).toHaveLength(1)
+      } finally {
+        releaseLock()
+        await lockTx.catch(() => undefined)
+      }
+    })
+
     it('不正な行があればシート名と行番号つきで 400 になり、何も書き込まない', async () => {
       const wb = await download(NEW_HOTEL)
       wb.getWorksheet('部屋タイプ')!.addRow(['BAD CODE', '', 0, 1])
