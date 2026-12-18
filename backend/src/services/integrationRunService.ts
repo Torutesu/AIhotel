@@ -80,11 +80,22 @@ export interface RunServiceDeps {
 
 type AlertDb = Prisma.TransactionClient | typeof prisma
 
-async function lockIntegrationAlertWrite(tx: Prisma.TransactionClient, hotelId: string): Promise<void> {
+export async function lockIntegrationAlertWrite(tx: Prisma.TransactionClient, hotelId: string): Promise<void> {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('integration-alert-write'), hashtext(${hotelId}))`
 }
 
-async function openIntegrationAlertTx(
+/** ホテル単位で、受信・監視の判定・アラート開閉を1つのトランザクションに入れて直列化する */
+export async function withIntegrationAlertWrite<T>(
+  hotelId: string,
+  fn: (tx: Prisma.TransactionClient) => Promise<T>
+): Promise<T> {
+  return prisma.$transaction(async (tx) => {
+    await lockIntegrationAlertWrite(tx, hotelId)
+    return fn(tx)
+  })
+}
+
+export async function openIntegrationAlertTx(
   tx: Prisma.TransactionClient,
   hotel: { id: string; tenantId: string },
   ruleKey: string,
@@ -132,7 +143,7 @@ export async function openIntegrationAlert(
   })
 }
 
-async function resolveIntegrationAlertsTx(
+export async function resolveIntegrationAlertsTx(
   tx: Prisma.TransactionClient,
   hotelId: string,
   ruleKey: string | { startsWith: string }
