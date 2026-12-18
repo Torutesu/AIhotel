@@ -10,6 +10,7 @@ const describeIntegration = hasDatabase ? describe : describe.skip
 
 const TENANT = 'atest-tenant'
 const HOTEL = 'atest-hotel'
+const HOTEL_RACE = 'atest-hotel-race'
 
 describeIntegration('アラートの自動生成（#83）', () => {
   let prisma: PrismaClient
@@ -40,6 +41,18 @@ describeIntegration('アラートの自動生成（#83）', () => {
     await prisma.aiPriceRecommendation.create({
       data: { tenantId: TENANT, hotelId: HOTEL, date: addUtcDays(today, 3), demandLevel: 'A' },
     })
+    await prisma.hotel.create({
+      data: { id: HOTEL_RACE, tenantId: TENANT, name: 'アラート同時実行ホテル', totalRooms: 100 },
+    })
+    await prisma.monthlyBudget.create({
+      data: { tenantId: TENANT, hotelId: HOTEL_RACE, year, month, budgetRevenue: 10_000_000 },
+    })
+    await prisma.monthlyLandingSimulation.create({
+      data: { tenantId: TENANT, hotelId: HOTEL_RACE, year, month, projectedRevenue: 8_000_000 },
+    })
+    await prisma.aiPriceRecommendation.create({
+      data: { tenantId: TENANT, hotelId: HOTEL_RACE, date: addUtcDays(today, 3), demandLevel: 'A' },
+    })
   })
 
   afterAll(async () => {
@@ -48,11 +61,19 @@ describeIntegration('アラートの自動生成（#83）', () => {
     await prisma.$disconnect()
   })
 
-  const activeSystemAlerts = () =>
+  const activeSystemAlerts = (hotelId = HOTEL) =>
     prisma.alert.findMany({
-      where: { hotelId: HOTEL, ruleKey: { not: null }, status: { in: ['OPEN', 'ACKNOWLEDGED'] } },
+      where: { hotelId, ruleKey: { not: null }, status: { in: ['OPEN', 'ACKNOWLEDGED'] } },
       orderBy: { ruleKey: 'asc' },
     })
+
+  it('同時実行しても同じ自動アラートを重複して作らない', async () => {
+    const results = await Promise.all(Array.from({ length: 6 }, () => evaluateAlertsService(HOTEL_RACE, months, today)))
+    expect(results.reduce((sum, result) => sum + result.created, 0)).toBe(2)
+    const alerts = await activeSystemAlerts(HOTEL_RACE)
+    expect(alerts).toHaveLength(2)
+    expect(new Set(alerts.map((a) => a.ruleKey)).size).toBe(2)
+  })
 
   it('条件を満たすとアラートを作り、2回実行しても重複しない', async () => {
     expect(await evaluateAlertsService(HOTEL, months, today)).toEqual({ created: 2, updated: 0, resolved: 0 })
