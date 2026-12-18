@@ -105,6 +105,7 @@ export function DailyBudgetSection() {
   )
   const registeredCount = (data ?? []).length
   const hasErrors = Object.keys(errors).length > 0
+  const loadingDraft = !!data && loadedFor !== `${hotelId}:${monthStr}`
 
   const handleChange = (date: string, field: "rooms" | "revenue", value: string) => {
     setDraft((prev) => ({ ...prev, [date]: { ...prev[date], [field]: value } }))
@@ -169,7 +170,7 @@ export function DailyBudgetSection() {
           </div>
         </CardHeader>
         <CardContent>
-          {loading ? (
+          {loading || loadingDraft ? (
             <Skeleton className="h-40 w-full" />
           ) : error ? (
             <ErrorState message={error} onRetry={reload} />
