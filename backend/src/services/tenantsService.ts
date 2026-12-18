@@ -1,6 +1,8 @@
+import type { Tenant } from '@prisma/client'
 import { prisma } from '../lib/prisma.js'
 import { ConflictError, NotFoundError } from '../middlewares/errorHandler.js'
 import type { CreateTenantInput, UpdateTenantInput } from '../lib/validators.js'
+import { lockTenantUsersForSessionRevocation } from './sessionRevocation.js'
 
 // テナント（顧客企業）の管理（#81）。運営（PLATFORM_ADMIN）専用 API から呼ぶ。
 // Tenant はテナント分離の最上位なので tenantId を持たない。
@@ -57,16 +59,20 @@ export async function createTenantService(input: CreateTenantInput) {
  * authenticate がテナントの状態を毎リクエスト確認するので、次のリクエストから 401 になる — #78）
  */
 export async function updateTenantService(id: string, input: UpdateTenantInput) {
-  // トライアルは期限の管理があるので、トライアルの API（/platform/trials）で扱う
-  const before = await prisma.tenant.findFirst({ where: { id, trialKind: null } })
-  if (!before) throw new NotFoundError('テナント')
+  return prisma.$transaction(async (tx) => {
+    // トライアルは期限の管理があるので、トライアルの API（/platform/trials）で扱う。
+    // 監査ログへ渡す更新前は、ほかの更新・停止を待ったあとの値にする
+    const rows = await tx.$queryRaw<Tenant[]>`
+      SELECT * FROM "Tenant" WHERE "id" = ${id} AND "trialKind" IS NULL FOR UPDATE
+    `
+    const before = rows[0]
+    if (!before) throw new NotFoundError('テナント')
 
-  const after = await prisma.$transaction(async (tx) => {
     const updated = await tx.tenant.update({ where: { id }, data: input })
     if (input.isActive === false) {
+      await lockTenantUsersForSessionRevocation(tx, id)
       await tx.refreshToken.deleteMany({ where: { tenantId: id } })
     }
-    return updated
+    return { before, after: updated }
   })
-  return { before, after }
 }

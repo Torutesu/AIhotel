@@ -78,6 +78,28 @@ async function lockUserForSessionMutation(tx: Prisma.TransactionClient, userId: 
   return rows[0]?.isActive ?? false
 }
 
+type TenantSessionState = {
+  isActive: boolean
+  trialExpiresAt: Date | null
+  ipRestrictionEnabled: boolean
+  ipAllowlist: unknown
+}
+
+/**
+ * RefreshToken を作る処理は Tenant → User の順にする。insert の参照整合性チェックが
+ * テナント単位の停止・削除の行ロックを待つだけでは、User を持ったまま Tenant を待って行き詰まることがある
+ */
+async function lockTenantForSessionMutation(
+  tx: Prisma.TransactionClient,
+  tenantId: string
+): Promise<TenantSessionState | null> {
+  const rows = await tx.$queryRaw<TenantSessionState[]>`
+    SELECT "isActive", "trialExpiresAt", "ipRestrictionEnabled", "ipAllowlist"
+    FROM "Tenant" WHERE "id" = ${tenantId} FOR SHARE
+  `
+  return rows[0] ?? null
+}
+
 /**
  * 期限切れなら変更待ち（mustChangePassword）にする。一度立てたら本人が変えるまで残るので、書き込みは期限が切れた1回だけ。
  * 戻り値は変更待ちかどうか
@@ -135,6 +157,21 @@ export function isTrialExpired(
 
 export const TRIAL_EXPIRED_MESSAGE =
   'トライアル期間が終了しました。延長をご希望の場合は担当者にお問い合わせください'
+
+function assertTenantCanRefresh(
+  tenant: { isActive: boolean; trialExpiresAt: Date | null; ipRestrictionEnabled: boolean; ipAllowlist: unknown } | null,
+  clientIp?: string
+): void {
+  if (tenant && !tenant.isActive) {
+    throw new ApiError(401, 'このアカウントは現在利用できません')
+  }
+  if (isTrialExpired(tenant)) {
+    throw new ApiError(401, TRIAL_EXPIRED_MESSAGE)
+  }
+  if (isBlockedByIpRestriction(tenant, clientIp)) {
+    throw new ApiError(403, IP_NOT_ALLOWED_MESSAGE)
+  }
+}
 
 /**
  * アクセストークンの主体を DB の現在の状態で解決する（#78）。
@@ -280,27 +317,46 @@ export async function loginService(input: LoginInput, ctx?: RequestContext): Pro
 
   const tokens = generateTokenPair(user)
 
-  // 期限切れのリフレッシュトークンを掃除する（S-9）。
-  // ログアウトせずにセッションを切ると行が残り続けるため、ログインのたびに
-  // 当該ユーザーぶんの失効済みトークンを削除する（@@index([expiresAt]) を使用）。
-  await prisma.refreshToken.deleteMany({
-    where: { userId: user.id, expiresAt: { lt: new Date() } },
-  })
+  // トークン発行はテナント停止・ユーザー無効化と同じ Tenant → User → RefreshToken の順で直列化する。
+  // パスワードを確かめたあとに停止が確定した場合は、ここで読み直して発行しない
+  await prisma.$transaction(async (tx) => {
+    if (user.tenantId) {
+      const tenant = await lockTenantForSessionMutation(tx, user.tenantId)
+      if (!tenant || !tenant.isActive) throw new ApiError(401, INVALID_CREDENTIALS_MESSAGE)
+      if (isTrialExpired(tenant)) throw new ApiError(401, TRIAL_EXPIRED_MESSAGE)
+      if (isBlockedByIpRestriction(tenant, ctx?.ipAddress)) throw new ApiError(403, IP_NOT_ALLOWED_MESSAGE)
+    }
 
-  // リフレッシュトークンはハッシュのみ保存する
-  await prisma.refreshToken.create({
-    data: {
-      tokenHash: hashToken(tokens.refreshToken),
-      userId: user.id,
-      tenantId: user.tenantId,
-      expiresAt: getRefreshTokenExpiry(),
-    },
-  })
+    const active = await lockUserForSessionMutation(tx, user.id)
+    if (!active) throw new ApiError(401, INVALID_CREDENTIALS_MESSAGE)
+    const currentUser = await tx.user.findUniqueOrThrow({
+      where: { id: user.id },
+      select: { lockedUntil: true },
+    })
+    if (isLocked(currentUser)) throw new ApiError(401, INVALID_CREDENTIALS_MESSAGE)
 
-  // 成功したら連続失敗の回数とロックを解除する（#78）
-  await prisma.user.update({
-    where: { id: user.id },
-    data: { lastLoginAt: new Date(), failedLoginCount: 0, lockedUntil: null },
+    // 期限切れのリフレッシュトークンを掃除する（S-9）。
+    // ログアウトせずにセッションを切ると行が残り続けるため、ログインのたびに
+    // 当該ユーザーぶんの失効済みトークンを削除する（@@index([expiresAt]) を使用）。
+    await tx.refreshToken.deleteMany({
+      where: { userId: user.id, expiresAt: { lt: new Date() } },
+    })
+
+    // リフレッシュトークンはハッシュのみ保存する
+    await tx.refreshToken.create({
+      data: {
+        tokenHash: hashToken(tokens.refreshToken),
+        userId: user.id,
+        tenantId: user.tenantId,
+        expiresAt: getRefreshTokenExpiry(),
+      },
+    })
+
+    // 成功したら連続失敗の回数とロックを解除する（#78）
+    await tx.user.update({
+      where: { id: user.id },
+      data: { lastLoginAt: new Date(), failedLoginCount: 0, lockedUntil: null },
+    })
   })
   // パスワードの期限切れ（22-5）。ログインはさせ、画面でパスワードの変更を求める
   user.mustChangePassword = await flagExpiredPassword(user)
@@ -441,16 +497,27 @@ export async function registerService(
   const temporaryPassword = password === undefined ? generateTemporaryPassword() : null
   const hashedPassword = await hashPassword(password ?? (temporaryPassword as string))
 
-  const user = await prisma.user.create({
-    data: {
-      email,
-      password: hashedPassword,
-      name,
-      role,
-      hotelId,
-      tenantId,
-      mustChangePassword: temporaryPassword !== null,
-    },
+  const user = await prisma.$transaction(async (tx) => {
+    // 停止・削除と同じ Tenant → User の順でロックし、事前確認のあとに契約状態が変わらないようにする
+    if (tenantId) {
+      const tenants = await tx.$queryRaw<Array<{ isActive: boolean }>>`
+        SELECT "isActive" FROM "Tenant" WHERE "id" = ${tenantId} FOR UPDATE
+      `
+      if (!tenants[0]?.isActive) {
+        throw new ApiError(400, '契約停止中のテナントにはユーザーを作成できません')
+      }
+    }
+    return tx.user.create({
+      data: {
+        email,
+        password: hashedPassword,
+        name,
+        role,
+        hotelId,
+        tenantId,
+        mustChangePassword: temporaryPassword !== null,
+      },
+    })
   })
 
   await writeAuditLog({
@@ -570,19 +637,21 @@ export async function refreshTokenService(refreshToken: string, clientIp?: strin
     throw new ApiError(401, 'このアカウントは無効化されています')
   }
 
-  // テナントの契約停止中はトークンを更新させない（#78）
-  if (storedToken.user.tenant && !storedToken.user.tenant.isActive) {
-    throw new ApiError(401, 'このアカウントは現在利用できません')
-  }
-  if (isTrialExpired(storedToken.user.tenant)) {
-    throw new ApiError(401, TRIAL_EXPIRED_MESSAGE)
-  }
-  // IP 制限（#12）: 許可リスト外ではトークンを更新させない
-  if (isBlockedByIpRestriction(storedToken.user.tenant, clientIp)) {
-    throw new ApiError(403, IP_NOT_ALLOWED_MESSAGE)
-  }
+  // テナントの契約停止・期限切れ・IP 制限ではトークンを更新させない（#78, #12）
+  assertTenantCanRefresh(storedToken.user.tenant, clientIp)
 
   const tokens = await prisma.$transaction(async (tx) => {
+    // テナント単位の停止・削除は Tenant → User → RefreshToken の順で進む。
+    // 回転も最初に Tenant を共有ロックして同じ順にする。insert の参照整合性チェックが
+    // 削除済みの Tenant 行ロックを待つだけになり、User を持ったまま Tenant を待って行き詰まることはない
+    if (storedToken.user.tenantId) {
+      const tenant = await lockTenantForSessionMutation(tx, storedToken.user.tenantId)
+      if (!tenant) {
+        throw new ApiError(401, 'このアカウントは現在利用できません')
+      }
+      assertTenantCanRefresh(tenant, clientIp)
+    }
+
     // 無効化・パスワード変更・MFAリセットは User を書き換えてから RefreshToken を消す。
     // ここでも先に User 行をロックして同じ順序にし、削除と回転が重なって新しいトークンだけ残るのを防ぐ
     const active = await lockUserForSessionMutation(tx, storedToken.userId)
@@ -749,6 +818,7 @@ export async function changePasswordService(
   const hashed = await hashPassword(input.newPassword)
   const tokens = generateTokenPair(user)
   const updated = await prisma.$transaction(async (tx) => {
+    if (user.tenantId) await lockTenantForSessionMutation(tx, user.tenantId)
     await replacePassword(tx, user, { password: hashed, mustChangePassword: false, passwordChangedAt: new Date() })
     const next = await tx.user.findUniqueOrThrow({ where: { id: user.id } })
     await tx.refreshToken.deleteMany({ where: { userId: user.id } })

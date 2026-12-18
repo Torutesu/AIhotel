@@ -189,6 +189,115 @@ describeIntegration('無効化・降格・テナント停止の即時反映（#7
     expect((await updateStrategy()).status).toBe(403)
   })
 
+  it('テナント停止とリフレッシュが重なっても、回転でできたトークンを残さない', async () => {
+    const { refreshToken } = await login()
+    const user = await prisma.user.findUniqueOrThrow({ where: { email: MANAGER_EMAIL } })
+    const stored = await prisma.refreshToken.findFirstOrThrow({
+      where: { userId: user.id, revokedAt: null },
+      orderBy: { createdAt: 'desc' },
+    })
+
+    // 回転が旧トークンの行ロックで待つ間に停止を始める。
+    // 停止が User をまたずに RefreshToken だけ消すと、削除の読み取り時点より後にできた新しいトークンを残す
+    let releaseLock!: () => void
+    let lockAcquired!: () => void
+    const acquired = new Promise<void>((resolve) => { lockAcquired = resolve })
+    const release = new Promise<void>((resolve) => { releaseLock = resolve })
+    const lockTx = prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`UPDATE "RefreshToken" SET "createdAt" = "createdAt" WHERE "id" = ${stored.id}`
+      lockAcquired()
+      await release
+    })
+    await acquired
+
+    try {
+      const { refreshTokenService } = await import('../services/authService.js')
+      const { updateTenantService } = await import('../services/tenantsService.js')
+      const refreshPromise = refreshTokenService(refreshToken)
+      await new Promise((resolve) => setTimeout(resolve, 200))
+      const suspendPromise = updateTenantService(TENANT, { isActive: false })
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      releaseLock()
+
+      const [refreshResult, suspendResult] = await Promise.allSettled([refreshPromise, suspendPromise])
+      await lockTx
+
+      expect(suspendResult.status).toBe('fulfilled')
+      if (refreshResult.status === 'rejected') {
+        expect((refreshResult.reason as { statusCode?: number }).statusCode).toBe(401)
+      }
+      expect(await prisma.refreshToken.count({ where: { userId: user.id, revokedAt: null } })).toBe(0)
+    } finally {
+      releaseLock()
+    }
+  })
+
+  it('テナント停止の確定前に読んだ契約状態でユーザーを作らない', async () => {
+    const email = `${PREFIX}-register-during-suspend@example.com`
+
+    // 停止の更新がコミット前の Tenant 行ロックを保持している間に登録を始める。
+    // 登録側が Tenant をロックせず作成まで進むと、停止済みテナントにユーザーが残る
+    let releaseLock!: () => void
+    let lockAcquired!: () => void
+    const acquired = new Promise<void>((resolve) => { lockAcquired = resolve })
+    const release = new Promise<void>((resolve) => { releaseLock = resolve })
+    const lockTx = prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`UPDATE "Tenant" SET "isActive" = false WHERE "id" = ${TENANT}`
+      lockAcquired()
+      await release
+    })
+    await acquired
+
+    try {
+      const { registerService } = await import('../services/authService.js')
+      const actor = await prisma.user.findUniqueOrThrow({ where: { email: MANAGER_EMAIL } })
+      const registration = registerService(
+        { email, password: 'Created1234!', name: '停止と同時登録', role: 'ADMIN', tenantId: TENANT },
+        { userId: actor.id, tenantId: null, role: 'PLATFORM_ADMIN', hotelId: null }
+      )
+      await new Promise((resolve) => setTimeout(resolve, 200))
+      releaseLock()
+
+      await expect(registration).rejects.toMatchObject({ statusCode: 400, message: '契約停止中のテナントにはユーザーを作成できません' })
+      await lockTx
+      expect(await prisma.user.findUnique({ where: { email } })).toBeNull()
+    } finally {
+      releaseLock()
+    }
+  })
+
+  it('テナント停止とログインが重なっても、新しいトークンを残さない', async () => {
+    const user = await prisma.user.findUniqueOrThrow({ where: { email: MANAGER_EMAIL } })
+    await prisma.refreshToken.deleteMany({ where: { userId: user.id } })
+
+    // ログインがコミット前の active を読めるよう、停止を未コミットのまま保持する。
+    // トークン発行側が契約状態を読み直さないと、停止の確定後に新しいトークンだけが残る
+    let releaseLock!: () => void
+    let lockAcquired!: () => void
+    const acquired = new Promise<void>((resolve) => { lockAcquired = resolve })
+    const release = new Promise<void>((resolve) => { releaseLock = resolve })
+    const lockTx = prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`UPDATE "Tenant" SET "isActive" = false WHERE "id" = ${TENANT}`
+      lockAcquired()
+      await release
+    })
+    await acquired
+
+    try {
+      const { loginService } = await import('../services/authService.js')
+      const loginPromise = loginService({ email: MANAGER_EMAIL, password: PASSWORD })
+      await new Promise((resolve) => setTimeout(resolve, 200))
+      releaseLock()
+
+      await expect(loginPromise).rejects.toMatchObject({ statusCode: 401 })
+      await lockTx
+      expect(await prisma.refreshToken.count({ where: { userId: user.id, revokedAt: null } })).toBe(0)
+    } finally {
+      releaseLock()
+      await lockTx.catch(() => undefined)
+    }
+  })
+
   it('テナントを停止すると、アクセストークン・リフレッシュ・ログインのすべてが失敗する', async () => {
     const { accessToken, refreshToken } = await login()
 
