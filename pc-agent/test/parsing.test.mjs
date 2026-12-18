@@ -207,6 +207,8 @@ test('個人情報らしい見出しを見分ける', () => {
     'Guest Name', 'CustomerFullName', 'Phone Number', 'Mobile', 'Address1', 'Zip Code', 'Member ID',
     'Date of Birth', 'Passport Number', 'Nationality', 'Gender',
     'OTA Confirmation Number', 'OTA Reservation No', 'External Reservation Number', 'Site Reservation Number',
+    'Expedia Confirmation Number', 'Booking.com Confirmation Number', 'Agoda Booking ID', 'Rakuten Confirmation No',
+    'Jalan.net Reservation Number', 'Trip.com Booking ID',
     'Memo', 'Comment', 'Special Requests', 'Guest Request',
   ]) assert.ok(isPiiHeader(h), h)
   for (const h of ['予約番号', '受付日', '室数', '部屋タイプ', '経路', 'Guest Count', 'Room Type Name', 'Plan Name', 'Company Name', 'Reservation Number', 'Booking Number']) assert.ok(!isPiiHeader(h), h)

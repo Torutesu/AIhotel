@@ -14,7 +14,7 @@ const PII_PATTERNS = [
   /会員番号|会員ID|会員ＩＤ|会員No|会員Ｎｏ|会員ナンバー|\bmember\s+(?:id|no|number)\b/i,
   /OTA.*(予約)?番号|サイト.*予約番号|予約サイト番号|外部予約番号/i,
   // 英語では PMS 内部番号（Reservation Number / Booking Number）まで止めないよう、OTA・外部・サイトの文脈があるものだけを止める
-  /\b(?:ota|external|site|booking\s+site|travel\s+agency)\b.*\b(?:reservation|booking|confirmation)\s*(?:no\.?|number|id)?\b|\b(?:reservation|booking|confirmation)\s*(?:no\.?|number|id)?\b.*\b(?:ota|external|site|booking\s+site|travel\s+agency)\b/i,
+  /\b(?:ota|external|site|booking\s+site|travel\s+agency|booking\.com|expedia|agoda|rakuten|jalan(?:\.net)?|(?:ikyu|ikkyu)(?:\.com)?|trip\.com|tripcom)\b.*\b(?:reservation|booking|confirmation)\s*(?:no\.?|number|id)?\b|\b(?:reservation|booking|confirmation)\s*(?:no\.?|number|id)?\b.*\b(?:ota|external|site|booking\s+site|travel\s+agency|booking\.com|expedia|agoda|rakuten|jalan(?:\.net)?|(?:ikyu|ikkyu)(?:\.com)?|trip\.com|tripcom)\b/i,
   /備考|メモ|コメント|要望|\bmemos?\b|\bcomments?\b|\bnotes?\b|\bremarks?\b|\brequests?\b/i,
   /生年月日|誕生日|性別|国籍|旅券|パスポート|\bdate\s+of\s+birth\b|\bbirth\s*date\b|\bbirthday\b|\bgender\b|\bsex\b|\bnationality\b|\bpassport\b/i,
 ]
