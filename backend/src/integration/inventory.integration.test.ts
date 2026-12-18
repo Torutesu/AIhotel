@@ -63,7 +63,7 @@ describeIntegration('在庫表', () => {
       { ...base, reservationCode: 'H1', bookedDate: day(-120), checkInDate: day(-40), rooms: 15, segment: 'GROUP', groupType: 'AGT団体' },
       { ...base, reservationCode: 'H2', bookedDate: day(-120), checkInDate: day(-40), rooms: 5, segment: 'GROUP', groupType: 'AGT団体', cancelledDate: day(-45) },
     ] })
-    await prisma.groupBooking.create({ data: { tenantId: TENANT, hotelId: HOTEL, code: 'GRP1', name: '団体', groupType: 'AGT団体', stayStartDate: day(1), stayEndDate: day(1), rooms: 10, washRate: 0.3 } })
+    await prisma.groupBooking.create({ data: { tenantId: TENANT, hotelId: HOTEL, code: 'GRP1', name: '団体', groupType: 'AGT団体', stayStartDate: day(1), stayEndDate: day(2), rooms: 10, washRate: 0.3 } })
     await prisma.user.create({ data: { email: OPERATOR, password: await bcrypt.hash(PASSWORD, 10), name: 'オペレーター', role: 'OPERATOR', tenantId: TENANT } })
     const res = await request(app).post('/api/v1/auth/login').send({ email: OPERATOR, password: PASSWORD })
     token = res.body.data.tokens.accessToken

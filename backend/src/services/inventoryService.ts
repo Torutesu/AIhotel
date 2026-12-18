@@ -93,7 +93,7 @@ export async function getInventoryService(
   })
 
   const typeSet = new Set<string>()
-  for (const g of groups) if (g.groupType && g.stayStartDate <= end && g.stayEndDate >= start) typeSet.add(g.groupType)
+  for (const g of groups) if (g.groupType && g.stayStartDate <= end && g.stayEndDate > start) typeSet.add(g.groupType)
   for (const row of rows) for (const key of Object.keys(row.segments)) typeSet.add(key)
   const groupTypes = [...typeSet].sort((a, b) => (a === UNSPECIFIED_GROUP_TYPE ? 1 : b === UNSPECIFIED_GROUP_TYPE ? -1 : a.localeCompare(b, 'ja')))
   for (const row of rows) for (const key of groupTypes) row.segments[key] ??= { booked: 0, wash: 0, expected: 0 }

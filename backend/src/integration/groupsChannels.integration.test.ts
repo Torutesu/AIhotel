@@ -93,6 +93,18 @@ describeIntegration('団体・販売チャネル', () => {
     expect(after.body.data.groups[0]).toMatchObject({ washRateSource: 'registered', expectedRooms: 16 })
   })
 
+  it('出発日は宿泊日に含めず、0泊の団体は拒否する', async () => {
+    const body = { hotelId: HOTEL, code: 'GCHECKOUT', name: '出発日確認', stayStartDate: '2030-07-10', stayEndDate: '2030-07-11', rooms: 4 }
+    const created = await request(app).post('/api/v1/settings/groups').set('Authorization', `Bearer ${tokens.manager}`).send(body)
+    expect(created.status, JSON.stringify(created.body)).toBe(201)
+
+    const checkoutDay = await request(app).get('/api/v1/settings/groups').query({ hotelId: HOTEL, from: '2030-07-11', to: '2030-07-11' }).set('Authorization', `Bearer ${tokens.operator}`)
+    expect(checkoutDay.body.data.groups).toHaveLength(0)
+
+    const zeroNight = await request(app).post('/api/v1/settings/groups').set('Authorization', `Bearer ${tokens.manager}`).send({ ...body, code: 'GZERO', stayEndDate: '2030-07-10' })
+    expect(zeroNight.status).toBe(400)
+  })
+
   it('取得 PC から団体を団体コードで取り込む', async () => {
     const key = (await request(app).post('/api/v1/settings/integration-keys').set('Authorization', `Bearer ${tokens.admin}`).send({ hotelId: HOTEL, name: '取得PC' })).body.data.key as string
     const send = (rows: unknown[]) => request(app).post('/api/v1/integrations/imports/groups').set('Authorization', `Bearer ${key}`).send({ rows })
@@ -107,7 +119,7 @@ describeIntegration('団体・販売チャネル', () => {
       { code: 'X', name: 'b', stayStartDate: '2030-05-10', stayEndDate: '2030-05-11', rooms: 1 },
     ])
     expect(dup.status).toBe(400)
-    expect(await prisma.groupBooking.count({ where: { hotelId: HOTEL } })).toBe(2)
+    expect(await prisma.groupBooking.count({ where: { hotelId: HOTEL, code: { in: ['G100', 'G200'] } } })).toBe(2)
   })
 
   it('販売チャネルのマスタからチャネル別分析にネット ADR と区分を出す', async () => {
