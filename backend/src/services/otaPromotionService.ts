@@ -328,6 +328,9 @@ export async function pendingOtaRefreshChannels(hotelId: string): Promise<string
  * accounts は OTA ごとの取得の結果。最後の取得・失敗の理由・パスワードの期限を残し、取り直しの依頼を消す
  */
 export async function importOtaPromotionsService(input: ImportOtaPromotionsInput) {
+  // 取り込み要求を受けた時点を先に押さえる。ホテルや既存販促を読んでいる間に押された「更新」は、
+  // このデータには反映されていないので消さない
+  const now = new Date()
   const hotel = await loadImportHotel(input.hotelId)
   const errors = new RowErrors()
   input.rows.forEach((row, index) =>
@@ -357,7 +360,6 @@ export async function importOtaPromotionsService(input: ImportOtaPromotionsInput
   }
   if (input.dryRun) return summary
 
-  const now = new Date()
   await prisma.$transaction(
     async (tx) => {
       for (const row of input.rows) {
@@ -377,12 +379,17 @@ export async function importOtaPromotionsService(input: ImportOtaPromotionsInput
           ...(ok ? { lastFetchedAt: now } : {}),
           ...(a.facilityId !== undefined ? { facilityId: a.facilityId } : {}),
           ...(a.passwordExpiresOn !== undefined ? { passwordExpiresOn: a.passwordExpiresOn ? toDate(a.passwordExpiresOn) : null } : {}),
-          refreshRequestedAt: null,
         }
         await tx.otaAccount.upsert({
           where: { hotelId_channel: { hotelId: hotel.id, channel: a.channel } },
           update: data,
           create: { tenantId: hotel.tenantId, hotelId: hotel.id, channel: a.channel, ...data },
+        })
+        // この取り込みが始まる前の「更新」依頼だけを消す。取り込み中に押し直された依頼は、
+        // まだその分を取得していないので残す（update の行ロックで、書き込み中の再押しは確定後に入る）
+        await tx.otaAccount.updateMany({
+          where: { hotelId: hotel.id, channel: a.channel, refreshRequestedAt: { lte: now } },
+          data: { refreshRequestedAt: null },
         })
       }
     },
