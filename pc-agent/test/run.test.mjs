@@ -37,6 +37,7 @@ async function setup() {
   await import('node:fs/promises').then((fs) => fs.mkdir(config.workDir, { recursive: true }))
   await writeFile(join(config.workDir, 'daily_1209.csv'), '日付,販売室数,室料\n2026/12/09,120,"2,400,000"\n')
   await writeFile(join(config.workDir, 'rsv_1210.csv'), '予約番号,受付日,到着日,泊数,室数\nA1,2026/11/01,2026/12/24,2,1\nA2,2026/12/09,2027/01/03,1,3\n')
+  await import('node:fs/promises').then(fs => fs.utimes(join(config.workDir, 'rsv_1210.csv'), NOW, new Date(+NOW - 60000)))
   return { root, config }
 }
 
@@ -177,7 +178,7 @@ test('回線が切れたままでも、期限を過ぎた未送信データは�
   const { root, config } = await setup()
   const outbox = createOutbox(join(config.stateDir, 'outbox'), 'rsk_test')
   await outbox.put({ kind: 'daily-data', path: '/api/v1/integrations/imports/daily-data', body: { rows: [{ date: '2026-11-20' }] }, rowCount: 1, note: '', createdAt: '2026-11-20T00:00:00.000Z' })
-  await outbox.put({ kind: 'otb', path: '/api/v1/integrations/imports/otb', body: { rows: [{ stayDate: '2026-12-24' }] }, rowCount: 1, note: '', createdAt: '2026-12-09T00:00:00.000Z' })
+  await outbox.put({ kind: 'otb', path: '/api/v1/integrations/imports/otb', body: { hotelId: config.expectedHotelId, rows: [{ stayDate: '2026-12-24' }] }, rowCount: 1, note: '', createdAt: '2026-12-09T00:00:00.000Z' })
   await writeFile(join(config.stateDir, 'outbox', 'broken.bin'), 'broken')
   const offline = fakeServer(() => 'network')
   const result = await runAgent(
@@ -366,6 +367,7 @@ test('履歴モードは全分割を送ってから確定し、各送信に施�
   assert.equal(chunk.body.hotelId, config.expectedHotelId)
   assert.equal(commit.body.hotelId, config.expectedHotelId)
   assert.equal(commit.body.runId, chunk.body.runId)
+  assert.equal(chunk.body.capturedAt, new Date(+NOW - 60000).toISOString())
   assert.equal(commit.body.expectedRows, 2)
   assert.equal(commit.body.complete, true)
   assert.ok(calls.indexOf(commit) > calls.indexOf(chunk))
@@ -451,4 +453,12 @@ test('鍵の切替時に未送信データを消さない', async () => {
     assert.equal(result.code, EXIT.FAILED)
     assert.equal((await original.read(file)).body.hotelId, config.expectedHotelId)
   } finally { await rm(root, { recursive: true, force: true }) }
+})
+
+test('DGAP snapshots split UTF-8 and preserve every segment without duplicating rows', async () => {
+  const {snapshotChunks} = await import('../src/run.mjs')
+  const rows = [{segment:'GROUP', groupType:'修学旅行'}, {segment:'INDIVIDUAL'}]
+  assert.equal(snapshotChunks(rows, 50).length, 2)
+  assert.deepEqual(snapshotChunks(rows, 50).flat(), rows)
+  assert.throws(() => snapshotChunks(rows, 10))
 })

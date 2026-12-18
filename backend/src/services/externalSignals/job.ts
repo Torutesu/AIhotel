@@ -1,3 +1,4 @@
+import { config } from '../../lib/config.js'
 import { logger } from '../../utils/logger.js'
 import { listActiveHotelsForJobService } from '../hotelsService.js'
 import { loadStoredHolidays, refreshHolidays } from './holidays.js'
@@ -27,6 +28,7 @@ export function defaultSteps(hotels: HotelForSignals[]): ExternalSignalStep[] {
     {
       key: 'agent-run-retention',
       async run() {
+        if (config.isProduction && config.ENABLE_ADDITIONAL_RETENTION !== 'true') return { ok: true, summary: { skipped: true } }
         return { ok: true, summary: await purgeOldExternalAgentRunsService() }
       },
     },

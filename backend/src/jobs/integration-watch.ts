@@ -18,7 +18,7 @@ export async function runIntegrationWatchJob(siteControllerOnly = false) {
   const startedAt = Date.now()
   const pms = siteControllerOnly ? null : await checkStaleIntegrationsService()
   const siteController = await checkSiteControllerWatchService()
-  const purgedBatches = siteControllerOnly ? 0 : await purgeStaleReservationImportBatchesService()
+  const purgedBatches = siteControllerOnly || (config.isProduction && config.ENABLE_ADDITIONAL_RETENTION !== 'true') ? 0 : await purgeStaleReservationImportBatchesService()
   logger.info(
     { purgedBatches, pms, siteController, staleHours: config.INTEGRATION_STALE_HOURS, durationMs: Date.now() - startedAt },
     '受信の監視が完了しました',

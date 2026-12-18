@@ -1,3 +1,4 @@
+import { config } from '../lib/config.js'
 import { fileURLToPath } from 'url'
 import ExcelJS from 'exceljs'
 import { KPI_EMPTY, formatRatePercent, kpiRatio, roundRate, roundYen } from '@hotel-revenue-system/shared/pricing'
@@ -408,6 +409,7 @@ async function pruneOldReportCache(
   currentKey: string
 ): Promise<void> {
   const ext = format === 'excel' ? 'xlsx' : format === 'csv' ? 'csv' : 'pdf'
+  if (config.isProduction && config.ENABLE_ADDITIONAL_RETENTION !== 'true') return
   const keys = await storage.list(reportStoragePrefix(hotelId, year, month))
   for (const key of keys.filter((key) => key !== currentKey && key.endsWith(`.${ext}`))) {
     await storage.delete(key)

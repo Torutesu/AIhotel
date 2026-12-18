@@ -528,4 +528,22 @@ describeIntegration('受信の記録と通知（#141・#144）', () => {
       await prisma.alert.deleteMany({ where: { id: { in: [recent.id, stale.id] } } })
     })
   })
+  it('DGAPの未ログオンを施設別の二宛先に一度だけ通知し復旧時は監視だけ解決', async () => {
+    const { recordIntegrationRunService } = await import('../services/integrationRunService.js')
+    const { MemoryMailer } = await import('../lib/mailer.js')
+    const { config } = await import('../lib/config.js')
+    const mailer = new MemoryMailer()
+    const recipients = ['ops-a@example.test','ops-b@example.test']
+    const report = (status: 'ABORTED' | 'SUCCEEDED') => recordIntegrationRunService({
+      tenantId: TENANT, hotelId: HOTEL_REPORT, integrationKeyId: keys[HOTEL_REPORT].id,
+      kind: 'dgap-logon', status,
+    }, { notifier: { mailer }, awaitNotify: true })
+    config.DGAP_SETTINGS.push({ tenantId: TENANT, hotelId: HOTEL_REPORT, emails: recipients, individualPricing: false })
+    try {
+      await Promise.all([report('ABORTED'), report('ABORTED')])
+      expect(mailer.sent.map(m => m.to)).toEqual(recipients)
+      expect((await report('SUCCEEDED')).failedResolved).toBe(1)
+    } finally { config.DGAP_SETTINGS.pop() }
+  })
+
 })

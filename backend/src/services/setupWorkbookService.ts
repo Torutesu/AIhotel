@@ -824,7 +824,7 @@ export async function importSetupWorkbookService(input: {
 
   if (input.partial) {
     const inactiveRooms = new Set(roomTypes.filter(r => !r.isActive).map(r => r.code))
-    const inactiveNames = new Set(competitors.filter(c => !c.isActive).map(c => c.name))
+    const inactiveNames = new Set(competitors.filter(c => !c.isActive && !competitors.some(active => active.isActive && active.name === c.name)).map(c => c.name))
     content.roomTypes = content.roomTypes.filter(r => {
       if (!inactiveRooms.has(r.code)) return true
       deferred?.push('停止中の部屋タイプ ' + r.code)
@@ -837,7 +837,7 @@ export async function importSetupWorkbookService(input: {
     })
   }
   // 取込で停止・削除を解除しない。通常取込は該当行を明示して中止する。
-  const inactiveNames = new Set(competitors.filter(c => !c.isActive).map(c => c.name))
+  const inactiveNames = new Set(competitors.filter(c => !c.isActive && !competitors.some(active => active.isActive && active.name === c.name)).map(c => c.name))
   for (const c of content.competitors) {
     if (inactiveNames.has(c.name)) errors.push({ field: SHEETS.competitors, message: c.name + ' は収集停止中または削除済みです。競合設定を確認してください' })
   }
@@ -933,7 +933,7 @@ export async function importSetupWorkbookService(input: {
         content.roomTypes.length > 0 ? tx.roomType.findMany({ where: { hotelId }, select: { code: true } }) : [],
         content.priceRanks.length > 0 ? tx.priceRank.findMany({ where: { hotelId }, select: { rank: true } }) : [],
         content.competitors.length > 0
-          ? tx.competitor.findMany({ where: { hotelId }, select: { id: true, name: true, isActive: true } })
+          ? tx.competitor.findMany({ where: { hotelId }, select: { id: true, name: true, isActive: true, otaUrls: true } })
           : [],
         content.salesChannels.length > 0 ? tx.salesChannel.findMany({ where: { hotelId }, select: { id: true, code: true } }) : [],
         content.budgets.length > 0 ? tx.monthlyBudget.findMany({ where: { hotelId }, select: { year: true, month: true } }) : [],
@@ -990,6 +990,7 @@ export async function importSetupWorkbookService(input: {
       }
       for (const c of content.competitors) {
         const existing = lockedCompetitorByName.get(c.name)
+        if (existing && !existing.isActive) throw new ConflictError('競合の収集状態が変わりました。設定を再確認してください')
         if (existing) {
           await tx.competitor.update({
             where: { id: existing.id, hotelId, isActive: true },

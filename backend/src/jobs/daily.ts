@@ -153,13 +153,13 @@ export async function runDailyJob(): Promise<{ succeeded: number; failed: number
   // 書き換えなくて済むよう、先に観測値を消す
   let purgedCompetitorRateObservations = 0
   try {
-    purgedCompetitorRateObservations = (await purgeOldCompetitorRateObservationsService()).deleted
+    if (!config.isProduction || config.ENABLE_ADDITIONAL_RETENTION === 'true') purgedCompetitorRateObservations = (await purgeOldCompetitorRateObservationsService()).deleted
   } catch (error) {
     logger.error({ err: error }, '保持期間を過ぎた競合価格の観測値の削除に失敗しました')
   }
   let purgedCompetitorFetchRuns = 0
   try {
-    purgedCompetitorFetchRuns = (await purgeOldCompetitorFetchRunsService()).deleted
+    if (!config.isProduction || config.ENABLE_ADDITIONAL_RETENTION === 'true') purgedCompetitorFetchRuns = (await purgeOldCompetitorFetchRunsService()).deleted
   } catch (error) {
     logger.error({ err: error }, '保持期間を過ぎた競合価格取得の記録の削除に失敗しました')
   }
@@ -185,7 +185,7 @@ export async function runDailyJob(): Promise<{ succeeded: number; failed: number
   // 利用計測は監査証跡より短い90日の表示期間に合わせて削除する
   let purgedUsageEvents = 0
   try {
-    purgedUsageEvents = (await purgeOldUsageEventsService()).deleted
+    if (!config.isProduction || config.ENABLE_ADDITIONAL_RETENTION === 'true') purgedUsageEvents = (await purgeOldUsageEventsService()).deleted
   } catch (error) {
     logger.error({ err: error }, '保持期間を過ぎた利用計測の削除に失敗しました')
   }
@@ -202,7 +202,7 @@ export async function runDailyJob(): Promise<{ succeeded: number; failed: number
   // 受信の記録が消せなくても試し、どちらかだけ残って容量が増え続けるのを避ける
   let purgedIntegrationAlerts = 0
   try {
-    purgedIntegrationAlerts = (await purgeOldIntegrationAlertsService(config.INTEGRATION_RUN_RETENTION_DAYS)).deleted
+    if (!config.isProduction || config.ENABLE_ADDITIONAL_RETENTION === 'true') purgedIntegrationAlerts = (await purgeOldIntegrationAlertsService(config.INTEGRATION_RUN_RETENTION_DAYS)).deleted
   } catch (error) {
     logger.error({ err: error }, '保持期間を過ぎた連携失敗アラートの削除に失敗しました')
   }

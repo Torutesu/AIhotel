@@ -392,7 +392,7 @@ describeIntegration('外部要因エージェント（D-13）', () => {
       endDate: day,
       location: null,
       expectedImpact: 'low',
-      description: '',
+      description: '再実行テストの公開イベント',
       sourceUrl: 'https://example.com/tour',
       excludeFromHistory: false,
     })

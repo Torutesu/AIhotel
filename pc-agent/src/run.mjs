@@ -8,7 +8,7 @@ import { readdir, readFile, rm, stat, writeFile, mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { decodeBytes, parseCsv, toTable } from './csv.mjs'
 import { checkMapping, convertRows } from './convert.mjs'
-import { DATASETS, buildPayloads } from './datasets.mjs'
+import { DATASETS, buildPayloads, MAX_PAYLOAD_BYTES } from './datasets.mjs'
 import { businessDateFilePath, checkBusinessDate } from './businessDate.mjs'
 import { createdAtOf } from './outbox.mjs'
 import { ApiError } from './api.mjs'
@@ -162,6 +162,8 @@ export async function runAgent(config, deps) {
       continue
     }
     try {
+      const snapshot = ds.kind === 'reservations' && config.reservationSnapshots
+      const stamps = snapshot ? await Promise.all(files.map(f => stat(f))) : []
       const loaded = await loadDataset(ds, files)
       if (loaded.problems.length > 0) {
         failures.push(`${label}: 列の対応表が CSV と合いません（${loaded.problems.length}件）`)
@@ -176,18 +178,27 @@ export async function runAgent(config, deps) {
       if (ds.kind === 'daily-data') {
         latestDailyDate = loaded.rows.map((r) => /** @type {string} */ (r.date)).sort().at(-1) ?? null
       }
-      const built = buildPayloads(loaded.rows, { kind: ds.kind, mode: ds.mode, window: ds.window }, now)
+      const built = snapshot ? { payloads: /** @type {Payload[]} */ ([]), warnings: [] }
+        : buildPayloads(loaded.rows, { kind: ds.kind, mode: ds.mode, window: ds.window }, now)
       if (ds.kind === 'reservations' && config.reservationSnapshots) {
-        const pastFrom = addDays(todayJst(now), -(ds.window?.pastDays ?? 7))
-        const monthStart = todayJst(now).slice(0, 8) + '01'
+        // DGAP exports fresh CSVs. A retry must not turn an old file into today's snapshot.
+        const after = await Promise.all(files.map(f => stat(f)))
+        if (after.some((a, i) => a.mtimeMs !== stamps[i].mtimeMs || a.size !== stamps[i].size)) throw new Error('読み取り中にCSVが更新されました')
+        const captured = new Date(Math.min(...stamps.map(f => f.mtimeMs)))
+        if (stamps.some(f => f.mtimeMs > +now + 300000 || +now - f.mtimeMs > maxAgeMs ||
+          todayJst(f.mtime) !== todayJst(captured))) throw new Error('取得日・更新時刻を確認してください')
+        const pastFrom = addDays(todayJst(captured), -(ds.window?.pastDays ?? 7))
+        const monthStart = todayJst(captured).slice(0, 8) + '01'
         const stayFrom = pastFrom < monthStart ? pastFrom : monthStart
-        const stayTo = addDays(todayJst(now), ds.window?.futureDays ?? 365)
+        const stayTo = addDays(todayJst(captured), ds.window?.futureDays ?? 365)
         const rows = loaded.rows.filter((r) => String(r.checkInDate) <= stayTo && addDays(String(r.checkInDate), Number(r.nights) - 1) >= stayFrom)
-        const runId = randomUUID(), expectedChunks = Math.max(1, Math.ceil(rows.length / 10000))
+        if (loaded.rows.length && !rows.length) throw new Error('対象期間を確認してください')
+        const chunks = snapshotChunks(rows)
+        const runId = randomUUID(), expectedChunks = chunks.length
         built.payloads = Array.from({ length: expectedChunks }, (_, chunkIndex) => ({
-          kind: 'reservations', rowCount: Math.min(10000, Math.max(0, rows.length - chunkIndex * 10000)), note: '履歴の分割送信',
+          kind: 'reservations', rowCount: chunks[chunkIndex].length, note: '履歴の分割送信',
           path: '/api/v1/integrations/imports/reservation-snapshots',
-          body: { runId, capturedAt: now.toISOString(), stayFrom, stayTo, expectedChunks, chunkIndex, rows: rows.slice(chunkIndex * 10000, (chunkIndex + 1) * 10000) },
+          body: { runId, capturedAt: captured.toISOString(), stayFrom, stayTo, expectedChunks, chunkIndex, rows: chunks[chunkIndex] },
         }))
         built.payloads.push({ kind: 'reservations', rowCount: 0, note: '全件の確定', path: '/api/v1/integrations/imports/reservation-snapshots/commit', body: { runId, expectedRows: rows.length, complete: true } })
       }
@@ -250,6 +261,9 @@ export async function runAgent(config, deps) {
       } catch {
         failures.push(`ためたデータを読めないため暗号化したまま残しました（連携キーを変えた可能性 — ${file}）`)
         continue
+      }
+      if (entry.body.hotelId !== config.expectedHotelId) {
+        return { code: EXIT.FAILED, message: '未送信データの施設IDを照合できません。再送を停止しました' }
       }
       const batchId = batchIdOfBody(entry.body)
       // 完了が分かった分割取り込みの重複分は送らずに消す
@@ -399,4 +413,23 @@ async function sendReport(deps, report) {
     }
   }
   await deps.outbox.put({ kind: 'runs', path: '/api/v1/integrations/runs', body, rowCount: 0, note: '', createdAt: new Date().toISOString() })
+}
+
+/** @template T @param {T[]} rows @param {number} [limit] */
+export function snapshotChunks(rows, limit = MAX_PAYLOAD_BYTES) {
+  /** @type {T[][]} */
+  const parts = [[]]
+  let bytes = 0
+  for (const row of rows) {
+    const size = Buffer.byteLength(JSON.stringify(row), 'utf8') + 1
+    if (size > limit) throw new Error('予約行が送信上限を超えました')
+    if (bytes + size > limit || parts[parts.length - 1].length >= 10000) {
+      parts.push([])
+      bytes = 0
+    }
+    parts[parts.length - 1].push(row)
+    bytes += size
+  }
+  if (parts.length > 24) throw new Error('予約の分割数が24件を超えました')
+  return parts
 }

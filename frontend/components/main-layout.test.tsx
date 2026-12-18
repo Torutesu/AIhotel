@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { fireEvent, render, screen } from "@testing-library/react"
 
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }) }))
+
 import { MainLayout } from "@/components/main-layout"
 
 const mocks = vi.hoisted(() => ({ hotelParam: "hotel-a" as string | null }))

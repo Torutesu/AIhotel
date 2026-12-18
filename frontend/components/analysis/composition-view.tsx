@@ -207,17 +207,6 @@ export function CompositionShareCharts({ rows }: { rows: CompositionRow[] }) {
   )
 }
 
-/** 残日数 lead の時点で最終の何割が予約済みか（サンプルの形。早く埋まる区分ほど早く立ち上がる） */
-const CURVE_LEADS = [360, 240, 180, 120, 90, 60, 45, 30, 21, 14, 7, 3, 1, 0]
-/** サンプルの形が立ち上がり始める残日数（軸の左端 — A-06 の 360日前） */
-const SAMPLE_CURVE_SPAN = CURVE_LEADS[0]
-
-function sampleProgress(lead: number, earliness: number): number {
-  if (lead <= 0) return 1
-  if (lead >= SAMPLE_CURVE_SPAN) return 0
-  return Math.pow(1 - lead / SAMPLE_CURVE_SPAN, 1.2 + earliness * 1.4)
-}
-
 /** 今年か前年に予約のある実カーブか。0件で埋めただけの線は出さない */
 export function hasMeaningfulCurve(curve: CompositionRow["curve"]): boolean {
   return (curve ?? []).some((p) => p.rooms > 0 || (p.lastYear ?? 0) > 0)

@@ -159,6 +159,29 @@ describeIntegration('需要予測と推奨価格（#76 / #77 / #90）', () => {
     await prisma.$disconnect()
   })
 
+  it('DGAPの個人向け提案は団体と未確認を除外し、全体実績で代用しない', async () => {
+    const { config } = await import('../lib/config.js')
+    config.DGAP_SETTINGS.push({ tenantId: TENANT, hotelId: HOTEL, individualPricing: true, emails: [] })
+    const range = { hotelId: HOTEL, startDate: today, endDate: today }
+    const base = { tenantId: TENANT, hotelId: HOTEL, bookedDate: today, checkInDate: today, nights: 1, rooms: 10, revenue: 100000 }
+    try {
+      expect((await ruleBasedForecaster.forecast(range))[0].recommendedRank).toBeNull()
+      await prisma.reservation.create({ data: { ...base, segment: 'INDIVIDUAL', individualConfirmed: true } })
+      const before = (await ruleBasedForecaster.forecast(range))[0]
+      expect(before.recommendedRank).not.toBeNull()
+      await prisma.reservation.createMany({ data: [
+        { ...base, segment: 'GROUP', rooms: 80, revenue: 8000000 },
+        { ...base, segment: 'INDIVIDUAL', individualConfirmed: false },
+      ] })
+      const after = (await ruleBasedForecaster.forecast(range))[0]
+      expect(after.recommendedRank).toBe(before.recommendedRank)
+      expect(after.modelVersion).toContain('individual')
+    } finally {
+      config.DGAP_SETTINGS.pop()
+      await prisma.reservation.deleteMany({ where: { hotelId: HOTEL, checkInDate: today } })
+    }
+  })
+
   describe('価格戦略の重み（#76）', () => {
     it('まだ保存していないホテルは 404 ではなく既定値（稼働率100%）を返す', async () => {
       const res = await request(app)

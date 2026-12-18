@@ -238,6 +238,8 @@ const envSchema = z.object({
   INTEGRATION_STALE_HOURS: z.coerce.number().int().min(1).max(24 * 14).default(30),
   // 通知の宛先（カンマ区切りのメールアドレス。運用担当・サポート）。MAIL_DRIVER=smtp のときだけ送る
   // Explicit tenant + hotel pairs. Never fall back to another property's recipients.
+  // New retention jobs require an explicit production rollout.
+  ENABLE_ADDITIONAL_RETENTION: z.enum(['true','false']).default('false'),
   DGAP_SETTINGS: z.string().default('[]').transform((raw, ctx) => {
     try {
       return z.array(z.object({

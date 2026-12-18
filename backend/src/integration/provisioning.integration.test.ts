@@ -300,7 +300,7 @@ describeIntegration('新しいテナントの立ち上げと、開業直後の�
     // ブッキングカーブの系列: 宿泊日のカーブに ADR の推移と利用人数別の内訳、月単位の積み上がり
     const stayCurve = await request(app).get(`/api/v1/daily/booking-curve?hotelId=${hotelId}&date=${iso(stay)}`).set('Authorization', `Bearer ${tokens.newAdmin}`)
     expect(stayCurve.status, JSON.stringify(stayCurve.body)).toBe(200)
-    expect(stayCurve.body.data.adrHistory.at(-1)).toEqual({ daysBefore: 0, adr: 20_000, individualAdr: null, groupAdr: null }) // 12万円 ÷ 2泊 ÷ 3室
+    expect(stayCurve.body.data.adrHistory.at(-1)).toEqual({ daysBefore: 0, adr: 20_000, individualAdr: null, groupAdr: 20_000 }) // 12万円 ÷ 2泊 ÷ 3室
     expect(stayCurve.body.data.breakdowns.guests).toEqual([
       expect.objectContaining({ label: '2名利用', points: expect.arrayContaining([{ daysBefore: 0, roomsBooked: 3, adr: 20_000 }]) }),
     ])
