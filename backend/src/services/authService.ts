@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { prisma, type SafeUser } from '../lib/prisma.js'
 import { IP_NOT_ALLOWED_MESSAGE, isBlockedByIpRestriction } from '../lib/ipAllowlist.js'
 import {
@@ -76,6 +77,11 @@ async function lockUserForSessionMutation(tx: Prisma.TransactionClient, userId: 
     SELECT "isActive" FROM "User" WHERE "id" = ${userId} FOR UPDATE
   `
   return rows[0]?.isActive ?? false
+}
+
+/** 端末ごとのセッション識別子（リフレッシュトークンのDB行だけに置き、JWTには入れない） */
+function generateSessionId(): string {
+  return randomUUID()
 }
 
 type TenantSessionState = {
@@ -387,6 +393,7 @@ export async function loginService(input: LoginInput, ctx?: RequestContext): Pro
         tokenHash: hashToken(pair.refreshToken),
         userId: user.id,
         tenantId: user.tenantId,
+        sessionId: generateSessionId(),
         expiresAt: getRefreshTokenExpiry(),
       },
     })
@@ -731,6 +738,7 @@ export async function refreshTokenService(refreshToken: string, clientIp?: strin
         tokenHash: hashToken(pair.refreshToken),
         userId: storedToken.user.id,
         tenantId: storedToken.user.tenantId,
+        sessionId: storedToken.sessionId,
         expiresAt: getRefreshTokenExpiry(),
       },
     })
@@ -753,11 +761,21 @@ export async function logoutService(
   actor: { userId: string; tenantId: string | null },
   ctx?: RequestContext
 ): Promise<void> {
-  await prisma.refreshToken.deleteMany({
-    where: {
-      tokenHash: hashToken(refreshToken),
-      userId: actor.userId,
-    },
+  await prisma.$transaction(async (tx) => {
+    // 回転と同じ User 行ロックで直列化する。先に回転が確定していた場合は、
+    // 使用済みになった提示トークンの sessionId をたどり、回転でできた後続の
+    // リフレッシュトークンも同じ端末として消す。逆にログアウトが先なら、
+    // 待たされていた回転は行が消えているため失敗する
+    await lockUserForSessionMutation(tx, actor.userId)
+    const stored = await tx.refreshToken.findFirst({
+      where: { tokenHash: hashToken(refreshToken), userId: actor.userId },
+      select: { sessionId: true },
+    })
+    if (stored) {
+      await tx.refreshToken.deleteMany({
+        where: { userId: actor.userId, sessionId: stored.sessionId },
+      })
+    }
   })
 
   await writeAuditLog({
@@ -900,6 +918,7 @@ export async function changePasswordService(
         tokenHash: hashToken(nextTokens.refreshToken),
         userId: user.id,
         tenantId: user.tenantId,
+        sessionId: generateSessionId(),
         expiresAt: getRefreshTokenExpiry(),
       },
     })
