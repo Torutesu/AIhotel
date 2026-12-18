@@ -24,19 +24,101 @@ def run(args, **kw):
     return subprocess.check_output(args, stderr=subprocess.PIPE, **kw)
 
 
-def sha(path):
+def update_hash(h, path):
     with open(path, 'rb') as stream:
-        return hashlib.file_digest(stream, 'sha256').hexdigest()
+        for chunk in iter(lambda: stream.read(1024 * 1024), b''):
+            h.update(chunk)
 
 
-def artifact_fingerprint():
-    paths = sorted(pathlib.Path('/opt/revest/backend/dist').rglob('*.js'))
-    paths += sorted(pathlib.Path('/opt/revest/shared/dist').rglob('*.js'))
-    paths += [pathlib.Path('/opt/revest/frontend/.next/BUILD_ID'), pathlib.Path('/opt/revest/pnpm-lock.yaml')]
+def sha(path):
     h = hashlib.sha256()
-    for path in paths:
-        h.update(str(path).encode()); h.update(path.read_bytes())
+    update_hash(h, path)
     return h.hexdigest()
+
+
+def write_json_atomic(path, value):
+    tmp = path.with_name(path.name + '.tmp-' + uuid.uuid4().hex)
+    try:
+        tmp.write_text(json.dumps(value))
+        tmp.chmod(0o600)
+        os.replace(tmp, path)
+    finally:
+        if tmp.exists(): tmp.unlink()
+
+
+# artifact として保存する実行物。backend/assets には PDF の日本語フォントがあり、
+# 欠けると復元後の PDF 生成ができない
+ARTIFACT_PATHS = [
+    'opt/revest/package.json','opt/revest/pnpm-lock.yaml','opt/revest/node_modules',
+    'opt/revest/backend/dist','opt/revest/backend/package.json','opt/revest/backend/node_modules',
+    'opt/revest/backend/assets','opt/revest/backend/prisma',
+    'opt/revest/shared/dist','opt/revest/shared/package.json','opt/revest/shared/node_modules',
+    'opt/revest/frontend/.next','opt/revest/frontend/public','opt/revest/frontend/package.json',
+    'opt/revest/frontend/node_modules','opt/revest/frontend/next.config.mjs',
+    'usr/local/bin/node'
+]
+
+
+def artifact_fingerprint(root=pathlib.Path('/opt/revest'), node_path=pathlib.Path('/usr/local/bin/node')):
+    entries = []
+    for relative in [
+        'package.json','pnpm-lock.yaml',
+        'backend/package.json','shared/package.json','frontend/package.json','frontend/next.config.mjs',
+        'frontend/.next/BUILD_ID',
+    ]:
+        path = root / relative
+        if path.is_file(): entries.append((relative, path))
+    for directory in ['backend/dist', 'backend/assets', 'backend/prisma', 'shared/dist', 'frontend/public']:
+        base = root / directory
+        if base.exists():
+            entries += [
+                (str(path.relative_to(root)), path)
+                for path in sorted(base.rglob('*'))
+                if path.is_file()
+            ]
+    if node_path.is_file(): entries.append(('usr/local/bin/node', node_path))
+    h = hashlib.sha256()
+    for label, path in sorted(entries):
+        h.update(label.encode()); h.update(b'\0'); update_hash(h, path); h.update(b'\0')
+    return h.hexdigest()
+
+
+# manifest の内容ダイジェスト。string_agg で全行を連結・ソートすると大きい表でDBのメモリと時間を使うため、
+# 行ごとの md5 を 32bit×4 に分けて XOR で集計する。全表に一意の主キーがあり同一行の重複が無い前提で、
+# 順序に依らず一定になる
+def table_digest_sql(quoted):
+    row_hash = "md5(row_to_json(t)::text)"
+    chunks = []
+    for start in (1, 9, 17, 25):
+        expr = f"bit_xor(('x'||substr({row_hash},{start},8))::bit(32)::int)"
+        chunks.append(f"lpad(to_hex({expr}),8,'0')")
+    digest = 'concat(' + ','.join(chunks) + ')'
+    return "SELECT json_build_object('rows',count(*),'algorithm','xor-md5-v1','digest',coalesce(" + digest + ",'')) FROM " + quoted + ' t'
+
+
+# artifact のキーは内容の fingerprint だけにする。日付を入れると同じ実行物でも日またぎで複製され、
+# node_modules を含む大きい artifact が際限なく増える。内容が変われば fingerprint が変わり別キーになる
+def artifact_storage_key(fingerprint):
+    return 'artifacts/' + fingerprint + '.tar.gz'
+
+
+# artifact のライフサイクルは30日。最新のDBバックアップ（14日保持）から参照できるよう、
+# 同じ内容でも期限が近づけば同じキーへ置き直す。毎日は置き直さず、重複版の増加を抑える
+ARTIFACT_REFRESH_DAYS = 25
+
+
+def artifact_is_stale(head, now):
+    return now - head['LastModified'] >= datetime.timedelta(days=ARTIFACT_REFRESH_DAYS)
+
+
+def head_version_or_none(s3, bucket, key, version_id):
+    try:
+        return s3.head_object(Bucket=bucket, Key=key, VersionId=version_id)
+    except Exception as error:
+        code = getattr(error, 'response', {}).get('Error', {}).get('Code')
+        if code in ('404', 'NoSuchKey', 'NotFound'):
+            return None
+        raise
 
 
 def upload(s3, config, path, key):
@@ -61,26 +143,23 @@ def backup(config, s3):
         tmp = pathlib.Path(temp)
         STAGE = 'artifact_backup'
         fingerprint = artifact_fingerprint()
-        artifact_key = 'artifacts/' + now.strftime('%Y-%m-%d') + '/' + fingerprint + '.tar.gz'
+        artifact_key = artifact_storage_key(fingerprint)
         state = ROOT / 'artifact.json'
         artifact = json.loads(state.read_text()) if state.exists() else {}
-        if artifact.get('key') != artifact_key:
-            paths = ['opt/revest/package.json','opt/revest/pnpm-lock.yaml','opt/revest/node_modules',
-                     'opt/revest/backend/dist','opt/revest/backend/package.json','opt/revest/backend/node_modules',
-                     'opt/revest/shared/dist','opt/revest/shared/package.json','opt/revest/shared/node_modules',
-                     'opt/revest/frontend/.next','opt/revest/frontend/public','opt/revest/frontend/package.json',
-                     'opt/revest/frontend/node_modules','opt/revest/frontend/next.config.mjs',
-                     'opt/revest/backend/prisma','usr/local/bin/node']
-            paths = [x for x in paths if pathlib.Path('/' + x).exists()]
+        reuse = False
+        if artifact.get('key') == artifact_key:
+            head = head_version_or_none(s3, config['bucket'], artifact['key'], artifact['versionId'])
+            if head is not None:
+                assert head['Metadata']['sha256'] == artifact['sha256']
+                reuse = not artifact_is_stale(head, now)
+        if not reuse:
+            paths = [x for x in ARTIFACT_PATHS if pathlib.Path('/' + x).exists()]
             path = tmp / 'artifact.tar.gz'
             run(['tar','--exclude=*/.next/cache','--exclude=*/node_modules/.cache','-czf',str(path),'-C','/',*paths])
             assert artifact_fingerprint() == fingerprint, 'Deployment changed during artifact backup'
             artifact = upload(s3, config, path, artifact_key)
-            state.write_text(json.dumps(artifact)); state.chmod(0o600)
+            write_json_atomic(state, artifact)
             path.unlink()
-        else:
-            head = s3.head_object(Bucket=config['bucket'], Key=artifact['key'], VersionId=artifact['versionId'])
-            assert head['Metadata']['sha256'] == artifact['sha256']
         STAGE = 'consistent_database_dump'
         pid = run(['systemctl','show','revest-backend.service','-p','MainPID','--value'],text=True).strip()
         env = dict(x.split('=',1) for x in pathlib.Path('/proc/'+pid+'/environ').read_text().split('\0') if '=' in x)
@@ -97,7 +176,8 @@ def backup(config, s3):
             snapshot = p.stdout.readline().strip()
             assert snapshot and all(c in '0123456789ABCDEF-' for c in snapshot.upper())
             with (tmp/'database.dump').open('xb') as out:
-                subprocess.run(['runuser','-u','postgres','--','pg_dump','-Fc','--snapshot='+snapshot,'revest'],stdout=out,stderr=subprocess.PIPE,check=True,timeout=300)
+                # systemd の TimeoutStartSec=1800 が上限。ここで短く切ると、データ量の増加後は完了できるdumpも毎回失敗する
+                subprocess.run(['runuser','-u','postgres','--','pg_dump','-Fc','--snapshot='+snapshot,'revest'],stdout=out,stderr=subprocess.PIPE,check=True)
             send("SELECT tablename FROM pg_tables WHERE schemaname='public' ORDER BY tablename; SELECT '__END__';")
             tables=[]
             for line in p.stdout:
@@ -106,7 +186,7 @@ def backup(config, s3):
             manifest={}
             for table in tables:
                 quoted='"'+table.replace('"','""')+'"'
-                send("SELECT json_build_object('rows',count(*),'digest',md5(coalesce(string_agg(row_to_json(t)::text,'' ORDER BY row_to_json(t)::text),''))) FROM "+quoted+' t;')
+                send(table_digest_sql(quoted)+';')
                 manifest[table]=json.loads(p.stdout.readline())
             send('COMMIT;'); p.stdin.close()
             assert p.wait(timeout=30)==0
@@ -126,7 +206,7 @@ def backup(config, s3):
                    'elapsedSeconds':round(time.monotonic()-started,2)}
         (tmp/'completed.json').write_text(json.dumps(completed))
         receipt=upload(s3,config,tmp/'completed.json',prefix+'completed.json')
-        (ROOT/'last-success.json').write_text(json.dumps({**completed,'receipt':receipt}))
+        write_json_atomic(ROOT/'last-success.json', {**completed,'receipt':receipt})
         print(json.dumps({'backup':'passed','receipt':receipt,'tables':completed['tables'],'rows':completed['rows'],'elapsedSeconds':completed['elapsedSeconds']}),flush=True)
 
 

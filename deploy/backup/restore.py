@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 import pathlib
+import posixpath
 import secrets
 import shutil
 import subprocess
@@ -22,11 +23,66 @@ def run(args, **kw):
 
 
 def digest(path):
-    with path.open('rb') as stream: return hashlib.file_digest(stream,'sha256').hexdigest()
+    h = hashlib.sha256()
+    with path.open('rb') as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b''):
+            h.update(chunk)
+    return h.hexdigest()
 
 
 def sql(db, query):
     return run(['runuser','-u','postgres','--','psql','-XqAt','-v','ON_ERROR_STOP=1','-d',db,'-c',query]).strip()
+
+
+def tar_path_inside(name):
+    return not posixpath.isabs(name) and name != '..' and not name.startswith('../')
+
+
+# Python 3.9系には tarfile の data filter が無い。バックアップのtarは自分で作るが、
+# S3側の改ざんや将来の作成方法の変更に備えて、展開前にパスとリンク先を検査する
+def extract_tar_safely(archive, target):
+    target = pathlib.Path(target)
+    target.mkdir(parents=True, exist_ok=True)
+    members = []
+    for member in archive.getmembers():
+        name = posixpath.normpath(member.name)
+        assert tar_path_inside(name), 'Unsafe path in backup archive'
+        if member.issym():
+            assert not posixpath.isabs(member.linkname), 'Unsafe symlink in backup archive'
+            link_target = posixpath.normpath(posixpath.join(posixpath.dirname(name), member.linkname))
+            assert tar_path_inside(link_target), 'Unsafe symlink in backup archive'
+        elif member.islnk():
+            link_name = posixpath.normpath(member.linkname)
+            assert tar_path_inside(link_name), 'Unsafe hard link in backup archive'
+        else:
+            assert member.isdir() or member.isreg(), 'Unsupported member in backup archive'
+        member.name = name
+        member.mode = (member.mode or 0) & 0o777
+        member.uid = member.gid = 0
+        member.uname = member.gname = ''
+        members.append(member)
+    archive.extractall(target, members=members)
+
+
+def legacy_table_digest_sql(quoted):
+    return "SELECT json_build_object('rows',count(*),'digest',md5(coalesce(string_agg(row_to_json(t)::text,'' ORDER BY row_to_json(t)::text),''))) FROM "+quoted+' t'
+
+
+# backup.py と同じ集計。全行を連結・ソートせず、行ごとの md5 を 32bit×4 の XOR にする
+def xor_table_digest_sql(quoted):
+    row_hash = "md5(row_to_json(t)::text)"
+    chunks = []
+    for start in (1, 9, 17, 25):
+        expr = f"bit_xor(('x'||substr({row_hash},{start},8))::bit(32)::int)"
+        chunks.append(f"lpad(to_hex({expr}),8,'0')")
+    digest = 'concat(' + ','.join(chunks) + ')'
+    return "SELECT json_build_object('rows',count(*),'algorithm','xor-md5-v1','digest',coalesce(" + digest + ",'')) FROM " + quoted + ' t'
+
+
+def table_digest_sql(quoted, algorithm):
+    if algorithm == 'xor-md5-v1': return xor_table_digest_sql(quoted)
+    if algorithm is None: return legacy_table_digest_sql(quoted)
+    raise ValueError('Unknown manifest digest algorithm')
 
 
 def restore(bucket, receipt_key):
@@ -46,7 +102,7 @@ def restore(bucket, receipt_key):
             s3.download_file(bucket,info['key'],str(path),ExtraArgs={'VersionId':info['versionId']})
             assert path.stat().st_size==info['bytes'] and digest(path)==info['sha256']
             target=root/kind; target.mkdir()
-            with tarfile.open(path) as archive: archive.extractall(target,filter='data')
+            with tarfile.open(path) as archive: extract_tar_safely(archive, target)
         artifact=root/'artifact'
         shutil.copytree(artifact/'opt/revest','/opt/revest',symlinks=True)
         shutil.copy2(artifact/'usr/local/bin/node','/usr/local/bin/node')
@@ -65,7 +121,7 @@ def restore(bucket, receipt_key):
         manifest=json.loads((data/'manifest.json').read_text())
         for table,expected in manifest.items():
             quoted='"'+table.replace('"','""')+'"'
-            actual=json.loads(sql(target,"SELECT json_build_object('rows',count(*),'digest',md5(coalesce(string_agg(row_to_json(t)::text,'' ORDER BY row_to_json(t)::text),''))) FROM "+quoted+' t'))
+            actual=json.loads(sql(target,table_digest_sql(quoted,expected.get('algorithm'))))
             assert actual==expected, 'Restored table content mismatch'
         env=dict(os.environ)
         env.update(json.loads((data/'runtime.json').read_text()))
