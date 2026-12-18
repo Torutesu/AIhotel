@@ -17,6 +17,17 @@ import { addDays, parseDate, todayJst } from './dates.mjs'
  */
 
 /**
+ * 業務日付ファイルの場所。Windows の取得 PC では `C:\\...` と共有フォルダ `\\\\server\\share` を絶対パスとして扱う。
+ * 読むときと送ったあとに消すときで同じ解釈にする（片方だけ相対パスへずらさない）
+ * @param {string} path
+ * @param {string} workDir
+ */
+export function businessDateFilePath(path, workDir) {
+  const windowsAbsolute = /^[a-zA-Z]:[\\/]/.test(path) || path.startsWith('\\\\')
+  return isAbsolute(path) || windowsAbsolute ? path : join(workDir, path)
+}
+
+/**
  * @param {BusinessDateSpec} spec
  * @param {{ workDir: string, now?: Date, latestDailyDate?: string | null }} ctx
  * @returns {Promise<{ ok: boolean, message: string, businessDate?: string | null }>}
@@ -27,7 +38,7 @@ export async function checkBusinessDate(spec, ctx) {
   const expected = spec.expected === 'yesterday' ? addDays(today, -1) : today
 
   if (spec.type === 'file') {
-    const path = isAbsolute(spec.path) ? spec.path : join(ctx.workDir, spec.path)
+    const path = businessDateFilePath(spec.path, ctx.workDir)
     let text
     try {
       text = await readFile(path, 'utf8')

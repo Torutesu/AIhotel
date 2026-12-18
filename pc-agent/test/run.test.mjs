@@ -9,7 +9,7 @@ import { createApi, ApiError } from '../src/api.mjs'
 import { createOutbox } from '../src/outbox.mjs'
 import { createLogger } from '../src/log.mjs'
 import { validateConfig } from '../src/config.mjs'
-import { checkBusinessDate } from '../src/businessDate.mjs'
+import { businessDateFilePath, checkBusinessDate } from '../src/businessDate.mjs'
 import { EXIT, runAgent } from '../src/run.mjs'
 import { acquireLock } from '../src/lock.mjs'
 
@@ -257,6 +257,12 @@ test('業務日付のファイル: 切り替わっていなければ中断', asy
   assert.equal((await checkBusinessDate({ type: 'file', path: 'bd.txt' }, { workDir: root, now: NOW })).ok, true)
   assert.equal((await checkBusinessDate({ type: 'file', path: 'none.txt' }, { workDir: root, now: NOW })).ok, false)
   await rm(root, { recursive: true, force: true })
+})
+
+test('業務日付のファイルの場所: Windows の共有フォルダも作業フォルダに繋がない', () => {
+  assert.equal(businessDateFilePath('bd.txt', '/work'), join('/work', 'bd.txt'))
+  assert.equal(businessDateFilePath('C:\\pms\\bd.txt', '/work'), 'C:\\pms\\bd.txt')
+  assert.equal(businessDateFilePath('\\\\server\\share\\bd.txt', '/work'), '\\\\server\\share\\bd.txt')
 })
 
 test('ためたデータは別の鍵では読めない', async () => {
