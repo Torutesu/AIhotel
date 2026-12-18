@@ -88,7 +88,7 @@ export const reportIntegrationRun = asyncHandler(async (req: Request, res: Respo
     tenantId: principal.tenantId,
     hotelId: principal.hotelId,
     integrationKeyId: principal.keyId,
-    kind: 'agent-report',
+    kind: input.monitor === 'DGAP_LOGON' ? 'dgap-logon' : 'agent-report',
     status: input.status,
     message: input.message ?? null,
     startedAt: input.startedAt ? new Date(input.startedAt) : null,

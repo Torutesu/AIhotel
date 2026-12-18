@@ -1,5 +1,6 @@
 // @ts-check
 // コマンド: help / status / inspect / convert / run / flush
+import { reportLogon } from './logon.mjs'
 import { parseArgs } from 'node:util'
 import { readFile, writeFile, mkdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -15,10 +16,11 @@ import { isPiiHeader } from './pii.mjs'
 import { DATASETS, buildPayloads } from './datasets.mjs'
 import { EXIT, findFiles, loadDataset, runAgent } from './run.mjs'
 
-const HELP = `レブスト 取得 PC の送信プログラム
+const HELP = `DGAP（Data Gatherer APp）｜レブスト PMS・CMデータ自動取得アプリ
 
 使い方: node revst-agent.mjs <コマンド> [--config config.json]
 
+  logon <状態>           DGAP のWindowsログオン監視用（present / absent / unknown）
   status                 鍵と回線を確かめる（ホテル名とサーバーの時刻を出す）
   tap-structure <CSV>    TAPの帳票構造と既知の項目名だけを端末内で確認する
   inspect <CSV>          CSV の見出し・行数・文字コードを出す（対応表を書くとき）。個人情報らしい列に印を付ける
@@ -139,6 +141,10 @@ export async function main(argv) {
   }
   const api = createApi({ baseUrl: config.apiBaseUrl, key })
 
+  if (command === 'logon') {
+    await reportLogon(api, config.expectedHotelId, positionals[1] ?? '')
+    return EXIT.OK
+  }
   if (command === 'auth-resumed') {
     for (const ds of config.datasets.filter((d) => d.kind === 'site-controller-rates')) {
       for (const file of await findFiles(config.workDir, ds.file)) await rm(file, { force: true })

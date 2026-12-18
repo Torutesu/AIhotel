@@ -1,4 +1,6 @@
-# 取得 PC の送信プログラム（revst-agent）
+# DGAP（Data Gatherer APp）
+
+レブストのPMS・CMデータ自動取得アプリです。既存の実行ファイル名、タスク名、資格情報名は互換性のため維持します。設定と未ログオン監視は [DGAP運用手順](DGAP.md) を参照してください。
 
 はいむるぶしの専用 PC（Windows・24時間）で動かす。Codex ＋ PC USE が TAP から出した CSV を、
 列の対応表（`config.json`）どおりに当社の形式へ直し、連携キーの受け口（`/api/v1/integrations/*`）へ送る。

@@ -827,6 +827,7 @@ export const integrationKindParamSchema = z.object({ kind: integrationKindSchema
 // 取得 PC からの実行の報告（#141・#144）。成功・失敗・中断（PMS の夜間バッチが終わっていないなど）
 export const integrationRunReportSchema = z
   .object({
+    monitor: z.literal('DGAP_LOGON').optional(),
     hotelId: entityIdSchema,
     status: z.enum(['SUCCEEDED', 'FAILED', 'ABORTED']),
     startedAt: z.string().datetime({ offset: true, message: '開始日時は ISO 8601 形式で入力してください' }).optional(),

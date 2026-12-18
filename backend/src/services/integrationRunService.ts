@@ -20,7 +20,7 @@ export const INGEST_KINDS = ['reservations', 'otb', 'daily-data'] as const
 export type IngestKind = (typeof INGEST_KINDS)[number]
 /** 受け口で記録するもの（販売停止・団体は「届いた」には数えない） */
 export type RecordedKind = IngestKind | 'site-controller-rates' | 'reservation-stage' | 'recompute' | 'room-closures' | 'groups' | 'ota-promotions' | 'competitor-prices' | 'booking-curve'
-export type IntegrationRunKind = RecordedKind | 'agent-report'
+export type IntegrationRunKind = RecordedKind | 'agent-report' | 'dgap-logon'
 
 const KIND_LABELS: Record<IntegrationRunKind, string> = {
   reservations: '予約明細',
@@ -34,7 +34,8 @@ const KIND_LABELS: Record<IntegrationRunKind, string> = {
   'ota-promotions': 'OTA 販促',
   'competitor-prices': '競合価格',
   'booking-curve': '過去の予約積上',
-  'agent-report': '取得 PC の実行',
+  'agent-report': 'DGAP の実行',
+  'dgap-logon': 'DGAP のWindowsログオン監視',
 }
 
 export const RULE_INTEGRATION_STALE = 'INTEGRATION_STALE'
@@ -118,10 +119,14 @@ export async function resolveIntegrationAlerts(
 async function sendNotice(hotelId: string, title: string, message: string, deps: RunServiceDeps) {
   const hotel = await prisma.hotel.findUnique({
     where: { id: hotelId },
-    select: { name: true, tenant: { select: { name: true } } },
+    select: { tenantId: true, name: true, tenant: { select: { name: true } } },
   })
   if (!hotel) return
-  const task = notifyIntegrationIssue({ hotelName: hotel.name, tenantName: hotel.tenant.name, title, message }, deps.notifier)
+  const dgap = config.DGAP_SETTINGS.find(x => x.hotelId === hotelId && x.tenantId === hotel.tenantId)
+  const delivery = title.startsWith('DGAP') ? {
+    ...deps.notifier, emails: deps.notifier?.emails ?? [...new Set(dgap?.emails ?? [])], webhookUrl: '',
+  } : deps.notifier
+  const task = notifyIntegrationIssue({ hotelName: hotel.name, tenantName: hotel.tenant.name, title, message }, delivery)
   if (deps.awaitNotify) {
     await task
   } else {
@@ -172,7 +177,7 @@ export async function recordIntegrationRunService(
   }
 
   const day = todayJst(deps.now ?? run.createdAt).toISOString().slice(0, 10)
-  const title = input.status === 'ABORTED' ? '取得 PC が取得を中止しました' : 'データの取り込みに失敗しました'
+  const title = input.kind === 'dgap-logon' ? 'DGAP のWindowsログオンを確認してください' : input.status === 'ABORTED' ? '取得 PC が取得を中止しました' : 'データの取り込みに失敗しました'
   const detail = message ? `：${message}` : ''
   const alertMessage = `${KIND_LABELS[input.kind]}${detail}（${formatJst(run.createdAt)}）。同じ日の2回目以降は通知しません。次に成功すると自動で解決します。`
   const alertCreated = await openIntegrationAlert(

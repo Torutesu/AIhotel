@@ -10,6 +10,8 @@ it("デモの3指標と団体の内訳、グラフの値が揃う", () => {
   render(<SegmentAdrCard data={data} />)
   for (const label of ["個人ADR", "団体ADR", "トータルADR", "一般団体"]) expect(screen.getByText(label)).toBeInTheDocument()
   expect(data.total.roomNights).toBe(data.individual.roomNights + data.group.roomNights)
+  expect(data.total.roomRevenue).toBe(data.individual.roomRevenue! + data.group.roomRevenue!)
+  expect(screen.getByText(/100.0%/)).toBeInTheDocument()
   const last = buildMonthlyBcRows(mockBookingCurveDetail("h", "2025-06-05")).at(-1)!
   expect(last.individualAdr).toBeGreaterThan(last.adr!)
   expect(last.groupAdr).toBeLessThan(last.adr!)

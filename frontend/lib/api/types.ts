@@ -62,7 +62,7 @@ export interface ActualSummary {
   missingDays?: number
 }
 
-type AdrBucket = { adr: number | null; roomNights: number }
+type AdrBucket = { roomRevenue?: number | null; adr: number | null; roomNights: number }
 
 export interface DashboardKpi {
   segmentAdr?: {

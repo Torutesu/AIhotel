@@ -183,10 +183,10 @@ export function mockDashboardKpi(hotelId: string, year: number, month: number): 
     month,
     summary: monthSummary,
     segmentAdr: {
-      total: { roomNights: soldRoomsSum, adr: soldRoomsSum ? adr : null },
-      individual: { roomNights: individualNights, adr: individualNights ? Math.round((totalRevenue - groupNights * groupAdr) / individualNights) : null },
-      group: { roomNights: groupNights, adr: groupNights ? groupAdr : null },
-      groupTypes: groupNights ? [{ groupType: "一般団体", roomNights: groupNights, adr: groupAdr }] : [],
+      total: { roomRevenue: soldRoomsSum ? totalRevenue : null, roomNights: soldRoomsSum, adr: soldRoomsSum ? adr : null },
+      individual: { roomRevenue: individualNights ? totalRevenue - groupNights * groupAdr : null, roomNights: individualNights, adr: individualNights ? Math.round((totalRevenue - groupNights * groupAdr) / individualNights) : null },
+      group: { roomRevenue: groupNights ? groupNights * groupAdr : null, roomNights: groupNights, adr: groupNights ? groupAdr : null },
+      groupTypes: groupNights ? [{ groupType: "一般団体", roomRevenue: groupNights * groupAdr, roomNights: groupNights, adr: groupAdr }] : [],
       unpricedRoomNights: 0, unknownRoomNights: 0,
     },
     comparison:

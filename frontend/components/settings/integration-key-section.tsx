@@ -95,7 +95,7 @@ export function IntegrationKeySection() {
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
           <KeyRound className="h-4 w-4" aria-hidden />
-          連携キー（PMS・サイトコントローラーの取得 PC）
+          連携キー（DGAP・PMS／CMデータ自動取得アプリ）
         </CardTitle>
         <CardDescription>
           ホテルに置く取得用の PC が、人のログインなしでデータを送るための鍵です。鍵はこのホテルにだけ効き、データの取り込みしかできません。

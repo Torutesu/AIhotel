@@ -7,13 +7,16 @@ export function SegmentAdrCard({ data }: { data: Data }) {
   return (
     <section aria-label="予約区分別ADR" className="rounded-xl border bg-card p-4 sm:p-6">
       <h3 className="font-medium">予約区分別ADR</h3>
-      <p className="mt-1 text-xs text-muted-foreground">対象月の宿泊分（先の予約を含む）・室料のある予約明細から算出</p>
+      <p className="mt-1 text-xs text-muted-foreground">ALL（全体）・個人・団体の対象月の宿泊分。構成比は室料のある全室泊に占める割合です。</p>
       <dl className="my-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
         {([["トータルADR", data.total], ["個人ADR", data.individual], ["団体ADR", data.group]] as const).map(([name, value]) => (
           <div key={name} className="flex flex-wrap items-baseline justify-between gap-1 rounded-lg bg-muted/40 p-3 sm:block">
             <dt className="text-sm text-muted-foreground">{name}</dt>
             <dd className="font-semibold tabular-nums sm:my-1 sm:text-2xl">{yen(value.adr)}</dd>
-            <dd className="text-xs text-muted-foreground">{value.roomNights.toLocaleString("ja-JP")}室泊</dd>
+            <dd className="text-xs text-muted-foreground">{value.roomNights.toLocaleString("ja-JP")}室泊
+              {data.total.roomNights > 0 && <span>（{(100 * value.roomNights / data.total.roomNights).toFixed(1)}%）</span>}
+            </dd>
+            <dd className="w-full text-xs tabular-nums text-muted-foreground">室料売上 {yen(value.roomRevenue ?? null)}</dd>
           </div>
         ))}
       </dl>
@@ -23,7 +26,7 @@ export function SegmentAdrCard({ data }: { data: Data }) {
           {data.groupTypes.map((g) => (
             <div key={JSON.stringify(g.groupType)} className="mt-2 grid grid-cols-[1fr_auto_auto] gap-4 tabular-nums">
               <span className="break-all">{g.groupType ?? "種別未設定"}</span>
-              <span>{g.roomNights.toLocaleString("ja-JP")}室泊</span><span>{yen(g.adr)}</span>
+              <span>{g.roomNights.toLocaleString("ja-JP")}室泊</span><span>室料売上 {yen(g.roomRevenue ?? null)} ／ ADR {yen(g.adr)}</span>
             </div>
           ))}
         </details>

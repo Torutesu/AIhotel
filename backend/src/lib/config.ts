@@ -227,6 +227,19 @@ const envSchema = z.object({
   // 毎日1回送る前提で、1日＋余裕。台風などで止まっている間は、最初の1回だけ通知して、届いたら自動で解決する
   INTEGRATION_STALE_HOURS: z.coerce.number().int().min(1).max(24 * 14).default(30),
   // 通知の宛先（カンマ区切りのメールアドレス。運用担当・サポート）。MAIL_DRIVER=smtp のときだけ送る
+  // Explicit tenant + hotel pairs. Never fall back to another property's recipients.
+  DGAP_SETTINGS: z.string().default('[]').transform((raw, ctx) => {
+    try {
+      return z.array(z.object({
+        tenantId: z.string().min(1), hotelId: z.string().min(1),
+        individualPricing: z.boolean().default(false),
+        emails: z.array(z.string().email()).max(10).default([]),
+      }).strict()).refine(a => new Set(a.map(x => x.hotelId)).size === a.length).parse(JSON.parse(raw))
+    } catch {
+      ctx.addIssue({ code: 'custom', message: 'DGAPの施設設定を確認してください' })
+      return z.NEVER
+    }
+  }),
   INTEGRATION_ALERT_EMAILS: z
     .string()
     .default('')

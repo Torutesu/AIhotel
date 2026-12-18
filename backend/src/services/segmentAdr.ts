@@ -17,7 +17,7 @@ function bucket() {
 }
 type Bucket = ReturnType<typeof bucket>
 function result({ roomNights, revenue }: Bucket) {
-  return { roomNights, adr: roomNights ? Math.round(revenue / roomNights) : null }
+  return { roomNights, roomRevenue: roomNights ? Math.round(revenue) : null, adr: roomNights ? Math.round(revenue / roomNights) : null }
 }
 
 // Only the nights inside [start,end) contribute. PMS revenue covers all rooms and nights.

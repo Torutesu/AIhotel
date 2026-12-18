@@ -1,3 +1,6 @@
+import { config } from '../../lib/config.js'
+import { soldReservationWhere } from '../reservationScope.js'
+import { individualDemand } from './individualDemand.js'
 import { demandAlertForOccupancy } from '@hotel-revenue-system/shared/pricing'
 import type { Prisma } from '@prisma/client'
 import { prisma } from '../../lib/prisma.js'
@@ -304,6 +307,7 @@ async function loadForecastContext(input: Pick<ForecastInput, 'hotelId' | 'start
   )
 
   // 移動平均(28日) + 前年同曜日比較(365日) の両方を賄えるだけ過去に遡って実績を取得
+  const individualOnly = config.DGAP_SETTINGS.some(x => x.hotelId === hotelId && x.tenantId === hotel.tenantId && x.individualPricing)
   const historyWindowStart = addUtcDays(startDate, -400)
 
   // ブッキングペースの前年同曜日（364日前）まで遡れるよう、予約積上は対象期間の1年前から取る（D-11）
@@ -347,7 +351,7 @@ async function loadForecastContext(input: Pick<ForecastInput, 'hotelId' | 'start
     // 前回の推奨（ガードレールの基準 — #17）
     db.aiPriceRecommendation.findMany({
       where: { hotelId, roomTypeId: null, date: { gte: startDate, lte: endDate } },
-      select: { date: true, recommendedRank: true },
+      select: { date: true, recommendedRank: true, modelVersion: true },
     }),
     // 期間・曜日ごとの価格の幅（D-11）
     db.priceBoundPeriod.findMany({
@@ -432,10 +436,22 @@ async function loadForecastContext(input: Pick<ForecastInput, 'hotelId' | 'start
     maxDailyRankChange: strategyConfig ? strategyConfig.maxDailyRankChange : DEFAULT_MAX_DAILY_RANK_CHANGE,
     hysteresisRanks: strategyConfig?.hysteresisRanks ?? DEFAULT_HYSTERESIS_RANKS,
   }
+  const individual = individualOnly ? individualDemand(await db.reservation.findMany({
+    where: {
+      tenantId: hotel.tenantId, hotelId, ...soldReservationWhere(hotel.compCountsAsSold),
+      segment: 'INDIVIDUAL', individualConfirmed: true, noShow: false,
+      checkInDate: { gt: addUtcDays(historyWindowStart, -60), lte: endDate }, bookedDate: { lte: today },
+    },
+    select: { checkInDate: true, bookedDate: true, cancelledDate: true, noShow: true,
+      nights: true, rooms: true, revenue: true, segment: true, individualConfirmed: true },
+  }), startDate, endDate, today, hotel.totalRooms) : null
   const bounds: PriceBoundRecord[] = priceBounds
   const now = new Date()
 
   return {
+    individual,
+    individualPrevious: new Map(previous.filter(p => p.modelVersion === MODEL_VERSION + '-individual' && p.recommendedRank != null)
+      .map(p => [+p.date, p.recommendedRank as number])),
     startDate,
     endDate,
     today,
@@ -629,6 +645,30 @@ function computeForecasts(ctx: ForecastContext, modelOverride?: ForecastInput['m
   return results
 }
 
+// Keep the hotel-wide occupancy forecast. Recompute only the recommendations
+// from confirmed individual reservations, excluding mixed models and prior ranks.
+function withIndividualPricing(ctx: ForecastContext, model?: ForecastInput['modelOverride']) {
+  const all = computeForecasts(ctx, model)
+  const demand = ctx.individual
+  if (!demand) return all
+  const history = demand.history.filter(d => !isInRanges(d.date, ctx.specialDays))
+  const recommendations = computeForecasts({
+    ...ctx, ...demand, history,
+    adrHistory: demand.adrHistory.filter(d => !isInRanges(d.date, ctx.specialDays)),
+    dayTypeModel: { ...ctx.dayTypeModel, typesFor: () => [], predict: () => null },
+    budgetStances: new Map(), previousRankByDate: ctx.individualPrevious,
+  }, model)
+  return all.map((day, index) => {
+    const rec = recommendations[index]
+    const supported = demand.supported.has(+day.date) || history.length >= MIN_OWN_HISTORY_DAYS
+    const modelVersion = MODEL_VERSION + '-individual'
+    return { ...day, modelVersion,
+      recommendedRank: supported ? rec.recommendedRank : null,
+      recommendedPrice: supported ? rec.recommendedPrice : null,
+      rationale: supported && rec.rationale ? { ...rec.rationale, modelVersion } : undefined }
+  })
+}
+
 export interface RuleBasedForecaster extends DemandForecaster {
   /**
    * 日単位のシミュレーション用（保存しない — 2026-10）: データを1回だけ読み、指定した優先モデルごとに予測と推奨を出す。
@@ -644,12 +684,12 @@ export const ruleBasedForecaster: RuleBasedForecaster = {
   name: MODEL_VERSION,
 
   async forecast(input: ForecastInput): Promise<DailyForecast[]> {
-    return computeForecasts(await loadForecastContext(input), input.modelOverride)
+    return withIndividualPricing(await loadForecastContext(input), input.modelOverride)
   },
 
   async forecastByModels(input, models) {
     const ctx = await loadForecastContext(input)
-    return models.map((model) => computeForecasts(ctx, model))
+    return models.map((model) => withIndividualPricing(ctx, model))
   },
 }
 

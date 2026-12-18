@@ -224,9 +224,9 @@ describeIntegration('予約明細の項目と予約番号での更新', () => {
     const get = (url: string) => request(app).get('/api/v1/' + url + '&hotelId=' + HOTEL).set('Authorization', 'Bearer ' + token)
     const kpi = await get('dashboard/kpi?year=2026&month=2')
     expect(kpi.body.data.segmentAdr).toEqual({
-      total: { roomNights: 7, adr: 16000 }, individual: { roomNights: 3, adr: 23333 },
-      group: { roomNights: 3, adr: 10000 }, unknownRoomNights: 1, unpricedRoomNights: 1,
-      groupTypes: [{ groupType: '修学旅行', roomNights: 3, adr: 10000 }],
+      total: { roomNights: 7, adr: 16000, roomRevenue: 112000 }, individual: { roomNights: 3, adr: 23333, roomRevenue: 70000 },
+      group: { roomNights: 3, adr: 10000, roomRevenue: 30000 }, unknownRoomNights: 1, unpricedRoomNights: 1,
+      groupTypes: [{ groupType: '修学旅行', roomNights: 3, adr: 10000, roomRevenue: 30000 }],
     })
     const curve = await get('daily/booking-curve?date=2026-02-01')
     expect(curve.body.data.adrHistory.at(-1)).toMatchObject({ adr: 16000, individualAdr: 23333, groupAdr: 10000 })
