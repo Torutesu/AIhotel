@@ -16,6 +16,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { useAuth } from "@/components/auth-provider"
 import { HotelCreateForm, type HotelCreateValues } from "@/components/settings/hotel-create-form"
 import { TenantManagementSection } from "@/components/settings/tenant-management-section"
+import { AuditLogSection } from "@/components/settings/audit-log-section"
 import { api, ApiClientError } from "@/lib/api"
 import { ROLE_LABELS } from "@shared/types"
 
@@ -80,6 +81,7 @@ export function NoHotelState() {
               ホテルはテナントの管理者がログインして登録します。
             </p>
             <TenantManagementSection />
+            <AuditLogSection />
           </>
         ) : (
           <Card>

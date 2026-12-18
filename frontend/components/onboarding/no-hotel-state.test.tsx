@@ -29,6 +29,10 @@ vi.mock("@/components/settings/tenant-management-section", () => ({
   TenantManagementSection: () => <div>テナント管理（差し替え）</div>,
 }))
 
+vi.mock("@/components/settings/audit-log-section", () => ({
+  AuditLogSection: () => <div>監査ログ（差し替え）</div>,
+}))
+
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 
 describe("NoHotelState（ホテル0件の初期設定 — #81）", () => {
@@ -73,5 +77,6 @@ describe("NoHotelState（ホテル0件の初期設定 — #81）", () => {
     mocks.role = "PLATFORM_ADMIN"
     render(<NoHotelState />)
     expect(screen.getByText("テナント管理（差し替え）")).toBeTruthy()
+    expect(screen.getByText("監査ログ（差し替え）")).toBeTruthy()
   })
 })

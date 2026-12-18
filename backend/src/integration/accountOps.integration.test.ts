@@ -14,6 +14,7 @@ const describeIntegration = hasDatabase ? describe : describe.skip
 const PREFIX = 'actest'
 const TENANT_A = `${PREFIX}-tenant-a`
 const TENANT_B = `${PREFIX}-tenant-b`
+const TENANT_NO_HOTEL = `${PREFIX}-tenant-no-hotel`
 const HOTEL_A = `${PREFIX}-hotel-a`
 const HOTEL_B = `${PREFIX}-hotel-b`
 const PASSWORD = 'Test123456!'
@@ -23,6 +24,7 @@ const EMAILS = {
   operator: `${PREFIX}-operator@example.com`,
   selfService: `${PREFIX}-self@example.com`,
   otherAdmin: `${PREFIX}-admin-b@example.com`,
+  platform: `${PREFIX}-platform@example.com`,
 }
 
 describeIntegration('アカウント運用（#89）', () => {
@@ -41,10 +43,10 @@ describeIntegration('アカウント運用（#89）', () => {
   async function cleanup() {
     const users = await prisma.user.findMany({ where: { email: { startsWith: PREFIX } }, select: { id: true } })
     await prisma.auditLog.deleteMany({
-      where: { OR: [{ tenantId: { in: [TENANT_A, TENANT_B] } }, { userId: { in: users.map((u) => u.id) } }] },
+      where: { OR: [{ tenantId: { in: [TENANT_A, TENANT_B, TENANT_NO_HOTEL] } }, { userId: { in: users.map((u) => u.id) } }, { action: 'PLATFORM_TEST' }] },
     })
     await prisma.user.deleteMany({ where: { email: { startsWith: PREFIX } } })
-    await prisma.tenant.deleteMany({ where: { id: { in: [TENANT_A, TENANT_B] } } })
+    await prisma.tenant.deleteMany({ where: { id: { in: [TENANT_A, TENANT_B, TENANT_NO_HOTEL] } } })
   }
 
   beforeAll(async () => {
@@ -69,6 +71,7 @@ describeIntegration('アカウント運用（#89）', () => {
         { email: EMAILS.operator, password, name: 'オペレーター', role: 'OPERATOR', tenantId: TENANT_A, hotelId: HOTEL_A },
         { email: EMAILS.selfService, password, name: '本人', role: 'OPERATOR', tenantId: TENANT_A, hotelId: HOTEL_A },
         { email: EMAILS.otherAdmin, password, name: '他テナント管理者', role: 'ADMIN', tenantId: TENANT_B },
+        { email: EMAILS.platform, password, name: '運営', role: 'PLATFORM_ADMIN' },
       ],
     })
     for (const [key, email] of Object.entries(EMAILS)) {
@@ -559,6 +562,87 @@ describeIntegration('アカウント運用（#89）', () => {
         .set(auth(tokens.admin))
       const firstIds = first.body.data.items.map((i: { id: string }) => i.id)
       expect(second.body.data.items.some((i: { id: string }) => firstIds.includes(i.id))).toBe(false)
+    })
+
+    it('存在しない日付の範囲指定は400にする', async () => {
+      const res = await request(app)
+        .get('/api/v1/audit-logs')
+        .query({ hotelId: HOTEL_A, from: '2026-02-30' })
+        .set(auth(tokens.admin))
+      expect(res.status).toBe(400)
+    })
+
+    it('運営はテナントに属さない記録と、ホテルの無いテナントの記録を見られ、閲覧も記録される（R-3-10）', async () => {
+      await prisma.tenant.create({ data: { id: TENANT_NO_HOTEL, code: TENANT_NO_HOTEL, name: TENANT_NO_HOTEL } })
+      const tenantless = await prisma.auditLog.create({
+        data: { tenantId: null, userId: ids.platform, action: 'PLATFORM_TEST', entity: 'Platform', entityId: 'tenantless' },
+      })
+      const inTenant = await prisma.auditLog.create({
+        data: { tenantId: TENANT_NO_HOTEL, action: 'PLATFORM_TEST', entity: 'User', entityId: 'hotelless' },
+      })
+
+      const platformOnly = await request(app)
+        .get('/api/v1/platform/audit-logs')
+        .query({ action: 'PLATFORM_TEST' })
+        .set(auth(tokens.platform))
+      expect(platformOnly.status, JSON.stringify(platformOnly.body)).toBe(200)
+      expect(platformOnly.body.data.items.map((i: { id: string }) => i.id)).toEqual([tenantless.id])
+      expect(platformOnly.body.data.items[0].tenantId).toBeNull()
+
+      const hotelless = await request(app)
+        .get('/api/v1/platform/audit-logs')
+        .query({ tenantId: TENANT_NO_HOTEL, action: 'PLATFORM_TEST' })
+        .set(auth(tokens.platform))
+      expect(hotelless.status, JSON.stringify(hotelless.body)).toBe(200)
+      expect(hotelless.body.data.items.map((i: { id: string }) => i.id)).toEqual([inTenant.id])
+
+      // 監査ログそのものを開いたことも、ホテルに紐づかない顧客データの閲覧として残す。
+      // 画面の再取得で埋め尽くさないよう、同じ運営・テナント・領域は1時間に1回だけ
+      const tenantView = await prisma.auditLog.findFirst({
+        where: { tenantId: TENANT_NO_HOTEL, userId: ids.platform, action: 'VIEW', entity: 'PlatformAccess' },
+      })
+      expect(tenantView?.entityId).toBe(TENANT_NO_HOTEL)
+      expect(tenantView?.newValue).toMatchObject({ area: 'platform', method: 'GET', path: '/api/v1/platform/audit-logs', scope: 'audit-logs' })
+      const tenantlessView = await prisma.auditLog.findFirst({
+        where: { tenantId: null, userId: ids.platform, action: 'VIEW', entity: 'PlatformAccess' },
+      })
+      expect(tenantlessView?.newValue).toMatchObject({ scope: 'audit-logs' })
+      const repeat = await request(app)
+        .get('/api/v1/platform/audit-logs')
+        .query({ tenantId: TENANT_NO_HOTEL, action: 'PLATFORM_TEST' })
+        .set(auth(tokens.platform))
+      expect(repeat.status).toBe(200)
+      expect(
+        await prisma.auditLog.count({ where: { tenantId: TENANT_NO_HOTEL, userId: ids.platform, action: 'VIEW', entity: 'PlatformAccess' } })
+      ).toBe(1)
+
+      expect((await request(app).get('/api/v1/platform/audit-logs').query({ tenantId: `${PREFIX}-missing` }).set(auth(tokens.platform))).status).toBe(404)
+      expect((await request(app).get('/api/v1/platform/audit-logs').set(auth(tokens.admin))).status).toBe(403)
+    })
+
+    it('運営向け監査ログでも利用計測は既定では出さず、明示指定では見られる', async () => {
+      const usage = await prisma.auditLog.create({
+        data: { tenantId: TENANT_A, action: 'USAGE', entity: 'Test', entityId: `${PREFIX}-usage` },
+      })
+      const normal = await prisma.auditLog.create({
+        data: { tenantId: TENANT_A, action: 'UPDATE', entity: 'Test', entityId: `${PREFIX}-normal` },
+      })
+
+      const plain = await request(app)
+        .get('/api/v1/platform/audit-logs')
+        .query({ tenantId: TENANT_A, limit: 100 })
+        .set(auth(tokens.platform))
+      expect(plain.status, JSON.stringify(plain.body)).toBe(200)
+      const plainIds = plain.body.data.items.map((i: { id: string }) => i.id)
+      expect(plainIds).toContain(normal.id)
+      expect(plainIds).not.toContain(usage.id)
+
+      const explicit = await request(app)
+        .get('/api/v1/platform/audit-logs')
+        .query({ tenantId: TENANT_A, action: 'USAGE', limit: 100 })
+        .set(auth(tokens.platform))
+      expect(explicit.status, JSON.stringify(explicit.body)).toBe(200)
+      expect(explicit.body.data.items.map((i: { id: string }) => i.id)).toContain(usage.id)
     })
 
     it('マネージャーは見られず、他テナントの管理者は 403', async () => {

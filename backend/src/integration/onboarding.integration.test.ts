@@ -15,6 +15,7 @@ const PREFIX = 'otest'
 const PASSWORD = 'Test123456!'
 const EXISTING_TENANT = `${PREFIX}-existing`
 const EXISTING_HOTEL = `${PREFIX}-existing-hotel`
+const TRIAL_TENANT = `${PREFIX}-trial`
 const EMAILS = {
   platform: `${PREFIX}-platform@example.com`,
   existingAdmin: `${PREFIX}-existing-admin@example.com`,
@@ -314,6 +315,24 @@ describeIntegration('新規テナント・ホテルの立ち上げ（#81）', ()
       tokens.newAdmin = await login(EMAILS.newAdmin)
       const reloggedIn = await request(app).get('/api/v1/hotels').set(auth(tokens.newAdmin))
       expect(reloggedIn.status).toBe(200)
+    })
+  })
+
+  describe('トライアルの一覧表示', () => {
+    it('一覧は通常はトライアルを除き、監査用の includeTrials=true では含める', async () => {
+      await prisma.tenant.create({
+        data: { id: TRIAL_TENANT, code: TRIAL_TENANT, name: 'トライアル', trialKind: 'DEALER', trialExpiresAt: new Date('2099-01-01T00:00:00Z') },
+      })
+
+      const normal = await request(app).get('/api/v1/platform/tenants').set(auth(tokens.platform))
+      expect(normal.status).toBe(200)
+      expect(normal.body.data.some((t: { id: string }) => t.id === TRIAL_TENANT)).toBe(false)
+
+      const included = await request(app).get('/api/v1/platform/tenants').query({ includeTrials: 'true' }).set(auth(tokens.platform))
+      expect(included.status, JSON.stringify(included.body)).toBe(200)
+      expect(included.body.data.some((t: { id: string }) => t.id === TRIAL_TENANT)).toBe(true)
+
+      expect((await request(app).get('/api/v1/platform/tenants').query({ includeTrials: 'yes' }).set(auth(tokens.platform))).status).toBe(400)
     })
   })
 })
