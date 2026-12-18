@@ -438,6 +438,7 @@ model IntegrationRun {
   createdAt        DateTime             @default(now())
 
   @@index([tenantId])
+  @@index([createdAt])
   @@index([hotelId, createdAt])
   @@index([integrationKeyId])
 }
@@ -932,6 +933,8 @@ model Alert {
   @@index([hotelId, status])
   @@index([hotelId, level, status])
   @@index([hotelId, ruleKey])
+  // 保持期間を過ぎた連携失敗アラートの削除で使う
+  @@index([detectedAt])
 }
 
 enum AlertSeverity {
