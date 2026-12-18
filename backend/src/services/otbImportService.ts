@@ -268,6 +268,7 @@ const RESERVATION_SELECT = {
   roomTypeCode: true,
   roomTypeId: true,
   segment: true,
+  individualConfirmed: true,
   groupType: true,
   groupCode: true,
   usage: true,
@@ -391,6 +392,7 @@ function reservationChanged(existing: ExistingReservation, next: ReservationData
     || existing.roomTypeCode !== next.roomTypeCode
     || existing.roomTypeId !== next.roomTypeId
     || existing.segment !== next.segment
+    || existing.individualConfirmed !== next.individualConfirmed
     || existing.groupType !== next.groupType
     || existing.groupCode !== next.groupCode
     || existing.usage !== next.usage

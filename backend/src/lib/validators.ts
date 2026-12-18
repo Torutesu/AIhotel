@@ -446,11 +446,11 @@ export const importDailyDataSchema = z.object({
         guests: z.number().int('宿泊人数は整数で入力してください').min(0, '宿泊人数は0以上で入力してください').nullable().optional(),
         // 販売可能室数（客室数 − 故障部屋。省略すると販売停止の登録から決める — P1-3）
         availableRooms: z.number().int('販売可能室数は整数で入力してください').min(0, '販売可能室数は0以上で入力してください').nullable().optional(),
-      })
+      }).strict()
     )
     .min(1, '取り込む行がありません')
     .max(MAX_IMPORT_ROWS, `1回に取り込めるのは${MAX_IMPORT_ROWS}行までです`),
-})
+}).strict()
 
 // 部屋タイプ別の日次実績（DailyRoomData — R-4-4）。1行は「宿泊日 × 部屋タイプ」。
 // 新規の行は販売室数・室料売上のどちらかが入っていること（既存の実績がある行は料金だけの修正も可）。
@@ -555,10 +555,12 @@ export const importRoomClosuresSchema = z
             roomTypeCode: z.string().trim().max(50).nullable().optional(),
             externalCode: z.string().trim().min(1).max(100),
           })
+          .strict()
           .refine(closureOrder, { ...ifFieldsValid, path: ['endDate'], message: '終了日は開始日以降にしてください' })
       )
       .max(2000, '1回に取り込めるのは2000行までです'),
   })
+  .strict()
   .refine((d) => d.replaceFrom <= d.replaceTo, { ...ifFieldsValid, path: ['replaceTo'], message: '範囲の終わりは初め以降にしてください' })
 
 // ---- 団体（はいむるぶし導入計画 P1-4 — ヒアリング ID19〜30） ----
@@ -595,10 +597,11 @@ export const importGroupBookingsSchema = z.object({
     .array(
       z
         .object({ ...groupFields, code: z.string().trim().min(1).max(100) })
+        .strict()
         .refine(groupOrder, { ...ifFieldsValid, path: ['stayEndDate'], message: 'チェックアウト日は到着日以降にしてください' })
     )
     .max(2000, '1回に取り込めるのは2000行までです'),
-})
+}).strict()
 
 // ---- OTA 販促（2026-10 PDF c分析06 — OTA販促状況） ----
 export const OTA_PARTICIPATIONS = ['JOINED', 'DECLINED', 'UNDECIDED'] as const
@@ -626,6 +629,7 @@ const promotionStayOrder = (d: PromotionDates) =>
 const otaPromotionObject = <T extends z.ZodRawShape>(shape: T) =>
   z
     .object(shape)
+    .strict()
     .refine((d) => promotionPeriodOrder(d as unknown as PromotionDates), { ...ifFieldsValid, path: ['endDate'], message: '実施期間の終わりは初め以降にしてください' })
     .refine((d) => promotionStayOrder(d as unknown as PromotionDates), {
       ...ifFieldsValid,
@@ -660,14 +664,14 @@ export const importOtaPromotionsSchema = z.object({
         status: z.enum(['OK', 'FAILED']),
         message: z.string().trim().max(500).nullable().optional(),
         passwordExpiresOn: importDateSchema.nullable().optional(),
-      })
+      }).strict()
     )
     .max(50)
     .optional(),
   rows: z
     .array(otaPromotionObject({ ...otaPromotionFields, externalCode: z.string().trim().min(1).max(100) }))
     .max(2000, '1回に取り込めるのは2000行までです'),
-})
+}).strict()
 
 // ---- 販売チャネルのマスタ（P1-5、A-06 — ネット ADR） ----
 export const salesChannelSchema = z.object({
@@ -713,11 +717,11 @@ export const importCompetitorPricesSchema = z.object({
         source: competitorPriceSourceSchema.optional(),
         // 取得日時（ISO 8601）。省略時は取り込んだ時刻
         observedAt: z.string().datetime({ offset: true, message: '取得日時は ISO 8601 形式で入力してください' }).optional(),
-      })
+      }).strict()
     )
     .min(1, '取り込む行がありません')
     .max(MAX_COMPETITOR_IMPORT_ROWS, `1回に取り込めるのは${MAX_COMPETITOR_IMPORT_ROWS}行までです`),
-})
+}).strict()
 
 // OTB（その時点の予約積上室数）の取り込み（#24 E2）。後から作れないデータなので、毎日1回入れる
 export const importOtbSchema = z.object({
@@ -735,11 +739,11 @@ export const importOtbSchema = z.object({
           .int('予約室数は整数で入力してください')
           .min(0, '予約室数は0以上で入力してください')
           .nullable(),
-      })
+      }).strict()
     )
     .min(1, '取り込む行がありません')
     .max(MAX_IMPORT_ROWS, `1回に取り込めるのは${MAX_IMPORT_ROWS}行までです`),
-})
+}).strict()
 
 /** 過去の予約積上の一括取り込み（D-13）の最大行数。1宿泊日あたり10時点 × 1年分程度 */
 export const MAX_BOOKING_CURVE_IMPORT_ROWS = 5000
@@ -757,11 +761,11 @@ export const importBookingCurveSchema = z.object({
           .number({ error: '予約室数は数値で入力してください' })
           .int('予約室数は整数で入力してください')
           .min(0, '予約室数は0以上で入力してください'),
-      })
+      }).strict()
     )
     .min(1, '取り込む行がありません')
     .max(MAX_BOOKING_CURVE_IMPORT_ROWS, `1回に取り込めるのは${MAX_BOOKING_CURVE_IMPORT_ROWS}行までです`),
-})
+}).strict()
 export type ImportBookingCurveInput = z.infer<typeof importBookingCurveSchema>
 
 // 口コミ評価点の取り込み（F-ANA-04 / R-4-4）。取得日は月ごとの観測値として扱い、同じ月・取得元は上書きする
@@ -811,7 +815,7 @@ const reservationImportRowSchema = z.object({
   market: z.string().trim().max(50).nullable().optional(),
   source: z.string().trim().max(50).nullable().optional(),
   region: z.string().trim().max(50).nullable().optional(),
-}).refine(r => r.segment === 'GROUP' || (!r.groupType && !r.groupCode), {
+}).strict().refine(r => r.segment === 'GROUP' || (!r.groupType && !r.groupCode), {
   path: ['segment'], message: '団体種別・団体コードがある場合は団体を指定してください',
 })
 
@@ -823,7 +827,7 @@ const reservationImportObjectSchema = z.object({
   stayFrom: importDateSchema,
   stayTo: importDateSchema,
   rows: z.array(reservationImportRowSchema).max(MAX_RESERVATION_IMPORT_ROWS, `1回に取り込めるのは${MAX_RESERVATION_IMPORT_ROWS}行までです`),
-})
+}).strict()
 
 const reservationImportRangeValid = (d: { stayFrom: string; stayTo: string }) =>
   d.stayFrom <= d.stayTo && (Date.parse(d.stayTo) - Date.parse(d.stayFrom)) / 86_400_000 <= 62
@@ -850,7 +854,7 @@ const reservationImportBatchSchema = z.object({
   // 分割前の論理取り込みの範囲。空の日をまたいで予約の推移を作り直すために、各chunkで同じ値を送る
   stayFrom: importDateSchema,
   stayTo: importDateSchema,
-})
+}).strict()
 
 export const importReservationsWithBatchSchema = reservationImportObjectSchema
   .extend({
@@ -904,11 +908,11 @@ export const importEventsSchema = z.object({
         expectedImpact: z.enum(['high', 'medium', 'low'], { error: '影響度は 高・中・低 のいずれかで入力してください' }).optional(),
         description: z.string().trim().max(2000).optional(),
         excludeFromHistory: z.boolean().optional(),
-      })
+      }).strict()
     )
     .min(1, '取り込む行がありません')
     .max(MAX_EVENT_IMPORT_ROWS, `1回に取り込めるのは${MAX_EVENT_IMPORT_ROWS}行までです`),
-})
+}).strict()
 
 // ======================================
 // 周辺の新規ホテル（外部需要動向 — 2026-10）
@@ -940,10 +944,10 @@ export const importNewHotelsSchema = z.object({
   hotelId: entityIdSchema,
   dryRun: z.boolean().optional(),
   rows: z
-    .array(newHotelFieldsSchema.extend({ openingDate: importDateSchema }))
+    .array(newHotelFieldsSchema.extend({ openingDate: importDateSchema }).strict())
     .min(1, '取り込む行がありません')
     .max(MAX_NEW_HOTEL_IMPORT_ROWS, `1回に取り込めるのは${MAX_NEW_HOTEL_IMPORT_ROWS}行までです`),
-})
+}).strict()
 
 // ======================================
 // 初期設定を速くする仕組み（#13）
@@ -973,6 +977,7 @@ export const integrationRunReportSchema = z
     // 何が起きたかの要約（予約の中身や個人情報は入れない）
     message: z.string().trim().max(500, 'メッセージは500文字以内にしてください').optional(),
   })
+  .strict()
   .refine((d) => !d.startedAt || !d.finishedAt || Date.parse(d.startedAt) <= Date.parse(d.finishedAt), {
     ...ifFieldsValid,
     path: ['finishedAt'],
@@ -1011,7 +1016,7 @@ export const importSetupWorkbookSchema = z.object({
     .min(1, 'ファイルが空です')
     .max(900_000, 'ファイルが大きすぎます（約650KBまで）')
     .regex(/^[A-Za-z0-9+/]+={0,2}$/, 'ファイルの形式が正しくありません'),
-})
+}).strict()
 
 // ======================================
 // Platform（運営）Validators（#81）

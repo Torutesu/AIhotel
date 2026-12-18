@@ -79,6 +79,16 @@ describeIntegration('予約明細の項目と予約番号での更新', () => {
     await prisma.$disconnect()
   })
 
+  it('行の知らない項目（取消日の綴り違い）を黙って捨てない', async () => {
+    const res = await importReservations({
+      stayFrom: '2026-11-01',
+      stayTo: '2026-11-30',
+      rows: [{ reservationCode: 'TYPO', bookedDate: '2026-10-01', checkInDate: '2026-11-10', nights: 1, rooms: 1, canceledDate: '2026-10-20' }],
+    })
+    expect(res.status, JSON.stringify(res.body)).toBe(400)
+    expect(await prisma.reservation.findFirst({ where: { hotelId: HOTEL, reservationCode: 'TYPO' } })).toBeNull()
+  })
+
   it('新しい項目を保存し、部屋タイプのコードを結びつける。ハウスユースは推移に数えない', async () => {
     const res = await importReservations({
       stayFrom: '2026-11-01',
