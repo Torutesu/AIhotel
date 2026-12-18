@@ -257,6 +257,8 @@ jobs:
           context: .
           file: docker/frontend.Dockerfile
           push: false
+          load: true
+          tags: hotel-revenue-frontend:ci
           cache-from: type=gha,scope=frontend
           cache-to: type=gha,scope=frontend,mode=max
 
@@ -277,6 +279,22 @@ jobs:
           curl -fs http://localhost:3001/livez
           curl -fs http://localhost:3001/readyz
           docker run --rm $COMMON "$IMAGE" job daily
-      - name: Backend container logs
+      # standalone 化した frontend は next start を経由しないため、生成された server.js が
+      # 単体で起きて、静的ページと backend への /api/* 中継まで通ることを確かめる
+      - name: Smoke test frontend image (serve → proxy)
+        env:
+          IMAGE: hotel-revenue-frontend:ci
+        run: |
+          docker run -d --name frontend --network host -e NODE_ENV=production -e BACKEND_URL=http://localhost:3001 "$IMAGE"
+          for i in $(seq 1 30); do
+            if curl -fs http://localhost:3000/livez > /dev/null; then break; fi
+            sleep 2
+          done
+          curl -fs http://localhost:3000/livez
+          curl -fs http://localhost:3000/ > /dev/null
+          curl -fs http://localhost:3000/api/health | grep '"database":"healthy"'
+      - name: Container logs
         if: always()
-        run: docker logs backend || true
+        run: |
+          docker logs backend || true
+          docker logs frontend || true
