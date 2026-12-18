@@ -307,6 +307,35 @@ describeIntegration('販売可能室数・年度の起算月・先の日の予�
     expect(day).toMatchObject({ onHandRooms: 0, currentRevenue: 0, currentRevenueRooms: 0 })
   })
 
+  it('タイプ別のAI予測稼働率は、販売停止があってもタイプの客室数で割る', async () => {
+    const today = jstToday()
+    const stay = new Date(today.getTime() + 75 * DAY_MS)
+    const otherType = await prisma.roomType.create({ data: { tenantId: TENANT, hotelId: HOTEL, name: 'ダブル', code: 'DBL', capacity: 2, count: 80 } })
+    let rankId: string | null = null
+    try {
+      // 20室のツインを10室停止。販売構成の実績が無いときの構成比は 20/100。
+      // ホテル全体の予測30%なら配分は 100室×30%×20% = 6室で、客室数20室に対して30%。
+      await prisma.roomClosure.create({
+        data: { tenantId: TENANT, hotelId: HOTEL, roomTypeId, startDate: stay, endDate: stay, rooms: 10, kind: 'OUT_OF_ORDER' },
+      })
+      const rank = await prisma.priceRank.create({ data: { tenantId: TENANT, hotelId: HOTEL, rank: 1, label: 'R01', price1P: 10_000, price2P: 15_000 } })
+      rankId = rank.id
+      await prisma.aiPriceRecommendation.create({
+        data: { tenantId: TENANT, hotelId: HOTEL, date: stay, predictedOccupancy: 0.3, predictedAdr: 11_000, recommendedRank: 1, recommendedPrice: 10_000 },
+      })
+      const res = await request(app)
+        .get('/api/v1/pricing/calendar')
+        .query({ hotelId: HOTEL, year: stay.getUTCFullYear(), month: stay.getUTCMonth() + 1, roomTypeId })
+        .set('Authorization', `Bearer ${tokens.manager}`)
+      expect(res.status, JSON.stringify(res.body)).toBe(200)
+      const day = res.body.data.calendar.find((d: { date: string }) => d.date === iso(stay))
+      expect(day).toMatchObject({ availableRooms: 10, predictedOccupancy: 0.3, expectedRevenue: 66_000 })
+    } finally {
+      if (rankId) await prisma.priceRank.deleteMany({ where: { id: rankId } })
+      await prisma.roomType.deleteMany({ where: { id: otherType.id } })
+    }
+  })
+
   it('年度累計はホテルの起算月から数える', async () => {
     await prisma.hotel.update({ where: { id: HOTEL }, data: { fiscalYearStartMonth: 1 } })
     const res = await request(app)
