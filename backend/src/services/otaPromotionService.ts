@@ -1,3 +1,4 @@
+import type { Prisma } from '@prisma/client'
 import { prisma } from '../lib/prisma.js'
 import { todayJst } from '../lib/date.js'
 import { BadRequestError, NotFoundError } from '../middlewares/errorHandler.js'
@@ -187,8 +188,12 @@ export async function createOtaPromotionService(input: OtaPromotionInput) {
   return toView(created)
 }
 
-async function findOwnPromotion(id: string, hotelId: string) {
-  const found = await prisma.campaign.findFirst({ where: { id, hotelId, isActive: true }, select: PROMOTION_SELECT })
+async function lockOtaPromotionWrites(tx: Prisma.TransactionClient, hotelId: string) {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('ota-promotion-write'), hashtext(${hotelId}))`
+}
+
+async function findOwnPromotion(tx: Prisma.TransactionClient, id: string, hotelId: string) {
+  const found = await tx.campaign.findFirst({ where: { id, hotelId, isActive: true }, select: PROMOTION_SELECT })
   if (!found) throw new NotFoundError('販促')
   if (found.externalCode != null) {
     throw new BadRequestError('OTA から取り込んだ販促は、OTA の管理画面で直してください（次の取り込みで上書きされます）')
@@ -197,15 +202,29 @@ async function findOwnPromotion(id: string, hotelId: string) {
 }
 
 export async function updateOtaPromotionService(id: string, input: OtaPromotionInput) {
-  const before = await findOwnPromotion(id, input.hotelId)
-  const after = await prisma.campaign.update({ where: { id }, data: promotionData(input), select: PROMOTION_SELECT })
-  return { before: toView(before), after: toView(after) }
+  return prisma.$transaction(async (tx) => {
+    // 画面の更新・削除を直列化し、監査ログの更新前がロック取得後の値になるようにする
+    await lockOtaPromotionWrites(tx, input.hotelId)
+    const before = await findOwnPromotion(tx, id, input.hotelId)
+    const updated = await tx.campaign.updateMany({
+      where: { id, hotelId: input.hotelId, isActive: true, externalCode: null },
+      data: promotionData(input),
+    })
+    if (updated.count === 0) throw new NotFoundError('販促')
+    const after = await tx.campaign.findUnique({ where: { id }, select: PROMOTION_SELECT })
+    if (!after) throw new NotFoundError('販促')
+    return { before: toView(before), after: toView(after) }
+  })
 }
 
 export async function deleteOtaPromotionService(id: string, hotelId: string) {
-  const before = await findOwnPromotion(id, hotelId)
-  await prisma.campaign.delete({ where: { id } })
-  return toView(before)
+  return prisma.$transaction(async (tx) => {
+    await lockOtaPromotionWrites(tx, hotelId)
+    const before = await findOwnPromotion(tx, id, hotelId)
+    const deleted = await tx.campaign.deleteMany({ where: { id, hotelId, isActive: true, externalCode: null } })
+    if (deleted.count === 0) throw new NotFoundError('販促')
+    return toView(before)
+  })
 }
 
 // ---- OTA のアカウント（取得元） ----
@@ -271,45 +290,55 @@ export async function listOtaAccountsService(hotelId: string) {
   return rows.map((r) => accountView(r, today))
 }
 
+async function lockOtaAccountWrite(tx: Prisma.TransactionClient, hotelId: string): Promise<void> {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('ota-account-write'), hashtext(${hotelId}))`
+}
+
 /** チャネルごとに1件。同じチャネルがあれば施設ID・パスワードの期限・並び順を更新する */
 export async function upsertOtaAccountService(input: OtaAccountInput) {
   const tenantId = await hotelTenant(input.hotelId)
-  const before = await prisma.otaAccount.findUnique({
-    where: { hotelId_channel: { hotelId: input.hotelId, channel: input.channel } },
-    select: ACCOUNT_SELECT,
-  })
   const data = {
     facilityId: input.facilityId ?? null,
     passwordExpiresOn: input.passwordExpiresOn ? toDate(input.passwordExpiresOn) : null,
     ...(input.sortOrder != null ? { sortOrder: input.sortOrder } : {}),
   }
-  const after = await prisma.otaAccount.upsert({
-    where: { hotelId_channel: { hotelId: input.hotelId, channel: input.channel } },
-    update: data,
-    create: { tenantId, hotelId: input.hotelId, channel: input.channel, ...data },
-    select: ACCOUNT_SELECT,
+  return prisma.$transaction(async (tx) => {
+    // 画面からの保存と取得 PC の結果書き込みを同じ鍵で直列化し、登録/更新の応答と監査ログを実際の書き込みに合わせる
+    await lockOtaAccountWrite(tx, input.hotelId)
+    const before = await tx.otaAccount.findUnique({
+      where: { hotelId_channel: { hotelId: input.hotelId, channel: input.channel } },
+      select: ACCOUNT_SELECT,
+    })
+    const after = await tx.otaAccount.upsert({
+      where: { hotelId_channel: { hotelId: input.hotelId, channel: input.channel } },
+      update: data,
+      create: { tenantId, hotelId: input.hotelId, channel: input.channel, ...data },
+      select: ACCOUNT_SELECT,
+    })
+    const today = todayJst()
+    return { created: before == null, before: before ? accountView(before, today) : null, after: accountView(after, today) }
   })
-  const today = todayJst()
-  return { created: before == null, before: before ? accountView(before, today) : null, after: accountView(after, today) }
-}
-
-async function findOwnAccount(id: string, hotelId: string) {
-  const found = await prisma.otaAccount.findFirst({ where: { id, hotelId }, select: ACCOUNT_SELECT })
-  if (!found) throw new NotFoundError('OTA アカウント')
-  return found
 }
 
 export async function deleteOtaAccountService(id: string, hotelId: string) {
-  const before = await findOwnAccount(id, hotelId)
-  await prisma.otaAccount.delete({ where: { id } })
-  return accountView(before, todayJst())
+  return prisma.$transaction(async (tx) => {
+    await lockOtaAccountWrite(tx, hotelId)
+    const before = await tx.otaAccount.findFirst({ where: { id, hotelId }, select: ACCOUNT_SELECT })
+    if (!before) throw new NotFoundError('OTA アカウント')
+    await tx.otaAccount.delete({ where: { id } })
+    return accountView(before, todayJst())
+  })
 }
 
 /** 画面の「更新」ボタン。取得 PC が次に GET /integrations/status を見たときに、その OTA を取り直す */
 export async function requestOtaRefreshService(id: string, hotelId: string) {
-  await findOwnAccount(id, hotelId)
-  const after = await prisma.otaAccount.update({ where: { id }, data: { refreshRequestedAt: new Date() }, select: ACCOUNT_SELECT })
-  return accountView(after, todayJst())
+  return prisma.$transaction(async (tx) => {
+    await lockOtaAccountWrite(tx, hotelId)
+    const found = await tx.otaAccount.findFirst({ where: { id, hotelId }, select: ACCOUNT_SELECT })
+    if (!found) throw new NotFoundError('OTA アカウント')
+    const after = await tx.otaAccount.update({ where: { id }, data: { refreshRequestedAt: new Date() }, select: ACCOUNT_SELECT })
+    return accountView(after, todayJst())
+  })
 }
 
 /** 取得 PC に渡す、取り直しを頼まれている OTA */
@@ -320,6 +349,12 @@ export async function pendingOtaRefreshChannels(hotelId: string): Promise<string
     select: { channel: true },
   })
   return rows.map((r) => r.channel)
+}
+
+type OtaPromotionDb = Prisma.TransactionClient | typeof prisma
+
+async function lockOtaPromotionImport(tx: Prisma.TransactionClient, hotelId: string): Promise<void> {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('ota-promotion-import'), hashtext(${hotelId}))`
 }
 
 /**
@@ -344,24 +379,33 @@ export async function importOtaPromotionsService(input: ImportOtaPromotionsInput
   })
   errors.throwIfAny()
 
-  const existing = await prisma.campaign.findMany({
-    where: { hotelId: hotel.id, externalCode: { not: null } },
-    select: { channel: true, externalCode: true },
-  })
-  const known = new Set(existing.map((e) => `${e.channel}|${e.externalCode}`))
-  const summary = {
-    tenantId: hotel.tenantId,
-    dryRun: input.dryRun ?? false,
-    total: input.rows.length,
-    created: input.rows.filter((r) => !known.has(`${r.channel}|${r.externalCode}`)).length,
-    updated: input.rows.filter((r) => known.has(`${r.channel}|${r.externalCode}`)).length,
-    accounts: accounts.length,
-    failedChannels: accounts.filter((a) => a.status === 'FAILED').map((a) => a.channel),
+  const loadSummary = async (db: OtaPromotionDb) => {
+    const existing = await db.campaign.findMany({
+      where: { hotelId: hotel.id, externalCode: { not: null } },
+      select: { channel: true, externalCode: true },
+    })
+    const known = new Set(existing.map((e) => `${e.channel}|${e.externalCode}`))
+    return {
+      tenantId: hotel.tenantId,
+      dryRun: input.dryRun ?? false,
+      total: input.rows.length,
+      created: input.rows.filter((r) => !known.has(`${r.channel}|${r.externalCode}`)).length,
+      updated: input.rows.filter((r) => known.has(`${r.channel}|${r.externalCode}`)).length,
+      accounts: accounts.length,
+      failedChannels: accounts.filter((a) => a.status === 'FAILED').map((a) => a.channel),
+    }
   }
-  if (input.dryRun) return summary
+  if (input.dryRun) return loadSummary(prisma)
 
-  await prisma.$transaction(
+  return prisma.$transaction(
     async (tx) => {
+      // 同じホテルの販促取り込みを直列化する。直列化しないと、既存確認のあとに別の取り込みが入り、
+      // 実際には更新なのに作成と返すことがある
+      await lockOtaPromotionImport(tx, hotel.id)
+      // 画面からのアカウント保存と同じ鍵も取り、施設IDやパスワード期限の書き込みが入れ違いにならないようにする
+      await lockOtaAccountWrite(tx, hotel.id)
+      // 件数の確認もロックの内側でやり直す
+      const summary = await loadSummary(tx)
       for (const row of input.rows) {
         const { externalCode, ...fields } = row
         const data = { ...promotionData(fields), source: 'ota', fetchedAt: now, isActive: true }
@@ -392,8 +436,8 @@ export async function importOtaPromotionsService(input: ImportOtaPromotionsInput
           data: { refreshRequestedAt: null },
         })
       }
+      return summary
     },
     { timeout: IMPORT_TX_TIMEOUT_MS }
   )
-  return summary
 }
