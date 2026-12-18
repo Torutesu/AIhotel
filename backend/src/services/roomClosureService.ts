@@ -176,6 +176,108 @@ export async function deleteRoomClosureService(id: string, hotelId: string) {
   })
 }
 
+interface CapacitySpan {
+  startDate: Date
+  endDate: Date
+  rooms: number
+  roomTypeId: string | null
+}
+
+interface CapacityRoomType {
+  id: string
+  code: string
+  count: number
+}
+
+type CapacityViolation =
+  | { kind: 'total'; date: string; closed: number; limit: number }
+  | { kind: 'roomType'; date: string; closed: number; limit: number; code: string }
+
+/** 重なりを日ごとに展開せず、境界だけで合計を確かめる（取り込みは最大2000行・期間は長くなりうる） */
+function firstCapacityViolation(spans: CapacitySpan[], totalRooms: number, roomTypes: CapacityRoomType[]): CapacityViolation | null {
+  const events: Array<{ at: number; total: number; hotelWide: number; typeId: string | null; typeRooms: number }> = []
+  for (const span of spans) {
+    for (const sign of [1, -1]) {
+      const at = sign === 1 ? span.startDate.getTime() : span.endDate.getTime() + DAY_MS
+      const rooms = span.rooms * sign
+      events.push({
+        at,
+        total: rooms,
+        hotelWide: span.roomTypeId == null ? rooms : 0,
+        typeId: span.roomTypeId,
+        typeRooms: span.roomTypeId == null ? 0 : rooms,
+      })
+    }
+  }
+  events.sort((a, b) => a.at - b.at)
+
+  let total = 0
+  let hotelWide = 0
+  const byType = new Map<string, number>()
+  let index = 0
+  while (index < events.length) {
+    const at = events[index].at
+    while (index < events.length && events[index].at === at) {
+      const event = events[index]
+      total += event.total
+      hotelWide += event.hotelWide
+      if (event.typeId) byType.set(event.typeId, (byType.get(event.typeId) ?? 0) + event.typeRooms)
+      index += 1
+    }
+    const date = iso(new Date(at))
+    if (total > totalRooms) return { kind: 'total', date, closed: total, limit: totalRooms }
+    for (const type of roomTypes) {
+      const closed = hotelWide + (byType.get(type.id) ?? 0)
+      if (closed > type.count) return { kind: 'roomType', date, closed, limit: type.count, code: type.code }
+    }
+  }
+  return null
+}
+
+function throwIfCapacityViolation(spans: CapacitySpan[], totalRooms: number, roomTypes: CapacityRoomType[]): void {
+  const violation = firstCapacityViolation(spans, totalRooms, roomTypes)
+  if (!violation) return
+  if (violation.kind === 'total') {
+    throw new BadRequestError('止める室数が客室数を超えます', [
+      { field: 'rows', message: `${violation.date} に止める室数の合計 ${violation.closed} が客室数 ${violation.limit} を超えます` },
+    ])
+  }
+  throw new BadRequestError('止める室数が客室数を超えます', [
+    { field: 'rows', message: `${violation.date} に止める室数の合計 ${violation.closed} が部屋タイプ ${violation.code} の室数 ${violation.limit} を超えます` },
+  ])
+}
+
+/** 置き換え後の状態で、重なる日の合計が画面登録と同じ上限に収まるか確かめる */
+async function assertImportCapacity(
+  db: ClosureDb,
+  hotel: { id: string; totalRooms: number },
+  input: ImportRoomClosuresInput,
+  roomTypes: CapacityRoomType[],
+  typeOf: Map<string, CapacityRoomType>,
+  removed: Array<{ id: string }>
+): Promise<void> {
+  const rowStarts = input.rows.map((row) => toDate(row.startDate).getTime())
+  const rowEnds = input.rows.map((row) => toDate(row.endDate).getTime())
+  const validateFrom = new Date(Math.min(toDate(input.replaceFrom).getTime(), ...rowStarts))
+  const validateTo = new Date(Math.max(toDate(input.replaceTo).getTime(), ...rowEnds))
+  const overlapping = await db.roomClosure.findMany({
+    where: { hotelId: hotel.id, startDate: { lte: validateTo }, endDate: { gte: validateFrom } },
+    select: { id: true, externalCode: true, startDate: true, endDate: true, rooms: true, roomTypeId: true },
+  })
+  const sent = new Set(input.rows.map((row) => row.externalCode))
+  const removedIds = new Set(removed.map((row) => row.id))
+  const retained = overlapping.filter((row) =>
+    !removedIds.has(row.id) && !(row.externalCode != null && sent.has(row.externalCode))
+  )
+  const incoming = input.rows.map((row) => ({
+    startDate: toDate(row.startDate),
+    endDate: toDate(row.endDate),
+    rooms: row.rooms,
+    roomTypeId: row.roomTypeCode ? (typeOf.get(row.roomTypeCode.toUpperCase())?.id ?? null) : null,
+  }))
+  throwIfCapacityViolation([...retained, ...incoming], hotel.totalRooms, roomTypes)
+}
+
 /**
  * 取得 PC からの取り込み。externalCode で更新・追加し、replaceFrom〜replaceTo にかかる PMS 由来の登録のうち
  * 送らなかったものは消す（PMS で解除された故障部屋）。画面で登録したもの（externalCode なし）は触らない
@@ -218,11 +320,16 @@ export async function importRoomClosuresService(input: ImportRoomClosuresInput) 
       },
     }
   }
-  if (input.dryRun) return (await replacementState(prisma)).summary
+  if (input.dryRun) {
+    const { removed, summary } = await replacementState(prisma)
+    await assertImportCapacity(prisma, hotel, input, roomTypes, typeOf, removed)
+    return summary
+  }
   return prisma.$transaction(async (tx) => {
     // 画面からの登録・更新と同じ鍵で直列化し、消す対象を読んでから書き込むまでに別の PMS 取り込みが入らないようにする
     await lockRoomClosures(tx, hotel.id)
     const { removed, summary } = await replacementState(tx)
+    await assertImportCapacity(tx, hotel, input, roomTypes, typeOf, removed)
     if (removed.length > 0) await tx.roomClosure.deleteMany({ where: { id: { in: removed.map((r) => r.id) } } })
     for (const row of input.rows) {
       const data = {
