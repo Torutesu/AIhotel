@@ -112,6 +112,13 @@ app.use(cors({
   allowedHeaders: ['Content-Type', 'Authorization'],
 }))
 
+// API の JSON・レポートにはテナントの営業データや認証済み利用者だけの情報が入る。
+// ブラウザや中継キャッシュへ残さない（Next.js のプロキシはこのヘッダーをそのまま中継する）
+app.use('/api', (_req, res, next) => {
+  res.setHeader('Cache-Control', 'no-store')
+  next()
+})
+
 // Rate limiting
 app.use('/api/', limiter)
 
