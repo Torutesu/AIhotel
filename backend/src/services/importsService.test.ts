@@ -23,7 +23,8 @@ describe('findImportRowErrors（#82）', () => {
         { date: '2026-09-02', soldRooms: 120, totalRevenue: 1_000_000 },
         { date: '2026-09-01', soldRooms: 0, totalRevenue: 5_000 },
       ],
-      100
+      100,
+      '2026-09-10'
     )
     expect(errors).toEqual([
       { field: 'rows.1.soldRooms', message: '販売室数 120 がホテルの客室数 100 を超えています' },
@@ -32,8 +33,14 @@ describe('findImportRowErrors（#82）', () => {
     ])
   })
 
+  it('未来の日付は実績として受け付けない', () => {
+    expect(findImportRowErrors([{ date: '2026-09-11', soldRooms: 1, totalRevenue: 1 }], 100, '2026-09-10')).toEqual([
+      { field: 'rows.0.date', message: '日付 2026-09-11 は今日 2026-09-10 より後です（実績は今日まで）' },
+    ])
+  })
+
   it('問題が無ければ空配列', () => {
-    expect(findImportRowErrors([{ date: '2026-09-01', soldRooms: 100, totalRevenue: 0 }], 100)).toEqual([])
+    expect(findImportRowErrors([{ date: '2026-09-01', soldRooms: 100, totalRevenue: 0 }], 100, '2026-09-10')).toEqual([])
   })
 })
 
