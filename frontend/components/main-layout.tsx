@@ -65,7 +65,7 @@ const TAB_TITLES: Record<Tab, string> = {
 
 export function MainLayout() {
   // タブ・対象年月・分析ビューは URL（?tab=&year=&month=&view=）が唯一の出所（U-8）
-  const { tab: activeTab, setTab, navigate, setPeriodMonth, year, month } = useAppState()
+  const { tab: activeTab, setTab, navigate, setPeriodMonth, year, month, hotelParam } = useAppState()
   const [chatOpen, setChatOpen] = useState(false)
   const [collapsed, setCollapsed] = useState(false)
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
@@ -153,6 +153,16 @@ export function MainLayout() {
   if (hotels.length === 0) {
     return <NoHotelState />
   }
+
+  // ホテルを切り替えたら、前ホテルで開いていたフォームや確認中の内容を残さない。
+  // API取得は useApiQuery がホテルごとにやり直すが、ローカル状態までは消えないため、
+  // 本文はホテル単位でも作り直す。
+  const contentHotelId =
+    hotels.find((h) => h.id === hotelParam)?.id ??
+    hotels.find((h) => h.id === user.hotelId)?.id ??
+    hotels[0]?.id ??
+    null
+  const contentKey = `${activeTab}:${contentHotelId ?? "none"}`
 
   const sidebarContent = <>
         <div
@@ -322,9 +332,9 @@ export function MainLayout() {
         <TrialBanner />
 
         {/* Main Content Area */}
-        <main key={activeTab} id="main-content" tabIndex={-1} aria-label={TAB_TITLES[activeTab]} className="relative min-h-0 flex-1 overflow-auto overscroll-contain pb-20 outline-none md:pb-24">
-          {/* タブごとにエラー境界で囲む。key でタブを切り替えたら境界の状態も戻す（#91） */}
-          <ErrorBoundary key={activeTab}>
+        <main key={contentKey} id="main-content" tabIndex={-1} aria-label={TAB_TITLES[activeTab]} className="relative min-h-0 flex-1 overflow-auto overscroll-contain pb-20 outline-none md:pb-24">
+          {/* key でタブ・ホテルを切り替えたら境界の状態も戻す（#91） */}
+          <ErrorBoundary key={contentKey}>
             {activeTab === "dashboard" && <DashboardTab onAlertNavigate={handleAlertNavigate} />}
             {activeTab === "pricing" && (
               <PricingTab focusDate={pricingFocusDate} onFocusDateHandled={() => setPricingFocusDate(null)} />
