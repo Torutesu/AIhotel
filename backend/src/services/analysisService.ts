@@ -2,7 +2,7 @@ import { rateStatus } from './competitorRates/freshness.js'
 import { prisma } from '../lib/prisma.js'
 import { channelLookup, listSalesChannelsService } from './salesChannelService.js'
 import { getSegmentCurvesService } from './reservationAnalysis.js'
-import { loadSellableRooms, sellableRoomNights } from './capacity.js'
+import { loadRoomClosures, loadSellableRooms, sellableRoomNights, type ClosureSpan } from './capacity.js'
 import { loadOnHandRevenue } from './onHandRevenue.js'
 import { NotFoundError } from '../middlewares/errorHandler.js'
 import {maxOf, median, minOf} from '../lib/stats.js'
@@ -400,7 +400,8 @@ export function aggregateRoomTypes(
   roomTypes: Array<{ id: string; name: string; code: string; count: number }>,
   rows: Array<{ roomTypeId: string; soldRooms: number | null; revenue: number | null; revenueRoomsSold?: number | null }>,
   actualDays: number,
-  lastYearRows: Array<{ roomTypeId: string; soldRooms: number | null; revenue: number | null; revenueRoomsSold?: number | null }> = []
+  lastYearRows: Array<{ roomTypeId: string; soldRooms: number | null; revenue: number | null; revenueRoomsSold?: number | null }> = [],
+  capacityByType?: ReadonlyMap<string, number>
 ): RoomTypeRow[] {
   const sumOf = (list: typeof rows, id: string) => {
     const mine = list.filter((r) => r.roomTypeId === id)
@@ -429,7 +430,7 @@ export function aggregateRoomTypes(
   return roomTypes.map((t) => {
     const { soldRooms, revenue, revenueRoomsSold, revenueForAdr } = sumOf(rows, t.id)
     const ly = sumOf(lastYearRows, t.id)
-    const capacity = t.count * actualDays
+    const capacity = capacityByType?.get(t.id) ?? t.count * actualDays
     return {
       roomTypeId: t.id,
       name: t.name,
@@ -449,6 +450,24 @@ export function aggregateRoomTypes(
   })
 }
 
+/** タイプ別の販売可能室数の合計。ホテル全体の停止はどのタイプか分からないため、タイプに明示された停止だけを引く */
+function roomTypeCapacities(
+  roomTypes: Array<{ id: string; count: number }>,
+  dates: Date[],
+  closures: ClosureSpan[]
+): Map<string, number> {
+  return new Map(roomTypes.map((type) => [
+    type.id,
+    dates.reduce((total, date) => {
+      const t = date.getTime()
+      const closed = closures
+        .filter((closure) => closure.roomTypeId === type.id && closure.startDate.getTime() <= t && t <= closure.endDate.getTime())
+        .reduce((sum, closure) => sum + closure.rooms, 0)
+      return total + Math.max(0, type.count - closed)
+    }, 0),
+  ]))
+}
+
 export async function getRoomTypeBreakdownService(hotelId: string, year: number, month: number) {
   const hotel = await prisma.hotel.findFirst({ where: { id: hotelId, isActive: true } })
   if (!hotel) throw new NotFoundError('ホテル')
@@ -463,7 +482,7 @@ export async function getRoomTypeBreakdownService(hotelId: string, year: number,
     }),
     prisma.dailyRoomData.findMany({
       where: { dailyData: { hotelId, date: { gte: start, lt: end } } },
-      select: { dailyDataId: true, roomTypeId: true, soldRooms: true, revenue: true },
+      select: { dailyDataId: true, roomTypeId: true, soldRooms: true, revenue: true, dailyData: { select: { date: true } } },
     }),
     prisma.dailyRoomData.findMany({
       where: { dailyData: { hotelId, date: { gte: lastYearRange.start, lt: lastYearRange.end } } },
@@ -472,7 +491,17 @@ export async function getRoomTypeBreakdownService(hotelId: string, year: number,
   ])
   const actualDays = new Set(rows.map((r) => r.dailyDataId)).size
   if (rows.length > 0) {
-    return { hotelId, year, month, actualDays, source: 'daily' as const, roomTypes: aggregateRoomTypes(roomTypes, rows, actualDays, lastYearRows) }
+    const dates = [...new Map(rows.map((row) => [row.dailyData.date.getTime(), row.dailyData.date])).values()]
+    const closures = await loadRoomClosures(hotelId, start, new Date(end.getTime() - 86_400_000))
+    const dailyRows = rows.map(({ dailyData: _dailyData, ...row }) => row)
+    return {
+      hotelId,
+      year,
+      month,
+      actualDays,
+      source: 'daily' as const,
+      roomTypes: aggregateRoomTypes(roomTypes, dailyRows, actualDays, lastYearRows, roomTypeCapacities(roomTypes, dates, closures)),
+    }
   }
   // 部屋タイプ別の日次実績が無い月は、予約明細（部屋タイプつき）から作る。先の日は予約済みの室数（オンハンド）。
   // 前年は実績が残っていればそちらを優先し、無いときだけ予約明細に倒す（チャネル別と同じ）
@@ -481,13 +510,15 @@ export async function getRoomTypeBreakdownService(hotelId: string, year: number,
   const toRows = (segments: typeof fromReservations.segments) =>
     segments.map((seg) => ({ roomTypeId: seg.key, soldRooms: seg.roomNights, revenue: seg.revenue, revenueRoomsSold: seg.revenueRoomNights }))
   const days = Math.round((end.getTime() - start.getTime()) / 86_400_000)
+  const closures = await loadRoomClosures(hotelId, start, new Date(end.getTime() - 86_400_000))
+  const capacity = roomTypeCapacities(roomTypes, eachUtcDay(start, end), closures)
   return {
     hotelId,
     year,
     month,
     actualDays: fromReservations.reservations > 0 ? days : 0,
     source: fromReservations.reservations > 0 ? ('reservations' as const) : ('daily' as const),
-    roomTypes: aggregateRoomTypes(roomTypes, toRows(fromReservations.segments), days, lastYear ? toRows(lastYear.segments) : lastYearRows),
+    roomTypes: aggregateRoomTypes(roomTypes, toRows(fromReservations.segments), days, lastYear ? toRows(lastYear.segments) : lastYearRows, capacity),
   }
 }
 
