@@ -81,6 +81,20 @@ describeIntegration('販売可能室数・年度の起算月・先の日の予�
   const closures = (token = tokens.manager) =>
     request(app).get('/api/v1/settings/room-closures').query({ hotelId: HOTEL, from: '2026-01-01' }).set('Authorization', `Bearer ${token}`)
 
+  async function holdRoomClosureLock() {
+    let releaseLock!: () => void
+    let lockAcquired!: () => void
+    const acquired = new Promise<void>((resolve) => { lockAcquired = resolve })
+    const release = new Promise<void>((resolve) => { releaseLock = resolve })
+    const lockTx = prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('room-closure-write'), hashtext(${HOTEL}))`
+      lockAcquired()
+      await release
+    })
+    await Promise.race([acquired, lockTx])
+    return { lockTx, releaseLock }
+  }
+
   it('MANAGER が登録・更新・削除でき、OPERATOR は見るだけ。客室数は超えられない', async () => {
     const forbidden = await request(app)
       .post('/api/v1/settings/room-closures')
@@ -101,6 +115,12 @@ describeIntegration('販売可能室数・年度の起算月・先の日の予�
       .set('Authorization', `Bearer ${tokens.manager}`)
       .send({ hotelId: HOTEL, roomTypeId, startDate: '2026-11-02', endDate: '2026-11-02', rooms: 21 })
     expect(tooMany.status).toBe(400)
+    // ホテル全体の停止もそのタイプで使える室数から引く（20 - 10 = 10 まで）
+    const typeOverlap = await request(app)
+      .post('/api/v1/settings/room-closures')
+      .set('Authorization', `Bearer ${tokens.manager}`)
+      .send({ hotelId: HOTEL, roomTypeId, startDate: '2026-11-02', endDate: '2026-11-02', rooms: 11 })
+    expect(typeOverlap.status).toBe(400)
     // 重なる日の合計が客室数を超えても止められない
     const overlap = await request(app)
       .post('/api/v1/settings/room-closures')
@@ -120,6 +140,62 @@ describeIntegration('販売可能室数・年度の起算月・先の日の予�
     expect(list.body.data).toHaveLength(1)
     const audits = await prisma.auditLog.count({ where: { tenantId: TENANT, entity: 'RoomClosure' } })
     expect(audits).toBe(2)
+  })
+
+  it('同時登録では客室数を超える停止を作らない', async () => {
+    const create = () =>
+      request(app)
+        .post('/api/v1/settings/room-closures')
+        .set('Authorization', `Bearer ${tokens.manager}`)
+        .send({ hotelId: HOTEL, startDate: '2027-01-10', endDate: '2027-02-08', rooms: 20 })
+
+    const results = await Promise.all(Array.from({ length: 10 }, () => create()))
+
+    expect(results.filter((r) => r.status === 201)).toHaveLength(5)
+    expect(results.filter((r) => r.status === 400)).toHaveLength(5)
+    expect(
+      await prisma.roomClosure.count({
+        where: {
+          hotelId: HOTEL,
+          startDate: new Date('2027-01-10T00:00:00Z'),
+          endDate: new Date('2027-02-08T00:00:00Z'),
+        },
+      })
+    ).toBe(5)
+  })
+
+  it('削除も登録・更新と同じ鍵で直列化する', async () => {
+    const row = await prisma.roomClosure.create({
+      data: {
+        tenantId: TENANT,
+        hotelId: HOTEL,
+        startDate: new Date('2027-03-01T00:00:00Z'),
+        endDate: new Date('2027-03-01T00:00:00Z'),
+        rooms: 1,
+      },
+    })
+    const { lockTx, releaseLock } = await holdRoomClosureLock()
+    try {
+      let settled = false
+      const deleting = request(app)
+        .delete(`/api/v1/settings/room-closures/${row.id}`)
+        .query({ hotelId: HOTEL })
+        .set('Authorization', `Bearer ${tokens.manager}`)
+        .then((res) => {
+          settled = true
+          return res
+        })
+      await new Promise((resolve) => setTimeout(resolve, 200))
+      expect(settled).toBe(false)
+      releaseLock()
+      const res = await deleting
+      await lockTx
+      expect(res.status, JSON.stringify(res.body)).toBe(200)
+      expect(await prisma.roomClosure.count({ where: { id: row.id } })).toBe(0)
+    } finally {
+      releaseLock()
+      await prisma.roomClosure.deleteMany({ where: { id: row.id } })
+    }
   })
 
   it('日次実績の稼働率・RevPAR は販売可能室数で割る。送った販売可能室数があればそれを使う', async () => {
@@ -147,11 +223,11 @@ describeIntegration('販売可能室数・年度の起算月・先の日の予�
     const key = (
       await request(app).post('/api/v1/settings/integration-keys').set('Authorization', `Bearer ${tokens.admin}`).send({ hotelId: HOTEL, name: '取得PC' })
     ).body.data.key as string
-    const send = (rows: unknown[]) =>
+    const send = (rows: unknown[], dryRun = false) =>
       request(app)
         .post('/api/v1/integrations/imports/room-closures')
         .set('Authorization', `Bearer ${key}`)
-        .send({ replaceFrom: '2026-12-01', replaceTo: '2026-12-31', rows })
+        .send({ replaceFrom: '2026-12-01', replaceTo: '2026-12-31', rows, dryRun })
     const first = await send([
       { externalCode: '301', roomTypeCode: 'twn', startDate: '2026-12-01', endDate: '2026-12-10', rooms: 1 },
       { externalCode: '302', startDate: '2026-12-05', endDate: '2026-12-06', rooms: 1 },
@@ -171,6 +247,16 @@ describeIntegration('販売可能室数・年度の起算月・先の日の予�
       .query({ hotelId: HOTEL })
       .set('Authorization', `Bearer ${tokens.manager}`)
     expect(del.status).toBe(400)
+
+    const preview = await send([], true)
+    expect(preview.status, JSON.stringify(preview.body)).toBe(200)
+    expect(preview.body.data).toMatchObject({ created: 0, updated: 0, removed: 1 })
+    expect((await closures()).body.data.filter((c: { fromPms: boolean }) => c.fromPms)).toHaveLength(1)
+
+    const cleared = await send([])
+    expect(cleared.status, JSON.stringify(cleared.body)).toBe(200)
+    expect(cleared.body.data).toMatchObject({ created: 0, updated: 0, removed: 1 })
+    expect((await closures()).body.data.filter((c: { fromPms: boolean }) => c.fromPms)).toHaveLength(0)
 
     // 登録の無い部屋タイプは行のエラー
     const bad = await send([{ externalCode: '303', roomTypeCode: 'NOPE', startDate: '2026-12-01', endDate: '2026-12-01', rooms: 1 }])

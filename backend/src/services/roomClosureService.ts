@@ -1,3 +1,4 @@
+import type { Prisma } from '@prisma/client'
 import { prisma } from '../lib/prisma.js'
 import { todayJst } from '../lib/date.js'
 import { BadRequestError, NotFoundError } from '../middlewares/errorHandler.js'
@@ -71,23 +72,30 @@ export async function listRoomClosuresService(q: RoomClosuresQuery) {
   return rows.map(toView)
 }
 
+type ClosureDb = Prisma.TransactionClient | typeof prisma
+
+async function lockRoomClosures(tx: Prisma.TransactionClient, hotelId: string): Promise<void> {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('room-closure-write'), hashtext(${hotelId}))`
+}
+
 /** 部屋タイプはそのホテルのものか。止める室数は、重なる日の登録と合わせて客室数（タイプなら室数）を超えないか */
 async function checkClosure(
+  db: ClosureDb,
   hotelId: string,
   input: { roomTypeId?: string | null; startDate: string; endDate: string; rooms: number },
   excludeId?: string
 ) {
-  const hotel = await prisma.hotel.findFirst({ where: { id: hotelId, isActive: true }, select: { tenantId: true, totalRooms: true } })
+  const hotel = await db.hotel.findFirst({ where: { id: hotelId, isActive: true }, select: { tenantId: true, totalRooms: true } })
   if (!hotel) throw new NotFoundError('ホテル')
   let limit = hotel.totalRooms
   if (input.roomTypeId) {
-    const roomType = await prisma.roomType.findFirst({ where: { id: input.roomTypeId, hotelId }, select: { count: true } })
+    const roomType = await db.roomType.findFirst({ where: { id: input.roomTypeId, hotelId }, select: { count: true } })
     if (!roomType) throw new BadRequestError('部屋タイプがこのホテルにありません', [{ field: 'roomTypeId', message: '部屋タイプがこのホテルにありません' }])
     limit = roomType.count
   }
   const start = toDate(input.startDate)
   const end = toDate(input.endDate)
-  const others = await prisma.roomClosure.findMany({
+  const others = await db.roomClosure.findMany({
     where: { hotelId, startDate: { lte: end }, endDate: { gte: start }, ...(excludeId ? { id: { not: excludeId } } : {}) },
     select: { startDate: true, endDate: true, rooms: true, roomTypeId: true },
   })
@@ -105,25 +113,30 @@ async function checkClosure(
 }
 
 export async function createRoomClosureService(input: CreateRoomClosureInput) {
-  const hotel = await checkClosure(input.hotelId, input)
-  const created = await prisma.roomClosure.create({
-    data: {
-      tenantId: hotel.tenantId,
-      hotelId: input.hotelId,
-      roomTypeId: input.roomTypeId ?? null,
-      kind: input.kind ?? 'OUT_OF_ORDER',
-      startDate: toDate(input.startDate),
-      endDate: toDate(input.endDate),
-      rooms: input.rooms,
-      reason: input.reason ?? null,
-    },
-    select: CLOSURE_SELECT,
+  return prisma.$transaction(async (tx) => {
+    // 重なる登録を読んでから書くまでを直列化する。同時登録だと、どちらも相手を見ずに
+    // 客室数を超える停止を作れる
+    await lockRoomClosures(tx, input.hotelId)
+    const hotel = await checkClosure(tx, input.hotelId, input)
+    const created = await tx.roomClosure.create({
+      data: {
+        tenantId: hotel.tenantId,
+        hotelId: input.hotelId,
+        roomTypeId: input.roomTypeId ?? null,
+        kind: input.kind ?? 'OUT_OF_ORDER',
+        startDate: toDate(input.startDate),
+        endDate: toDate(input.endDate),
+        rooms: input.rooms,
+        reason: input.reason ?? null,
+      },
+      select: CLOSURE_SELECT,
+    })
+    return toView(created)
   })
-  return toView(created)
 }
 
-async function findOwn(id: string, hotelId: string) {
-  const found = await prisma.roomClosure.findFirst({ where: { id, hotelId }, select: CLOSURE_SELECT })
+async function findOwn(id: string, hotelId: string, db: ClosureDb = prisma) {
+  const found = await db.roomClosure.findFirst({ where: { id, hotelId }, select: CLOSURE_SELECT })
   if (!found) throw new NotFoundError('販売停止')
   if (found.externalCode != null) {
     throw new BadRequestError('PMS から取り込んだ販売停止は、PMS で直してください')
@@ -132,27 +145,35 @@ async function findOwn(id: string, hotelId: string) {
 }
 
 export async function updateRoomClosureService(id: string, input: UpdateRoomClosureInput) {
-  const before = await findOwn(id, input.hotelId)
-  await checkClosure(input.hotelId, input, id)
-  const after = await prisma.roomClosure.update({
-    where: { id },
-    data: {
-      roomTypeId: input.roomTypeId ?? null,
-      kind: input.kind ?? before.kind,
-      startDate: toDate(input.startDate),
-      endDate: toDate(input.endDate),
-      rooms: input.rooms,
-      reason: input.reason ?? null,
-    },
-    select: CLOSURE_SELECT,
+  return prisma.$transaction(async (tx) => {
+    await lockRoomClosures(tx, input.hotelId)
+    const before = await findOwn(id, input.hotelId, tx)
+    await checkClosure(tx, input.hotelId, input, id)
+    const after = await tx.roomClosure.update({
+      where: { id },
+      data: {
+        roomTypeId: input.roomTypeId ?? null,
+        kind: input.kind ?? before.kind,
+        startDate: toDate(input.startDate),
+        endDate: toDate(input.endDate),
+        rooms: input.rooms,
+        reason: input.reason ?? null,
+      },
+      select: CLOSURE_SELECT,
+    })
+    return { before: toView(before), after: toView(after) }
   })
-  return { before: toView(before), after: toView(after) }
 }
 
 export async function deleteRoomClosureService(id: string, hotelId: string) {
-  const before = await findOwn(id, hotelId)
-  await prisma.roomClosure.delete({ where: { id } })
-  return toView(before)
+  return prisma.$transaction(async (tx) => {
+    // 登録・更新・PMS取り込みと同じ鍵に載せ、更新中の行を取りこぼさない
+    await lockRoomClosures(tx, hotelId)
+    const before = await findOwn(id, hotelId, tx)
+    const result = await tx.roomClosure.deleteMany({ where: { id, hotelId } })
+    if (result.count === 0) throw new NotFoundError('販売停止')
+    return toView(before)
+  })
 }
 
 /**
@@ -177,23 +198,31 @@ export async function importRoomClosuresService(input: ImportRoomClosuresInput) 
 
   const from = toDate(input.replaceFrom)
   const to = toDate(input.replaceTo)
-  const existing = await prisma.roomClosure.findMany({
-    where: { hotelId: hotel.id, externalCode: { not: null } },
-    select: { id: true, externalCode: true, startDate: true, endDate: true },
-  })
   const sent = new Set(input.rows.map((r) => r.externalCode))
-  const removed = existing.filter((e) => !sent.has(e.externalCode as string) && e.startDate <= to && e.endDate >= from)
-  const known = new Set(existing.map((e) => e.externalCode))
-  const summary = {
-    tenantId: hotel.tenantId,
-    dryRun: input.dryRun ?? false,
-    created: input.rows.filter((r) => !known.has(r.externalCode)).length,
-    updated: input.rows.filter((r) => known.has(r.externalCode)).length,
-    removed: removed.length,
-    rows: input.rows,
+  const replacementState = async (db: ClosureDb) => {
+    const existing = await db.roomClosure.findMany({
+      where: { hotelId: hotel.id, externalCode: { not: null } },
+      select: { id: true, externalCode: true, startDate: true, endDate: true },
+    })
+    const removed = existing.filter((e) => !sent.has(e.externalCode as string) && e.startDate <= to && e.endDate >= from)
+    const known = new Set(existing.map((e) => e.externalCode))
+    return {
+      removed,
+      summary: {
+        tenantId: hotel.tenantId,
+        dryRun: input.dryRun ?? false,
+        created: input.rows.filter((r) => !known.has(r.externalCode)).length,
+        updated: input.rows.filter((r) => known.has(r.externalCode)).length,
+        removed: removed.length,
+        rows: input.rows,
+      },
+    }
   }
-  if (input.dryRun) return summary
-  await prisma.$transaction(async (tx) => {
+  if (input.dryRun) return (await replacementState(prisma)).summary
+  return prisma.$transaction(async (tx) => {
+    // 画面からの登録・更新と同じ鍵で直列化し、消す対象を読んでから書き込むまでに別の PMS 取り込みが入らないようにする
+    await lockRoomClosures(tx, hotel.id)
+    const { removed, summary } = await replacementState(tx)
     if (removed.length > 0) await tx.roomClosure.deleteMany({ where: { id: { in: removed.map((r) => r.id) } } })
     for (const row of input.rows) {
       const data = {
@@ -210,6 +239,6 @@ export async function importRoomClosuresService(input: ImportRoomClosuresInput) 
         create: { tenantId: hotel.tenantId, hotelId: hotel.id, externalCode: row.externalCode, ...data },
       })
     }
+    return summary
   })
-  return summary
 }
