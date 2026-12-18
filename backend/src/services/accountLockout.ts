@@ -28,25 +28,38 @@ export async function registerFailedAttempt(
   user: { id: string; tenantId: string | null; email: string },
   ctx?: RequestContext
 ): Promise<void> {
-  const updated = await prisma.user.update({
-    where: { id: user.id },
-    data: { failedLoginCount: { increment: 1 } },
-    select: { failedLoginCount: true },
-  })
-  if (updated.failedLoginCount < MAX_FAILED_LOGIN_ATTEMPTS) return
+  const result = await prisma.$transaction(async (tx) => {
+    // 失敗回数の加算・ロック判定・回数リセットを同じ行ロックで直列化する。
+    // ロック済みになったあとに待たされていた失敗は回数に足さない。足すとロック明け後に
+    // その残り回数の分だけ早く再ロックされてしまう
+    const rows = await tx.$queryRaw<Array<{ failedLoginCount: number; lockedUntil: Date | null }>>`
+      SELECT "failedLoginCount", "lockedUntil" FROM "User" WHERE "id" = ${user.id} FOR UPDATE
+    `
+    const current = rows[0]
+    if (!current || isLocked(current)) return { locked: false as const, lockedUntil: null }
 
-  const lockedUntil = new Date(Date.now() + ACCOUNT_LOCK_MINUTES * 60_000)
-  await prisma.user.update({
-    where: { id: user.id },
-    data: { failedLoginCount: 0, lockedUntil },
+    const failedLoginCount = current.failedLoginCount + 1
+    if (failedLoginCount < MAX_FAILED_LOGIN_ATTEMPTS) {
+      await tx.user.update({ where: { id: user.id }, data: { failedLoginCount } })
+      return { locked: false as const, lockedUntil: null }
+    }
+
+    const lockedUntil = new Date(Date.now() + ACCOUNT_LOCK_MINUTES * 60_000)
+    await tx.user.update({
+      where: { id: user.id },
+      data: { failedLoginCount: 0, lockedUntil },
+    })
+    return { locked: true as const, lockedUntil }
   })
+  if (!result.locked) return
+
   await writeAuditLog({
     tenantId: user.tenantId,
     userId: user.id,
     action: 'ACCOUNT_LOCKED',
     entity: 'User',
     entityId: user.id,
-    newValue: { email: user.email, lockedUntil: lockedUntil.toISOString() },
+    newValue: { email: user.email, lockedUntil: result.lockedUntil.toISOString() },
     ipAddress: ctx?.ipAddress,
     userAgent: ctx?.userAgent,
   })

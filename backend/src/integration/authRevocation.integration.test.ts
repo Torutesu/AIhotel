@@ -4,6 +4,7 @@ import type { Express } from 'express'
 import bcrypt from 'bcryptjs'
 import { PrismaClient } from '@prisma/client'
 import { generateAccessToken, hashToken } from '../lib/auth.js'
+import { registerFailedAttempt } from '../services/accountLockout.js'
 
 // 無効化・降格・テナント停止の即時反映と、アカウント単位のロックアウト（#78）の統合テスト。
 // DATABASE_URL が無ければスキップし、専用テナント（プレフィクス rvtest）で検証する。
@@ -463,6 +464,35 @@ describeIntegration('無効化・降格・テナント停止の即時反映（#7
         where: { userId: user.id, action: 'ACCOUNT_LOCKED' },
       })
       expect(locked).not.toBeNull()
+    })
+
+    it('上限に同時に届いた失敗でもロックの監査は1件だけで回数を残さない', async () => {
+      const user = await prisma.user.findUniqueOrThrow({ where: { email: MANAGER_EMAIL } })
+      await prisma.user.update({ where: { id: user.id }, data: { failedLoginCount: 4, lockedUntil: null } })
+      const before = await prisma.auditLog.count({ where: { userId: user.id, action: 'ACCOUNT_LOCKED' } })
+
+      await Promise.all([
+        registerFailedAttempt({ id: user.id, tenantId: user.tenantId, email: user.email }),
+        registerFailedAttempt({ id: user.id, tenantId: user.tenantId, email: user.email }),
+      ])
+
+      const after = await prisma.user.findUniqueOrThrow({ where: { id: user.id } })
+      expect(after.failedLoginCount).toBe(0)
+      expect(after.lockedUntil!.getTime()).toBeGreaterThan(Date.now())
+      expect(await prisma.auditLog.count({ where: { userId: user.id, action: 'ACCOUNT_LOCKED' } })).toBe(before + 1)
+    })
+
+    it('ロック中に遅れて届いた失敗は回数に足さない', async () => {
+      const user = await prisma.user.findUniqueOrThrow({ where: { email: MANAGER_EMAIL } })
+      await prisma.user.update({
+        where: { id: user.id },
+        data: { failedLoginCount: 0, lockedUntil: new Date(Date.now() + 60_000) },
+      })
+
+      await registerFailedAttempt({ id: user.id, tenantId: user.tenantId, email: user.email })
+
+      const after = await prisma.user.findUniqueOrThrow({ where: { id: user.id } })
+      expect(after.failedLoginCount).toBe(0)
     })
 
     it('上限未満の失敗は成功ログインで数え直しになる', async () => {
