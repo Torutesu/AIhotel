@@ -19,7 +19,7 @@ import { useAuth } from "@/components/auth-provider"
 import { CsvImportCard, type ImportSummary } from "@/components/settings/csv-import-card"
 import { useApiQuery } from "@/hooks/use-api-query"
 import { api, ApiClientError, type DailyBudgetRow } from "@/lib/api"
-import { DAY_NAMES, daysInMonth, parseMonthStr, toMonthStr } from "@/lib/date"
+import { DAY_NAMES, daysInMonth, parseMonthStr, startOfTodayJst, toMonthStr } from "@/lib/date"
 import { formatRooms, formatYen } from "@/lib/format"
 import { DAILY_BUDGET_CSV_TEMPLATE, parseDailyBudgetCsv, type DailyBudgetCsvRow } from "@/lib/import-csv"
 import { canManage, ROLE_LABELS } from "@shared/types"
@@ -67,7 +67,7 @@ function summarize(rows: DailyBudgetCsvRow[]): Pick<ImportSummary, "startDate" |
 export function DailyBudgetSection() {
   const { hotelId, user } = useAuth()
   const canEdit = canManage(user?.role)
-  const [monthStr, setMonthStr] = useState(() => toMonthStr(new Date()))
+  const [monthStr, setMonthStr] = useState(() => toMonthStr(startOfTodayJst()))
   const { year, month } = parseMonthStr(monthStr)
   const dates = useMemo(() => monthDates(year, month), [year, month])
 

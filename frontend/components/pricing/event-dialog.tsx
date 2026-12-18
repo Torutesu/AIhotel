@@ -23,7 +23,7 @@ import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { DatePicker } from "@/components/date-picker"
 import { FormFieldError } from "@/components/form-field-error"
-import { toDateStr } from "@/lib/date"
+import { parseDateStr, toDateStr } from "@/lib/date"
 import { EVENT_TYPES } from "@/lib/external-demand-csv"
 import { ifFieldsValid, zodResolver } from "@/lib/zod-resolver"
 import type { Event as HotelEvent } from "@shared/types"
@@ -62,13 +62,17 @@ const EMPTY_VALUES: EventFormValues = {
   excludeFromHistory: false,
 }
 
+function apiDateStr(value: Date | string): string {
+  return (typeof value === "string" ? value : value.toISOString()).slice(0, 10)
+}
+
 function toFormValues(event: HotelEvent | null): EventFormValues {
   if (!event) return EMPTY_VALUES
   return {
     name: event.name,
     type: event.type,
-    startDate: toDateStr(new Date(event.startDate)),
-    endDate: toDateStr(new Date(event.endDate)),
+    startDate: apiDateStr(event.startDate),
+    endDate: apiDateStr(event.endDate),
     expectedImpact: (event.expectedImpact as "high" | "medium" | "low") ?? "medium",
     location: event.location ?? "",
     excludeFromHistory: event.excludeFromHistory ?? false,
@@ -187,7 +191,7 @@ export function EventDialog({ open, onOpenChange, event, saving, onSubmit }: Eve
                 <DatePicker
                   id="event-start"
                   className="h-9 w-full text-sm"
-                  value={startDate ? new Date(startDate) : undefined}
+                  value={startDate ? parseDateStr(startDate) : undefined}
                   onChange={(date) =>
                     setValue("startDate", date ? toDateStr(date) : "", { shouldValidate: true })
                   }
@@ -202,7 +206,7 @@ export function EventDialog({ open, onOpenChange, event, saving, onSubmit }: Eve
                 <DatePicker
                   id="event-end"
                   className="h-9 w-full text-sm"
-                  value={endDate ? new Date(endDate) : undefined}
+                  value={endDate ? parseDateStr(endDate) : undefined}
                   onChange={(date) =>
                     setValue("endDate", date ? toDateStr(date) : "", { shouldValidate: true })
                   }

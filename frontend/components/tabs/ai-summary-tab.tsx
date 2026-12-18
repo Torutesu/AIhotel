@@ -26,12 +26,12 @@ import { ExternalSignalsStatusCard } from "@/components/external-demand/external
 import type { ExternalFactorRow } from "@/components/external-demand/factors"
 import { formatEventRange, impactLabel } from "@/components/pricing/pricing-constants"
 import { api, type ExternalFactors, type NewHotelOpening } from "@/lib/api"
-import { toDateStr } from "@/lib/date"
+import { startOfTodayJst, todayJstStr } from "@/lib/date"
 import type { Event as HotelEvent } from "@shared/types"
 
 /** 表示期間（例: 2026年10月〜2027年3月） */
 function upcomingPeriodLabel(): string {
-  const from = new Date()
+  const from = startOfTodayJst()
   from.setDate(1)
   const to = new Date(from)
   to.setMonth(to.getMonth() + 5)
@@ -105,7 +105,7 @@ export function AISummaryTab() {
   ) : null
 
   const upcoming = upcomingEvents(eventsQuery.data ?? [])
-  const today = toDateStr(new Date())
+  const today = todayJstStr()
   const upcomingHotels = (hotelsQuery.data ?? []).filter((h) => h.openingDate.slice(0, 10) >= today)
   const registered: Record<string, ReactNode> = {
     events: (

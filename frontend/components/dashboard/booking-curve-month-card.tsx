@@ -22,7 +22,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { ErrorState } from "@/components/error-state"
 import { useAuth } from "@/components/auth-provider"
 import { useApiQuery } from "@/hooks/use-api-query"
-import { DAY_NAMES, toDateStr } from "@/lib/date"
+import { DAY_NAMES, startOfTodayJst, toDateStr } from "@/lib/date"
 import { formatPercent, formatRooms, formatYen } from "@/lib/format"
 import { downloadCsv } from "@/lib/csv-export"
 import { chartToPngBlob } from "@/lib/svg-export"
@@ -81,7 +81,7 @@ export function buildMonthlyBcCsv(curve: BookingCurve, rows = buildMonthlyBcRows
 }
 
 /** 既定の宿泊日: 対象月が今月なら今日、それ以外は月の15日 */
-export function defaultStayDay(year: number, month: number, today = new Date()): number {
+export function defaultStayDay(year: number, month: number, today = startOfTodayJst()): number {
   if (today.getFullYear() === year && today.getMonth() + 1 === month) return today.getDate()
   return 15
 }

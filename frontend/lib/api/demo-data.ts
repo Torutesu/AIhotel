@@ -13,7 +13,7 @@ import type {
   RoomType,
   User,
 } from "@shared/types"
-import { parseWeekendDays } from "@/lib/date"
+import { parseDateStr, parseWeekendDays, startOfTodayJst } from "@/lib/date"
 import { createSeededRandom } from "@/lib/format"
 import {
   MOCK_ACCOUNTS,
@@ -74,7 +74,7 @@ export function mockRankToPrice1P(rank: number): number {
 export function mockDashboardKpi(hotelId: string, year: number, month: number): DashboardKpi {
   const totalRooms = MOCK_HOTEL.totalRooms
   const numDays = mockDaysInMonth(year, month)
-  const today = new Date()
+  const today = startOfTodayJst()
   const rng = createSeededRandom(year * 100 + month)
   const boost = mockSeasonBoost(month)
 
@@ -245,7 +245,7 @@ export function mockDashboardKpi(hotelId: string, year: number, month: number): 
 }
 
 /** 先々の注意点に使う日（翌月1日・40日後）。アラートと AI 解説で同じ日を指す（2026-10-23 の画面修正 a01） */
-function demoUpcomingDates(today = new Date()) {
+function demoUpcomingDates(today = startOfTodayJst()) {
   const nextMonth = new Date(today.getFullYear(), today.getMonth() + 1, 1)
   const ahead = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 40)
   return {
@@ -256,7 +256,8 @@ function demoUpcomingDates(today = new Date()) {
 }
 
 export function mockAlerts(minLevel?: number): AlertItem[] {
-  const today = new Date()
+  const today = startOfTodayJst()
+  const detectedAt = new Date().toISOString()
   const plusDays = (n: number) => {
     const d = new Date(today)
     d.setDate(d.getDate() + n)
@@ -273,7 +274,7 @@ export function mockAlerts(minLevel?: number): AlertItem[] {
       linkTab: "pricing",
       targetDate: plusDays(4),
       status: "OPEN",
-      detectedAt: today.toISOString(),
+      detectedAt,
     },
     {
       id: "mock-alert-2",
@@ -284,7 +285,7 @@ export function mockAlerts(minLevel?: number): AlertItem[] {
       linkTab: "daily",
       targetDate: plusDays(2),
       status: "OPEN",
-      detectedAt: today.toISOString(),
+      detectedAt,
     },
     // 先々（翌月以降）の注意点（バックエンドの seed と同じ内容）
     {
@@ -298,7 +299,7 @@ export function mockAlerts(minLevel?: number): AlertItem[] {
       // 月単位のアラート（バックエンドの seed と同じ ruleKey）
       ruleKey: `DEMO_WEEKDAY_PACE:${toLocalDateStr(upcoming.nextMonth).slice(0, 7)}`,
       status: "OPEN",
-      detectedAt: today.toISOString(),
+      detectedAt,
     },
     {
       id: "mock-alert-7",
@@ -309,7 +310,7 @@ export function mockAlerts(minLevel?: number): AlertItem[] {
       linkTab: "pricing",
       targetDate: toLocalDateStr(upcoming.ahead),
       status: "OPEN",
-      detectedAt: today.toISOString(),
+      detectedAt,
     },
     {
       id: "mock-alert-3",
@@ -320,7 +321,7 @@ export function mockAlerts(minLevel?: number): AlertItem[] {
       linkTab: "analysis",
       targetDate: plusDays(7),
       status: "OPEN",
-      detectedAt: today.toISOString(),
+      detectedAt,
     },
     {
       id: "mock-alert-4",
@@ -331,7 +332,7 @@ export function mockAlerts(minLevel?: number): AlertItem[] {
       linkTab: "settings",
       targetDate: null,
       status: "OPEN",
-      detectedAt: today.toISOString(),
+      detectedAt,
     },
     {
       id: "mock-alert-5",
@@ -342,7 +343,7 @@ export function mockAlerts(minLevel?: number): AlertItem[] {
       linkTab: "settings",
       targetDate: null,
       status: "OPEN",
-      detectedAt: today.toISOString(),
+      detectedAt,
     },
   ]
   all.push(...mockRoomTypes(MOCK_HOTEL_ID).filter(t => t.isActive).slice(0, 2).map((t, index): AlertItem => ({
@@ -350,7 +351,7 @@ export function mockAlerts(minLevel?: number): AlertItem[] {
     severity: index === 0 ? "RED" : "YELLOW", level: index === 0 ? 5 : 4,
     title: index === 0 ? "予約の積み上がりが遅れています" : "高需要日の販売状況を確認してください",
     message: index === 0 ? "この部屋タイプの予約室数が前年同時期を下回っています。料金と販売条件を確認してください。" : "この部屋タイプの予測稼働率が90%を超えています。残室と推奨ランクを確認してください。",
-    linkTab: "pricing", targetDate: plusDays(4), status:"OPEN", detectedAt:today.toISOString(),
+    linkTab: "pricing", targetDate: plusDays(4), status:"OPEN", detectedAt:detectedAt,
   })))
   // 画面で「確認済み」「解決済み」にした状態を反映する。解決済みはバックエンドと同じく一覧から外す
   const withStatus = all.map((a) => ({ ...a, status: mockAlertStatuses.get(a.id) ?? a.status }))
@@ -386,7 +387,7 @@ export function mockAiSummary(section?: string): AiSummary {
   }
   if (section === "analysis-insights") {
     // 分析タブのインサイト（当月。日次バッチが Claude API で作る形と同じ — D-13）
-    const now = new Date()
+    const now = startOfTodayJst()
     return {
       id: "mock-ai-analysis",
       section,
@@ -445,7 +446,7 @@ export function mockPricingCalendar(
   month: number,
 ): Omit<PricingCalendar, "calendar"> & { calendar: MockPricingCalendarBaseDay[] } {
   const numDays = mockDaysInMonth(year, month)
-  const today = new Date()
+  const today = startOfTodayJst()
   const rng = createSeededRandom(year * 100 + month + 7)
   const boost = mockSeasonBoost(month)
   const calendar: MockPricingCalendarBaseDay[] = []
@@ -453,7 +454,7 @@ export function mockPricingCalendar(
   for (let d = 1; d <= numDays; d++) {
     const date = new Date(year, month - 1, d)
     const weekend = isMockWeekend(date)
-    const isPast = date < today
+    const isPast = date <= today
     const predictedOccupancy = Number(
       Math.min(1, Math.max(0.3, (weekend ? 0.9 : 0.72) * boost + (rng() - 0.5) * 0.1)).toFixed(3)
     )
@@ -505,8 +506,8 @@ export const MOCK_COMPETITOR_DEFS = [
 ]
 
 export function eachMockDate(startDate: string, endDate: string): Date[] {
-  const start = new Date(startDate)
-  const end = new Date(endDate)
+  const start = parseDateStr(startDate)
+  const end = parseDateStr(endDate)
   const dates: Date[] = []
   for (let d = new Date(start); d <= end; d.setDate(d.getDate() + 1)) {
     dates.push(new Date(d))
@@ -516,7 +517,7 @@ export function eachMockDate(startDate: string, endDate: string): Date[] {
 
 export function mockCompetitorPrices(hotelId: string, startDate: string, endDate: string): CompetitorPrices {
   const dates = eachMockDate(startDate, endDate)
-  const today = new Date()
+  const today = startOfTodayJst()
 
   const basePrice = (date: Date, rng: () => number) => {
     const weekend = isMockWeekend(date)
@@ -558,7 +559,7 @@ export function mockCompetitorPrices(hotelId: string, startDate: string, endDate
 }
 
 export function mockMonthlyTrend(hotelId: string, year: number): MonthlyTrend {
-  const today = new Date()
+  const today = startOfTodayJst()
   const totalRooms = MOCK_HOTEL.totalRooms
 
   const months = Array.from({ length: 12 }, (_, i) => {
@@ -660,7 +661,7 @@ export let mockEvents: HotelEvent[] | null = null
 export function getMockEvents(hotelId: string): HotelEvent[] {
   if (mockEvents) return mockEvents
   // API と同じく日付は UTC の 0時で持つ（画面は ISO 文字列の先頭10文字を日付として読む）
-  const today = new Date()
+  const today = startOfTodayJst()
   mockEvents = [
     {
       id: "mock-event-1",
@@ -969,7 +970,7 @@ export function mockReviewScores(hotelId: string): ReviewScore[] {
     { source: "tripadvisor", base: 4.21, reviewCount: 760 },
   ]
   const rng = createSeededRandom(4242)
-  const today = new Date()
+  const today = startOfTodayJst()
   const rows: ReviewScore[] = []
   for (let monthsAgo = 0; monthsAgo <= 5; monthsAgo++) {
     const capturedAt = new Date(Date.UTC(today.getFullYear(), today.getMonth() - monthsAgo, 1)).toISOString()

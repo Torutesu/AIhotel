@@ -10,7 +10,7 @@ import { createContext, useCallback, useContext, useMemo, type ReactNode } from 
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import type { Tab } from "@shared/types"
 import type { AnalysisView } from "@/lib/alert-link"
-import { toMonthStr } from "@/lib/date"
+import { startOfTodayJst, toMonthStr } from "@/lib/date"
 
 const TABS: Tab[] = ["dashboard", "pricing", "analysis", "reports", "ai-summary", "settings"]
 const ANALYSIS_VIEWS: AnalysisView[] = [
@@ -74,7 +74,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const pathname = usePathname()
   const searchParams = useSearchParams()
 
-  const now = useMemo(() => new Date(), [])
+  const now = useMemo(() => startOfTodayJst(), [])
   const tab = parseTab(searchParams.get("tab"))
   const year = parseYear(searchParams.get("year"), now.getFullYear())
   const month = parseMonth(searchParams.get("month"), now.getMonth() + 1)

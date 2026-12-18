@@ -21,13 +21,13 @@ import { formatEventRange, impactBadgeClass, impactLabel } from "@/components/pr
 import { CsvImportCard } from "@/components/settings/csv-import-card"
 import { EventSourceBadge } from "@/components/external-demand/event-source-badge"
 import { api, ApiClientError, type CreateEventInput } from "@/lib/api"
-import { toDateStr } from "@/lib/date"
+import { todayJstStr } from "@/lib/date"
 import { downloadCsv, fileDateStamp } from "@/lib/csv-export"
 import { EVENT_CSV_TEMPLATE, eventTypeLabelOf, eventsToCsvRows, parseEventCsv } from "@/lib/external-demand-csv"
 import { canManage, type Event as HotelEvent } from "@shared/types"
 
 /** 今日以降に終わるイベントだけにする（"今後" の表示） */
-export function upcomingEvents(events: HotelEvent[], today = toDateStr(new Date())): HotelEvent[] {
+export function upcomingEvents(events: HotelEvent[], today = todayJstStr()): HotelEvent[] {
   return events.filter((e) => (typeof e.endDate === "string" ? e.endDate : e.endDate.toISOString()).slice(0, 10) >= today)
 }
 

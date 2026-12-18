@@ -2,6 +2,7 @@ import { demandAlertForOccupancy } from "@shared/pricing"
 import { describe, it, expect } from "vitest"
 
 import { eventsOnDate } from "@/components/pricing/pricing-constants"
+import { startOfTodayJst } from "@/lib/date"
 import { getMockEvents, mockPricingCalendar, mockRoomTypes } from "./demo-data"
 import { demoClassifyDay, enrichMockPricingCalendar, mockPricingCalendarForRoomType, importMockEvents, importMockNewHotels, getMockNewHotels, mockBookingCurveDetail, mockDailyPerformance, mockDayOfWeekBreakdown, mockDayTypeBreakdown, mockMonthPace } from "./demo-revenue"
 
@@ -23,7 +24,7 @@ describe("demoClassifyDay（バックエンドの classifyDay と同じ手順・
 })
 
 describe("enrichMockPricingCalendar", () => {
-  const today = new Date()
+  const today = startOfTodayJst()
   const calendar = enrichMockPricingCalendar(mockPricingCalendar("demo", today.getFullYear(), today.getMonth() + 1))
 
   it("料金カレンダーの新しい列をすべての日に埋める", () => {
@@ -45,7 +46,7 @@ describe("enrichMockPricingCalendar", () => {
 
 describe("mockBookingCurveDetail", () => {
   it("予約積上は今日の時点まで、参考カーブ・予算・PMS 連携後の系列も返す", () => {
-    const stay = new Date()
+    const stay = startOfTodayJst()
     stay.setDate(stay.getDate() + 20)
     const date = `${stay.getFullYear()}-${String(stay.getMonth() + 1).padStart(2, "0")}-${String(stay.getDate()).padStart(2, "0")}`
     const curve = mockBookingCurveDetail("demo", date)
@@ -63,7 +64,7 @@ describe("mockBookingCurveDetail", () => {
 
 describe("mockDailyPerformance", () => {
   it("結果の出ていない日は実績が null、予算・AI・前年はどの日にもある", () => {
-    const today = new Date()
+    const today = startOfTodayJst()
     const next = new Date(today.getFullYear(), today.getMonth() + 1, 1)
     const p = mockDailyPerformance("demo", next.getFullYear(), next.getMonth() + 1)
     expect(p.days.every((d) => d.actual === null && d.budget.revenue != null && d.ai != null && d.lastYear != null)).toBe(true)
@@ -73,7 +74,7 @@ describe("mockDailyPerformance", () => {
 })
 
 describe("mockDayOfWeekBreakdown / mockDayTypeBreakdown（当月以降は 実績＋予約）", () => {
-  const today = new Date()
+  const today = startOfTodayJst()
   const year = today.getFullYear()
   const month = today.getMonth() + 1
 
@@ -109,7 +110,7 @@ describe("importMockNewHotels", () => {
 })
 
 describe("getMockEvents / importMockEvents", () => {
-  const today = new Date()
+  const today = startOfTodayJst()
   const day15 = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-15`
 
   it("API と同じく日付を UTC の 0時で持つ（日本時間でも日付が前日にずれない）", () => {
@@ -135,7 +136,7 @@ describe("getMockEvents / importMockEvents", () => {
 
 describe("mockMonthPace", () => {
   it("180日前から、過ぎた月は結果まで、今月はまだ来ていない残日数を除いて返す", () => {
-    const today = new Date()
+    const today = startOfTodayJst()
     const prev = new Date(today.getFullYear(), today.getMonth() - 1, 1)
     const done = mockMonthPace("demo", prev.getFullYear(), prev.getMonth() + 1)
     expect(done.points[0].daysBefore).toBe(180)
@@ -151,7 +152,7 @@ describe("mockMonthPace", () => {
 })
 
 describe("mockPricingCalendarForRoomType（日別価格カレンダーのタイプ切り替え — 2026-10-24）", () => {
-  const today = new Date()
+  const today = startOfTodayJst()
   const y = today.getFullYear()
   const m = today.getMonth() + 1
   const all = enrichMockPricingCalendar(mockPricingCalendar("demo", y, m))

@@ -32,7 +32,7 @@ import {
   type InventoryDayRow,
   type InventoryGroupFigures,
 } from "@/lib/api";
-import { DAY_NAMES, parseDateStr, toDateStr } from "@/lib/date";
+import { DAY_NAMES, parseDateStr, startOfTodayJst, toDateStr, todayJstStr } from "@/lib/date";
 import { cn } from "@/lib/utils";
 
 const SNAPSHOT_OPTIONS = [
@@ -91,7 +91,7 @@ function NumberCell({
 export function inventoryStartFor(
   year: number,
   month: number,
-  today: Date = new Date(),
+  today: Date = startOfTodayJst(),
 ): string {
   if (today.getFullYear() === year && today.getMonth() + 1 === month)
     return toDateStr(today);
@@ -258,7 +258,7 @@ export function InventoryTableCard({ year, month }: InventoryTableCardProps) {
                 variant="ghost"
                 size="sm"
                 className="h-8 text-xs"
-                onClick={() => setStartDate(toDateStr(new Date()))}
+                onClick={() => setStartDate(todayJstStr())}
               >
                 今日
               </Button>

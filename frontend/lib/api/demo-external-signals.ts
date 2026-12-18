@@ -3,6 +3,7 @@
 // 形はバックエンドの GET /hotels/:id/forecast-readiness・/external-signals/demand-index・/external-signals/status・
 // /settings/daily-budgets と同じ。
 
+import { startOfTodayJst } from "@/lib/date"
 import type { DailyBudgetRow, DemandIndex, ExternalFactors, ExternalSignalsStatus, ForecastReadiness } from "./externalSignals"
 
 /** デモのホテルは実績が揃っている前提（ダッシュボードには出ず、設定タブでは「準備完了」を見せる） */
@@ -46,7 +47,7 @@ const SEASONS: Record<number, string[]> = {
 }
 const SEASONAL: Record<number, number> = { 1: 92, 2: 88, 3: 104, 4: 106, 5: 102, 6: 84, 7: 108, 8: 118, 9: 98, 10: 103, 11: 100, 12: 96 }
 
-export function mockDemandIndex(months = 6, now: Date = new Date()): DemandIndex {
+export function mockDemandIndex(months = 6, now: Date = startOfTodayJst()): DemandIndex {
   const rows: DemandIndex["months"] = []
   for (let i = 0; i < months; i++) {
     const { year, month } = addMonths(now.getFullYear(), now.getMonth() + 1, i)
@@ -78,7 +79,7 @@ export function mockExternalSignalsStatus(now: Date = new Date()): ExternalSigna
   const daysAgo = (n: number) => new Date(now.getTime() - n * 86_400_000).toISOString()
   return {
     weather: { areaCode: "130000", reportedAt: daysAgo(0.2), daysAhead: 7 },
-    holidays: { knownThrough: now.getFullYear() + 1 },
+    holidays: { knownThrough: startOfTodayJst(now).getFullYear() + 1 },
     agent: {
       enabled: true,
       intervalDays: 7,
@@ -107,7 +108,7 @@ export function mockDailyBudgets(): DailyBudgetRow[] {
 }
 
 /** 要因カードと週別の見通し（GET /external-signals/factors と同じ形） */
-export function mockExternalFactors(now: Date = new Date()): ExternalFactors {
+export function mockExternalFactors(now: Date = startOfTodayJst()): ExternalFactors {
   const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - ((now.getDay() + 6) % 7))
   const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`
   const weekly = [

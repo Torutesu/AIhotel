@@ -10,7 +10,7 @@ import {
   monthRange,
   parseMonthStr,
   parseWeekendDays,
-  startOfToday,
+  startOfTodayJst,
   toDateStr,
   todayJstStr,
   toMonthStr,
@@ -40,8 +40,8 @@ describe("parseMonthStr", () => {
     expect(parseMonthStr("2026-09")).toEqual({ year: 2026, month: 9 })
   })
 
-  it("不正な値は現在の年月にフォールバックする", () => {
-    const now = new Date()
+  it("不正な値は日本時間の現在の年月にフォールバックする", () => {
+    const now = startOfTodayJst()
     const fallback = { year: now.getFullYear(), month: now.getMonth() + 1 }
     expect(parseMonthStr("")).toEqual(fallback)
     expect(parseMonthStr("2026-13")).toEqual(fallback)
@@ -104,20 +104,17 @@ describe("isWeekendDow / isWeekendDate / weekendDaysLabel", () => {
   })
 })
 
-describe("startOfToday", () => {
-  it("今日の0時（ローカル）を返す", () => {
-    const start = startOfToday()
-    const now = new Date()
-    expect(start.getHours()).toBe(0)
-    expect(start.getMinutes()).toBe(0)
-    expect(toDateStr(start)).toBe(toDateStr(now))
-  })
-})
-
-describe("todayJstStr", () => {
+describe("todayJstStr / startOfTodayJst", () => {
   it("ブラウザの時間帯によらず日本時間の日付を返す（UTC 15時以降は日本では翌日）", () => {
     expect(todayJstStr(new Date("2026-10-20T14:59:59Z"))).toBe("2026-10-20")
     expect(todayJstStr(new Date("2026-10-20T15:00:00Z"))).toBe("2026-10-21")
     expect(todayJstStr(new Date("2026-12-31T16:00:00Z"))).toBe("2027-01-01")
+  })
+
+  it("日本時間の今日をカレンダー計算に使えるローカル0時の Date にする", () => {
+    const start = startOfTodayJst(new Date("2026-10-20T15:00:00Z"))
+    expect(start.getHours()).toBe(0)
+    expect(start.getMinutes()).toBe(0)
+    expect(toDateStr(start)).toBe("2026-10-21")
   })
 })

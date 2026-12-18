@@ -49,10 +49,9 @@ function sourceLabel(source: string): string {
   return SOURCE_LABELS[source] ?? source
 }
 
-/** 取得日時を "YYYY-MM" のキーにまとめる（取得は月次を想定） */
+/** 取得日時を "YYYY-MM" のキーにまとめる（取得は月次を想定。UTCの日付をブラウザの時間帯でずらさない） */
 function monthKey(capturedAt: string): string {
-  const date = new Date(capturedAt)
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`
+  return capturedAt.slice(0, 7)
 }
 
 function monthDisplay(key: string): string {

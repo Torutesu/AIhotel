@@ -22,7 +22,7 @@ import { ErrorState } from "@/components/error-state"
 import { useAuth } from "@/components/auth-provider"
 import { useApiQuery } from "@/hooks/use-api-query"
 import { api, ApiClientError, type AnalysisPreference, type CrossAnalysisItem, type CrossKey, type SegmentCross } from "@/lib/api"
-import { toDateStr } from "@/lib/date"
+import { startOfTodayJst, toDateStr } from "@/lib/date"
 
 /** 「主要チャネルまで」で出す区分の数 */
 export const MAJOR_LIMIT = 10
@@ -50,7 +50,7 @@ const item = (over: Partial<CrossAnalysisItem> = {}): CrossAnalysisItem => ({
 })
 
 /** 既定の設定（直近30日の泊）。純関数 */
-export function defaultAnalysisPreference(today = new Date()): AnalysisPreference {
+export function defaultAnalysisPreference(today = startOfTodayJst()): AnalysisPreference {
   const from = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 29)
   return {
     dateFrom: toDateStr(from),

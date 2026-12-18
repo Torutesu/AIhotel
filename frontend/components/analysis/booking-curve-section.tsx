@@ -30,7 +30,7 @@ import { ErrorState } from "@/components/error-state"
 import { useAuth } from "@/components/auth-provider"
 import { useApiQuery } from "@/hooks/use-api-query"
 import { api, ApiClientError, type BookingCurve, type MonthCurve } from "@/lib/api"
-import { startOfToday } from "@/lib/date"
+import { startOfTodayJst } from "@/lib/date"
 import { formatYen as yen } from "@/lib/format"
 import { toNumber, type ChartTooltipEntry, type ChartTooltipProps } from "@/lib/chart-tooltip"
 
@@ -70,11 +70,11 @@ export function BookingCurveSection({
 
   // 現在の日付（実績/予測の境界判定用）。毎レンダーで作り直すと useMemo の依存が
   // 常に変化してしまうため、マウント時に 1 度だけ確定させる。
-  const todayDateOnly = useMemo(() => startOfToday(), [])
+  const todayDateOnly = useMemo(() => startOfTodayJst(), [])
 
   // ---- ブッキングカーブ（実データ: api.bookingCurve） ----
   const [internalStayDate, setInternalStayDate] = useState<Date | undefined>(() => {
-    const d = new Date()
+    const d = startOfTodayJst()
     d.setDate(d.getDate() + 7)
     return d
   })

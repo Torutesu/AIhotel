@@ -7,7 +7,7 @@
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { cn } from "@/lib/utils"
-import { parseMonthStr } from "@/lib/date"
+import { parseMonthStr, startOfTodayJst } from "@/lib/date"
 
 interface MonthPickerProps {
   /** "YYYY-MM" */
@@ -37,7 +37,7 @@ export function MonthPicker({
   ariaLabel,
 }: MonthPickerProps) {
   const { year, month } = parseMonthStr(value)
-  const currentYear = new Date().getFullYear()
+  const currentYear = startOfTodayJst().getFullYear()
   const years = [...new Set([...yearOffsets.map((o) => currentYear + o), year])].filter(y => !minMonth || y >= Number(minMonth.slice(0, 4))).sort((a, b) => a - b)
 
   const emit = (nextYear: number, nextMonth: number) => {

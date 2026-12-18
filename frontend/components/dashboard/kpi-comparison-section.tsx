@@ -23,7 +23,7 @@ import { useAuth } from "@/components/auth-provider"
 import { LabeledMonthPicker } from "@/components/month-picker"
 import { useApiQuery } from "@/hooks/use-api-query"
 import { api, ApiClientError, type DashboardKpi, type KpiSnapshot } from "@/lib/api"
-import { parseMonthStr, toDateStr, startOfToday } from "@/lib/date"
+import { parseDateStr, parseMonthStr, toDateStr, startOfTodayJst } from "@/lib/date"
 import { formatPercent, formatSignedPercent, formatYen } from "@/lib/format"
 import { canManage } from "@shared/types"
 
@@ -210,7 +210,7 @@ export function KpiComparisonSection({ year: dashboardYear, month: dashboardMont
     [hotelId, year, month],
     "KPI比較データの取得に失敗しました",
   )
-  const today = startOfToday()
+  const today = startOfTodayJst()
   const oldest = new Date(today)
   oldest.setDate(oldest.getDate() - 365)
   const firstDate = toDateStr(oldest)
@@ -251,7 +251,7 @@ export function KpiComparisonSection({ year: dashboardYear, month: dashboardMont
   }, [snapshots, comparisonDate])
 
   const availableDates = useMemo(
-    () => snapshots.map((s) => new Date(s.snapshotDate)),
+    () => snapshots.map((s) => parseDateStr(s.snapshotDate)),
     [snapshots],
   )
 
@@ -316,7 +316,7 @@ export function KpiComparisonSection({ year: dashboardYear, month: dashboardMont
                 <h3 className="text-sm font-medium text-muted-foreground">月初比較</h3>
                 {monthStartSnapshot && (
                   <span className="whitespace-nowrap text-xs text-muted-foreground">
-                    vs {format(new Date(monthStartSnapshot.snapshotDate), "M月d日", { locale: ja })}時点
+                    vs {format(parseDateStr(monthStartSnapshot.snapshotDate), "M月d日", { locale: ja })}時点
                   </span>
                 )}
               </div>
@@ -325,7 +325,7 @@ export function KpiComparisonSection({ year: dashboardYear, month: dashboardMont
               ) : monthStartSnapshot ? (
                 <ComparisonTable
                   rows={buildRows(summary, monthStartSnapshot)}
-                  beforeLabel={`${format(new Date(monthStartSnapshot.snapshotDate), "M/d", { locale: ja })}時点`}
+                  beforeLabel={`${format(parseDateStr(monthStartSnapshot.snapshotDate), "M/d", { locale: ja })}時点`}
                 />
               ) : (
                 <SnapshotEmptyState detail={`${year}年${month}月のKPIスナップショットがまだ記録されていません。日次バッチで蓄積されると比較できるようになります。`} />
@@ -373,7 +373,7 @@ export function KpiComparisonSection({ year: dashboardYear, month: dashboardMont
               ) : dateSnapshot ? (
                 <ComparisonTable
                   rows={buildRows(summary, dateSnapshot)}
-                  beforeLabel={`${format(new Date(dateSnapshot.snapshotDate), "M/d", { locale: ja })}時点`}
+                  beforeLabel={`${format(parseDateStr(dateSnapshot.snapshotDate), "M/d", { locale: ja })}時点`}
                 />
               ) : (
                 <SnapshotEmptyState detail="選択した日のスナップショットはありません。カレンダーで選択できる日から選び直してください。" />
