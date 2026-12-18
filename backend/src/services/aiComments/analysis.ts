@@ -6,6 +6,7 @@ import { monthRange } from '../../lib/date.js'
 import { NotFoundError } from '../../middlewares/errorHandler.js'
 import type { MessagesClient } from '../externalSignals/agent/collect.js'
 import { getChannelBreakdownService, getRoomTypeBreakdownService } from '../analysisService.js'
+import { currentDatabaseTime, replaceSameDayAiComments } from './replace.js'
 import { getBookingWindowsService, getGuestCountsService } from '../reservationAnalysis.js'
 
 // 分析タブのインサイトの文章（D-13）。日次バッチがホテルごとに1日1回、当月について作る。
@@ -176,7 +177,8 @@ export async function generateAnalysisInsights(client: MessagesClient, facts: An
 }
 
 /** 当月の分析インサイトを作って保存する。材料が無ければ何もしない（false を返す） */
-export async function generateAnalysisInsightsForHotel(client: MessagesClient, hotelId: string, today: Date, now: Date = new Date()): Promise<boolean> {
+export async function generateAnalysisInsightsForHotel(client: MessagesClient, hotelId: string, today: Date, now?: Date): Promise<boolean> {
+  const startedAt = now ?? (await currentDatabaseTime())
   const hotel = await prisma.hotel.findFirstOrThrow({ where: { id: hotelId }, select: { tenantId: true } })
   const year = today.getUTCFullYear()
   const month = today.getUTCMonth() + 1
@@ -184,15 +186,19 @@ export async function generateAnalysisInsightsForHotel(client: MessagesClient, h
   if (!hasAnalysisFacts(facts)) return false
   const generated = await generateAnalysisInsights(client, facts)
   const { model, ...insights } = generated
-  await prisma.aiComment.create({
-    data: {
-      tenantId: hotel.tenantId,
+  await prisma.$transaction(async (tx) => {
+    await replaceSameDayAiComments(tx, {
       hotelId,
-      section: ANALYSIS_INSIGHTS_SECTION,
-      content: JSON.stringify({ year, month, ...insights }),
-      modelVersion: model,
-      generatedAt: now,
-    },
+      tenantId: hotel.tenantId,
+      rows: [
+        {
+          section: ANALYSIS_INSIGHTS_SECTION,
+          content: JSON.stringify({ year, month, ...insights }),
+          modelVersion: model,
+        },
+      ],
+      now: startedAt,
+    })
   })
   return true
 }

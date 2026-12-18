@@ -115,10 +115,79 @@ describeIntegration('AI 解説の生成（D-13）', () => {
     expect(rows.some((r) => r.content === '古い')).toBe(false)
   })
 
+  it('同じ日に作り直しても同じセクションは増えず、同時実行でも1組だけ残る', async () => {
+    const updated = { ...submission, dashboardSummary: '【当月】更新後の解説です。\n【先々】更新後の見通しです。' }
+    await Promise.all(Array.from({ length: 4 }, () => generateAiCommentsForHotel(fakeClient(updated), HOTEL, today)))
+    const rows = await prisma.aiComment.findMany({
+      where: { hotelId: HOTEL, section: { in: ['dashboard-summary', 'external-outlook', 'pricing'] } },
+    })
+    expect(rows).toHaveLength(3)
+    expect(rows.find((r) => r.section === 'dashboard-summary')?.content).toBe(updated.dashboardSummary)
+  })
+
+  it('古い生成があとから終わっても新しい同日の生成を上書きしない', async () => {
+    const businessDay = todayJst()
+    const newer = new Date(businessDay.getTime() + 14 * 3_600_000)
+    const older = new Date(newer.getTime() - 1_000)
+    await prisma.aiComment.create({
+      data: { tenantId: TENANT, hotelId: HOTEL, section: 'dashboard-summary', content: '新しい生成結果', generatedAt: newer },
+    })
+
+    try {
+      await generateAiCommentsForHotel(fakeClient(submission), HOTEL, today, older)
+
+      expect(await prisma.aiComment.count({ where: { hotelId: HOTEL, content: '新しい生成結果' } })).toBe(1)
+    } finally {
+      await prisma.aiComment.deleteMany({
+        where: { hotelId: HOTEL, OR: [{ content: '新しい生成結果' }, { generatedAt: older }] },
+      })
+    }
+  })
+
+  it('同じ開始時刻の生成が先に保存されていれば、あとから終わった生成は上書きしない', async () => {
+    const businessDay = todayJst()
+    const same = new Date(businessDay.getTime() + 14 * 3_600_000)
+    const tieSubmission = { ...submission, dashboardSummary: '【当月】同時刻の後勝ち確認です。\n【先々】同時刻の後勝ち確認です。' }
+    await prisma.aiComment.create({
+      data: { tenantId: TENANT, hotelId: HOTEL, section: 'dashboard-summary', content: '同じ開始時刻で先に保存された生成結果', generatedAt: same },
+    })
+
+    try {
+      await generateAiCommentsForHotel(fakeClient(tieSubmission), HOTEL, today, same)
+
+      expect(await prisma.aiComment.count({ where: { hotelId: HOTEL, content: '同じ開始時刻で先に保存された生成結果' } })).toBe(1)
+      expect(await prisma.aiComment.count({ where: { hotelId: HOTEL, content: tieSubmission.dashboardSummary } })).toBe(0)
+    } finally {
+      await prisma.aiComment.deleteMany({
+        where: {
+          hotelId: HOTEL,
+          OR: [{ content: { in: ['同じ開始時刻で先に保存された生成結果', tieSubmission.dashboardSummary] } }, { generatedAt: same }],
+        },
+      })
+    }
+  })
+
   it('形の違う提出は保存しない', async () => {
     const before = await prisma.aiComment.count({ where: { hotelId: HOTEL } })
     await expect(generateAiCommentsForHotel(fakeClient({ dashboardSummary: '', pricingProposals: [], externalOutlook: 'x' }), HOTEL, today)).rejects.toThrow('形が想定と違います')
     expect(await prisma.aiComment.count({ where: { hotelId: HOTEL } })).toBe(before)
+  })
+
+  it('同じ日かは UTC の暦日ではなく JST の日の境界で見る', async () => {
+    const businessDay = todayJst()
+    // JST の同じ日の午前1時（UTC では前日16時）。UTC の暦日で見ると前日になる
+    const earlySameDay = new Date(businessDay.getTime() - 8 * 3_600_000)
+    await prisma.aiComment.create({
+      data: { tenantId: TENANT, hotelId: HOTEL, section: 'dashboard-summary', content: 'JSTでは同じ日の早朝', generatedAt: earlySameDay },
+    })
+    const now = new Date(businessDay.getTime() + 6 * 3_600_000)
+    await generateAiCommentsForHotel(fakeClient(submission), HOTEL, today, now)
+    expect(await prisma.aiComment.count({ where: { hotelId: HOTEL, content: 'JSTでは同じ日の早朝' } })).toBe(0)
+    expect(
+      await prisma.aiComment.count({
+        where: { hotelId: HOTEL, section: { in: ['dashboard-summary', 'external-outlook', 'pricing'] } },
+      })
+    ).toBe(3)
   })
 
   it('分析インサイト: 当月の集計を材料にし、切り口ごとに1件の JSON を保存する', async () => {
@@ -152,7 +221,9 @@ describeIntegration('AI 解説の生成（D-13）', () => {
       }) as unknown as MessagesClient['create'],
     }
     expect(await analysis.generateAnalysisInsightsForHotel(client, HOTEL, today)).toBe(true)
+    expect(await analysis.generateAnalysisInsightsForHotel(client, HOTEL, today)).toBe(true)
     expect(calls[0].messages[0].content).toContain('guestCounts')
+    expect(await prisma.aiComment.count({ where: { hotelId: HOTEL, section: 'analysis-insights' } })).toBe(1)
     const row = await prisma.aiComment.findFirstOrThrow({ where: { hotelId: HOTEL, section: 'analysis-insights' } })
     const content = JSON.parse(row.content)
     expect(content).toMatchObject({ year: today.getUTCFullYear(), month: today.getUTCMonth() + 1, composition: ['需要構成のコメントです。'] })
