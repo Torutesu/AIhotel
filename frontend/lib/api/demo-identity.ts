@@ -16,6 +16,7 @@ export const MOCK_HOTEL: Hotel = {
   address: "東京都千代田区丸の内1-1-1",
   phone: "03-1234-5678",
   email: "info@demo-hotel.example.com",
+  fiscalYearStartMonth: 4,
   totalRooms: 200,
   weekendDays: [5, 6],
   hotelType: "FULL_SERVICE",

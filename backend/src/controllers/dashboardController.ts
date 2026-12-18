@@ -2,6 +2,7 @@ import type { Request, Response } from 'express'
 import { asyncHandler } from '../middlewares/errorHandler.js'
 import { sendSuccess, sendCreated } from '../utils/response.js'
 import { writeAuditLog } from '../services/auditService.js'
+import { getBookingComparison as getBookingComparisonService } from '../services/bookingComparisonService.js'
 import {
   getDashboardKpiService,
   getKpiComparisonService,
@@ -40,6 +41,21 @@ export const getKpiComparison = asyncHandler(async (req: Request, res: Response)
     baseDate?: Date
   }
   const result = await getKpiComparisonService(hotelId, year, month, baseDate)
+  sendSuccess(res, result)
+})
+
+/**
+ * 過去の予約日時点と現在の予約残高の比較
+ * GET /api/v1/dashboard/bookings/comparison?hotelId=&year=&month=&baseDate=
+ */
+export const getBookingComparison = asyncHandler(async (req: Request, res: Response) => {
+  const { hotelId, year, month, baseDate } = req.query as unknown as {
+    hotelId: string
+    year: number
+    month: number
+    baseDate: Date
+  }
+  const result = await getBookingComparisonService(hotelId, year, month, baseDate)
   sendSuccess(res, result)
 })
 

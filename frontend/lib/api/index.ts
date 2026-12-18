@@ -1,7 +1,6 @@
 "use client"
-
+import { bookingBalance, type BookingComparison, type BookingLedgerRow } from "@shared/pricing"
 import { mockPricingCalendarAllTypes } from "./demo-revenue"
-import { bookingBalance, type BookingComparison, type BookingLedgerRow } from "@shared/pricing/reservation-comparison"
 
 // バックエンドAPIクライアント（C-6）。画面は必ず @/lib/api から import する。
 // 呼び出し口（api オブジェクト）をここに置き、土台（client.ts）・型（types.ts）・
@@ -46,6 +45,7 @@ import { demoAdmin } from "./demo-admin"
 import { mockChatReply } from "./demo-chat"
 import { demoShared, demoSharedStatus } from "./demo-shared"
 import { currentTrialId } from "@/lib/demo-trials/link"
+import { todayJstStr } from "@/lib/date"
 import { analysisEndpoints } from "./analysis"
 import { mockInventory, mockChannelGrowth } from "./demo-inventory"
 import { externalSignalsEndpoints } from "./externalSignals"
@@ -318,14 +318,36 @@ export const api = {
   },
 
   bookingComparison(hotelId: string, year: number, month: number, baseDate: string): Promise<BookingComparison> {
+    const params = new URLSearchParams({ hotelId, year: String(year), month: String(month), baseDate })
     return withDemoFallback(
-      () => rawRequest(`/api/v1/dashboard/bookings/comparison?${new URLSearchParams({hotelId, year:String(year), month:String(month), baseDate})}`),
+      () => rawRequest(`/api/v1/dashboard/bookings/comparison?${params}`),
       () => {
-        const today = new Date(Date.now()+9*3600000).toISOString().slice(0,10)
-        const date = (offset:number) => new Date(Date.UTC(year,month-1,1+offset)).toISOString().slice(0,10)
-        const rows: BookingLedgerRow[] = Array.from({length:80},(_,i)=>({bookedDate:date(-180+i*2),checkInDate:date(i%28), nights:2, rooms:1+i%3, revenue:24000+(i%5)*5000, guests:2, cancelledDate:i%9===0?date(-10):null}))
-        return {hotelId,year,month,baseDate,currentDate:today,records:rows.length,source:'sample' as const,
-          before:bookingBalance(rows,year,month,baseDate,MOCK_HOTEL.totalRooms),current:bookingBalance(rows,year,month,today,MOCK_HOTEL.totalRooms)}
+        const today = todayJstStr()
+        const shift = (isoDate: string, days: number) =>
+          new Date(Date.parse(`${isoDate}T00:00:00Z`) + days * 86400000).toISOString().slice(0, 10)
+        const rows: BookingLedgerRow[] = Array.from({ length: 80 }, (_, i) => {
+          const checkInDate = new Date(Date.UTC(year, month - 1, (i % 28) + 1)).toISOString().slice(0, 10)
+          return {
+            bookedDate: shift(checkInDate, -(20 + (i % 90))),
+            checkInDate,
+            cancelledDate: i % 9 === 0 ? shift(checkInDate, -(1 + (i % 5))) : null,
+            nights: 2,
+            rooms: 1 + (i % 3),
+            revenue: 24000 + (i % 5) * 5000,
+            guests: 2,
+          }
+        })
+        return {
+          hotelId,
+          year,
+          month,
+          baseDate,
+          currentDate: today,
+          records: rows.length,
+          source: "sample" as const,
+          before: bookingBalance(rows, year, month, baseDate, MOCK_HOTEL.totalRooms),
+          current: bookingBalance(rows, year, month, today, MOCK_HOTEL.totalRooms),
+        }
       }
     )
   },

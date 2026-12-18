@@ -18,6 +18,7 @@ import {
   getKpiComparison,
   getAlerts,
   getAiSummary,
+  getBookingComparison,
   patchAlertStatus,
   postKpiSnapshot,
   getInventory,
@@ -44,6 +45,14 @@ dashboardRouter.get(
   requireQueryHotelAccess,
   validate(kpiComparisonQuerySchema, 'query'),
   getKpiComparison
+)
+
+// GET /api/v1/dashboard/bookings/comparison?hotelId=&year=&month=&baseDate=
+dashboardRouter.get(
+  '/bookings/comparison',
+  requireQueryHotelAccess,
+  validate(bookingComparisonQuerySchema, 'query'),
+  getBookingComparison
 )
 
 // GET /api/v1/dashboard/alerts?hotelId=&minLevel=
@@ -93,11 +102,3 @@ dashboardRouter.post(
   validate(monthTargetSchema),
   postKpiSnapshot
 )
-
-import { asyncHandler } from "../middlewares/errorHandler.js"
-import { sendSuccess } from "../utils/response.js"
-import { getBookingComparison } from "../services/bookingComparisonService.js"
- dashboardRouter.get("/bookings/comparison", requireQueryHotelAccess, validate(bookingComparisonQuerySchema, "query"), asyncHandler(async (req, res) => {
- const { hotelId, year, month, baseDate } = req.query as unknown as {hotelId:string;year:number;month:number;baseDate:Date}
- sendSuccess(res, await getBookingComparison(hotelId, year, month, baseDate))
-}))
