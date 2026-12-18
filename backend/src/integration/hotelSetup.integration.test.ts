@@ -133,6 +133,40 @@ describeIntegration('初期設定（#13）', () => {
   })
 
   describe('連携先の記録（#13）', () => {
+    const integrationLockKey = (kind: string) => `${HOTEL}:${kind}`
+
+    async function holdIntegrationLock(kind: string) {
+      let releaseLock!: () => void
+      let lockAcquired!: () => void
+      const acquired = new Promise<void>((resolve) => { lockAcquired = resolve })
+      const release = new Promise<void>((resolve) => { releaseLock = resolve })
+      const key = integrationLockKey(kind)
+      const lockTx = prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('hotel-integration-write'), hashtext(${key}))`
+        lockAcquired()
+        await release
+      })
+      await Promise.race([acquired, lockTx])
+      return { lockTx, releaseLock }
+    }
+
+    async function waitForIntegrationWaiter(kind: string) {
+      const key = integrationLockKey(kind)
+      for (let attempt = 0; attempt < 100; attempt += 1) {
+        const waiting = await prisma.$queryRaw<Array<{ granted: boolean }>>`
+          SELECT granted
+          FROM pg_locks
+          WHERE locktype = 'advisory'
+            AND classid = hashtext('hotel-integration-write')
+            AND objid = hashtext(${key})
+            AND NOT granted
+        `
+        if (waiting.length > 0) return
+        if (attempt === 99) throw new Error('連携先の書き込みがロック待ちになりませんでした')
+        await new Promise((resolve) => setTimeout(resolve, 20))
+      }
+    }
+
     it('種別ごとに1件で、保存し直すと更新になる。削除できる。他テナントは 403', async () => {
       const put = (body: object, key = 'admin') =>
         request(app).put('/api/v1/settings/integrations').set(auth(key)).send({ hotelId: HOTEL, ...body })
@@ -147,6 +181,61 @@ describeIntegration('初期設定（#13）', () => {
       expect((await put({ kind: 'PMS', product: 'x', status: 'PLANNED' }, 'other')).status).toBe(403)
       const del = await request(app).delete('/api/v1/settings/integrations/SITE_CONTROLLER').query({ hotelId: HOTEL }).set(auth('admin'))
       expect(del.status).toBe(200)
+    })
+
+    it('保存がロックを待っている間に同じ種別が作られても、監査ログを更新として残す', async () => {
+      await prisma.hotelIntegration.deleteMany({ where: { hotelId: HOTEL, kind: 'SITE_CONTROLLER' } })
+      const { lockTx, releaseLock } = await holdIntegrationLock('SITE_CONTROLLER')
+      try {
+        const saving = request(app)
+          .put('/api/v1/settings/integrations')
+          .set(auth('admin'))
+          .send({ hotelId: HOTEL, kind: 'SITE_CONTROLLER', product: '新しいSC', status: 'TESTING' })
+          .then((res) => res)
+        await waitForIntegrationWaiter('SITE_CONTROLLER')
+        const existing = await prisma.hotelIntegration.create({
+          data: { tenantId: TENANT, hotelId: HOTEL, kind: 'SITE_CONTROLLER', product: '既存のSC' },
+        })
+        releaseLock()
+
+        const res = await saving
+        await lockTx
+        expect(res.status, JSON.stringify(res.body)).toBe(200)
+        const log = await prisma.auditLog.findFirstOrThrow({
+          where: { tenantId: TENANT, entity: 'HotelIntegration', entityId: existing.id },
+          orderBy: { createdAt: 'desc' },
+        })
+        expect(log.action).toBe('UPDATE')
+        expect(log.oldValue).toMatchObject({ product: '既存のSC' })
+      } finally {
+        releaseLock()
+        await prisma.hotelIntegration.deleteMany({ where: { hotelId: HOTEL, kind: 'SITE_CONTROLLER' } })
+      }
+    })
+
+    it('削除も同じ連携先のロックを待つ', async () => {
+      await prisma.hotelIntegration.deleteMany({ where: { hotelId: HOTEL, kind: 'SITE_CONTROLLER' } })
+      await prisma.hotelIntegration.create({
+        data: { tenantId: TENANT, hotelId: HOTEL, kind: 'SITE_CONTROLLER', product: '消すSC' },
+      })
+      const { lockTx, releaseLock } = await holdIntegrationLock('SITE_CONTROLLER')
+      try {
+        const deleting = request(app)
+          .delete('/api/v1/settings/integrations/SITE_CONTROLLER')
+          .query({ hotelId: HOTEL })
+          .set(auth('admin'))
+          .then((res) => res)
+        await waitForIntegrationWaiter('SITE_CONTROLLER')
+        releaseLock()
+
+        const res = await deleting
+        await lockTx
+        expect(res.status, JSON.stringify(res.body)).toBe(200)
+        expect(await prisma.hotelIntegration.count({ where: { hotelId: HOTEL, kind: 'SITE_CONTROLLER' } })).toBe(0)
+      } finally {
+        releaseLock()
+        await prisma.hotelIntegration.deleteMany({ where: { hotelId: HOTEL, kind: 'SITE_CONTROLLER' } })
+      }
     })
   })
 
