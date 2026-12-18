@@ -68,10 +68,17 @@ export async function rememberCurrentPassword(db: Db, user: PasswordOwner): Prom
 /**
  * パスワードを置き換える（トランザクションの中で呼ぶ）。今のパスワードを履歴に残してから data で更新する。
  * 読んだ時点のパスワードのままのときだけ更新し、別の変更・発行が先に済んでいたら ConflictError にする
- * （同時に2回変えると、どちらも世代の確認を通り、履歴に同じ古いパスワードが2回入るのを防ぐ）
+ * （同時に2回変えると、どちらも世代の確認を通り、履歴に同じ古いパスワードが2回入るのを防ぐ）。
+ * 権限の判断に使った項目（ロールなど）も変わっていないことが必要なときは invariantWhere に入れる
  */
-export async function replacePassword(db: Db, user: PasswordOwner, data: Prisma.UserUpdateManyMutationInput): Promise<void> {
-  const { count } = await db.user.updateMany({ where: { id: user.id, password: user.password }, data })
-  if (count !== 1) throw new ConflictError('別の操作でパスワードが変わりました。画面を読み込み直してからやり直してください')
+export async function replacePassword(
+  db: Db,
+  user: PasswordOwner,
+  data: Prisma.UserUpdateManyMutationInput,
+  invariantWhere: Prisma.UserWhereInput = {},
+  conflictMessage = '別の操作でパスワードが変わりました。画面を読み込み直してからやり直してください'
+): Promise<void> {
+  const { count } = await db.user.updateMany({ where: { id: user.id, password: user.password, ...invariantWhere }, data })
+  if (count !== 1) throw new ConflictError(conflictMessage)
   await rememberCurrentPassword(db, user)
 }

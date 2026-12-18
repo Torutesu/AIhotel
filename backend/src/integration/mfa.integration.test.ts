@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import request from 'supertest'
 import type { Express } from 'express'
 import bcrypt from 'bcryptjs'
-import { PrismaClient } from '@prisma/client'
+import { PrismaClient, type Prisma } from '@prisma/client'
 import { totpCode, totpStep } from '../lib/totp.js'
 
 // 多要素認証（TOTP — クラウドチェック 21-3・23-2）の統合テスト。
@@ -276,6 +276,42 @@ describeIntegration('多要素認証（21-3・23-2）', () => {
       expect(await prisma.auditLog.count({ where: { entityId: ids[ADMIN_A2], action: 'MFA_RESET' } })).toBe(1)
       expect(await prisma.refreshToken.count({ where: { userId: ids[ADMIN_A2] } })).toBe(0)
       expect((await loginRequest(ADMIN_A2)).status).toBe(200)
+    })
+
+    it('昇格が先に済んだ利用者のものは、古いロールで判断して外せない', async () => {
+      const email = `${PREFIX}-reset-race@example.com`
+      const target = await prisma.user.create({
+        data: {
+          email,
+          password: await bcrypt.hash(PASSWORD, 10),
+          name: 'MFAリセット競合の対象',
+          role: 'OPERATOR',
+          tenantId: TENANT_A,
+          mfaEnabled: true,
+        },
+      })
+      const { resetUserMfaService } = await import('../services/mfaService.js')
+      const servicePrisma = (await import('../lib/prisma.js')).prisma
+      const managerActor = { userId: ids[MANAGER_A], tenantId: TENANT_A, role: 'MANAGER' as const, hotelId: null }
+
+      // 対象を読んだあと・書き込みの transaction に入る前に昇格を確定させる。
+      // サービスが使う client の transaction だけをこのテストで1回挟み、実際の書き込み順を確定させる
+      type TxCallback = (tx: Prisma.TransactionClient) => Promise<unknown>
+      const originalTransaction = servicePrisma.$transaction as unknown as (fn: TxCallback) => Promise<unknown>
+      const mutablePrisma = servicePrisma as unknown as { $transaction: (fn: TxCallback) => Promise<unknown> }
+      mutablePrisma.$transaction = async (fn) => {
+        await servicePrisma.user.update({ where: { id: target.id }, data: { role: 'ADMIN' } })
+        return originalTransaction.call(servicePrisma, fn)
+      }
+
+      try {
+        await expect(resetUserMfaService(target.id, managerActor)).rejects.toMatchObject({ statusCode: 409 })
+        const after = await prisma.user.findUniqueOrThrow({ where: { id: target.id } })
+        expect(after.role).toBe('ADMIN')
+        expect(after.mfaEnabled).toBe(true)
+      } finally {
+        mutablePrisma.$transaction = originalTransaction
+      }
     })
 
     it('自分のものは管理者リセットでは外せない', async () => {

@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import request from 'supertest'
 import type { Express } from 'express'
 import bcrypt from 'bcryptjs'
-import { PrismaClient } from '@prisma/client'
+import { PrismaClient, type Prisma } from '@prisma/client'
 import type { MemoryMailer } from '../lib/mailer.js'
 
 // アカウント運用（#89）の統合テスト: パスワード変更・一時パスワードの発行・監査ログの閲覧。
@@ -164,6 +164,135 @@ describeIntegration('アカウント運用（#89）', () => {
       expect((await request(app).get('/api/v1/hotels').set(auth(token))).status).toBe(401)
       const renewedToken = changed.body.data.tokens.accessToken as string
       expect((await request(app).get('/api/v1/hotels').set(auth(renewedToken))).status).toBe(200)
+    })
+  })
+
+  describe('権限判断と同時更新', () => {
+    it('ロール変更が重なっても、古いロールで判断した変更は片方だけ通る', async () => {
+      const email = `${PREFIX}-role-race@example.com`
+      const target = await prisma.user.create({
+        data: {
+          email,
+          password: await bcrypt.hash(PASSWORD, 10),
+          name: '同時更新の対象',
+          role: 'OPERATOR',
+          tenantId: TENANT_A,
+          hotelId: HOTEL_A,
+        },
+      })
+      const { updateUserService } = await import('../services/usersService.js')
+      const adminActor = { userId: ids.admin, tenantId: TENANT_A, role: 'ADMIN' as const, hotelId: null }
+      const managerActor = { userId: ids.manager, tenantId: TENANT_A, role: 'MANAGER' as const, hotelId: HOTEL_A }
+
+      // 行ロックを先に取り、両方が OPERATOR の古い行を読んでから書き込みを待つ順序を作る
+      let releaseLock!: () => void
+      let lockAcquired!: () => void
+      const acquired = new Promise<void>((resolve) => { lockAcquired = resolve })
+      const release = new Promise<void>((resolve) => { releaseLock = resolve })
+      const lockTx = prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`UPDATE "User" SET "updatedAt" = "updatedAt" WHERE "id" = ${target.id}`
+        lockAcquired()
+        await release
+      })
+      await acquired
+
+      try {
+        const adminUpdate = updateUserService(target.id, { role: 'ADMIN' }, adminActor)
+        await new Promise((resolve) => setTimeout(resolve, 50))
+        const managerUpdate = updateUserService(target.id, { role: 'MANAGER' }, managerActor)
+        await new Promise((resolve) => setTimeout(resolve, 50))
+        releaseLock()
+        const results = await Promise.allSettled([adminUpdate, managerUpdate])
+        await lockTx
+
+        // 先にロールが変わったあと、後の更新は読んだ時点の OPERATOR を前提にできない
+        expect(results.filter((r) => r.status === 'rejected')).toHaveLength(1)
+        const after = await prisma.user.findUniqueOrThrow({ where: { id: target.id } })
+        expect(['ADMIN', 'MANAGER']).toContain(after.role)
+      } finally {
+        releaseLock()
+      }
+    })
+
+    it('同時更新では、監査に渡す更新前を直前の値から読む', async () => {
+      const email = `${PREFIX}-before-race@example.com`
+      const target = await prisma.user.create({
+        data: {
+          email,
+          password: await bcrypt.hash(PASSWORD, 10),
+          name: '最初の名前',
+          role: 'OPERATOR',
+          tenantId: TENANT_A,
+          hotelId: HOTEL_A,
+        },
+      })
+      const { updateUserService } = await import('../services/usersService.js')
+      const adminActor = { userId: ids.admin, tenantId: TENANT_A, role: 'ADMIN' as const, hotelId: null }
+
+      let releaseLock!: () => void
+      let lockAcquired!: () => void
+      const acquired = new Promise<void>((resolve) => { lockAcquired = resolve })
+      const release = new Promise<void>((resolve) => { releaseLock = resolve })
+      const lockTx = prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`UPDATE "User" SET "updatedAt" = "updatedAt" WHERE "id" = ${target.id}`
+        lockAcquired()
+        await release
+      })
+      await acquired
+
+      try {
+        const first = updateUserService(target.id, { name: '先に保存した名前' }, adminActor)
+        const second = updateUserService(target.id, { name: 'あとで保存した名前' }, adminActor)
+        await new Promise((resolve) => setTimeout(resolve, 50))
+        releaseLock()
+        const results = await Promise.all([first, second])
+        await lockTx
+
+        // 直列化されるので、片方は初期値から、もう片方は先に確定した名前からの更新として返る。
+        // 両方が初期値を before に持つと、後から書いた監査ログの oldValue が実際の直前とずれる
+        expect(results.filter((r) => r.before.name === '最初の名前')).toHaveLength(1)
+        const firstWritten = results.find((r) => r.before.name === '最初の名前')!.after.name
+        expect(results.some((r) => r.before.name === firstWritten)).toBe(true)
+        expect(results.map((r) => r.after.name).sort()).toEqual(['あとで保存した名前', '先に保存した名前'])
+      } finally {
+        releaseLock()
+      }
+    })
+
+    it('昇格が先に済んだ利用者には、古いロールで判断した一時パスワードを発行しない', async () => {
+      const email = `${PREFIX}-reset-race@example.com`
+      const target = await prisma.user.create({
+        data: {
+          email,
+          password: await bcrypt.hash(PASSWORD, 10),
+          name: '発行競合の対象',
+          role: 'OPERATOR',
+          tenantId: TENANT_A,
+          hotelId: HOTEL_A,
+        },
+      })
+      const { resetUserPasswordService } = await import('../services/usersService.js')
+      const servicePrisma = (await import('../lib/prisma.js')).prisma
+      const managerActor = { userId: ids.manager, tenantId: TENANT_A, role: 'MANAGER' as const, hotelId: HOTEL_A }
+
+      // 対象を読んだあと・書き込みの transaction に入る前に昇格を確定させる。
+      // サービスが使う client の transaction だけをこのテストで1回挟み、実際の書き込み順を確定させる
+      type TxCallback = (tx: Prisma.TransactionClient) => Promise<unknown>
+      const originalTransaction = servicePrisma.$transaction as unknown as (fn: TxCallback) => Promise<unknown>
+      const mutablePrisma = servicePrisma as unknown as { $transaction: (fn: TxCallback) => Promise<unknown> }
+      mutablePrisma.$transaction = async (fn) => {
+        await servicePrisma.user.update({ where: { id: target.id }, data: { role: 'ADMIN' } })
+        return originalTransaction.call(servicePrisma, fn)
+      }
+
+      try {
+        await expect(resetUserPasswordService(target.id, managerActor)).rejects.toMatchObject({ statusCode: 409 })
+        const after = await prisma.user.findUniqueOrThrow({ where: { id: target.id } })
+        expect(after.role).toBe('ADMIN')
+        expect(after.mustChangePassword).toBe(false)
+      } finally {
+        mutablePrisma.$transaction = originalTransaction
+      }
     })
   })
 
