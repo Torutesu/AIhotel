@@ -1,7 +1,7 @@
 import { config } from '../lib/config.js'
 import { prisma } from '../lib/prisma.js'
 import { logger } from '../utils/logger.js'
-import { openIntegrationAlert, resolveIntegrationAlerts, type RunServiceDeps } from './integrationRunService.js'
+import { openIntegrationAlertTx, resolveIntegrationAlertsTx, withIntegrationAlertWrite, type RunServiceDeps } from './integrationRunService.js'
 import { notifyIntegrationIssue } from './integrationNotifier.js'
 
 export const RULE_TL_CAPTURE_STALE = 'TL_CAPTURE_STALE'
@@ -47,28 +47,46 @@ export async function checkSiteControllerWatchService(deps: RunServiceDeps = {})
 
   for (const { tenantId, hotelId, updatedAt, hotel, tenant } of integrations) {
     try {
-      const rateGroupCode = hotel.scRateGroupCode
-      const latest = rateGroupCode ? await prisma.siteControllerCapture.findFirst({
-        where: { tenantId, hotelId, source: 'TL_LINCOLN', rateGroupCode, roomTypeCode: '', capturedAt: { lte: now } },
-        orderBy: { capturedAt: 'desc' },
-        select: { capturedAt: true },
-      }) : null
+      const outcome = await withIntegrationAlertWrite(hotelId, async (tx) => {
+        // 最新の取得を読んでから開閉までを確定処理と同じ鍵で直列化する。
+        // 直列化しないと、判定のあとに届いた capture があるのに古い判定で通知する
+        const rateGroupCode = hotel.scRateGroupCode
+        const latest = rateGroupCode ? await tx.siteControllerCapture.findFirst({
+          where: { tenantId, hotelId, source: 'TL_LINCOLN', rateGroupCode, roomTypeCode: '', capturedAt: { lte: now } },
+          orderBy: { capturedAt: 'desc' },
+          select: { capturedAt: true },
+        }) : null
 
-      const checkpoint = latest?.capturedAt ?? updatedAt
-      if (rateGroupCode && now.getTime() - checkpoint.getTime() <= hours * 3_600_000) {
-        resolved += await resolveIntegrationAlerts(hotelId, RULE_TL_CAPTURE_STALE)
-        continue
-      }
+        const checkpoint = latest?.capturedAt ?? updatedAt
+        if (rateGroupCode && now.getTime() - checkpoint.getTime() <= hours * 3_600_000) {
+          return {
+            fresh: true,
+            resolvedCount: await resolveIntegrationAlertsTx(tx, hotelId, RULE_TL_CAPTURE_STALE),
+            created: false,
+            title: null,
+            message: null,
+          }
+        }
+
+        const title = rateGroupCode ? 'TLリンカーンの料金ランクが届いていません' : 'TLリンカーンの料金グループが未設定です'
+        const message = !rateGroupCode ? '設定でTLリンカーンの表示対象料金グループを指定してください。' :
+          latest ? `対象料金グループの最後の取得は ${formatJst(latest.capturedAt)} です。取得PC、ログイン、回線を確認してください。` :
+            '対象料金グループで、運用開始後に確定した取得がありません。取得PCの設定を確認してください。'
+        return {
+          fresh: false,
+          resolvedCount: 0,
+          created: await openIntegrationAlertTx(tx, { id: hotelId, tenantId }, RULE_TL_CAPTURE_STALE, 'RED', title, message),
+          title,
+          message,
+        }
+      })
+      resolved += outcome.resolvedCount
+      if (outcome.fresh) continue
 
       stale += 1
-      const title = rateGroupCode ? 'TLリンカーンの料金ランクが届いていません' : 'TLリンカーンの料金グループが未設定です'
-      const message = !rateGroupCode ? '設定でTLリンカーンの表示対象料金グループを指定してください。' :
-        latest ? `対象料金グループの最後の取得は ${formatJst(latest.capturedAt)} です。取得PC、ログイン、回線を確認してください。` :
-          '対象料金グループで、運用開始後に確定した取得がありません。取得PCの設定を確認してください。'
-      const created = await openIntegrationAlert({ id: hotelId, tenantId }, RULE_TL_CAPTURE_STALE, 'RED', title, message)
-      if (created) {
+      if (outcome.created && outcome.title && outcome.message) {
         opened += 1
-        await notifyIntegrationIssue({ hotelName: hotel.name, tenantName: tenant.name, title, message }, deps.notifier)
+        await notifyIntegrationIssue({ hotelName: hotel.name, tenantName: tenant.name, title: outcome.title, message: outcome.message }, deps.notifier)
       }
     } catch (error) {
       failed += 1

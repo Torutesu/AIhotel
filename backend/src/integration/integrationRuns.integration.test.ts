@@ -82,8 +82,23 @@ describeIntegration('受信の記録と通知（#141・#144）', () => {
       return result
     })
     try {
-      await new Promise((resolve) => setTimeout(resolve, 150))
-      expect(completed).toBe(false)
+      // 時間だけで判断すると、遅いだけの処理をロック待ちと誤認する。
+      // 同じ advisory lock を granted=false で待っている行が出ることを確かめる
+      const deadline = Date.now() + 2000
+      let waiting = false
+      while (!waiting && Date.now() < deadline) {
+        const rows = await prisma.$queryRaw<{ waiting: number }[]>`
+          SELECT 1 AS waiting FROM pg_locks
+          WHERE locktype = 'advisory' AND objsubid = 2 AND NOT granted
+            AND classid = hashtext('integration-alert-write')::oid
+            AND objid = hashtext(${hotelId})::oid
+          LIMIT 1
+        `
+        waiting = rows.length > 0
+        if (completed) break
+        if (!waiting) await new Promise((resolve) => setTimeout(resolve, 25))
+      }
+      expect(waiting).toBe(true)
     } finally {
       releaseLock()
       await lockTx
@@ -215,6 +230,43 @@ describeIntegration('受信の記録と通知（#141・#144）', () => {
     it('届いていないかの監視は受信の記録と同じ鍵で直列化される', async () => {
       const { checkStaleIntegrationsService } = await import('../services/integrationRunService.js')
       await expectWaitsForIntegrationAlertLock(HOTEL_STALE, () => checkStaleIntegrationsService())
+    })
+
+    it('TLの受信監視と料金ランク確定はアラート開閉と同じ鍵で直列化される', async () => {
+      const { checkSiteControllerWatchService } = await import('../services/siteControllerWatchService.js')
+      await prisma.hotel.update({ where: { id: HOTEL_REPORT }, data: { scRateGroupCode: 'BASE' } })
+      await prisma.hotelIntegration.upsert({
+        where: { hotelId_kind: { hotelId: HOTEL_REPORT, kind: 'SITE_CONTROLLER' } },
+        update: { product: 'TLリンカーン', status: 'ACTIVE' },
+        create: { tenantId: TENANT, hotelId: HOTEL_REPORT, kind: 'SITE_CONTROLLER', product: 'TLリンカーン', status: 'ACTIVE' },
+      })
+      const servicePrisma = (await import('../lib/prisma.js')).prisma
+      const mutableCapture = servicePrisma.siteControllerCapture as unknown as { findFirst: unknown }
+      const originalFindFirst = mutableCapture.findFirst as (args?: unknown) => Promise<unknown>
+      let readBeforeLock = false
+      mutableCapture.findFirst = (args?: unknown) => {
+        readBeforeLock = true
+        return originalFindFirst.call(servicePrisma.siteControllerCapture, args)
+      }
+      try {
+        await expectWaitsForIntegrationAlertLock(HOTEL_REPORT, () => checkSiteControllerWatchService())
+      } finally {
+        mutableCapture.findFirst = originalFindFirst
+      }
+      expect(readBeforeLock).toBe(false)
+
+      const stayDate = '2026-12-20'
+      const capture = {
+        hotelId: HOTEL_REPORT,
+        runId: `tl-lock-${Date.now()}`, source: 'TL_LINCOLN' as const, capturedAt: new Date().toISOString(),
+        rateGroupCode: 'BASE', roomTypeCode: '', stayFrom: stayDate, stayTo: stayDate, complete: true,
+        rows: [{ date: stayDate, rankCode: 'A' }],
+      }
+      const { importSiteControllerCapture } = await import('../services/siteControllerCaptureService.js')
+      const result = await expectWaitsForIntegrationAlertLock(HOTEL_REPORT, () => importSiteControllerCapture(capture))
+      expect(result).toMatchObject({ runId: capture.runId, rows: 1 })
+      await prisma.siteControllerCapture.deleteMany({ where: { hotelId: HOTEL_REPORT, runId: capture.runId } })
+      await prisma.hotelIntegration.deleteMany({ where: { hotelId: HOTEL_REPORT, kind: 'SITE_CONTROLLER' } })
     })
 
     it('失敗のアラートは同じ種類が成功したら解決し、そのあとの失敗はまたアラートになる', async () => {
@@ -528,6 +580,35 @@ describeIntegration('受信の記録と通知（#141・#144）', () => {
       await prisma.alert.deleteMany({ where: { id: { in: [recent.id, stale.id] } } })
     })
   })
+  it('DGAP実行の失敗も施設別のDGAP宛先へ通知する', async () => {
+    const { recordIntegrationRunService } = await import('../services/integrationRunService.js')
+    const { mailer } = await import('../lib/mailer.js')
+    const { config } = await import('../lib/config.js')
+    const memory = mailer as unknown as { sent: Array<{ to: string }> }
+    const hotelId = `${PREFIX}-hotel-dgap-agent`
+    const generic = 'generic-ops@example.test'
+    const recipients = ['dgap-ops-a@example.test', 'dgap-ops-b@example.test']
+    const originalEmails = [...config.INTEGRATION_ALERT_EMAILS]
+    const before = memory.sent.length
+    await prisma.hotel.create({ data: { id: hotelId, tenantId: TENANT, name: hotelId, totalRooms: 50 } })
+    config.INTEGRATION_ALERT_EMAILS.splice(0, config.INTEGRATION_ALERT_EMAILS.length, generic)
+    config.DGAP_SETTINGS.push({ tenantId: TENANT, hotelId, emails: recipients, individualPricing: false })
+    try {
+      await recordIntegrationRunService({
+        tenantId: TENANT,
+        hotelId,
+        integrationKeyId: null,
+        kind: 'agent-report',
+        status: 'FAILED',
+      }, { notifier: { webhookUrl: '' }, awaitNotify: true })
+      expect(memory.sent.slice(before).map((m) => m.to)).toEqual(recipients)
+    } finally {
+      config.INTEGRATION_ALERT_EMAILS.splice(0, config.INTEGRATION_ALERT_EMAILS.length, ...originalEmails)
+      config.DGAP_SETTINGS = config.DGAP_SETTINGS.filter((setting) => setting.hotelId !== hotelId)
+      await prisma.hotel.deleteMany({ where: { id: hotelId } })
+    }
+  })
+
   it('DGAPの未ログオンを施設別の二宛先に一度だけ通知し復旧時は監視だけ解決', async () => {
     const { recordIntegrationRunService } = await import('../services/integrationRunService.js')
     const { MemoryMailer } = await import('../lib/mailer.js')

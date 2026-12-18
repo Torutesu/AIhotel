@@ -4,6 +4,7 @@ import { config } from '../lib/config.js'
 import { prisma } from '../lib/prisma.js'
 import { ApiError, ConflictError, NotFoundError } from '../middlewares/errorHandler.js'
 import type { SiteControllerCaptureInput } from '../lib/validators.js'
+import { lockIntegrationAlertWrite } from './integrationRunService.js'
 
 export async function importSiteControllerCapture(input: SiteControllerCaptureInput) {
   if (Date.parse(input.capturedAt) > Date.now() + 300000) throw new ApiError(400, '取得日時が未来です')
@@ -31,6 +32,8 @@ export async function importSiteControllerCapture(input: SiteControllerCaptureIn
   const hash = createHash('sha256').update(JSON.stringify({ ...canonical, rows: [...input.rows].sort((a, b) => a.date.localeCompare(b.date)) })).digest('hex')
   return prisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT id FROM "Hotel" WHERE id = ${input.hotelId} FOR UPDATE`
+    // 監視が古い鮮度でアラートを開かないよう、確定と判定を同じ鍵で直列化する
+    await lockIntegrationAlertWrite(tx, input.hotelId)
     const hotel = await tx.hotel.findFirst({ where: { id: input.hotelId, isActive: true }, select: { tenantId: true, scRateGroupCode: true, name: true } })
     if (!hotel) throw new NotFoundError('ホテル')
     if (binding && (hotel.tenantId !== binding.tenantId || hotel.name !== binding.facilityName || hotel.scRateGroupCode !== binding.rateGroupCode)) {

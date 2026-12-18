@@ -80,11 +80,22 @@ export interface RunServiceDeps {
 
 type AlertDb = Prisma.TransactionClient | typeof prisma
 
-async function lockIntegrationAlertWrite(tx: Prisma.TransactionClient, hotelId: string): Promise<void> {
+export async function lockIntegrationAlertWrite(tx: Prisma.TransactionClient, hotelId: string): Promise<void> {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('integration-alert-write'), hashtext(${hotelId}))`
 }
 
-async function openIntegrationAlertTx(
+/** ホテル単位で、受信・監視の判定・アラート開閉を1つのトランザクションに入れて直列化する */
+export async function withIntegrationAlertWrite<T>(
+  hotelId: string,
+  fn: (tx: Prisma.TransactionClient) => Promise<T>
+): Promise<T> {
+  return prisma.$transaction(async (tx) => {
+    await lockIntegrationAlertWrite(tx, hotelId)
+    return fn(tx)
+  })
+}
+
+export async function openIntegrationAlertTx(
   tx: Prisma.TransactionClient,
   hotel: { id: string; tenantId: string },
   ruleKey: string,
@@ -132,7 +143,7 @@ export async function openIntegrationAlert(
   })
 }
 
-async function resolveIntegrationAlertsTx(
+export async function resolveIntegrationAlertsTx(
   tx: Prisma.TransactionClient,
   hotelId: string,
   ruleKey: string | { startsWith: string }
@@ -154,14 +165,14 @@ export async function resolveIntegrationAlerts(
   })
 }
 
-async function sendNotice(hotelId: string, title: string, message: string, deps: RunServiceDeps) {
+async function sendNotice(hotelId: string, title: string, message: string, deps: RunServiceDeps, useDgapDelivery = false) {
   const hotel = await prisma.hotel.findUnique({
     where: { id: hotelId },
     select: { tenantId: true, name: true, tenant: { select: { name: true } } },
   })
   if (!hotel) return
   const dgap = config.DGAP_SETTINGS.find(x => x.hotelId === hotelId && x.tenantId === hotel.tenantId)
-  const delivery = title.startsWith('DGAP') ? {
+  const delivery = useDgapDelivery ? {
     ...deps.notifier, mailer: deps.notifier?.mailer ?? dgapMailer, emails: deps.notifier?.emails ?? [...new Set(dgap?.emails ?? [])], webhookUrl: '',
   } : deps.notifier
   const task = notifyIntegrationIssue({ hotelName: hotel.name, tenantName: hotel.tenant.name, title, message }, delivery)
@@ -240,10 +251,10 @@ export async function recordIntegrationRunService(
       alertCreated,
       staleResolved: 0,
       failedResolved: 0,
-      notice: alertCreated ? { title, message: alertMessage } : null,
+      notice: alertCreated ? { title, message: alertMessage, useDgapDelivery: input.kind === 'agent-report' || input.kind === 'dgap-logon' } : null,
     }
   })
-  if (outcome.notice) await sendNotice(input.hotelId, outcome.notice.title, outcome.notice.message, deps)
+  if (outcome.notice) await sendNotice(input.hotelId, outcome.notice.title, outcome.notice.message, deps, outcome.notice.useDgapDelivery)
   const { notice: _notice, ...result } = outcome
   return result
 }
@@ -365,7 +376,7 @@ export async function getIntegrationRunsService(
  */
 export async function checkStaleIntegrationsService(
   deps: RunServiceDeps = {}
-): Promise<{ checked: number; stale: number; notified: number; resolved: number }> {
+): Promise<{ checked: number; stale: number; notified: number; resolved: number; failed: number }> {
   const now = deps.now ?? new Date()
   const hours = config.INTEGRATION_STALE_HOURS
   const keys = await prisma.integrationKey.findMany({
@@ -384,6 +395,7 @@ export async function checkStaleIntegrationsService(
   let stale = 0
   let notified = 0
   let resolved = 0
+  let failed = 0
   for (const [hotelId, { tenantId, firstKeyCreatedAt }] of hotels) {
     try {
       const outcome = await prisma.$transaction(async (tx) => {
@@ -421,10 +433,11 @@ export async function checkStaleIntegrationsService(
         await sendNotice(hotelId, outcome.title, outcome.message, { ...deps, awaitNotify: true })
       }
     } catch (error) {
+      failed += 1
       logger.error({ err: error, hotelId }, '受信の監視に失敗しました')
     }
   }
-  return { checked: hotels.size, stale, notified, resolved }
+  return { checked: hotels.size, stale, notified, resolved, failed }
 }
 
 /** 保持期間の削除を1クエリに閉じ込める件数。導入後の最初の削除でも長時間ロックしないようにする */
