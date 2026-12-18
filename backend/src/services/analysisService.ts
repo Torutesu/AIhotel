@@ -577,7 +577,10 @@ export async function getDailyPerformanceService(hotelId: string, year: number, 
     loadOnHandRevenue(hotelId, start > today ? start : today, end, hotel.compCountsAsSold),
   ])
 
-  const actualByDate = new Map(actuals.map((a) => [a.date.getTime(), a]))
+  // 部屋タイプ別の取り込みが外部キー用に作る親行・イベントやメモだけの行は、実績値が入るまで実績日として扱わない
+  const hasPerformance = (a: (typeof actuals)[number]) =>
+    a.soldRooms != null || a.totalRevenue != null || a.occupancy != null || a.adr != null || a.revPar != null
+  const actualByDate = new Map(actuals.filter(hasPerformance).map((a) => [a.date.getTime(), a]))
   const recByDate = new Map(recommendations.map((r) => [r.date.getTime(), r]))
 
   const days = context.days.map((day, index) => {

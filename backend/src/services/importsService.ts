@@ -1,6 +1,8 @@
+import type { Prisma } from '@prisma/client'
 import { prisma } from '../lib/prisma.js'
+import { todayJst } from '../lib/date.js'
 import { commitImport, loadImportHotel, rejectRows, RowErrors, toDate, type ImportSummary, type RowError } from './imports/importKit.js'
-import type { ImportDailyDataInput } from '../lib/validators.js'
+import type { ImportDailyDataInput, ImportDailyRoomDataInput } from '../lib/validators.js'
 import { loadRoomClosures, sellableRooms } from './capacity.js'
 
 // 日次実績の取り込み（#82）。PMS 連携（Phase 4、#6 / #18）ができるまでのつなぎ。
@@ -79,6 +81,231 @@ export async function importDailyDataService(input: ImportDailyDataInput): Promi
           create: { hotelId: hotel.id, tenantId: hotel.tenantId, date: dates[index], ...values },
         })
       }
+    },
+  })
+}
+
+type DailyRoomImportRow = ImportDailyRoomDataInput['rows'][number]
+type RoomTypeForImport = { id: string; code: string; count: number }
+type DailyRoomImportValues = {
+  priceRank?: number | null
+  price1P?: number | null
+  price2P?: number | null
+  price3P?: number | null
+  soldRooms?: number | null
+  revenue?: number | null
+}
+
+/**
+ * upsert に渡す変更項目。販売室数と室料売上は片方だけが送られたときも、既存値で補って2項目そろえて更新する。
+ * この2項目は組合せに意味があるため、同時実行の取り込みで列ごとに継ぎ接ぎになる（例: 片方の取り込みが室数を消し、
+ * もう片方が売上を消して両方 null になる）ことを防ぐ。同時実行時は2項目の組で後勝ちになる
+ */
+export function dailyRoomImportValues(
+  row: DailyRoomImportRow,
+  existing?: { soldRooms: number | null; revenue: number | null }
+): DailyRoomImportValues {
+  const values: DailyRoomImportValues = {
+    ...(row.priceRank !== undefined ? { priceRank: row.priceRank } : {}),
+    ...(row.price1P !== undefined ? { price1P: row.price1P } : {}),
+    ...(row.price2P !== undefined ? { price2P: row.price2P } : {}),
+    ...(row.price3P !== undefined ? { price3P: row.price3P } : {}),
+  }
+  if (row.soldRooms !== undefined || row.revenue !== undefined) {
+    values.soldRooms = row.soldRooms !== undefined ? row.soldRooms : existing?.soldRooms ?? null
+    values.revenue = row.revenue !== undefined ? row.revenue : existing?.revenue ?? null
+  }
+  return values
+}
+
+/**
+ * 部屋タイプ別日次実績の検証。部屋タイプの存在と室数は DB の値で見るため、サービスから呼ぶ
+ */
+export function findDailyRoomImportRowErrors(
+  rows: ImportDailyRoomDataInput['rows'],
+  totalRooms: number,
+  roomTypes: RoomTypeForImport[],
+  today: string
+): RowError[] {
+  const errors = new RowErrors()
+  const roomTypeByCode = new Map(roomTypes.map((roomType) => [roomType.code.toUpperCase(), roomType]))
+  const soldRoomsByDate = new Map<string, { total: number; firstIndex: number }>()
+
+  rows.forEach((row, index) => {
+    const code = row.roomTypeCode.toUpperCase()
+    errors.duplicate(index, 'roomTypeCode', `${row.date}:${code}`, `日付 ${row.date}・部屋タイプ ${row.roomTypeCode}`, 'date-room-type')
+    if (row.date > today) errors.add(index, 'date', `日付 ${row.date} は今日 ${today} より後です（実績は今日まで）`)
+    const roomType = roomTypeByCode.get(code)
+    if (!roomType) {
+      errors.add(index, 'roomTypeCode', `部屋タイプのコード ${row.roomTypeCode} は登録されていません`)
+    } else if (row.soldRooms != null && row.soldRooms > roomType.count) {
+      errors.add(index, 'soldRooms', `販売室数 ${row.soldRooms} が部屋タイプ ${roomType.code} の室数 ${roomType.count} を超えています`)
+    }
+    if (row.soldRooms === 0 && row.revenue != null && row.revenue > 0) {
+      errors.add(index, 'revenue', '販売室数が0なのに室料売上があります')
+    }
+    if (row.soldRooms != null) {
+      const current = soldRoomsByDate.get(row.date) ?? { total: 0, firstIndex: index }
+      current.total += row.soldRooms
+      soldRoomsByDate.set(row.date, current)
+    }
+  })
+
+  for (const [date, total] of soldRoomsByDate) {
+    if (total.total > totalRooms) {
+      errors.add(total.firstIndex, 'soldRooms', `日付 ${date} の販売室数の合計 ${total.total} がホテルの客室数 ${totalRooms} を超えています`)
+    }
+  }
+  return errors.list
+}
+
+export type ImportDailyRoomDataResult = ImportSummary & { roomTypes: number }
+
+type ExistingDailyRoomImportRow = {
+  roomTypeId: string
+  soldRooms: number | null
+  revenue: number | null
+  dailyData: { date: Date }
+}
+type PlannedDailyRoomImportRow = { row: DailyRoomImportRow; index: number; date: Date; roomTypeId: string }
+
+const dailyRoomKeyOf = (date: Date, roomTypeId: string) => `${date.toISOString().slice(0, 10)}:${roomTypeId}`
+
+/** 部屋タイプと保存済み実績を同じ時点の値として検証し、書き込み対象へ正規化する */
+function planDailyRoomImport(params: {
+  inputRows: ImportDailyRoomDataInput['rows']
+  roomTypes: RoomTypeForImport[]
+  existingRows: ExistingDailyRoomImportRow[]
+  totalRooms: number
+  today: string
+}): {
+  errors: RowError[]
+  rows: PlannedDailyRoomImportRow[]
+  existingByKey: Map<string, ExistingDailyRoomImportRow>
+  existingCount: number
+} {
+  const { inputRows, roomTypes, existingRows, totalRooms, today } = params
+  const errors = findDailyRoomImportRowErrors(inputRows, totalRooms, roomTypes, today)
+  const roomTypeByCode = new Map(roomTypes.map((roomType) => [roomType.code.toUpperCase(), roomType]))
+  const rows = inputRows.map((row, index) => ({
+    row,
+    index,
+    date: toDate(row.date),
+    roomTypeId: roomTypeByCode.get(row.roomTypeCode.toUpperCase())?.id as string,
+  }))
+
+  // optional 項目の「送らなければ残す」を決めるため、同じキーの既存の値を読む。
+  // 室数の上限は部屋タイプごとではなく日付の合計で見るので、対象日の保存済みの行はほかの部屋タイプも読む
+  const existingByKey = new Map(
+    existingRows.map((existing) => [dailyRoomKeyOf(existing.dailyData.date, existing.roomTypeId), existing])
+  )
+
+  // optional 項目は「送らなければ残す」ため、送った値だけでなく保存後の組合せでも矛盾を見る。
+  // 例: 既存が soldRooms=10/revenue=100000 のとき soldRooms=0 だけを直すと、0室なのに売上が残る
+  const mergedErrors = new RowErrors()
+  for (const { row, index, date, roomTypeId } of rows) {
+    const existing = existingByKey.get(dailyRoomKeyOf(date, roomTypeId))
+    const soldRooms = row.soldRooms !== undefined ? row.soldRooms : existing?.soldRooms
+    const revenue = row.revenue !== undefined ? row.revenue : existing?.revenue
+    if (soldRooms == null && revenue == null) {
+      mergedErrors.add(index, 'soldRooms', '販売室数・室料売上のどちらかは入力してください')
+    }
+    if (soldRooms === 0 && revenue != null && revenue > 0) {
+      mergedErrors.add(index, 'revenue', '販売室数が0なのに室料売上があります')
+    }
+  }
+  // 既存の値に今回の差分を足した、取り込み後の日付ごとの合計で確かめる。
+  // 1部屋タイプだけの修正でも、保存済みのほかの部屋タイプを数え漏らさないようにする
+  const soldByDate = new Map<string, number>()
+  for (const existing of existingRows) {
+    const dateKey = existing.dailyData.date.toISOString().slice(0, 10)
+    soldByDate.set(dateKey, (soldByDate.get(dateKey) ?? 0) + (existing.soldRooms ?? 0))
+  }
+  for (const { row, date, roomTypeId } of rows) {
+    const key = dailyRoomKeyOf(date, roomTypeId)
+    const beforeRooms = existingByKey.get(key)?.soldRooms ?? null
+    const afterRooms = row.soldRooms !== undefined ? row.soldRooms : beforeRooms
+    const dateKey = date.toISOString().slice(0, 10)
+    soldByDate.set(dateKey, (soldByDate.get(dateKey) ?? 0) + (afterRooms ?? 0) - (beforeRooms ?? 0))
+  }
+  for (const [date, total] of soldByDate) {
+    if (total > totalRooms) {
+      const first = rows.find((r) => r.row.date === date)
+      if (first) mergedErrors.add(first.index, 'soldRooms', `日付 ${date} の販売室数の合計 ${total} がホテルの客室数 ${totalRooms} を超えています`)
+    }
+  }
+
+  return {
+    errors: [...errors, ...mergedErrors.list],
+    rows,
+    existingByKey,
+    existingCount: rows.filter(({ date, roomTypeId }) => existingByKey.has(dailyRoomKeyOf(date, roomTypeId))).length,
+  }
+}
+
+async function loadDailyRoomImportPlan(
+  db: Prisma.TransactionClient | typeof prisma,
+  hotel: { id: string; tenantId: string; totalRooms: number },
+  input: ImportDailyRoomDataInput,
+  today: string
+) {
+  const roomTypes = await db.roomType.findMany({
+    where: { tenantId: hotel.tenantId, hotelId: hotel.id },
+    select: { id: true, code: true, count: true },
+  })
+  const inputDates = [...new Set(input.rows.map((row) => toDate(row.date)))]
+  const existingRows = await db.dailyRoomData.findMany({
+    where: {
+      tenantId: hotel.tenantId,
+      dailyData: { hotelId: hotel.id, date: { in: inputDates } },
+    },
+    select: { roomTypeId: true, soldRooms: true, revenue: true, dailyData: { select: { date: true } } },
+  })
+  return planDailyRoomImport({ inputRows: input.rows, roomTypes, existingRows, totalRooms: hotel.totalRooms, today })
+}
+
+/** 同じホテルの部屋タイプ別実績取り込みを直列化する鍵 */
+async function lockDailyRoomImport(tx: Prisma.TransactionClient, hotelId: string): Promise<void> {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('daily-room-data-write'), hashtext(${hotelId}))`
+}
+
+/**
+ * 部屋タイプ別の日次実績を取り込む（R-4-4）。
+ * 親の日次実績（DailyData）が無い日は、実績値を入れずに親行だけ作る（部屋タイプの行の外部キー用）。
+ * 既存の日次実績・イベント情報・メモは上書きしない。optional の項目は、送らなければ既存の値を残し、null を送れば消す
+ */
+export async function importDailyRoomDataService(input: ImportDailyRoomDataInput): Promise<ImportDailyRoomDataResult> {
+  const hotel = await loadImportHotel(input.hotelId)
+  const today = todayJst().toISOString().slice(0, 10)
+  const preliminary = await loadDailyRoomImportPlan(prisma, hotel, input, today)
+  rejectRows(preliminary.errors)
+
+  return commitImport({
+    hotel,
+    dryRun: input.dryRun,
+    dates: input.rows.map((row) => row.date),
+    extra: { roomTypes: new Set(input.rows.map((row) => row.roomTypeCode.toUpperCase())).size },
+    existing: preliminary.existingCount,
+    write: async (tx) => {
+      // 検証で読んだ部屋タイプ・既存実績が書き込みまでに変わらないように、同じホテルの取り込みを直列化する
+      await lockDailyRoomImport(tx, hotel.id)
+      const lockedPlan = await loadDailyRoomImportPlan(tx, hotel, input, today)
+      rejectRows(lockedPlan.errors)
+      for (const { row, date, roomTypeId } of lockedPlan.rows) {
+        const dailyData = await tx.dailyData.upsert({
+          where: { hotelId_date: { hotelId: hotel.id, date } },
+          // 実績の合計・イベント情報・メモはここでは上書きしない（部屋タイプの内訳だけを取り込む）
+          update: {},
+          create: { tenantId: hotel.tenantId, hotelId: hotel.id, date },
+        })
+        const values = dailyRoomImportValues(row, lockedPlan.existingByKey.get(dailyRoomKeyOf(date, roomTypeId)))
+        await tx.dailyRoomData.upsert({
+          where: { dailyDataId_roomTypeId: { dailyDataId: dailyData.id, roomTypeId } },
+          update: values,
+          create: { tenantId: hotel.tenantId, dailyDataId: dailyData.id, roomTypeId, ...values },
+        })
+      }
+      return { existing: lockedPlan.existingCount }
     },
   })
 }

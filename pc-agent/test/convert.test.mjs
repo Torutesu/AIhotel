@@ -82,7 +82,7 @@ test('読めない値は行番号と項目だけを返す（値は出さない�
 
 test('対応表に無い値は default が無ければエラー', () => {
   const t = toTable(parseCsv('受付日,到着日,泊数,室数,区分\n2026/12/01,2026/12/02,1,1,XX\n'), 1)
-  const { errors } = convertRows(t, { bookedDate: '受付日', checkInDate: '到着日', nights: '泊数', rooms: '室数', usage: { column: '区分', map: { HU: 'HOUSE_USE' } } }, fields)
+  const { errors } = convertRows(table, { bookedDate: '受付日', checkInDate: '到着日', nights: '泊数', rooms: '室数', usage: { column: '区分', map: { HU: 'HOUSE_USE' } } }, fields)
   assert.equal(errors[0].field, 'usage')
 })
 
@@ -144,4 +144,93 @@ test('団体種別を保持し、旧設定の既定値でも不明を個人扱�
   ])
   assert.equal(result.errors.length, 1)
   assert.equal(result.errors[0].field, 'segment')
+})
+
+
+test('短いOTB行は予約室数を null のまま送る', () => {
+  const shortOtb = {
+    headers: ['宿泊日', '予約室数'],
+    records: [{ cells: ['2026/12/20'], line: 2 }],
+  }
+  const { rows, errors } = convertRows(shortOtb, { stayDate: '宿泊日', roomsBooked: '予約室数' }, DATASETS.otb.fields)
+  assert.deepEqual(errors, [])
+  assert.deepEqual(rows, [{ stayDate: '2026-12-20', roomsBooked: null }])
+})
+
+test('予約の用途列が短く終わって default が無ければエラーにする', () => {
+  const shortReservation = {
+    headers: ['受付日', '到着日', '泊数', '室数', '区分'],
+    records: [{ cells: ['2026/12/01', '2026/12/02', '1', '1'], line: 2 }],
+  }
+  const { rows, errors } = convertRows(
+    shortReservation,
+    { bookedDate: '受付日', checkInDate: '到着日', nights: '泊数', rooms: '室数', usage: { column: '区分', map: { HU: 'HOUSE_USE' } } },
+    DATASETS.reservations.fields
+  )
+  assert.deepEqual(rows, [])
+  assert.equal(errors[0].field, 'usage')
+})
+
+test('部屋タイプ別の実績で未来の日付は送らない', () => {
+  assert.throws(
+    () => buildPayloads([{ date: '2026-12-10', roomTypeCode: 'STD', soldRooms: 10 }], { kind: 'daily-room-data' }, new Date('2026-12-09T00:00:00Z')),
+    /今日（2026-12-09）より後/
+  )
+})
+
+test('部屋タイプ別の実績は1,000行ずつ送り、空の任意項目は null にする', () => {
+  const t = toTable(parseCsv('宿泊日,部屋タイプ,ランク,販売室数\n2026/12/01,STD,,30\n'), 1)
+  const { rows, errors } = convertRows(t, { date: '宿泊日', roomTypeCode: '部屋タイプ', priceRank: 'ランク', soldRooms: '販売室数' }, DATASETS['daily-room-data'].fields, [], true)
+  assert.deepEqual(errors, [])
+  assert.deepEqual(rows, [{ date: '2026-12-01', roomTypeCode: 'STD', priceRank: null, soldRooms: 30 }])
+
+  const many = [
+    ...Array.from({ length: 999 }, () => rows[0]),
+    ...Array.from({ length: 999 }, () => ({ ...rows[0], date: '2026-12-02' })),
+  ]
+  const { payloads } = buildPayloads(many, { kind: 'daily-room-data' }, new Date('2026-12-09T00:00:00Z'))
+  assert.deepEqual(payloads.map((p) => p.rowCount), [999, 999])
+  assert.equal(payloads[0].kind, 'daily-room-data')
+  for (const payload of payloads) {
+    const dates = new Set(/** @type {Array<{ date: string }>} */ (payload.body.rows).map((row) => row.date))
+    assert.equal(dates.size, 1)
+  }
+  assert.throws(
+    () => buildPayloads(Array.from({ length: 1001 }, () => rows[0]), { kind: 'daily-room-data' }, new Date('2026-12-09T00:00:00Z')),
+    /1回に送れる 1000 行を超えています/
+  )
+})
+
+test('部屋タイプ別の実績は行が短く終わった任意列を送らず、末尾カンマは null にする', () => {
+  const table = {
+    headers: ['宿泊日', '部屋タイプ', '販売室数', 'ランク'],
+    records: [
+      { cells: ['2026/12/01', 'STD', '30'], line: 2 },
+      { cells: ['2026/12/01', 'STD', '30', ''], line: 3 },
+    ],
+  }
+  const { rows, errors } = convertRows(table, { date: '宿泊日', roomTypeCode: '部屋タイプ', soldRooms: '販売室数', priceRank: 'ランク' }, DATASETS['daily-room-data'].fields, [], true)
+  assert.deepEqual(errors, [])
+  assert.deepEqual(rows, [
+    { date: '2026-12-01', roomTypeCode: 'STD', soldRooms: 30 },
+    { date: '2026-12-01', roomTypeCode: 'STD', soldRooms: 30, priceRank: null },
+  ])
+  assert.equal(Object.hasOwn(rows[0], 'priceRank'), false)
+
+  const objectMapped = convertRows(table, { date: '宿泊日', roomTypeCode: '部屋タイプ', soldRooms: '販売室数', priceRank: { column: 'ランク' } }, DATASETS['daily-room-data'].fields, [], true)
+  assert.equal(Object.hasOwn(objectMapped.rows[0], 'priceRank'), false)
+  assert.equal(objectMapped.rows[1].priceRank, null)
+})
+
+test('部屋タイプ別の実績は料金だけを消す修正を送れる', () => {
+  const { payloads } = buildPayloads([{ date: '2026-12-01', roomTypeCode: 'STD', priceRank: null }], { kind: 'daily-room-data' }, new Date('2026-12-09T00:00:00Z'))
+  assert.equal(payloads.length, 1)
+  assert.deepEqual(payloads[0].body.rows, [{ date: '2026-12-01', roomTypeCode: 'STD', priceRank: null }])
+})
+
+test('部屋タイプ別の実績は実績項目が1つも無い行を送らない', () => {
+  assert.throws(
+    () => buildPayloads([{ date: '2026-12-01', roomTypeCode: 'STD' }], { kind: 'daily-room-data' }, new Date('2026-12-09T00:00:00Z')),
+    /どれも無い行が 1 件/
+  )
 })

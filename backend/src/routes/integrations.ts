@@ -8,6 +8,7 @@ import { authenticateIntegrationKey, bindHotelFromIntegrationKey } from '../midd
 import { validate } from '../middlewares/validate.js'
 import {
   importDailyDataSchema,
+  importDailyRoomDataSchema,
   importOtbSchema,
   importReservationsSchema,
   importRoomClosuresSchema,
@@ -19,7 +20,7 @@ import {
 } from '../lib/validators.js'
 import { importOtaPromotions } from '../controllers/otaPromotionsController.js'
 import { importRoomClosures } from '../controllers/roomClosuresController.js'
-import { importBookingCurve, importCompetitorPrices, importDailyData, importOtb, importReservations } from '../controllers/importsController.js'
+import { importBookingCurve, importCompetitorPrices, importDailyData, importDailyRoomData, importOtb, importReservations } from '../controllers/importsController.js'
 import { getIntegrationStatus, reportIntegrationRun } from '../controllers/integrationKeysController.js'
 import { recordIntegrationRun } from '../middlewares/integrationRunRecorder.js'
 
@@ -71,6 +72,16 @@ integrationsRouter.post(
   bindHotelFromIntegrationKey,
   validate(importDailyDataSchema),
   importDailyData
+)
+
+// POST /api/v1/integrations/imports/daily-room-data — 部屋タイプ別の日次実績（R-4-4）
+integrationsRouter.post(
+  '/imports/daily-room-data',
+  recordIntegrationRun('daily-room-data'),
+  jsonBody,
+  bindHotelFromIntegrationKey,
+  validate(importDailyRoomDataSchema),
+  importDailyRoomData
 )
 
 // POST /api/v1/integrations/imports/room-closures — PMS の故障部屋（販売停止 — P1-3）

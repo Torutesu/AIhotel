@@ -155,6 +155,19 @@ describe('aggregateSegmentCurves（チャネル・部屋タイプごとの月の
     expect(at(0).lastYear).toBeNull()
     expect(segments.find((s) => s.key === '公式')).toMatchObject({ roomNights: 1 })
   })
+
+  it('室料の無い予約を revenueRoomNights の分母に入れない', async () => {
+    const { aggregateSegmentCurves } = await import('./reservationAnalysis.js')
+    const d = (s: string) => new Date(`${s}T00:00:00Z`)
+    const row = (revenue: number | null) => ({
+      bookedDate: d('2026-11-01'), checkInDate: d('2026-12-10'), nights: 1, rooms: 1, guests: 2, revenue, cancelledDate: null, channel: '楽天',
+    })
+    const { segments } = aggregateSegmentCurves(
+      { rows: [row(10000), row(null)], lastYearRows: [], start: d('2026-12-01'), end: d('2027-01-01') },
+      (r) => r.channel
+    )
+    expect(segments[0]).toMatchObject({ roomNights: 2, revenue: 10000, revenueRoomNights: 1 })
+  })
 })
 
 describe('aggregateStayDateBreakdowns（宿泊日の団体・部屋タイプ別）', () => {

@@ -899,6 +899,8 @@ export interface SegmentCurves {
     key: string
     roomNights: number
     revenue: number | null
+    /** 室料の分かる予約の室泊（ADRの分母） */
+    revenueRoomNights: number
     curve: Array<{ lead: number; rooms: number; lastYear: number | null }>
   }>
 }
@@ -1004,6 +1006,18 @@ export interface IntegrationKeySummary {
   createdAt: string
 }
 
+/** 部屋タイプ別の日次実績の取り込み行（R-4-4）。optional の項目は、送らなければ既存の値を残し、null を送れば消す */
+export interface DailyRoomDataImportRow {
+  date: string
+  roomTypeCode: string
+  priceRank?: number | null
+  price1P?: number | null
+  price2P?: number | null
+  price3P?: number | null
+  soldRooms?: number | null
+  revenue?: number | null
+}
+
 export type IntegrationRunStatus = "SUCCEEDED" | "FAILED" | "ABORTED"
 export type IntegrationIngestKind = "reservations" | "otb" | "daily-data"
 
@@ -1018,7 +1032,7 @@ export interface IntegrationRunsView {
   hasActiveKey: boolean
   runs: Array<{
     id: string
-    kind: IntegrationIngestKind | "site-controller-rates" | "reservation-stage" | "recompute" | "room-closures" | "groups" | "ota-promotions" | "competitor-prices" | "booking-curve" | "agent-report"
+    kind: IntegrationIngestKind | "site-controller-rates" | "reservation-stage" | "recompute" | "room-closures" | "groups" | "ota-promotions" | "competitor-prices" | "booking-curve" | "daily-room-data" | "dgap-logon" | "agent-report"
     status: IntegrationRunStatus
     dryRun: boolean
     rowCount: number | null

@@ -75,17 +75,33 @@ export const DATASETS = {
       availableRooms: { type: 'int', min: 0, nullable: true },
     },
   },
+  'daily-room-data': {
+    label: '部屋タイプ別の日次実績',
+    path: '/api/v1/integrations/imports/daily-room-data',
+    order: 3,
+    maxRows: 1000,
+    fields: {
+      date: { type: 'date', required: true },
+      roomTypeCode: { type: 'string', required: true, maxLength: 50 },
+      priceRank: { type: 'int', min: 1, max: 100, nullable: true },
+      price1P: { type: 'int', min: 0, nullable: true },
+      price2P: { type: 'int', min: 0, nullable: true },
+      price3P: { type: 'int', min: 0, nullable: true },
+      soldRooms: { type: 'int', min: 0, nullable: true },
+      revenue: { type: 'number', min: 0, nullable: true },
+    },
+  },
   reservations: {
     label: '予約明細',
     path: '/api/v1/integrations/imports/reservations',
-    order: 3,
+    order: 4,
     maxRows: 10000,
     fields: RESERVATION_FIELDS,
   },
   otb: {
     label: 'その時点の予約数（OTB）',
     path: '/api/v1/integrations/imports/otb',
-    order: 4,
+    order: 5,
     maxRows: 1000,
     fields: {
       stayDate: { type: 'date', required: true },
@@ -96,7 +112,7 @@ export const DATASETS = {
   groups: {
     label: '団体',
     path: '/api/v1/integrations/imports/groups',
-    order: 5,
+    order: 6,
     maxRows: 2000,
     fields: {
       code: { type: 'string', required: true, maxLength: 100 },
@@ -115,7 +131,7 @@ export const DATASETS = {
   'booking-curve': {
     label: '過去の予約積上',
     path: '/api/v1/integrations/imports/booking-curve',
-    order: 6,
+    order: 7,
     maxRows: 5000,
     fields: {
       stayDate: { type: 'date', required: true },
@@ -127,7 +143,7 @@ export const DATASETS = {
   'competitor-prices': {
     label: '競合価格',
     path: '/api/v1/integrations/imports/competitor-prices',
-    order: 7,
+    order: 8,
     maxRows: 5000,
     fields: {
       competitorName: { type: 'string', required: true, maxLength: 200 },
@@ -153,6 +169,35 @@ export const RESERVATION_RANGE_DAYS = 61
 function chunk(list, size) {
   const out = []
   for (let i = 0; i < list.length; i += size) out.push(list.slice(i, i + size))
+  return out
+}
+
+/**
+ * 同じ宿泊日を別の送信に分けない。部屋タイプ別の実績は、サーバーが保存済みを含めた日付合計で室数を検証するため、
+ * 1日の修正が別々に届くと増やす側だけ先に確かめられてしまう
+ * @param {Record<string, unknown>[]} rows @param {number} size @param {string} label
+ */
+function chunkByDate(rows, size, label) {
+  /** @type {Map<string, Record<string, unknown>[]>} */
+  const groups = new Map()
+  for (const row of rows) {
+    const date = /** @type {string} */ (row.date)
+    const group = groups.get(date) ?? []
+    group.push(row)
+    groups.set(date, group)
+    if (group.length > size) throw new Error(`${label}の ${date} は ${group.length} 行あり、1回に送れる ${size} 行を超えています`)
+  }
+  const out = []
+  /** @type {Record<string, unknown>[]} */
+  let current = []
+  for (const group of groups.values()) {
+    if (current.length + group.length > size) {
+      out.push(current)
+      current = []
+    }
+    current.push(...group)
+  }
+  if (current.length > 0) out.push(current)
   return out
 }
 
@@ -247,6 +292,13 @@ export function buildPayloads(rows, opts, now = new Date()) {
 
   if (rows.length === 0) return { payloads: [], warnings: [`${def.label}の送る行がありません`] }
 
+  if (opts.kind === 'daily-room-data') {
+    const future = rows.filter((r) => /** @type {string} */ (r.date) > today)
+    if (future.length > 0) throw new Error(`日付が今日（${today}）より後の部屋タイプ別実績が ${future.length} 件あります。PC の日付か CSV の列を確かめてください`)
+    const sameDay = rows.filter((r) => /** @type {string} */ (r.date) === today)
+    if (sameDay.length > 0) warnings.push(`当日の部屋タイプ別実績 ${sameDay.length} 件があります（前日までの実績を送る想定です）`)
+  }
+
   if (opts.kind === 'daily-data') {
     const future = rows.filter((r) => /** @type {string} */ (r.date) >= today)
     if (future.length > 0) warnings.push(`今日以降の日付の実績 ${future.length} 件があります（前日までの実績を送る想定です）`)
@@ -255,8 +307,17 @@ export function buildPayloads(rows, opts, now = new Date()) {
   /** @type {Record<string, unknown>} */
   const extra = {}
   if (opts.kind === 'otb') extra.capturedDate = opts.capturedDate ?? today
+  const parts = opts.kind === 'daily-room-data' ? chunkByDate(rows, def.maxRows, def.label) : chunk(rows, def.maxRows)
+
+  if (opts.kind === 'daily-room-data') {
+    const metrics = ['priceRank', 'price1P', 'price2P', 'price3P', 'soldRooms', 'revenue']
+    // 列があって空なら null（消す）の修正なので、項目が row に載っているかで見る。
+    // 新規行として実績が足りるかは、保存済みの値を見られるサーバー側で判定する
+    const empty = rows.filter((row) => !metrics.some((key) => key in row))
+    if (empty.length > 0) throw new Error(`部屋タイプ別の実績で、料金ランク・人数別料金・販売室数・室料売上のどれも無い行が ${empty.length} 件あります`)
+  }
   return {
-    payloads: chunk(rows, def.maxRows).map((part, i, all) => ({
+    payloads: parts.map((part, i, all) => ({
       kind: opts.kind,
       body: { ...extra, rows: part },
       rowCount: part.length,

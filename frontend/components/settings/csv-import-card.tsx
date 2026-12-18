@@ -89,7 +89,7 @@ export function CsvImportCard<Row>({
 
   const [checking, setChecking] = useState(false)
   const [importing, setImporting] = useState(false)
-  const [preview, setPreview] = useState<(ImportSummary & { fileName: string; rows: Row[] }) | null>(null)
+  const [preview, setPreview] = useState<(ImportSummary & { fileName: string; rows: Row[]; hotelId: string }) | null>(null)
   const [errors, setErrors] = useState<CsvParseError[]>([])
 
   const reset = () => {
@@ -136,7 +136,7 @@ export function CsvImportCard<Row>({
     setChecking(true)
     try {
       const result = await submit(hotelId, parsed.rows, true)
-      setPreview({ fileName: file.name, rows: parsed.rows, ...result })
+      setPreview({ fileName: file.name, rows: parsed.rows, hotelId, ...result })
     } catch (err) {
       if (err instanceof ApiClientError && err.fieldErrors.length > 0) {
         setErrors(toCsvErrors(err.fieldErrors))
@@ -149,10 +149,11 @@ export function CsvImportCard<Row>({
   }
 
   const handleImport = async () => {
-    if (!hotelId || !preview) return
+    // 確認したホテルと違うホテルへ書き込まない。切り替え後に古い確認画面が残っていても、確認したホテルにだけ送る
+    if (!hotelId || !preview || preview.hotelId !== hotelId) return
     setImporting(true)
     try {
-      const result = await submit(hotelId, preview.rows, false)
+      const result = await submit(preview.hotelId, preview.rows, false)
       toast.success(`${preview.rows.length}行を取り込みました`, {
         description: `${describe ? describe(result, "done") : `新規 ${result.created}${unit}・更新 ${result.updated}${unit}`}（${result.startDate} 〜 ${result.endDate}）`,
       })
@@ -169,6 +170,8 @@ export function CsvImportCard<Row>({
       setImporting(false)
     }
   }
+
+  const visiblePreview = preview && preview.hotelId === hotelId ? preview : null
 
   return (
     <Card>
@@ -223,13 +226,13 @@ export function CsvImportCard<Row>({
               </div>
             )}
 
-            {preview && (
+            {visiblePreview && (
               <div className="space-y-3 rounded-lg border p-3 text-sm">
                 <p>
-                  <span className="font-medium">{preview.fileName}</span>：{preview.rows.length}行（{preview.startDate} 〜 {preview.endDate}）
+                  <span className="font-medium">{visiblePreview.fileName}</span>：{visiblePreview.rows.length}行（{visiblePreview.startDate} 〜 {visiblePreview.endDate}）
                 </p>
                 <p className="text-muted-foreground">
-                  {describe ? describe(preview, "preview") : `新規 ${preview.created}${unit}・既存のデータを上書き ${preview.updated}${unit}`}
+                  {describe ? describe(visiblePreview, "preview") : `新規 ${visiblePreview.created}${unit}・既存のデータを上書き ${visiblePreview.updated}${unit}`}
                 </p>
                 <div className="flex gap-2">
                   <Button size="sm" className="gap-2" disabled={importing} onClick={() => void handleImport()}>

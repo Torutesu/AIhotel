@@ -452,6 +452,30 @@ export const importDailyDataSchema = z.object({
     .max(MAX_IMPORT_ROWS, `1回に取り込めるのは${MAX_IMPORT_ROWS}行までです`),
 })
 
+// 部屋タイプ別の日次実績（DailyRoomData — R-4-4）。1行は「宿泊日 × 部屋タイプ」。
+// 新規の行は販売室数・室料売上のどちらかが入っていること（既存の実績がある行は料金だけの修正も可）。
+// optional の項目は、送らなければ既存の値を残し、null を送れば消す
+const nullableImportInt = z.number().int('整数で入力してください').min(0, '0以上で入力してください').nullable().optional()
+export const importDailyRoomDataSchema = z.object({
+  hotelId: entityIdSchema,
+  dryRun: z.boolean().optional(),
+  rows: z
+    .array(
+      z.object({
+        date: importDateSchema,
+        roomTypeCode: z.string().trim().min(1, '部屋タイプのコードは必須です').max(50, '部屋タイプのコードは50文字以内で入力してください'),
+        priceRank: z.number().int('料金ランクは整数で入力してください').min(1, '料金ランクは1以上で入力してください').max(MAX_PRICE_RANKS, `料金ランクは最大${MAX_PRICE_RANKS}段階です`).nullable().optional(),
+        price1P: nullableImportInt,
+        price2P: nullableImportInt,
+        price3P: nullableImportInt,
+        soldRooms: nullableImportInt,
+        revenue: z.number().min(0, '室料売上は0以上で入力してください').nullable().optional(),
+      }).strict()
+    )
+    .min(1, '取り込む行がありません')
+    .max(MAX_IMPORT_ROWS, `1回に取り込めるのは${MAX_IMPORT_ROWS}行までです`),
+}).strict()
+
 // 日の区分の手動指定（休前日・休日・平日）。dayClass を null にすると指定を外して自動に戻す
 export const setDayClassSchema = z.object({
   hotelId: entityIdSchema,
@@ -1406,6 +1430,7 @@ export type ChangePasswordInput = z.infer<typeof changePasswordSchema>
 export type AuditLogQuery = z.infer<typeof auditLogQuerySchema>
 export type PlatformAuditLogQuery = z.infer<typeof platformAuditLogQuerySchema>
 export type ImportDailyDataInput = z.infer<typeof importDailyDataSchema>
+export type ImportDailyRoomDataInput = z.infer<typeof importDailyRoomDataSchema>
 export type SetDayClassInput = z.infer<typeof setDayClassSchema>
 export type DayClassesQuery = z.infer<typeof dayClassesQuerySchema>
 export type CreateRoomClosureInput = z.infer<typeof createRoomClosureSchema>

@@ -122,7 +122,7 @@ export function toRoomTypeDay<
   const onHand = actualWithValues ? null : (ctx.onHand ?? null)
   const sold = actual?.soldRooms ?? null
   const actualOccupancy = sold != null && count > 0 ? round3(sold / count) : null
-  const actualAdr = sold != null && sold > 0 && actual?.revenue != null ? Math.round(actual.revenue / sold) : null
+  const actualAdr = sold != null && sold > 0 && actualWithValues?.revenue != null ? Math.round(actualWithValues.revenue / sold) : null
 
   // 配った室数はこのタイプの室数を超えない（稼働率と想定売上で同じ室数を使う）
   const predictedRooms =

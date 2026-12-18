@@ -717,6 +717,7 @@ seed を流し直すと、seed のアカウントの期限は数え直す。
 ### Imports（実績の取り込み） (`backend/src/routes/imports.ts`)
 
 - `POST /api/v1/imports/daily-data` - 日次実績の一括取り込み（**MANAGER以上**、1,000行まで、`dryRun` 対応。1行でも不正なら何も書き込まない — #82）
+- `POST /api/v1/imports/daily-room-data` - 部屋タイプ別の日次実績の一括取り込み（**MANAGER以上**、1,000行まで、`dryRun` 対応。新規行は販売室数または室料売上が必須。料金などの任意項目は送らなければ既存値を残し、`null` で消す — R-4-4）
 - `POST /api/v1/imports/competitor-prices` - 競合価格の一括取り込み（**MANAGER以上**、5,000行まで。同じ競合・同じ日は人数ごとの最安値にまとめる — #9）。
   自前の取得（クローラ）もこの API に書き込む。代表値が10%以上動いた日・新たに満室になった日があれば、競合ごとにアラートを作る（#9 段階C）
 - `POST /api/v1/imports/otb` - その時点の予約積上室数（OTB）の取り込み（**MANAGER以上**、1,000行まで — #24 E2）。
@@ -730,6 +731,7 @@ seed を流し直すと、seed のアカウントの期限は数え直す。
 - `POST /api/v1/integrations/imports/reservations` - 予約明細（予約番号で更新。部屋タイプ・個人/団体・団体コード・COMP/ハウスユース・ノーショー・地域）
 - `POST /api/v1/integrations/imports/otb` - その時点の予約室数（`roomsBooked: null` は「データ無し」として書かない — P2-3）
 - `POST /api/v1/integrations/imports/daily-data` - 日次実績
+- `POST /api/v1/integrations/imports/daily-room-data` - 部屋タイプ別の日次実績（新規行は販売室数または室料売上が必須。料金ランク・人数別料金も送れる）
 - `POST /api/v1/integrations/imports/room-closures` - PMS の故障部屋（`replaceFrom`〜`replaceTo` で送らなかった PMS 由来の登録は消す）
 - `POST /api/v1/integrations/imports/groups` - PMS の団体（団体コードで更新）
 - `POST /api/v1/integrations/imports/ota-promotions` - OTA 販促（チャネル＋販促番号で更新）と OTA ごとの取得の結果（成功・失敗・パスワードの期限）

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { computeDailyMetrics, findImportRowErrors } from './importsService.js'
+import { computeDailyMetrics, dailyRoomImportValues, findImportRowErrors } from './importsService.js'
 
 describe('computeDailyMetrics（#82）', () => {
   it('客室数から稼働率・ADR・RevPAR を算出する', () => {
@@ -34,5 +34,25 @@ describe('findImportRowErrors（#82）', () => {
 
   it('問題が無ければ空配列', () => {
     expect(findImportRowErrors([{ date: '2026-09-01', soldRooms: 100, totalRevenue: 0 }], 100)).toEqual([])
+  })
+})
+
+describe('dailyRoomImportValues（R-4-4）', () => {
+  it('販売室数・室料売上は片方の修正でも2項目そろえて更新値にする', () => {
+    expect(
+      dailyRoomImportValues(
+        { date: '2026-09-01', roomTypeCode: 'STD', soldRooms: null },
+        { soldRooms: 10, revenue: 100_000 }
+      )
+    ).toEqual({ soldRooms: null, revenue: 100_000 })
+  })
+
+  it('実績の2項目をどちらも送らなければ更新値に入れない', () => {
+    expect(
+      dailyRoomImportValues(
+        { date: '2026-09-01', roomTypeCode: 'STD', priceRank: null },
+        { soldRooms: 10, revenue: 100_000 }
+      )
+    ).toEqual({ priceRank: null })
   })
 })

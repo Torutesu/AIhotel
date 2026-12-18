@@ -86,6 +86,8 @@ interface Metrics {
   revenueRoomNights: number
   roomNights: number
   revenue: number | null
+  /** 室料の分かる予約の室泊（ADRの分母） */
+  revenueRoomNights: number
   adr: number | null
   guestUnitPrice: number | null
   dor: number | null
@@ -105,6 +107,7 @@ function metrics(parts: MonthPart[]): Metrics {
     revenueRoomNights,
     roomNights: sum(parts.map((p) => p.roomNights)),
     revenue: revenue == null ? null : Math.round(revenue),
+    revenueRoomNights,
     adr: revenue != null && revenueRoomNights > 0 ? Math.round(revenue / revenueRoomNights) : null,
     guestUnitPrice: guestNights > 0 ? Math.round(sum(withBoth.map((p) => p.revenue as number)) / guestNights) : null,
     dor: guestRoomNights > 0 ? Math.round((sum(withGuests.map((p) => p.guestNights as number)) / guestRoomNights) * 100) / 100 : null,
@@ -310,6 +313,7 @@ export function aggregateSegmentCurves<R extends ReservationRecord>(
       roomNights: m.roomNights,
       revenueRoomNights: m.revenueRoomNights,
       revenue: m.revenue,
+      revenueRoomNights: m.revenueRoomNights,
       curve: SEGMENT_CURVE_LEADS.map((lead) => ({
         lead,
         rooms: roomsAsOfLead(mine, lead),

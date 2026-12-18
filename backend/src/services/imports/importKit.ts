@@ -2,14 +2,16 @@ import type { Prisma } from '@prisma/client'
 import { prisma } from '../../lib/prisma.js'
 import { BadRequestError, NotFoundError } from '../../middlewares/errorHandler.js'
 
-// 取り込みの共通部品（D-13）。CSV・シートの取り込み（日次実績・OTB・過去の予約積上・競合価格・イベント・新規ホテル）は
+// 取り込みの共通部品（D-13）。CSV・シートの取り込み（日次実績・OTB・過去の予約積上・競合価格など）は
 // どれも同じ流れなので、その流れをここにまとめる:
 //   1. 有効なホテルを読む（無ければ 404）
-//   2. 行を検証する。エラーの field は validate() と同じ "rows.<行の添字>.<項目>"。重複は「n 行目と重複」
+//   2. 行・セルを検証する。rows 形式のエラーの field は validate() と同じ "rows.<行の添字>.<項目>"。重複は「n 行目と重複」
 //   3. エラーが1件でもあれば何も書かずに 400（一部だけ取り込まれた状態を作らない）
 //   4. 既存の件数から作成・上書きの件数と期間をまとめる。dryRun ならここで返す
 //   5. 1トランザクションで書く（数千行の upsert は既定の5秒を超えるので IMPORT_TX_TIMEOUT_MS）
 // 新しい取り込みを足すときはこの部品で書く（取り込み経路ごとに少しずつ違う実装を増やさない）。
+// 日付の行を取り込むものは commitImport まで使う。シートごとの件数を返すものは、
+// ホテル確認・全件失敗・トランザクション上限だけを共用する
 
 export const IMPORT_TX_TIMEOUT_MS = 60_000
 export const NOTHING_IMPORTED = '取り込めない行があります。1行も取り込んでいません'
@@ -50,6 +52,7 @@ export class RowErrors {
     const map = this.seen.get(group) ?? new Map<string, number>()
     this.seen.set(group, map)
     const first = map.get(key)
+    // API の行番号は入力配列の1始まりの行番号。CSV のように見出しがある入力では、クライアントがファイル上の行番号へ直す
     if (first !== undefined) this.add(index, field, `${label} が ${first + 1} 行目と重複しています`)
     else map.set(key, index)
   }
@@ -61,8 +64,8 @@ export class RowErrors {
 }
 
 /** 純関数の検証が返したエラーがあれば、何も書かずに 400 */
-export function rejectRows(errors: RowError[]): void {
-  if (errors.length > 0) throw new BadRequestError(NOTHING_IMPORTED, errors)
+export function rejectRows(errors: RowError[], message = NOTHING_IMPORTED): void {
+  if (errors.length > 0) throw new BadRequestError(message, errors)
 }
 
 export interface ImportSummary {
@@ -79,29 +82,36 @@ export interface ImportSummary {
 export async function commitImport<E extends object>(params: {
   hotel: ImportHotel
   dryRun?: boolean
-  /** 期間に使う日付（YYYY-MM-DD） */
+  /** 期間に使う開始日（YYYY-MM-DD） */
   dates: string[]
+  /** 期間に使う終了日（YYYY-MM-DD。省くと dates と同じ。イベントのように行が期間を持つ取り込みで使う） */
+  endDates?: string[]
   existing: number
   extra?: E
-  write: (tx: Prisma.TransactionClient) => Promise<void>
+  write: (tx: Prisma.TransactionClient) => Promise<void | { existing: number }>
+  /** 呼び出し側の transaction に乗せるとき。無ければ取り込みだけの transaction を開く */
+  tx?: Prisma.TransactionClient
   transaction?: Prisma.TransactionClient
 }): Promise<ImportSummary & E> {
   const sorted = [...params.dates].sort()
-  const summary = {
+  const sortedEnds = [...(params.endDates ?? params.dates)].sort()
+  const buildSummary = (existing: number) => ({
     dryRun: Boolean(params.dryRun),
     ...(params.extra ?? ({} as E)),
     total: params.dates.length,
-    created: params.dates.length - params.existing,
-    updated: params.existing,
+    created: params.dates.length - existing,
+    updated: existing,
     startDate: sorted[0],
-    endDate: sorted[sorted.length - 1],
+    endDate: sortedEnds[sortedEnds.length - 1],
     tenantId: params.hotel.tenantId,
-  }
-  if (!params.dryRun) {
-    if (params.transaction) await params.write(params.transaction)
-    else await prisma.$transaction(params.write, { timeout: IMPORT_TX_TIMEOUT_MS })
-  }
-  return summary
+  })
+  if (params.dryRun) return buildSummary(params.existing)
+  // ロック待ちの間に同じ行が作られる取り込みでは、write がロックの内側で数え直した件数を返す
+  const tx = params.tx ?? params.transaction
+  const writeResult = tx
+    ? await params.write(tx)
+    : await prisma.$transaction(params.write, { timeout: IMPORT_TX_TIMEOUT_MS })
+  return buildSummary(writeResult && typeof writeResult.existing === 'number' ? writeResult.existing : params.existing)
 }
 
 /** "YYYY-MM-DD" を UTC 0時の Date に */

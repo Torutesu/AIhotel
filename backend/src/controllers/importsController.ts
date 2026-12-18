@@ -2,10 +2,10 @@ import type { Request, Response } from 'express'
 import { asyncHandler } from '../middlewares/errorHandler.js'
 import { sendSuccess } from '../utils/response.js'
 import { writeAuditLog } from '../services/auditService.js'
-import { importDailyDataService } from '../services/importsService.js'
+import { importDailyDataService, importDailyRoomDataService } from '../services/importsService.js'
 import { importCompetitorPricesService } from '../services/competitorPriceImportService.js'
 import { importOtbService, importBookingCurveService, importReservationsService } from '../services/otbImportService.js'
-import type { ImportReservationsInput, ImportBookingCurveInput, ImportCompetitorPricesInput, ImportDailyDataInput, ImportOtbInput } from '../lib/validators.js'
+import type { ImportReservationsInput, ImportBookingCurveInput, ImportCompetitorPricesInput, ImportDailyDataInput, ImportDailyRoomDataInput, ImportOtbInput } from '../lib/validators.js'
 
 /**
  * 日次実績の取り込み（MANAGER 以上・監査対象 — #82）
@@ -31,6 +31,19 @@ export const importDailyData = asyncHandler(async (req: Request, res: Response) 
     ? `${result.total}行を確認しました（新規 ${result.created} / 更新 ${result.updated}）`
     : `${result.total}行を取り込みました（新規 ${result.created} / 更新 ${result.updated}）`
   sendSuccess(res, result, 200, message)
+})
+
+/**
+ * 部屋タイプ別の日次実績の取り込み（MANAGER 以上・監査対象 — R-4-4）
+ * POST /api/v1/imports/daily-room-data
+ */
+export const importDailyRoomData = asyncHandler(async (req: Request, res: Response) => {
+  const input = req.body as ImportDailyRoomDataInput
+  const { tenantId, ...result } = await importDailyRoomDataService(input)
+  await auditImport(req, tenantId, 'DailyRoomData', 'daily-room-data', result)
+
+  const verb = result.dryRun ? '確認しました' : '取り込みました'
+  sendSuccess(res, result, 200, `部屋タイプ別の実績 ${result.total}行（部屋タイプ ${result.roomTypes}種）を${verb}（新規 ${result.created} / 更新 ${result.updated}）`)
 })
 
 /**

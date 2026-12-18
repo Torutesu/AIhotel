@@ -142,21 +142,23 @@ function coerce(value, def) {
  * @param {ColumnSpec} spec
  * @param {string[]} cells
  * @param {string[]} headers
+ * @param {boolean} [preserveMissing]
+ * @param {boolean} [isSegment]
  */
-function pick(spec, cells, headers, isSegment = false) {
-  /** @param {string} col */
-  const cell = (col) => cells[columnIndex(col, headers)] ?? ''
+function pick(spec, cells, headers, preserveMissing = false, isSegment = false) {
+  /** @param {string} col @returns {string | undefined} */
+  const cell = (col) => cells[columnIndex(col, headers)]
   if (typeof spec === 'string') return cell(spec)
   if ('value' in spec) return spec.value
   if ('concat' in spec) {
-    const parts = spec.concat.map((c) => cell(c).trim()).filter((p) => p !== '')
+    const parts = spec.concat.map((c) => (cell(c) ?? '').trim()).filter((p) => p !== '')
     return parts.join(spec.separator ?? '-')
   }
   if ('sum' in spec) {
     let total = 0
     let any = false
     for (const c of spec.sum) {
-      const n = parseNumber(cell(c))
+      const n = parseNumber(cell(c) ?? '')
       if (n === null) continue
       if (Number.isNaN(n)) throw new Error(`「${c}」が数として読めません`)
       total += n
@@ -164,9 +166,10 @@ function pick(spec, cells, headers, isSegment = false) {
     }
     return any ? String(total) : ''
   }
-  const raw = cell(spec.column).trim()
-  // Even older configs defaulted unmapped values to INDIVIDUAL. Never guess a segment.
-  if (isSegment && !raw) return null
+  const rawCell = cell(spec.column)
+  if (isSegment && !rawCell?.trim()) return null
+  if (rawCell === undefined && preserveMissing) return 'default' in spec ? spec.default : undefined
+  const raw = (rawCell ?? '').trim()
   if (spec.map) {
     if (Object.prototype.hasOwnProperty.call(spec.map, raw)) return spec.map[raw]
     if (isSegment) return null
@@ -188,8 +191,9 @@ function pick(spec, cells, headers, isSegment = false) {
  * @param {Record<string, ColumnSpec>} columns
  * @param {Record<string, FieldDef>} fields
  * @param {SkipRule[]} [skip]
+ * @param {boolean} [omitMissingOptional] 行が列より短く終わった任意項目を送らない（既存値を残す取り込みだけ true）
  */
-export function convertRows(table, columns, fields, skip = []) {
+export function convertRows(table, columns, fields, skip = [], omitMissingOptional = false) {
   /** @type {Record<string, unknown>[]} */
   const rows = []
   /** @type {{ line: number, field: string, reason: string }[]} */
@@ -212,7 +216,15 @@ export function convertRows(table, columns, fields, skip = []) {
       const def = fields[target]
       if (!def) continue
       try {
-        const value = coerce(pick(spec, record.cells, table.headers, target === 'segment'), def)
+        let picked = pick(spec, record.cells, table.headers, omitMissingOptional, target === 'segment')
+        if (picked === undefined) {
+          if (def.required) throw new Error('値がありません')
+          // 行が列より短く終わった任意項目は、既存値を残す取り込みだけ「送らない」。
+          // それ以外は従来どおり空欄として送り、必須キーや対応表の検証を変えない
+          if (omitMissingOptional) continue
+          picked = ''
+        }
+        const value = coerce(picked, def)
         if (value === null) {
           if (def.required) throw new Error('値がありません')
           if (def.nullable) row[target] = null

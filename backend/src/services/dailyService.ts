@@ -75,7 +75,10 @@ export async function getBookingCurveService(hotelId: string, stayDate: Date) {
             adr: predictedAdr,
           }
         : null,
-    actual: actual ? { soldRooms: actual.soldRooms, occupancy: actual.occupancy, adr: actual.adr } : null,
+    // 部屋タイプ明細の外部キー用に作った実績値の無い親行は、結果として扱わない
+    actual: actual && (actual.soldRooms != null || actual.occupancy != null || actual.adr != null)
+      ? { soldRooms: actual.soldRooms, occupancy: actual.occupancy, adr: actual.adr }
+      : null,
     ...(reservationSeries
       ? {
           adrHistory: reservationSeries.adrHistory,

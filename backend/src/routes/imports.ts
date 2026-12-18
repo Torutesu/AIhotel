@@ -1,8 +1,8 @@
 import { Router, type Router as ExpressRouter } from 'express'
 import { authenticate, requireHotelAccess, requireRole } from '../middlewares/auth.js'
 import { validate } from '../middlewares/validate.js'
-import { importBookingCurveSchema, importReservationsSchema, importCompetitorPricesSchema, importDailyDataSchema, importOtbSchema } from '../lib/validators.js'
-import { importBookingCurve, importReservations, importCompetitorPrices, importDailyData, importOtb } from '../controllers/importsController.js'
+import { importBookingCurveSchema, importReservationsSchema, importCompetitorPricesSchema, importDailyDataSchema, importDailyRoomDataSchema, importOtbSchema } from '../lib/validators.js'
+import { importBookingCurve, importReservations, importCompetitorPrices, importDailyData, importDailyRoomData, importOtb } from '../controllers/importsController.js'
 
 // 実績データの取り込み（#82）。PMS 連携までのつなぎで、MANAGER 以上だけが実行できる
 export const importsRouter: ExpressRouter = Router()
@@ -16,6 +16,15 @@ importsRouter.post(
   validate(importDailyDataSchema),
   requireHotelAccess((req) => req.body?.hotelId),
   importDailyData
+)
+
+// POST /api/v1/imports/daily-room-data — 部屋タイプ別の日次実績（R-4-4）
+importsRouter.post(
+  '/daily-room-data',
+  requireRole('ADMIN', 'MANAGER'),
+  validate(importDailyRoomDataSchema),
+  requireHotelAccess((req) => req.body?.hotelId),
+  importDailyRoomData
 )
 
 // POST /api/v1/imports/competitor-prices — 競合価格（#9）

@@ -61,6 +61,18 @@ function fakeServer(respond) {
   return { api, calls }
 }
 
+
+
+test('実績と部屋タイプ別実績のファイル名の例は互いに読み込まない', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'revst-agent-glob-'))
+  await writeFile(join(root, 'daily_1209.csv'), 'date\n')
+  await writeFile(join(root, 'room-daily_1209.csv'), 'date\n')
+  const { findFiles } = await import('../src/run.mjs')
+  assert.deepEqual((await findFiles(root, 'daily*.csv')).map((p) => p.split('/').at(-1)), ['daily_1209.csv'])
+  assert.deepEqual((await findFiles(root, 'room-daily*.csv')).map((p) => p.split('/').at(-1)), ['room-daily_1209.csv'])
+  await rm(root, { recursive: true, force: true })
+})
+
 test('変換して送り、送った CSV を消し、成功を報告する', async () => {
   const { root, config } = await setup()
   const { api, calls } = fakeServer()

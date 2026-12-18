@@ -106,7 +106,10 @@ export async function getPricingCalendarService(hotelId: string, year: number, m
     return Math.max(0, total - closed)
   }
   const rankByNumber = new Map(priceRanks.map((r) => [r.rank, r]))
-  const actualByDate = new Map(dailyData.map((d) => [d.date.toISOString().slice(0, 10), d]))
+  // 部屋タイプ明細の外部キー用に作る実績値の無い親行は、結果が出た日として扱わない
+  const hasActualValues = (d: (typeof dailyData)[number]) =>
+    d.soldRooms != null || d.totalRevenue != null || d.occupancy != null || d.adr != null || d.revPar != null
+  const actualByDate = new Map(dailyData.filter(hasActualValues).map((d) => [d.date.toISOString().slice(0, 10), d]))
 
   const competitorPeople = resolveCompetitorOccupancy(strategy.competitorOccupancy, hotel.hotelType)
   const now = Date.now()
@@ -286,7 +289,7 @@ export async function getPricingCalendarService(hotelId: string, year: number, m
         hotelRooms: totalRooms,
         mix,
         actual: typeActualByDate.get(day.date) ?? null,
-        onHand: typeActualByDate.has(day.date) ? null : typeOnHandOf(day.date, day.onHandRooms === 0),
+        onHand: typeOnHandOf(day.date, day.onHandRooms === 0),
       })
     }),
   }
