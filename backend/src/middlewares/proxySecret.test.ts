@@ -11,6 +11,7 @@ function appWithSecret(secret: string | undefined) {
   app.use('/api/v1', requireProxySecret(secret))
   app.get('/api/v1/auth/me', (_req, res) => res.json({ success: true }))
   app.get('/api/v1/integrations/status', (_req, res) => res.json({ success: true }))
+  app.post('/api/v1/operations-usage/report', (_req, res) => res.json({ success: true }))
   return app
 }
 
@@ -29,6 +30,11 @@ describe('requireProxySecret（R-2-3 — Next.js 中継と backend の共有秘�
 
   it('取得 PC が直接呼ぶ連携キー受け口は対象外にする', async () => {
     const res = await request(appWithSecret(SECRET)).get('/api/v1/integrations/status')
+    expect(res.status).toBe(200)
+  })
+
+  it('HMACで認証する運営計測の受け口は対象外にする', async () => {
+    const res = await request(appWithSecret(SECRET)).post('/api/v1/operations-usage/report')
     expect(res.status).toBe(200)
   })
 })
