@@ -1,9 +1,10 @@
+import { Prisma } from '@prisma/client'
 import { prisma } from '../lib/prisma.js'
 import { loadReservationHotel, soldReservationWhere } from './reservationScope.js'
 import { todayJst } from '../lib/date.js'
-import { BadRequestError, NotFoundError } from '../middlewares/errorHandler.js'
+import { ApiError, BadRequestError, NotFoundError } from '../middlewares/errorHandler.js'
 import type { GroupBookingInput, GroupBookingsQuery, ImportGroupBookingsInput } from '../lib/validators.js'
-import { loadImportHotel, RowErrors, toDate } from './imports/importKit.js'
+import { IMPORT_TX_TIMEOUT_MS, loadImportHotel, RowErrors, toDate } from './imports/importKit.js'
 import { historicalGroupWashRates, UNSPECIFIED_GROUP_TYPE, type InventoryReservation } from './inventory.js'
 
 // 団体（はいむるぶし導入計画 P1-4 — ヒアリング ID19〜30）。
@@ -114,8 +115,10 @@ function toView(g: GroupRow, pickup: GroupPickup | undefined, historicalRate: nu
   }
 }
 
-async function loadHotel(hotelId: string) {
-  const hotel = await prisma.hotel.findFirst({ where: { id: hotelId, isActive: true }, select: { id: true, tenantId: true } })
+type GroupBookingDb = Prisma.TransactionClient | typeof prisma
+
+async function loadHotel(db: GroupBookingDb, hotelId: string) {
+  const hotel = await db.hotel.findFirst({ where: { id: hotelId, isActive: true }, select: { id: true, tenantId: true } })
   if (!hotel) throw new NotFoundError('ホテル')
   return hotel
 }
@@ -175,35 +178,50 @@ function data(input: Omit<GroupBookingInput, 'hotelId'>) {
   }
 }
 
-async function ensureCodeFree(hotelId: string, code: string | null | undefined, excludeId?: string) {
+async function ensureCodeFree(db: GroupBookingDb, hotelId: string, code: string | null | undefined, excludeId?: string) {
   if (!code) return
-  const dup = await prisma.groupBooking.findFirst({ where: { hotelId, code, ...(excludeId ? { id: { not: excludeId } } : {}) }, select: { id: true } })
+  const dup = await db.groupBooking.findFirst({ where: { hotelId, code, ...(excludeId ? { id: { not: excludeId } } : {}) }, select: { id: true } })
   if (dup) throw new BadRequestError('同じ団体コードの団体が登録されています', [{ field: 'code', message: `団体コード ${code} は登録済みです` }])
 }
 
-export async function createGroupBookingService(input: GroupBookingInput) {
-  const hotel = await loadHotel(input.hotelId)
-  await ensureCodeFree(hotel.id, input.code)
-  return prisma.groupBooking.create({ data: { tenantId: hotel.tenantId, hotelId: hotel.id, ...data(input) }, select: GROUP_SELECT })
+async function lockGroupBookings(tx: Prisma.TransactionClient, hotelId: string): Promise<void> {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('group-booking-write'), hashtext(${hotelId}))`
 }
 
-async function findGroup(id: string, hotelId: string) {
-  const found = await prisma.groupBooking.findFirst({ where: { id, hotelId }, select: GROUP_SELECT })
+export async function createGroupBookingService(input: GroupBookingInput) {
+  return prisma.$transaction(async (tx) => {
+    // コードの確認と作成を直列化し、同じ団体コードの同時作成が一意制約違反（500）にならないようにする
+    await lockGroupBookings(tx, input.hotelId)
+    const hotel = await loadHotel(tx, input.hotelId)
+    await ensureCodeFree(tx, hotel.id, input.code)
+    return tx.groupBooking.create({ data: { tenantId: hotel.tenantId, hotelId: hotel.id, ...data(input) }, select: GROUP_SELECT })
+  })
+}
+
+async function findGroup(db: GroupBookingDb, id: string, hotelId: string) {
+  const found = await db.groupBooking.findFirst({ where: { id, hotelId }, select: GROUP_SELECT })
   if (!found) throw new NotFoundError('団体')
   return found
 }
 
 export async function updateGroupBookingService(id: string, input: GroupBookingInput) {
-  const before = await findGroup(id, input.hotelId)
-  await ensureCodeFree(input.hotelId, input.code, id)
-  const after = await prisma.groupBooking.update({ where: { id }, data: data(input), select: GROUP_SELECT })
-  return { before, after }
+  return prisma.$transaction(async (tx) => {
+    // 作成・削除・取得PCからの取り込みと同じ鍵に載せ、確認した行やコードが書き込みまでに変わらないようにする
+    await lockGroupBookings(tx, input.hotelId)
+    const before = await findGroup(tx, id, input.hotelId)
+    await ensureCodeFree(tx, input.hotelId, input.code, id)
+    const after = await tx.groupBooking.update({ where: { id }, data: data(input), select: GROUP_SELECT })
+    return { before, after }
+  })
 }
 
 export async function deleteGroupBookingService(id: string, hotelId: string) {
-  const found = await findGroup(id, hotelId)
-  await prisma.groupBooking.delete({ where: { id } })
-  return found
+  return prisma.$transaction(async (tx) => {
+    await lockGroupBookings(tx, hotelId)
+    const found = await findGroup(tx, id, hotelId)
+    await tx.groupBooking.delete({ where: { id } })
+    return found
+  })
 }
 
 /** 取得 PC からの取り込み。団体コードで作成・更新する（送らなかった団体は消さない — PMS で消えた団体は取消の状態で送る） */
@@ -212,28 +230,44 @@ export async function importGroupBookingsService(input: ImportGroupBookingsInput
   const errors = new RowErrors()
   input.rows.forEach((row, index) => errors.duplicate(index, 'code', row.code, `団体コード ${row.code}`))
   errors.throwIfAny()
-  const existing = await prisma.groupBooking.findMany({
-    where: { hotelId: hotel.id, code: { in: input.rows.map((r) => r.code) } },
-    select: { code: true },
-  })
-  const known = new Set(existing.map((e) => e.code))
-  const summary = {
+  const loadKnownCodes = async (db: GroupBookingDb) => {
+    const existing = await db.groupBooking.findMany({
+      where: { hotelId: hotel.id, code: { in: input.rows.map((r) => r.code) } },
+      select: { code: true },
+    })
+    return new Set(existing.map((e) => e.code).filter((code): code is string => code != null))
+  }
+  const summaryFor = (known: Set<string>, dryRun: boolean) => ({
     tenantId: hotel.tenantId,
-    dryRun: input.dryRun ?? false,
+    dryRun,
     total: input.rows.length,
     created: input.rows.filter((r) => !known.has(r.code)).length,
     updated: input.rows.filter((r) => known.has(r.code)).length,
-  }
-  if (input.dryRun) return summary
-  await prisma.$transaction(async (tx) => {
-    for (const row of input.rows) {
-      const d = data(row)
-      await tx.groupBooking.upsert({
-        where: { hotelId_code: { hotelId: hotel.id, code: row.code } },
-        update: d,
-        create: { tenantId: hotel.tenantId, hotelId: hotel.id, ...d },
-      })
-    }
   })
-  return summary
+  if (input.dryRun) return summaryFor(await loadKnownCodes(prisma), true)
+  try {
+    return await prisma.$transaction(async (tx) => {
+      // 画面からの作成・更新と同じ鍵で直列化する。upsert でも、通常の insert/update と
+      // 同時に走ると同じ団体コードで一意制約違反になりうる
+      await lockGroupBookings(tx, hotel.id)
+      // 件数の確認もロックの内側でやり直す。ロック待ちの間に同じ団体が作られると、
+      // 待つ前に読んだ件数では作成・更新の内訳が実際の upsert とずれる
+      const known = await loadKnownCodes(tx)
+      for (const row of input.rows) {
+        const d = data(row)
+        await tx.groupBooking.upsert({
+          where: { hotelId_code: { hotelId: hotel.id, code: row.code } },
+          update: d,
+          create: { tenantId: hotel.tenantId, hotelId: hotel.id, ...d },
+        })
+      }
+      return summaryFor(known, false)
+    }, { timeout: IMPORT_TX_TIMEOUT_MS })
+  } catch (error) {
+    // ロック待ちを含めて時間切れになった場合は、取得PCが再送できるよう一時的な失敗として返す
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2028') {
+      throw new ApiError(503, '他の取り込みや更新で混み合っています。時間をおいて再送してください')
+    }
+    throw error
+  }
 }
