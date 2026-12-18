@@ -104,7 +104,7 @@ async function lockTenantForSessionMutation(
  * 期限切れなら変更待ち（mustChangePassword）にする。一度立てたら本人が変えるまで残るので、書き込みは期限が切れた1回だけ。
  * 戻り値は変更待ちかどうか
  */
-async function flagExpiredPassword(user: {
+export async function flagExpiredPassword(user: {
   id: string
   tenantId: string | null
   mustChangePassword: boolean
@@ -112,7 +112,19 @@ async function flagExpiredPassword(user: {
 }): Promise<boolean> {
   if (user.mustChangePassword) return true
   if (!isPasswordExpired(user.passwordChangedAt)) return false
-  await prisma.user.update({ where: { id: user.id }, data: { mustChangePassword: true } })
+  // 読んだあとに本人がパスワードを変えていたら、古い期限切れ判定で変更待ちへ戻さない
+  const { count } = await prisma.user.updateMany({
+    where: { id: user.id, passwordChangedAt: user.passwordChangedAt, mustChangePassword: false },
+    data: { mustChangePassword: true },
+  })
+  if (count !== 1) {
+    // 先に確定した現在の状態を使う。本人の変更なら false、同時の期限切れ判定や一時パスワード発行なら true になっている
+    const current = await prisma.user.findUnique({
+      where: { id: user.id },
+      select: { mustChangePassword: true },
+    })
+    return current?.mustChangePassword ?? false
+  }
   await writeAuditLog({
     tenantId: user.tenantId,
     userId: user.id,

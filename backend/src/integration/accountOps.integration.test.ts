@@ -266,6 +266,70 @@ describeIntegration('アカウント運用（#89）', () => {
       expect(Date.now() - after.passwordChangedAt.getTime()).toBeLessThan(60_000)
     })
 
+    it('期限切れ判定の遅れた書き込みが、直前のパスワード変更を変更待ちに戻さない', async () => {
+      const email = `${PREFIX}-expiry-race@example.com`
+      await prisma.user.create({
+        data: {
+          email,
+          password: await bcrypt.hash(PASSWORD, 10),
+          name: '期限判定競合',
+          role: 'OPERATOR',
+          tenantId: TENANT_A,
+          hotelId: HOTEL_A,
+          passwordChangedAt: new Date(Date.now() - 91 * 86_400_000),
+        },
+      })
+      const stale = await prisma.user.findUniqueOrThrow({ where: { email } })
+      // 古い読み込みが flagExpiredPassword へ入る前に、本人のパスワード変更が確定した状態を再現する
+      await prisma.user.update({ where: { id: stale.id }, data: { mustChangePassword: false, passwordChangedAt: new Date() } })
+
+      const { flagExpiredPassword } = await import('../services/authService.js')
+      await expect(flagExpiredPassword(stale)).resolves.toBe(false)
+      const after = await prisma.user.findUniqueOrThrow({ where: { email } })
+      expect(after.mustChangePassword).toBe(false)
+      expect(await prisma.auditLog.count({ where: { userId: stale.id, action: 'PASSWORD_EXPIRED' } })).toBe(0)
+    })
+
+    it('期限切れ判定の遅れた読み込みでも、先に済んだ一時パスワード発行の変更待ちを尊重する', async () => {
+      const email = `${PREFIX}-expiry-reset-race@example.com`
+      await prisma.user.create({
+        data: {
+          email,
+          password: await bcrypt.hash(PASSWORD, 10),
+          name: '期限判定と再発行',
+          role: 'OPERATOR',
+          tenantId: TENANT_A,
+          hotelId: HOTEL_A,
+          passwordChangedAt: new Date(Date.now() - 91 * 86_400_000),
+        },
+      })
+      const stale = await prisma.user.findUniqueOrThrow({ where: { email } })
+      // 古い読み込みが flagExpiredPassword へ入る前に、管理者の一時パスワード発行が確定した状態を再現する
+      await prisma.user.update({ where: { id: stale.id }, data: { mustChangePassword: true, passwordChangedAt: new Date() } })
+
+      const { flagExpiredPassword } = await import('../services/authService.js')
+      await expect(flagExpiredPassword(stale)).resolves.toBe(true)
+    })
+
+    it('同時の期限切れ判定でも監査ログは1件だけにする', async () => {
+      const email = `${PREFIX}-expiry-concurrent@example.com`
+      await prisma.user.create({
+        data: {
+          email,
+          password: await bcrypt.hash(PASSWORD, 10),
+          name: '期限判定同時',
+          role: 'OPERATOR',
+          tenantId: TENANT_A,
+          hotelId: HOTEL_A,
+          passwordChangedAt: new Date(Date.now() - 91 * 86_400_000),
+        },
+      })
+      const stale = await prisma.user.findUniqueOrThrow({ where: { email } })
+      const { flagExpiredPassword } = await import('../services/authService.js')
+      await expect(Promise.all([flagExpiredPassword(stale), flagExpiredPassword(stale)])).resolves.toEqual([true, true])
+      expect(await prisma.auditLog.count({ where: { userId: stale.id, action: 'PASSWORD_EXPIRED' } })).toBe(1)
+    })
+
     it('ログインしたまま期限を過ぎても、次のリクエストから変更を求める', async () => {
       const user = await prisma.user.findUniqueOrThrow({ where: { email: EMAILS.manager } })
       try {
