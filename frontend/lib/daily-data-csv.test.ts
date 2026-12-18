@@ -33,6 +33,12 @@ describe("parseDailyDataCsv（#82）", () => {
     ])
   })
 
+  it("暦に存在しない日付は形式の誤りにする", () => {
+    const { rows, errors } = parseDailyDataCsv("日付,販売室数,室料売上\n2026/2/30,80,1600000\n")
+    expect(rows).toEqual([])
+    expect(errors[0].message).toContain("日付は YYYY-MM-DD または YYYY/M/D 形式で入力してください")
+  })
+
   it("必要な列が無ければ見出し行のエラーにする", () => {
     const { errors } = parseDailyDataCsv("日付,販売室数\n2026-09-01,1\n")
     expect(errors[0]).toMatchObject({ line: 1 })

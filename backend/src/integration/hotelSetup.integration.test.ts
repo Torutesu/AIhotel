@@ -455,6 +455,18 @@ describeIntegration('初期設定（#13）', () => {
       expect((await upload(HOTEL, wb, false, true)).status).toBe(400)
     })
 
+    it('開業日に存在しない日付があれば 400 にし、別日へ丸めて保存しない', async () => {
+      const wb = await download(NEW_HOTEL)
+      const basic = wb.getWorksheet('基本情報')!
+      basic.eachRow((row) => {
+        if (row.getCell(1).value === '開業日') row.getCell(2).value = '2026-02-30'
+      })
+      const res = await upload(NEW_HOTEL, wb)
+      expect(res.status).toBe(400)
+      expect(JSON.stringify(res.body.errors)).toContain('開業日')
+      expect((await prisma.hotel.findUniqueOrThrow({ where: { id: NEW_HOTEL } })).openedOn).toBeNull()
+    })
+
     it('Excel でないファイルは 400', async () => {
       const res = await request(app)
         .post(`/api/v1/hotels/${HOTEL}/setup-workbook`)
