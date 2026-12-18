@@ -7,7 +7,7 @@ import { todayJst, addUtcDays } from '../lib/date.js'
 const suite=process.env.DATABASE_URL?describe:describe.skip
 const prefix=`rank-approval-test-${Date.now()}-`, password='local-rank-approval-password'
 suite('rank approval: real DB persistence, authorization and atomicity',()=>{
- let db:PrismaClient,app:Express,admin:string,operator:string
+ let db:PrismaClient,app:Express,admin:string,operator:string,lockAdmin:string
  const date=addUtcDays(todayJst(),2).toISOString().slice(0,10)
  const year=Number(date.slice(0,4)),month=Number(date.slice(5,7)),hotelId=prefix+'hotel-a'
  const changes=[{date,roomTypeId:prefix+'room-a1',rank:1},{date,roomTypeId:prefix+'room-a2',rank:2}]
@@ -24,6 +24,8 @@ suite('rank approval: real DB persistence, authorization and atomicity',()=>{
    const token=generateAccessToken(user)
    if(role==='ADMIN')admin=token;else operator=token
   }
+  const lockTarget=await db.user.create({data:{id:prefix+'ADMINLOCK',email:prefix+'lock@example.test',name:'ADMINLOCK',password:hashed,role:'ADMIN',tenantId:prefix+'a',hotelId}})
+  lockAdmin=generateAccessToken(lockTarget)
   for(const rank of [1,2,3])await db.priceRank.create({data:{hotelId,tenantId:prefix+'a',rank,label:'R'+rank,price1P:10000*rank,price2P:15000*rank,isActive:rank!==3}})
  })
  afterAll(async()=>{if(!db)return;await db.auditLog.deleteMany({where:{tenantId:{startsWith:prefix}}});await db.user.deleteMany({where:{id:{startsWith:prefix}}});await db.tenant.deleteMany({where:{id:{startsWith:prefix}}});await db.$disconnect()})
@@ -76,6 +78,13 @@ suite('rank approval: real DB persistence, authorization and atomicity',()=>{
   const state=(await get()).body.data
   expect(state.previousDay.entries.map((e:{rank:number})=>e.rank)).toEqual([1,2])
   expect(state.entries.find((e:{roomTypeId:string})=>e.roomTypeId===changes[0].roomTypeId).rank).toBe(80)
+ })
+
+ it('locks the account after five wrong confirmation passwords',async()=>{
+  for(let i=0;i<5;i++)expect((await post({password:'incorrect'},lockAdmin)).status).toBe(400)
+  const locked=await db.user.findUniqueOrThrow({where:{id:prefix+'ADMINLOCK'},select:{lockedUntil:true}})
+  expect(locked.lockedUntil).not.toBeNull()
+  expect((await post({password:'incorrect'},lockAdmin)).status).toBe(429)
  })
 
  it('validates KEEP and preserves rank while recording the new actor and decision',async()=>{

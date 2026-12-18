@@ -242,5 +242,5 @@ export const listRankApprovals = asyncHandler(async (req: Request, res: Response
   sendSuccess(res, await getRankApprovals(hotelId, year, month))
 })
 export const approveRankChanges = asyncHandler(async (req: Request, res: Response) => {
-  sendSuccess(res, await approveRanks(req.body as ApproveRanksRequest, req.user!.userId))
+  sendSuccess(res, await approveRanks(req.body as ApproveRanksRequest, req.user!.userId, { ipAddress: req.ip, userAgent: req.headers['user-agent'] }))
 })
