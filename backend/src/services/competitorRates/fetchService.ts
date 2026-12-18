@@ -1,6 +1,6 @@
 import { prisma } from '../../lib/prisma.js'
 import { addUtcDays, todayJst } from '../../lib/date.js'
-import { rebuildRepresentatives } from './representative.js'
+import { lockCompetitorRatesForHotel, rebuildRepresentatives } from './representative.js'
 import { raisePriceMoveAlerts } from './monitoring.js'
 import type { CompetitorRateSource } from './types.js'
 import { SiteBlockedError } from './crawler/pageSignals.js'
@@ -121,6 +121,8 @@ export async function fetchCompetitorRatesForHotel(
       )
       const alerts = await prisma.$transaction(
         async (tx) => {
+          // 手動取り込みと同時に動いたとき、片方の観測値を見ない代表値で上書きしないよう同じ鍵で直列にする
+          await lockCompetitorRatesForHotel(tx, hotelId)
           if (observations.length > 0) await tx.competitorRateObservation.createMany({ data: observations })
           const { changes } = await rebuildRepresentatives(tx, hotel.tenantId, observations)
           const raised = await raisePriceMoveAlerts(tx, { hotelId, tenantId: hotel.tenantId, changes, now })
