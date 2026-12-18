@@ -83,7 +83,6 @@ const round1 = (v: number) => Math.round(v * 10) / 10
 const sum = (v: number[]) => v.reduce((a, b) => a + b, 0)
 
 interface Metrics {
-  revenueRoomNights: number
   roomNights: number
   revenue: number | null
   /** 室料の分かる予約の室泊（ADRの分母） */
@@ -104,7 +103,6 @@ function metrics(parts: MonthPart[]): Metrics {
   const guestNights = sum(withBoth.map((p) => p.guestNights as number))
   const guestRoomNights = sum(withGuests.map((p) => p.roomNights))
   return {
-    revenueRoomNights,
     roomNights: sum(parts.map((p) => p.roomNights)),
     revenue: revenue == null ? null : Math.round(revenue),
     revenueRoomNights,
@@ -311,7 +309,6 @@ export function aggregateSegmentCurves<R extends ReservationRecord>(
     return {
       key,
       roomNights: m.roomNights,
-      revenueRoomNights: m.revenueRoomNights,
       revenue: m.revenue,
       revenueRoomNights: m.revenueRoomNights,
       curve: SEGMENT_CURVE_LEADS.map((lead) => ({

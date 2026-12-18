@@ -128,7 +128,7 @@ test('分割取り込みの途中で切れたら送り終わった chunk もた�
   })
   const outbox = createOutbox(join(config.stateDir, 'outbox'), 'rsk_test')
   const result = await runAgent(config, { api: offline.api, outbox, logger: createLogger(join(root, 'logs'), { quiet: true }), now: NOW })
-  assert.equal(result.code, EXIT.OK, result.message)
+  assert.equal(result.code, EXIT.QUEUED, result.message)
   const entries = []
   for (const file of await outbox.list()) entries.push(await outbox.read(file))
   const reservations = entries.filter((e) => e.kind === 'reservations')
