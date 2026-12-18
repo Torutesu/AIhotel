@@ -105,7 +105,7 @@ describe("AuthProvider", () => {
     expect(screen.getByTestId("hotels")).toHaveTextContent("1")
     expect(screen.getByTestId("hotel")).toHaveTextContent("テストホテルA")
     expect(screen.getByTestId("can-switch")).toHaveTextContent("false")
-    expect(screen.getByTestId("restore-error")).toHaveTextContent("なし")
+    await waitFor(() => expect(screen.getByTestId("restore-error")).toHaveTextContent("なし"))
   })
 
   it("401 は「ログアウト済み」として扱い、エラーを出さない", async () => {
@@ -116,7 +116,7 @@ describe("AuthProvider", () => {
 
     await waitFor(() => expect(screen.getByTestId("loading")).toHaveTextContent("false"))
     expect(screen.getByTestId("user")).toHaveTextContent("なし")
-    expect(screen.getByTestId("restore-error")).toHaveTextContent("なし")
+    await waitFor(() => expect(screen.getByTestId("restore-error")).toHaveTextContent("なし"))
   })
 
   it("401/403 以外のエラーではトークンを保持し再試行可能なエラーにする（F-2）", async () => {
