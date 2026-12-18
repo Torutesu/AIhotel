@@ -277,9 +277,9 @@ export const api = {
     return rawRequest("/api/v1/auth/mfa/setup", { method: "POST" })
   },
 
-  /** 認証アプリのコードで有効にする。回復コードはこの戻り値で1回だけ得られる */
-  enableMfa(code: string): Promise<{ recoveryCodes: string[] }> {
-    return rawRequest("/api/v1/auth/mfa/enable", { method: "POST", body: JSON.stringify({ code }) })
+  /** パスワードと認証アプリのコードで有効にする。回復コードはこの戻り値で1回だけ得られる */
+  enableMfa(password: string, code: string): Promise<{ recoveryCodes: string[] }> {
+    return rawRequest("/api/v1/auth/mfa/enable", { method: "POST", body: JSON.stringify({ password, code }) })
   },
 
   /** パスワードとコード（か回復コード）で無効にする */
