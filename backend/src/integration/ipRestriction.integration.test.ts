@@ -13,6 +13,7 @@ const describeIntegration = hasDatabase ? describe : describe.skip
 const PREFIX = 'iptest'
 const TENANT_A = `${PREFIX}-tenant-a`
 const TENANT_B = `${PREFIX}-tenant-b`
+const TENANT_RACE = `${PREFIX}-tenant-race`
 const PASSWORD = 'Test1234'
 const EMAILS = {
   admin: `${PREFIX}-admin@example.com`,
@@ -33,11 +34,11 @@ describeIntegration('IP 制限（#12）', () => {
   async function cleanup() {
     const users = await prisma.user.findMany({ where: { email: { startsWith: PREFIX } }, select: { id: true } })
     await prisma.auditLog.deleteMany({
-      where: { OR: [{ tenantId: { in: [TENANT_A, TENANT_B] } }, { userId: { in: users.map((u) => u.id) } }] },
+      where: { OR: [{ tenantId: { in: [TENANT_A, TENANT_B, TENANT_RACE] } }, { userId: { in: users.map((u) => u.id) } }] },
     })
     await prisma.refreshToken.deleteMany({ where: { userId: { in: users.map((u) => u.id) } } })
     await prisma.user.deleteMany({ where: { email: { startsWith: PREFIX } } })
-    await prisma.tenant.deleteMany({ where: { id: { in: [TENANT_A, TENANT_B] } } })
+    await prisma.tenant.deleteMany({ where: { id: { in: [TENANT_A, TENANT_B, TENANT_RACE] } } })
   }
 
   beforeAll(async () => {
@@ -132,5 +133,42 @@ describeIntegration('IP 制限（#12）', () => {
     expect(logs[1].newValue).toMatchObject({ enabled: false, by: 'PLATFORM_ADMIN' })
     const failures = await prisma.auditLog.findMany({ where: { tenantId: TENANT_A, action: 'LOGIN_FAILED' } })
     expect(failures.map((f) => (f.newValue as { reason: string }).reason)).toContain('IP_NOT_ALLOWED')
+  })
+
+  it('同時保存では監査ログに渡す更新前をロック取得後の値にする', async () => {
+    await prisma.tenant.create({ data: { id: TENANT_RACE, code: TENANT_RACE, name: TENANT_RACE } })
+    const { updateIpRestrictionService } = await import('../services/ipRestrictionService.js')
+    const input = (label: string) => ({
+      enabled: true,
+      entries: [{ cidr: '203.0.113.10', label }],
+    })
+
+    // 先に行ロックを取り、2件とも初期値を読んでから書き込みを待つ順序を作る
+    let releaseLock!: () => void
+    let lockAcquired!: () => void
+    const acquired = new Promise<void>((resolve) => { lockAcquired = resolve })
+    const release = new Promise<void>((resolve) => { releaseLock = resolve })
+    const lockTx = prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`UPDATE "Tenant" SET "updatedAt" = "updatedAt" WHERE "id" = ${TENANT_RACE}`
+      lockAcquired()
+      await release
+    })
+    await acquired
+
+    try {
+      const first = updateIpRestrictionService(TENANT_RACE, input('先'), '203.0.113.10')
+      const second = updateIpRestrictionService(TENANT_RACE, input('後'), '203.0.113.10')
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      releaseLock()
+      const [firstResult, secondResult] = await Promise.all([first, second])
+      await lockTx
+
+      const befores = [firstResult.before, secondResult.before]
+      expect(befores.filter((before) => before.entries.length === 0)).toHaveLength(1)
+      expect(befores.filter((before) => before.entries[0]?.label === '先' || before.entries[0]?.label === '後')).toHaveLength(1)
+    } finally {
+      releaseLock()
+      await lockTx.catch(() => undefined)
+    }
   })
 })
