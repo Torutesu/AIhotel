@@ -4,6 +4,8 @@ import type { Express } from 'express'
 import bcrypt from 'bcryptjs'
 import { PrismaClient } from '@prisma/client'
 import ExcelJS from 'exceljs'
+import { crc32, deflateRawSync } from 'node:zlib'
+import { Open } from 'unzipper'
 import { addUtcDays, todayJst } from '../lib/date.js'
 
 // 初期設定（#13）の統合テスト: ホテルタイプ・マーケットの保存と、初期設定の進み具合。
@@ -19,6 +21,74 @@ const HOTEL = `${PREFIX}-hotel`
 const NEW_HOTEL = `${PREFIX}-hotel-new`
 const RACE_HOTEL = `${PREFIX}-hotel-race`
 const PASSWORD = 'Test1234'
+
+function writeZip(entries: Array<{ path: string; data: Buffer }>): Buffer {
+  const chunks: Buffer[] = []
+  const central: Buffer[] = []
+  let offset = 0
+  for (const entry of entries) {
+    const name = Buffer.from(entry.path, 'utf8')
+    const compressed = deflateRawSync(entry.data)
+    const crc = crc32(entry.data) >>> 0
+
+    const local = Buffer.alloc(30)
+    local.writeUInt32LE(0x04034b50, 0)
+    local.writeUInt16LE(20, 4)
+    local.writeUInt16LE(0, 6)
+    local.writeUInt16LE(8, 8)
+    local.writeUInt16LE(0, 10)
+    local.writeUInt16LE(0, 12)
+    local.writeUInt32LE(crc, 14)
+    local.writeUInt32LE(compressed.length, 18)
+    local.writeUInt32LE(entry.data.length, 22)
+    local.writeUInt16LE(name.length, 26)
+    local.writeUInt16LE(0, 28)
+
+    const header = Buffer.alloc(46)
+    header.writeUInt32LE(0x02014b50, 0)
+    header.writeUInt16LE(20, 4)
+    header.writeUInt16LE(20, 6)
+    header.writeUInt16LE(0, 8)
+    header.writeUInt16LE(8, 10)
+    header.writeUInt16LE(0, 12)
+    header.writeUInt16LE(0, 14)
+    header.writeUInt32LE(crc, 16)
+    header.writeUInt32LE(compressed.length, 20)
+    header.writeUInt32LE(entry.data.length, 24)
+    header.writeUInt16LE(name.length, 28)
+    header.writeUInt16LE(0, 30)
+    header.writeUInt16LE(0, 32)
+    header.writeUInt16LE(0, 34)
+    header.writeUInt16LE(0, 36)
+    header.writeUInt32LE(0, 38)
+    header.writeUInt32LE(offset, 42)
+
+    chunks.push(local, name, compressed)
+    central.push(header, name)
+    offset += local.length + name.length + compressed.length
+  }
+  const centralOffset = offset
+  const centralSize = central.reduce((sum, chunk) => sum + chunk.length, 0)
+  const end = Buffer.alloc(22)
+  end.writeUInt32LE(0x06054b50, 0)
+  end.writeUInt16LE(0, 4)
+  end.writeUInt16LE(0, 6)
+  end.writeUInt16LE(entries.length, 8)
+  end.writeUInt16LE(entries.length, 10)
+  end.writeUInt32LE(centralSize, 12)
+  end.writeUInt32LE(centralOffset, 16)
+  end.writeUInt16LE(0, 20)
+  return Buffer.concat([...chunks, ...central, end])
+}
+
+async function replaceZipEntry(zip: Buffer, path: string, data: Buffer): Promise<Buffer> {
+  const directory = await Open.buffer(zip)
+  const entries: Array<{ path: string; data: Buffer }> = []
+  for (const file of directory.files.filter((entry) => entry.type === 'File')) {
+    entries.push({ path: file.path, data: file.path === path ? data : await file.buffer() })
+  }
+  return writeZip(entries)
+}
 
 describeIntegration('初期設定（#13）', () => {
   let app: Express
@@ -110,6 +180,13 @@ describeIntegration('初期設定（#13）', () => {
       .send({ prefectureCode: '13', municipalityCode: '271004' })
     expect(bad.status).toBe(400)
 
+    const badCheckDigit = await request(app)
+      .put(`/api/v1/settings/hotel/${HOTEL}`)
+      .set(auth('admin'))
+      .send({ prefectureCode: '13', municipalityCode: '131010' })
+    expect(badCheckDigit.status).toBe(400)
+    expect(JSON.stringify(badCheckDigit.body.errors)).toContain('検査数字')
+
     const res = await request(app)
       .put(`/api/v1/settings/hotel/${HOTEL}`)
       .set(auth('admin'))
@@ -117,6 +194,59 @@ describeIntegration('初期設定（#13）', () => {
     expect(res.status, JSON.stringify(res.body)).toBe(200)
     expect(res.body.data).toMatchObject({ hotelType: 'RYOKAN', prefectureCode: '13', marketArea: '丸の内' })
     expect(item(await status(), 'basic').done).toBe(true)
+
+    // 片方だけの更新でも、保存後の組み合わせが食い違うなら弾く
+    const badMunicipalityOnly = await request(app)
+      .put(`/api/v1/settings/hotel/${HOTEL}`)
+      .set(auth('admin'))
+      .send({ municipalityCode: '271004' })
+    expect(badMunicipalityOnly.status).toBe(400)
+    const badPrefectureOnly = await request(app)
+      .put(`/api/v1/settings/hotel/${HOTEL}`)
+      .set(auth('admin'))
+      .send({ prefectureCode: '27' })
+    expect(badPrefectureOnly.status).toBe(400)
+    const badHotelUpdate = await request(app)
+      .put(`/api/v1/hotels/${HOTEL}`)
+      .set(auth('admin'))
+      .send({ municipalityCode: '271004' })
+    expect(badHotelUpdate.status).toBe(400)
+    expect(await prisma.hotel.findUniqueOrThrow({ where: { id: HOTEL } })).toMatchObject({
+      prefectureCode: '13',
+      municipalityCode: '131016',
+    })
+  })
+
+  it('地域コードの同時片方更新では不整合を残さない', async () => {
+    await prisma.hotel.update({ where: { id: HOTEL }, data: { prefectureCode: null, municipalityCode: null } })
+    const { lockTx, releaseLock } = await holdHotelRowLock(HOTEL)
+
+    try {
+      const settingsUpdate = request(app)
+        .put(`/api/v1/settings/hotel/${HOTEL}`)
+        .set(auth('admin'))
+        .send({ prefectureCode: '13' })
+        .then((res) => res)
+      await new Promise((resolve) => setTimeout(resolve, 200))
+      const hotelUpdate = request(app)
+        .put(`/api/v1/hotels/${HOTEL}`)
+        .set(auth('admin'))
+        .send({ municipalityCode: '271004' })
+        .then((res) => res)
+      await new Promise((resolve) => setTimeout(resolve, 200))
+      releaseLock()
+
+      const [settingsRes, hotelRes] = await Promise.all([settingsUpdate, hotelUpdate])
+      await lockTx
+      expect([settingsRes.status, hotelRes.status].sort()).toEqual([200, 400])
+      const after = await prisma.hotel.findUniqueOrThrow({ where: { id: HOTEL } })
+      if (after.prefectureCode && after.municipalityCode) {
+        expect(after.municipalityCode.startsWith(after.prefectureCode)).toBe(true)
+      }
+    } finally {
+      releaseLock()
+      await prisma.hotel.update({ where: { id: HOTEL }, data: { prefectureCode: '13', municipalityCode: '131016' } })
+    }
   })
 
   it('必須項目を揃えると ready=true になる', async () => {
@@ -646,6 +776,78 @@ describeIntegration('初期設定（#13）', () => {
       }
     })
 
+    it('基本情報の片方の行を省いたシートでも、地域コードの食い違いは 400', async () => {
+      await prisma.hotel.update({ where: { id: HOTEL }, data: { prefectureCode: '13', municipalityCode: '131016' } })
+      const wb = await download(HOTEL)
+      const basic = wb.getWorksheet('基本情報')!
+      let prefectureRow = 0
+      basic.eachRow((row, n) => {
+        if (row.getCell(1).value === '都道府県コード') prefectureRow = n
+      })
+      basic.spliceRows(prefectureRow, 1)
+      basic.eachRow((row) => {
+        if (row.getCell(1).value === '市区町村コード') row.getCell(2).value = '271004'
+      })
+
+      const res = await upload(HOTEL, wb, true)
+      expect(res.status, JSON.stringify(res.body)).toBe(400)
+      expect(JSON.stringify(res.body.errors)).toContain('市区町村コードの先頭2桁が都道府県コードと一致しません')
+      expect(await prisma.hotel.findUniqueOrThrow({ where: { id: HOTEL } })).toMatchObject({ prefectureCode: '13', municipalityCode: '131016' })
+    })
+
+    it('市区町村コードの検査数字が違う行は 400 で、何も書き込まない', async () => {
+      const wb = await download(HOTEL)
+      wb.getWorksheet('基本情報')!.eachRow((row) => {
+        if (row.getCell(1).value === '市区町村コード') row.getCell(2).value = '131010'
+      })
+      const before = await prisma.hotel.findUniqueOrThrow({ where: { id: HOTEL } })
+      const res = await upload(HOTEL, wb)
+      expect(res.status).toBe(400)
+      expect(JSON.stringify(res.body.errors)).toContain('検査数字')
+      expect(await prisma.hotel.findUniqueOrThrow({ where: { id: HOTEL } })).toMatchObject({
+        prefectureCode: before.prefectureCode,
+        municipalityCode: before.municipalityCode,
+      })
+    })
+
+    it('基本情報のシート取り込みと画面更新が同時でも地域コードの不整合を残さない', async () => {
+      await prisma.hotel.update({ where: { id: HOTEL }, data: { prefectureCode: null, municipalityCode: null } })
+      const wb = await download(HOTEL)
+      const basic = wb.getWorksheet('基本情報')!
+      let prefectureRow = 0
+      basic.eachRow((row, n) => {
+        if (row.getCell(1).value === '都道府県コード') prefectureRow = n
+        if (row.getCell(1).value === '市区町村コード') row.getCell(2).value = '131016'
+      })
+      basic.spliceRows(prefectureRow, 1)
+
+      const { lockTx, releaseLock } = await holdHotelLock(HOTEL)
+      try {
+        const imported = upload(HOTEL, wb).then((res) => res)
+        await new Promise((resolve) => setTimeout(resolve, 200))
+        const updated = request(app)
+          .put(`/api/v1/settings/hotel/${HOTEL}`)
+          .set(auth('admin'))
+          .send({ prefectureCode: '27' })
+          .then((res) => res)
+        await new Promise((resolve) => setTimeout(resolve, 200))
+        releaseLock()
+
+        const [importRes, updateRes] = await Promise.all([imported, updated])
+        await lockTx
+        const statuses = [importRes.status, updateRes.status]
+        expect(statuses.filter((status) => status === 200)).toHaveLength(1)
+        expect(statuses.filter((status) => status === 400 || status === 409)).toHaveLength(1)
+        const after = await prisma.hotel.findUniqueOrThrow({ where: { id: HOTEL } })
+        if (after.prefectureCode && after.municipalityCode) {
+          expect(after.municipalityCode.startsWith(after.prefectureCode)).toBe(true)
+        }
+      } finally {
+        releaseLock()
+        await prisma.hotel.update({ where: { id: HOTEL }, data: { prefectureCode: '13', municipalityCode: '131016' } })
+      }
+    })
+
     it('初期設定シートと手動登録が同時でも競合5社を超えない', async () => {
       await prisma.competitor.deleteMany({ where: { hotelId: NEW_HOTEL } })
       const wb = await download(NEW_HOTEL)
@@ -939,6 +1141,25 @@ describeIntegration('初期設定（#13）', () => {
         .set(auth('admin'))
         .send({ fileBase64: Buffer.from('hello').toString('base64') })
       expect(res.status).toBe(400)
+    })
+
+    it('展開後が大きすぎる xlsx は Excel として読む前に 400', async () => {
+      const wb = await download(HOTEL)
+      const original = Buffer.from(await wb.xlsx.writeBuffer())
+      const row = '<row r="1"/>'
+      const rowCount = Math.ceil((5 * 1024 * 1024 + 1) / row.length)
+      const sheet = Buffer.from(
+        `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${row.repeat(rowCount)}</sheetData></worksheet>`
+      )
+      const inflated = await replaceZipEntry(original, 'xl/worksheets/sheet1.xml', sheet)
+      expect(inflated.length).toBeLessThan(650_000)
+
+      const res = await request(app)
+        .post(`/api/v1/hotels/${HOTEL}/setup-workbook`)
+        .set(auth('admin'))
+        .send({ fileBase64: inflated.toString('base64') })
+      expect(res.status).toBe(400)
+      expect(res.body.error).toContain('展開後のサイズ')
     })
   })
 })

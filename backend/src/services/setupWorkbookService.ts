@@ -6,7 +6,9 @@ import { MAX_COMPETITORS } from './settingsService.js'
 import { MAX_PRICE_RANKS } from '@hotel-revenue-system/shared/validation'
 import { getStrategyService, type StrategyUpdate } from './pricingService.js'
 import { lockPricingStrategyConfig } from './pricingStrategyLock.js'
-import { updateStrategySchema } from '../lib/validators.js'
+import { hasValidMunicipalityCheckDigit, updateStrategySchema } from '../lib/validators.js'
+import { inflateRawSync } from 'node:zlib'
+import { Open } from 'unzipper'
 
 // 初期設定の一括投入（#13）。1ホテル分の設定を1つの Excel ファイル（ヒアリングシート）でやり取りする。
 //
@@ -37,6 +39,58 @@ const LABEL_BY_REVENUE_BASIS = Object.fromEntries(Object.entries(REVENUE_BASIS_B
   string
 >
 const YES_NO: Record<string, boolean> = { する: true, しない: false }
+
+/** 初期設定シートは小さいはずなので、展開後は 5MB まで。圧縮後の上限だけでは zip bomb を止められない */
+const MAX_SETUP_XLSX_UNCOMPRESSED_BYTES = 5 * 1024 * 1024
+const MAX_SETUP_XLSX_ENTRIES = 512
+
+const invalidWorkbookError = () => new BadRequestError('Excel ファイル（.xlsx）として読み込めませんでした')
+const workbookTooLargeError = () => new BadRequestError('Excel ファイルの展開後のサイズが大きすぎます（5MBまで）')
+
+function zipFileData(zip: Buffer, file: { offsetToLocalFileHeader: number; compressedSize: number }): Buffer {
+  const offset = file.offsetToLocalFileHeader
+  if (!Number.isSafeInteger(offset) || offset < 0 || offset + 30 > zip.length || zip.readUInt32LE(offset) !== 0x04034b50) {
+    throw invalidWorkbookError()
+  }
+  const nameLength = zip.readUInt16LE(offset + 26)
+  const extraLength = zip.readUInt16LE(offset + 28)
+  const start = offset + 30 + nameLength + extraLength
+  const end = start + file.compressedSize
+  if (!Number.isSafeInteger(file.compressedSize) || file.compressedSize < 0 || end > zip.length) throw invalidWorkbookError()
+  return zip.subarray(start, end)
+}
+
+async function assertSetupWorkbookZipWithinLimits(zip: Buffer): Promise<void> {
+  let directory: Awaited<ReturnType<typeof Open.buffer>>
+  try {
+    directory = await Open.buffer(zip)
+  } catch {
+    throw invalidWorkbookError()
+  }
+  const files = directory.files.filter((file) => file.type === 'File')
+  if (files.length > MAX_SETUP_XLSX_ENTRIES) throw workbookTooLargeError()
+
+  let total = 0
+  for (const file of files) {
+    const remaining = MAX_SETUP_XLSX_UNCOMPRESSED_BYTES - total
+    if (file.uncompressedSize > remaining) throw workbookTooLargeError()
+    let size: number
+    if (file.compressionMethod === 0) {
+      size = zipFileData(zip, file).length
+    } else if (file.compressionMethod === 8) {
+      try {
+        size = inflateRawSync(zipFileData(zip, file), { maxOutputLength: Math.max(remaining, 1) }).length
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ERR_BUFFER_TOO_LARGE') throw workbookTooLargeError()
+        throw invalidWorkbookError()
+      }
+    } else {
+      throw invalidWorkbookError()
+    }
+    total += size
+    if (total > MAX_SETUP_XLSX_UNCOMPRESSED_BYTES) throw workbookTooLargeError()
+  }
+}
 
 /** 価格戦略のシートの項目（項目, 値 の縦持ち）。空欄の項目は変えない（下限・上限・1回に動かせるランク数は「なし」で制限なし） */
 const STRATEGY_ROWS = [
@@ -363,7 +417,8 @@ export function parseSetupWorkbook(wb: ExcelJS.Workbook): { content: SetupWorkbo
       }
       case '市区町村コード': {
         const code = text === '' ? '' : text.padStart(6, '0')
-        if (code !== '' && !/^\d{6}$/.test(code)) err(SHEETS.basic, rowNumber, '市区町村コードは6桁の数字で入力してください')
+        if (code !== '' && !/^(0[1-9]|[1-3][0-9]|4[0-7])\d{4}$/.test(code)) err(SHEETS.basic, rowNumber, '市区町村コードは全国地方公共団体コードの6桁で入力してください')
+        else if (code !== '' && !hasValidMunicipalityCheckDigit(code)) err(SHEETS.basic, rowNumber, '市区町村コードの検査数字が正しくありません')
         else content.basic.municipalityCode = code || null
         break
       }
@@ -684,10 +739,12 @@ export async function importSetupWorkbookService(input: {
   if (!hotel) throw new NotFoundError('ホテル')
 
   const wb = new ExcelJS.Workbook()
+  const file = Buffer.from(input.fileBase64, 'base64')
+  await assertSetupWorkbookZipWithinLimits(file)
   try {
-    await wb.xlsx.load(Buffer.from(input.fileBase64, 'base64') as unknown as ArrayBuffer)
+    await wb.xlsx.load(file as unknown as ArrayBuffer)
   } catch {
-    throw new BadRequestError('Excel ファイル（.xlsx）として読み込めませんでした')
+    throw invalidWorkbookError()
   }
   const origin = wb.getWorksheet(SHEETS.guide)?.getCell('B1').value
   if (origin !== JSON.stringify([hotel.tenantId, hotel.id])) {
@@ -705,6 +762,18 @@ export async function importSetupWorkbookService(input: {
     const pref = content.basic.prefectureCode ?? hotel.prefectureCode
     const city = content.basic.municipalityCode ?? hotel.municipalityCode
     if (pref && city && !city.startsWith(pref)) throw new BadRequestError('登録済みの都道府県と市区町村が一致しません')
+  }
+
+  // 行を省いたシートでも、保存後の都道府県コードと市区町村コードが食い違わないように既存値とマージして確かめる。
+  // 両方の行がある場合は parseSetupWorkbook が同じ組み合わせを検証済みなので、ここでは片方が無い場合だけ足す
+  const touchesLocation = content.basic.prefectureCode !== undefined || content.basic.municipalityCode !== undefined
+  const needsMergedLocationCheck = touchesLocation && (content.basic.prefectureCode === undefined || content.basic.municipalityCode === undefined)
+  if (needsMergedLocationCheck) {
+    const prefectureCode = content.basic.prefectureCode === undefined ? hotel.prefectureCode : content.basic.prefectureCode
+    const municipalityCode = content.basic.municipalityCode === undefined ? hotel.municipalityCode : content.basic.municipalityCode
+    if (prefectureCode && municipalityCode && !municipalityCode.startsWith(prefectureCode)) {
+      errors.push({ field: `${SHEETS.basic}!市区町村コード`, message: '市区町村コードの先頭2桁が都道府県コードと一致しません' })
+    }
   }
 
   const [roomTypes, priceRanks, competitors, budgets, salesChannels, currentStrategy] = await Promise.all([
@@ -843,6 +912,21 @@ export async function importSetupWorkbookService(input: {
       }
       if (content.budgets.length > 0) {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('budget-write'), hashtext(${hotelId}))`
+      }
+
+      // 基本情報を書くときは、関連設定の advisory lock を取ってから画面の更新と同じホテル行ロックを取る。
+      // 逆順だと、行ロックを持ったまま advisory lock を待つ間に子テーブルへの手動登録が外部キー確認で止まりデッドロックになる
+      if (result.basicUpdated) {
+        const rows = await tx.$queryRaw<Array<{ prefectureCode: string | null; municipalityCode: string | null }>>`
+          SELECT "prefectureCode", "municipalityCode" FROM "Hotel" WHERE "id" = ${hotelId} AND "isActive" = true FOR UPDATE
+        `
+        const lockedHotel = rows[0]
+        if (!lockedHotel) throw new NotFoundError('ホテル')
+        const prefectureCode = content.basic.prefectureCode === undefined ? lockedHotel.prefectureCode : content.basic.prefectureCode
+        const municipalityCode = content.basic.municipalityCode === undefined ? lockedHotel.municipalityCode : content.basic.municipalityCode
+        if (prefectureCode && municipalityCode && !municipalityCode.startsWith(prefectureCode)) {
+          throw new ConflictError('他の操作で地域コードが更新されました。最新の内容を確認してからやり直してください')
+        }
       }
 
       const [lockedRoomTypes, lockedPriceRanks, lockedCompetitors, lockedSalesChannels, lockedBudgets] = await Promise.all([

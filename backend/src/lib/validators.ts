@@ -7,9 +7,12 @@ import {
   PASSWORD_CHAR_RULES,
   PASSWORD_MAX_LENGTH,
   PASSWORD_MIN_LENGTH,
+  hasValidMunicipalityCheckDigit,
   ifFieldsValid,
   passwordCharMessage,
 } from '@hotel-revenue-system/shared/validation'
+
+export { hasValidMunicipalityCheckDigit } from '@hotel-revenue-system/shared/validation'
 
 // ======================================
 // Common Validators
@@ -130,6 +133,11 @@ export const refreshTokenSchema = z.object({
 // ホテルタイプ（#13）。表示名は frontend の HOTEL_TYPE_LABELS
 export const hotelTypeSchema = z.enum(['FULL_SERVICE', 'LIMITED_SERVICE', 'RESORT', 'RYOKAN'])
 
+const municipalityCodeSchema = z
+  .string()
+  .regex(/^(0[1-9]|[1-3][0-9]|4[0-7])\d{4}$/, '市区町村コードは全国地方公共団体コードの6桁で指定してください')
+  .refine((value) => !/^\d{6}$/.test(value) || hasValidMunicipalityCheckDigit(value), '市区町村コードの検査数字が正しくありません')
+
 const hotelBaseSchema = z.object({
   tenantId: entityIdSchema.optional(),
   name: z.string().min(1, 'ホテル名は必須です').max(200),
@@ -145,7 +153,7 @@ const hotelBaseSchema = z.object({
     .nullable()
     .optional(),
   // 全国地方公共団体コード（6桁、検査数字付き）。先頭2桁は都道府県コード
-  municipalityCode: z.string().regex(/^\d{6}$/, '市区町村コードは6桁の数字で指定してください').nullable().optional(),
+  municipalityCode: municipalityCodeSchema.nullable().optional(),
   marketArea: z.string().max(100).nullable().optional(),
 })
 

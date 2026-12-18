@@ -1,7 +1,7 @@
 import type { Hotel } from '@hotel-revenue-system/shared/types'
 import type { HotelType, UserRole } from '@prisma/client'
 import { prisma } from '../lib/prisma.js'
-import { NotFoundError } from '../middlewares/errorHandler.js'
+import { BadRequestError, NotFoundError } from '../middlewares/errorHandler.js'
 
 /**
  * ホテル一覧を取得。運営（PLATFORM_ADMIN）は全件、それ以外は自テナントのみ（テナント分離 — #62）。
@@ -132,7 +132,8 @@ export async function createHotelService(data: {
 }
 
 /**
- * ホテルを更新
+ * ホテルを更新。都道府県コードと市区町村コードは片方だけの更新でも、
+ * 保存後の組み合わせが食い違わないようロック後の既存値とマージして確かめる
  */
 export async function updateHotelService(
   id: string,
@@ -158,6 +159,15 @@ export async function updateHotelService(
     if (rows.length === 0) throw new NotFoundError('ホテル')
 
     const before = await tx.hotel.findUniqueOrThrow({ where: { id } })
+    const prefectureCode = data.prefectureCode === undefined ? before.prefectureCode : data.prefectureCode
+    const municipalityCode = data.municipalityCode === undefined ? before.municipalityCode : data.municipalityCode
+    const touchesLocation = data.prefectureCode !== undefined || data.municipalityCode !== undefined
+    if (touchesLocation && prefectureCode && municipalityCode && !municipalityCode.startsWith(prefectureCode)) {
+      throw new BadRequestError('市区町村コードの先頭2桁が都道府県コードと一致しません', [
+        { field: 'municipalityCode', message: '市区町村コードの先頭2桁が都道府県コードと一致しません' },
+      ])
+    }
+
     const after = await tx.hotel.update({
       where: { id },
       data,
