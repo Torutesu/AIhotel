@@ -2,6 +2,7 @@ import { Router, type Router as ExpressRouter, type Request, type Response, type
 import { authenticate, requireRole, requireHotelAccess } from '../middlewares/auth.js'
 import { validate } from '../middlewares/validate.js'
 import {
+  dgapRmQuerySchema,
   bookingComparisonQuerySchema,
   alertsQuerySchema,
   monthQuerySchema,
@@ -14,6 +15,7 @@ import {
   channelGrowthQuerySchema,
 } from '../lib/validators.js'
 import {
+  getDgapDailyRm,
   getKpi,
   getKpiComparison,
   getAlerts,
@@ -102,3 +104,5 @@ dashboardRouter.post(
   validate(monthTargetSchema),
   postKpiSnapshot
 )
+
+dashboardRouter.get('/dgap/rm', requireQueryHotelAccess, validate(dgapRmQuerySchema, 'query'), getDgapDailyRm)

@@ -56,7 +56,7 @@ export type ImportOtbResult = ImportSummary & { capturedDate: string; skippedNoD
 // 予約明細・OTB・過去の予約積上は同じ BookingCurveData を書くため、同じ鍵で直列化する。
 // 予約明細の取り込みで既存の明細から推移を作る間に OTB が入ると、作成/更新件数だけでなく
 // 同じ残日数の値をどちらの観測で残すかも取り込みのたびに変わってしまう
-async function lockBookingCurveImport(tx: Prisma.TransactionClient, hotelId: string): Promise<void> {
+export async function lockBookingCurveImport(tx: Prisma.TransactionClient, hotelId: string): Promise<void> {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('reservation-import'), hashtext(${hotelId}))`
 }
 

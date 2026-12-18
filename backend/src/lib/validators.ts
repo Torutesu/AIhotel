@@ -1652,7 +1652,28 @@ export const approveRanksSchema = monthQuerySchema.extend({
 export const bookingComparisonQuerySchema = monthQuerySchema.extend({ baseDate: dateOnlyInputSchema.refine(d => d <= todayJst() && d.getTime() >= todayJst().getTime() - 365 * 86400000, "比較日は過去365日以内を指定してください") })
 
 // A full PMS observation is staged in chunks, then committed atomically (Task-readiness).
-export const reservationCaptureChunkSchema = z.object({
+const nightlyCount = z.number().int().min(-100000).max(100000)
+const nightlyAmount = z.number().int().min(-9999999999).max(9999999999)
+const dgapNight = z.object({
+  operation: z.enum(['NEW','CHANGE','CANCEL']),
+  reservationCode: z.string().trim().min(1).max(100),
+  recordedOn: importDateSchema,
+  stayDate: importDateSchema,
+  roomTypeCode: z.string().trim().min(1).max(50),
+  rooms: nightlyCount,
+  guests: nightlyCount,
+  roomRevenueNet: nightlyAmount,
+  mealRevenueNet: nightlyAmount,
+  reservationRoute: z.string().max(100).regex(/^[^@\r\n]*$/),
+  accountCode: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/).optional(),
+  channelCode: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/).optional(),
+  groupType: z.string().trim().min(1).max(50).optional(),
+}).strict().refine(r => {
+  const sign = r.operation === 'CANCEL' ? -1 : 1
+  return r.rooms * sign > 0 && [r.guests, r.roomRevenueNet, r.mealRevenueNet].every(v => v * sign >= 0)
+}, {message: '取消は負数、新規と変更は変更後の非負の残高で送信してください'})
+export type DgapNight = z.infer<typeof dgapNight>
+const captureBase = z.object({
   hotelId: entityIdSchema,
   runId: z.string().trim().min(1).max(100),
   capturedAt: z.string().datetime({ offset: true }),
@@ -1660,11 +1681,15 @@ export const reservationCaptureChunkSchema = z.object({
   stayTo: importDateSchema,
   expectedChunks: z.number().int().min(1).max(24),
   chunkIndex: z.number().int().min(0).max(23),
-  rows: z.array(reservationImportRowSchema).max(10000),
-}).refine((d) => d.chunkIndex < d.expectedChunks, { path: ['chunkIndex'], message: '分割番号が範囲外です' })
+})
+export const reservationCaptureChunkSchema = z.discriminatedUnion('format', [
+  captureBase.extend({ format: z.literal('FULL').optional(), rows: z.array(reservationImportRowSchema).max(10000) }).strict(),
+  captureBase.extend({ format: z.literal('DGAP_V12'), rows: z.array(dgapNight).max(10000) }).strict(),
+]).refine((d) => d.chunkIndex < d.expectedChunks, { path: ['chunkIndex'], message: '分割番号が範囲外です' })
   .refine((d) => d.stayFrom <= d.stayTo && (Date.parse(d.stayTo) - Date.parse(d.stayFrom)) / 86_400_000 <= 400, { path: ['stayTo'], message: '対象期間は400日以内にしてください' })
 export type ReservationCaptureChunkInput = z.infer<typeof reservationCaptureChunkSchema>
 export const reservationCaptureCommitSchema = z.object({
+  format: z.enum(['FULL','DGAP_V12']).optional(),
   hotelId: entityIdSchema,
   runId: z.string().trim().min(1).max(100),
   expectedRows: z.number().int().min(0).max(240000),
@@ -1694,3 +1719,8 @@ export const siteControllerCaptureSchema = z.object({
 }).strict().refine(d => d.complete || d.dryRun === true, { path: ['complete'], message: '保存には全日分の確定が必要です' })
   .refine((d) => d.stayFrom <= d.stayTo && (Date.parse(d.stayTo) - Date.parse(d.stayFrom)) / 86400000 <= 400, { path: ['stayTo'], message: '対象期間は400日以内です' })
 export type SiteControllerCaptureInput = z.infer<typeof siteControllerCaptureSchema>
+
+export const dgapRmQuerySchema = z.object({
+  hotelId: entityIdSchema,
+  recordedOn: importDateSchema,
+}).strict()

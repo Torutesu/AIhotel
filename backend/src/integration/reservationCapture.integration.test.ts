@@ -303,4 +303,83 @@ suite('毎日の予約取得: 履歴・最新値・計算・UIの施設分離 (T
       } finally { await db.roomClosure.delete({ where: { id: closure.id } }) }
     }
   })
+  it('DGAP v1.2 は宿泊日単位で振替・差額・取消を確定し、再送や別施設を混ぜない', async () => {
+    const scope = { tenantId: A }
+    const id = 'dgap-v12-hotel'
+    const hotelId = id
+    const h = { ...scope, hotelId }
+    await db.hotel.create({ data: { id, tenantId: A, name: id, totalRooms: 80 } })
+    for (const code of ['TWN', 'DLX']) await db.roomType.create({ data: { ...h, code, name: code, count: 40, capacity: 2 } })
+    const key = 'rsk_' + randomBytes(32).toString('base64url')
+    await db.integrationKey.create({ data: { ...h, name: 'dgap', keyPrefix: key.slice(0,12), keyHash: createHash('sha256').update(key).digest('hex') } })
+    const format = 'DGAP_V12'
+    const date = (offset: number) => iso(addUtcDays(today, offset))
+    const first = { operation: 'NEW', recordedOn: date(-10), reservationCode: 'R001', stayDate: date(10),
+      roomTypeCode: 'TWN', rooms: 1, guests: 2, roomRevenueNet: 20000, mealRevenueNet: 4000, reservationRoute: '個人' }
+    const second = { ...first, stayDate: date(11), reservationRoute: '未対応' }
+    const change = { ...first, operation: 'CHANGE', recordedOn: date(-6), roomTypeCode: 'DLX', roomRevenueNet: 28000 }
+    const meal = { ...change, recordedOn: date(-3), mealRevenueNet: 6000 }
+    const cancel = { ...meal, recordedOn: date(-1), operation: 'CANCEL', rooms: -1, guests: -2, roomRevenueNet: -28000, mealRevenueNet: -6000 }
+    const body = (runId: string, rows: object[], offset: number) => ({ hotelId, format, runId, capturedAt: date(offset)+'T02:00:00Z',
+      stayFrom: date(1), stayTo: date(40), chunkIndex: 0, expectedChunks: 1, rows })
+    const finish = (runId: string, expectedRows = 1) => post(base+'/commit', { hotelId, format, runId, expectedRows, complete: true },key)
+    const stage = (runId: string, rows: object[], offset: number) => post(base, body(runId,rows,offset),key)
+    expect((await post(base,body('other',[first],-10),keyA)).status).toBe(403)
+    expect((await stage('disabled',[first],-10)).status).toBe(409)
+    config.DGAP_SETTINGS.push({ ...h, individualPricing: true, emails: [], nightlyRoutes: { '個人':'INDIVIDUAL','団体':'GROUP' } })
+    try {
+      expect((await stage('pii',[{ ...first, guestName:'no' }],-10)).status).toBe(400)
+      expect((await stage('bad-sign',[{ ...first, operation:'CANCEL' }],-10)).status).toBe(400)
+      expect((await stage('orphan',[change],-6)).status).toBe(200)
+      expect((await finish('orphan')).status).toBe(409)
+      expect((await stage('initial',[first,second],-10)).status).toBe(200)
+      expect((await finish('initial')).status).toBe(409)
+      const initial = await finish('initial',2)
+      expect(initial.status,JSON.stringify(initial.body)).toBe(200)
+      expect(await db.reservation.count({where:{...h,individualConfirmed:true}})).toBe(1)
+      expect((await stage('transfer',[change],-6)).status).toBe(200)
+      const commits = await Promise.all([finish('transfer'),finish('transfer')])
+      expect(commits.map(x=>x.body.data.duplicate).sort()).toEqual([false,true])
+      expect((await stage('meal',[meal],-3)).status).toBe(200)
+      expect((await finish('meal')).body.data.movements).toBe(1)
+      expect((await stage('stale',[first],-9)).status).toBe(200)
+      expect((await finish('stale')).status).toBe(409)
+      expect((await stage('reject',[{...cancel,mealRevenueNet:-4000}],-1)).status).toBe(200)
+      expect((await finish('reject')).status).toBe(409)
+      expect(await db.dgapCancellation.count({where:h})).toBe(0)
+      expect((await stage('cancel',[cancel],-1)).status).toBe(200)
+      const result = await finish('cancel')
+      expect(result.status,JSON.stringify(result.body)).toBe(200)
+      expect((await finish('cancel')).body.data.duplicate).toBe(true)
+      const where = { ...h,stayDate:new Date(first.stayDate) }
+      const legs = await db.dgapMovement.findMany({where,orderBy:{recordedOn:'asc'}})
+      expect(legs).toHaveLength(5)
+      expect(legs[3]).toMatchObject({ rooms:0, guests:0, roomRevenueNet:0n, mealRevenueNet:2000n })
+      const totals = await db.dgapMovement.groupBy({where,by:['roomTypeCode'],_sum:{rooms:true,guests:true,roomRevenueNet:true,mealRevenueNet:true}})
+      expect(totals).toHaveLength(2)
+      for(const t of totals) expect(t._sum).toEqual({rooms:0,guests:0,roomRevenueNet:0n,mealRevenueNet:0n})
+      expect(await db.dgapCancellation.findMany({where})).toMatchObject([{bookedDate:new Date(first.recordedOn),roomRevenueNet:28000n,mealRevenueNet:6000n}])
+      expect(await db.reservation.count({where:{...h,cancelledDate:null}})).toBe(1)
+      expect(await db.reservation.findFirst({where:{...h,checkInDate:where.stayDate}})).toMatchObject({bookedDate:new Date(first.recordedOn),cancelledDate:new Date(cancel.recordedOn),revenue:28000})
+      const fresh = { ...first, reservationCode:'SAME-DAY', recordedOn:date(0) }
+      const inverse = { ...fresh, operation:'CANCEL', rooms:-1, guests:-2, roomRevenueNet:-20000, mealRevenueNet:-4000 }
+      const transfer = { ...meal, recordedOn:date(0), stayDate:second.stayDate, reservationRoute:'団体', groupType:'一般' }
+      const reversal = { ...cancel, recordedOn:date(0), stayDate:second.stayDate, reservationRoute:'団体' }
+      expect((await stage('same',[fresh,inverse,transfer,reversal],0)).status).toBe(200)
+      expect((await finish('same',4)).body.data).toMatchObject({changedNights:1,movements:3,cancellations:1})
+      expect(await db.dgapRevision.count({ where: { ...h,reservationCode:'SAME-DAY' } })).toBe(0)
+      expect(await db.dgapCancellation.findFirst({where:{...h,stayDate:new Date(second.stayDate)}})).toMatchObject({segment:'GROUP',roomRevenueNet:28000n})
+      const report = (target: string) => request(app).get('/api/v1/dashboard/dgap/rm')
+        .set('Authorization','Bearer '+token).query({hotelId:target,recordedOn:cancel.recordedOn})
+      expect((await report(B)).status).toBe(403)
+      const rm = await report(hotelId)
+      expect(rm.status,JSON.stringify(rm.body)).toBe(200)
+      expect(rm.body.data.movements).toMatchObject([{roomRevenueNet:'-28000',mealRevenueNet:'-6000',rooms:-1,segment:'INDIVIDUAL'}])
+      expect(rm.body.data.cancellations).toMatchObject([{roomRevenueNet:'28000',mealRevenueNet:'6000',rooms:1}])
+      config.DGAP_SETTINGS.pop()
+      expect((await post(base,{...body('full',[],0),format:'FULL'},key)).status).toBe(200)
+      expect((await post(base+'/commit',{hotelId,runId:'full',expectedRows:0,complete:true},key)).status).toBe(409)
+    } finally { config.DGAP_SETTINGS = config.DGAP_SETTINGS.filter(s=>s.hotelId!==id) }
+  })
+
 })

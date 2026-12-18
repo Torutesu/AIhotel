@@ -1,3 +1,4 @@
+import { dgapDailyRm } from '../services/dgapNightly.js'
 import type { Request, Response } from 'express'
 import { asyncHandler } from '../middlewares/errorHandler.js'
 import { sendSuccess, sendCreated } from '../utils/response.js'
@@ -144,4 +145,9 @@ export const getInventory = asyncHandler(async (req: Request, res: Response) => 
 export const getChannelGrowth = asyncHandler(async (req: Request, res: Response) => {
   const { hotelId, days } = req.query as unknown as ChannelGrowthQuery
   sendSuccess(res, await getChannelGrowthService(hotelId, days))
+})
+
+export const getDgapDailyRm = asyncHandler(async (req, res) => {
+  const { hotelId, recordedOn } = req.query as { hotelId: string; recordedOn: string }
+  sendSuccess(res, await dgapDailyRm(hotelId, recordedOn))
 })

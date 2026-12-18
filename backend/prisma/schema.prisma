@@ -62,6 +62,9 @@ model Tenant {
   reservationCaptureChunks ReservationCaptureChunk[]
   siteControllerCaptures   SiteControllerCapture[]
   reservationCaptures      ReservationCapture[]
+  dgapRevisions            DgapRevision[]
+  dgapMovements            DgapMovement[]
+  dgapCancellations        DgapCancellation[]
   integrationKeys          IntegrationKey[]
   integrationRuns          IntegrationRun[]
   integrationImportBatches IntegrationImportBatch[]
@@ -271,6 +274,9 @@ model Hotel {
   hotelIntegrations        HotelIntegration[]
   siteControllerCaptures   SiteControllerCapture[]
   reservationCaptures      ReservationCapture[]
+  dgapRevisions            DgapRevision[]
+  dgapMovements            DgapMovement[]
+  dgapCancellations        DgapCancellation[]
   integrationKeys          IntegrationKey[]
   integrationRuns          IntegrationRun[]
   integrationImportBatches IntegrationImportBatch[]
@@ -1471,6 +1477,7 @@ model RankApprovalMonth {
 
 // A complete daily observation; chunks remain immutable after commit (Task-readiness).
 model ReservationCapture {
+  format          String   @default("FULL")
   id              String   @id @default(cuid())
   tenantId        String
   tenant          Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
@@ -1527,4 +1534,72 @@ model SiteControllerCapture {
   @@unique([hotelId, runId])
   @@index([tenantId])
   @@index([hotelId, rateGroupCode, roomTypeCode, capturedAt])
+}
+
+model DgapRevision {
+  id              String @id @default(cuid())
+  tenantId        String
+  tenant          Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  hotelId         String
+  hotel           Hotel @relation(fields: [hotelId], references: [id], onDelete: Cascade)
+  runId           String
+  reservationCode String
+  stayDate        DateTime @db.Date
+  recordedOn      DateTime @db.Date
+  operation       String
+  capturedAt      DateTime
+  snapshot        Json
+  projection      Json
+
+  @@index([tenantId])
+  @@index([tenantId, hotelId, runId])
+  @@unique([tenantId, hotelId, reservationCode, stayDate, recordedOn])
+  @@index([tenantId, hotelId, stayDate, capturedAt])
+}
+
+model DgapMovement {
+  id              String @id @default(cuid())
+  tenantId        String
+  tenant          Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  hotelId         String
+  hotel           Hotel @relation(fields: [hotelId], references: [id], onDelete: Cascade)
+  runId           String
+  reservationCode String
+  stayDate        DateTime @db.Date
+  recordedOn      DateTime @db.Date
+  roomTypeCode    String
+  reservationRoute String
+  segment         ReservationSegment?
+  rooms           Int
+  guests          Int
+  roomRevenueNet  BigInt
+  mealRevenueNet  BigInt
+
+  @@index([tenantId])
+  @@index([tenantId, hotelId, runId])
+  @@index([tenantId, hotelId, recordedOn, stayDate, roomTypeCode])
+}
+
+model DgapCancellation {
+  id              String @id @default(cuid())
+  tenantId        String
+  tenant          Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  hotelId         String
+  hotel           Hotel @relation(fields: [hotelId], references: [id], onDelete: Cascade)
+  runId           String
+  reservationCode String
+  stayDate        DateTime @db.Date
+  recordedOn      DateTime @db.Date
+  bookedDate      DateTime @db.Date
+  roomTypeCode    String
+  reservationRoute String
+  segment         ReservationSegment?
+  rooms           Int
+  guests          Int
+  roomRevenueNet  BigInt
+  mealRevenueNet  BigInt
+
+  @@index([tenantId])
+  @@index([tenantId, hotelId, runId])
+  @@unique([tenantId, hotelId, reservationCode, stayDate])
 }

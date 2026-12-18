@@ -63,7 +63,12 @@ export async function getBookingComparison(
     prisma.reservationCapture.findFirst({ where: { hotelId, tenantId: hotel.tenantId, status: 'APPLIED' }, select: { id: true } }),
   ])
   if (anyCapture) {
-    const historicRows = beforeCapture?.chunks.flatMap((c) => c.rows as unknown as Array<BookingLedgerRow & { usage?: string }>)
+    const historicRows = beforeCapture?.format === 'DGAP_V12'
+      ? (await prisma.dgapRevision.findMany({
+          where: { tenantId: hotel.tenantId, hotelId, stayDate: { gte: start, lt: end }, capturedAt: { lte: beforeCapture.capturedAt } },
+          orderBy: { capturedAt: 'desc' }, distinct: ['reservationCode','stayDate'], select: { projection: true },
+        })).map(row => row.projection as unknown as BookingLedgerRow)
+      : beforeCapture?.chunks.flatMap((c) => c.rows as unknown as Array<BookingLedgerRow & { usage?: string }>)
       .filter((r) => r.usage !== 'HOUSE_USE' && (r.usage !== 'COMP' || hotel.compCountsAsSold))
     return { hotelId, year, month, baseDate: date, currentDate: today, records: rows.length, source: 'snapshot',
       before: historicRows ? bookingBalance(historicRows, year, month, date, hotel.totalRooms, capacity) : null,
