@@ -1,6 +1,7 @@
 import { logger } from '../utils/logger.js'
 import { disconnectDatabase } from '../services/healthService.js'
 import { checkStaleIntegrationsService } from '../services/integrationRunService.js'
+import { purgeStaleReservationImportBatchesService } from '../services/reservationImportBatchService.js'
 import { config } from '../lib/config.js'
 import { checkSiteControllerWatchService } from '../services/siteControllerWatchService.js'
 
@@ -16,8 +17,9 @@ export async function runIntegrationWatchJob(siteControllerOnly = false) {
   const startedAt = Date.now()
   const pms = siteControllerOnly ? null : await checkStaleIntegrationsService()
   const siteController = await checkSiteControllerWatchService()
+  const purgedBatches = siteControllerOnly ? 0 : await purgeStaleReservationImportBatchesService()
   logger.info(
-    { pms, siteController, staleHours: config.INTEGRATION_STALE_HOURS, durationMs: Date.now() - startedAt },
+    { purgedBatches, pms, siteController, staleHours: config.INTEGRATION_STALE_HOURS, durationMs: Date.now() - startedAt },
     '受信の監視が完了しました',
   )
   if (siteController.failed > 0) throw new Error('TLリンカーンの受信監視が一部失敗しました')

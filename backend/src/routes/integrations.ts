@@ -11,7 +11,7 @@ import {
   importDailyRoomDataSchema,
   importOtaChannelDataSchema,
   importOtbSchema,
-  importReservationsSchema,
+  integrationImportReservationsSchema,
   importRoomClosuresSchema,
   importGroupBookingsSchema,
   integrationRunReportSchema,
@@ -22,7 +22,7 @@ import {
 } from '../lib/validators.js'
 import { importOtaPromotions } from '../controllers/otaPromotionsController.js'
 import { importRoomClosures } from '../controllers/roomClosuresController.js'
-import { importBookingCurve, importCompetitorPrices, importDailyData, importDailyRoomData, importOtaChannelData, importOtb, importReservations, importReviewScores } from '../controllers/importsController.js'
+import { importBookingCurve, importCompetitorPrices, importDailyData, importDailyRoomData, importOtaChannelData, importOtb, importReservationsIntegration, importReviewScores } from '../controllers/importsController.js'
 import { getIntegrationStatus, reportIntegrationRun } from '../controllers/integrationKeysController.js'
 import { recordIntegrationRun } from '../middlewares/integrationRunRecorder.js'
 
@@ -52,8 +52,8 @@ integrationsRouter.post(
   recordIntegrationRun('reservations'),
   jsonBody,
   bindHotelFromIntegrationKey,
-  validate(importReservationsSchema),
-  importReservations
+  validate(integrationImportReservationsSchema),
+  importReservationsIntegration
 )
 
 // POST /api/v1/integrations/imports/otb — その時点の予約積上室数（#24 E2）

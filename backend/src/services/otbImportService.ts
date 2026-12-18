@@ -6,6 +6,7 @@ import type { ImportBookingCurveInput, ImportOtbInput, ImportReservationsInput }
 import { countsAsSold, overlapsStayRange, reservationsToCurve } from './imports/reservationCurve.js'
 import {
   commitImport,
+  IMPORT_TX_TIMEOUT_MS,
   loadImportHotel,
   rejectRows,
   RowErrors,
@@ -51,8 +52,22 @@ export function otbCapturedAt(capturedDate: string, today: string, now: Date): D
 
 export type ImportOtbResult = ImportSummary & { capturedDate: string; skippedNoData: number }
 
+// 予約明細・OTB・過去の予約積上は同じ BookingCurveData を書くため、同じ鍵で直列化する。
+// 予約明細の取り込みで既存の明細から推移を作る間に OTB が入ると、作成/更新件数だけでなく
+// 同じ残日数の値をどちらの観測で残すかも取り込みのたびに変わってしまう
+async function lockBookingCurveImport(tx: Prisma.TransactionClient, hotelId: string): Promise<void> {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('reservation-import'), hashtext(${hotelId}))`
+}
+
 export async function importOtbService(input: ImportOtbInput): Promise<ImportOtbResult> {
+  if (input.dryRun) return importOtbWithTx(input)
+  return prisma.$transaction((tx) => importOtbWithTx(input, tx), { timeout: IMPORT_TX_TIMEOUT_MS })
+}
+
+async function importOtbWithTx(input: ImportOtbInput, tx?: Prisma.TransactionClient): Promise<ImportOtbResult> {
   const hotel = await loadImportHotel(input.hotelId)
+  if (tx) await lockBookingCurveImport(tx, hotel.id)
+  const db = tx ?? prisma
   const today = todayJst().toISOString().slice(0, 10)
   const capturedDate = input.capturedDate ?? today
   // 先の日付の取得日は、まだ来ていない時点の予約数になる（P0-3 と同じ理由で受け付けない）
@@ -74,10 +89,11 @@ export async function importOtbService(input: ImportOtbInput): Promise<ImportOtb
     dryRun: input.dryRun,
     dates: present.map((r) => r.stayDate),
     extra: { capturedDate, skippedNoData: input.rows.length - present.length },
-    existing: await prisma.bookingCurveData.count({
+    existing: await db.bookingCurveData.count({
       where: { hotelId: hotel.id, OR: keyed.map((k) => ({ stayDate: k.stayDate, daysBefore: k.daysBefore })) },
     }),
-    write: (tx) => upsertCurvePoints(tx, hotel, keyed, () => capturedAt),
+    write: (writeTx) => upsertCurvePoints(writeTx, hotel, keyed, () => capturedAt),
+    tx,
   })
 }
 
@@ -136,6 +152,11 @@ function curveDaysBefore(row: ImportBookingCurveInput['rows'][number]): number |
 }
 
 export async function importBookingCurveService(input: ImportBookingCurveInput): Promise<ImportSummary> {
+  if (input.dryRun) return importBookingCurveWithTx(input)
+  return prisma.$transaction((tx) => importBookingCurveWithTx(input, tx), { timeout: IMPORT_TX_TIMEOUT_MS })
+}
+
+async function importBookingCurveWithTx(input: ImportBookingCurveInput, tx?: Prisma.TransactionClient): Promise<ImportSummary> {
   const hotel = await loadImportHotel(input.hotelId)
   rejectRows(findBookingCurveRowErrors(input.rows, hotel.totalRooms))
   const points = input.rows.map((row) => ({
@@ -143,14 +164,18 @@ export async function importBookingCurveService(input: ImportBookingCurveInput):
     daysBefore: curveDaysBefore(row) as number,
     roomsBooked: row.roomsBooked,
   }))
+
+  if (tx) await lockBookingCurveImport(tx, hotel.id)
+  const db = tx ?? prisma
   return commitImport({
     hotel,
     dryRun: input.dryRun,
     dates: input.rows.map((r) => r.stayDate),
-    existing: await prisma.bookingCurveData.count({
+    existing: await db.bookingCurveData.count({
       where: { hotelId: hotel.id, OR: points.map((p) => ({ stayDate: p.stayDate, daysBefore: p.daysBefore })) },
     }),
-    write: (tx) => upsertCurvePoints(tx, hotel, points, (p) => new Date(p.stayDate.getTime() - p.daysBefore * DAY_MS)),
+    write: (writeTx) => upsertCurvePoints(writeTx, hotel, points, (p) => new Date(p.stayDate.getTime() - p.daysBefore * DAY_MS)),
+    tx,
   })
 }
 
@@ -199,11 +224,18 @@ const RESERVATION_SELECT = {
 
 const iso = (d: Date) => d.toISOString().slice(0, 10)
 
+type ImportReservationsResult = ImportSummary & { reservations: number; outOfRange: number; updatedReservations: number; unknownRoomTypeCodes: string[] }
+
 export async function importReservationsService(input: ImportReservationsInput, options: { transaction?: Prisma.TransactionClient; capturedAt?: Date } = {}): Promise<
   ImportSummary & { reservations: number; outOfRange: number; updatedReservations: number; unknownRoomTypeCodes: string[] }
 > {
-  const db = options.transaction ?? prisma
+  if (!options.transaction && !input.dryRun) {
+    return prisma.$transaction(transaction => importReservationsService(input, { ...options, transaction }), { timeout: IMPORT_TX_TIMEOUT_MS })
+  }
+  const tx = options.transaction
+  const db = tx ?? prisma
   const hotel = await loadImportHotel(input.hotelId, db)
+  if (tx && !input.dryRun) await lockBookingCurveImport(tx, input.hotelId)
   const today = (options.capturedAt ? new Date(options.capturedAt.getTime() + 9 * 3600_000) : todayJst()).toISOString().slice(0, 10)
   if (!options.capturedAt && !input.dryRun && await db.reservationCapture.findFirst({ where: { hotelId: input.hotelId, status: 'APPLIED' }, select: { id: true } })) {
     throw new ConflictError('日次履歴の取得開始後は、予約履歴の送信APIを使用してください')
@@ -271,12 +303,12 @@ export async function importReservationsService(input: ImportReservationsInput, 
     existing: points.length === 0 ? 0 : await db.bookingCurveData.count({
       where: { hotelId: hotel.id, OR: points.map((p) => ({ stayDate: p.stayDate, daysBefore: p.daysBefore })) },
     }),
-    write: async (tx) => {
-      await deleteFutureCurvePoints(tx, hotel, input.stayFrom, input.stayTo, today)
-      await upsertCurvePoints(tx, hotel, points, (p) => options.capturedAt ?? new Date(p.stayDate.getTime() - p.daysBefore * DAY_MS))
+    write: async (writeTx) => {
+      await deleteFutureCurvePoints(writeTx, hotel, input.stayFrom, input.stayTo, today)
+      await upsertCurvePoints(writeTx, hotel, points, (p) => options.capturedAt ?? new Date(p.stayDate.getTime() - p.daysBefore * DAY_MS))
       const data = (r: ReservationInputRow) => ({ ...reservationData(hotel, r, roomTypeIdOf), ...(options.capturedAt ? { updatedAt: options.capturedAt } : {}) })
       if (!upsert) {
-        await replaceReservations(tx, hotel, input, inRange.map(data))
+        await replaceReservations(writeTx, hotel, input, inRange.map(data))
         return
       }
       const idsByCode = new Map<string, string[]>()
@@ -284,12 +316,13 @@ export async function importReservationsService(input: ImportReservationsInput, 
       const inRangeRows = new Set(inRange)
       for (const row of input.rows) {
         const [first, ...dupes] = idsByCode.get(row.reservationCode as string) ?? []
-        if (dupes.length > 0) await tx.reservation.deleteMany({ where: { id: { in: dupes } } })
-        if (first) await tx.reservation.update({ where: { id: first }, data: data(row) })
+        if (dupes.length > 0) await writeTx.reservation.deleteMany({ where: { id: { in: dupes } } })
+        if (first) await writeTx.reservation.update({ where: { id: first }, data: data(row) })
         // 範囲の外の新しい予約は作らない（その範囲を送ったときに入る）
-        else if (inRangeRows.has(row)) await tx.reservation.create({ data: data(row) })
+        else if (inRangeRows.has(row)) await writeTx.reservation.create({ data: data(row) })
       }
     },
+    tx,
   })
 }
 

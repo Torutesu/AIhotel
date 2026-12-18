@@ -72,6 +72,14 @@ export async function loadDataset(ds, files) {
 /** @param {Payload} p */
 const describe = (p) => `${DATASETS[p.kind]?.label ?? p.kind}${p.note ? `（${p.note}）` : ''} ${p.rowCount}行`
 
+/** @param {Record<string, unknown>} body */
+const batchIdOfBody = (body) => {
+  const batch = body.batch
+  return batch && typeof batch === 'object' && typeof /** @type {Record<string, unknown>} */ (batch).id === 'string'
+    ? /** @type {string} */ (/** @type {Record<string, unknown>} */ (batch).id)
+    : null
+}
+
 /**
  * @param {AgentConfig} config
  * @param {{
@@ -212,6 +220,7 @@ export async function runAgent(config, deps) {
   // 5. ためていたデータを古い順に送る（順番を守るため、1つ送れなければそこで止める）
   if (!offline && !deps.serverDryRun) {
     const expiry = now.getTime() - config.outboxMaxDays * 86_400_000
+    const completedBatches = new Set()
     for (const file of await outbox.list()) {
       const created = createdAtOf(file)
       if (created && created.getTime() < expiry) {
@@ -226,9 +235,19 @@ export async function runAgent(config, deps) {
         failures.push(`ためたデータを読めないため暗号化したまま残しました（連携キーを変えた可能性 — ${file}）`)
         continue
       }
+      const batchId = batchIdOfBody(entry.body)
+      // 完了が分かった分割取り込みの重複分は送らずに消す
+      if (batchId && completedBatches.has(batchId)) {
+        await outbox.remove(file)
+        continue
+      }
       try {
         const result = await api.post(entry.path, entry.body)
         logger.info('再送の受領確認', { result: summarizeResult(result) })
+        // 202（分割の途中）は受け付けられていても、batch が確定するまで手元に残す。
+        // 先に消すと、サーバー側の一時保存が消えたときに同じ論理取り込みを再構成できない
+        if (batchId && result && typeof result === 'object' && typeof result.receivedChunks === 'number') continue
+        if (batchId) completedBatches.add(batchId)
         await outbox.remove(file)
         sent.push(`再送 ${entry.kind === 'runs' ? '実行の報告' : describe(entry)}`)
       } catch (error) {
@@ -241,13 +260,29 @@ export async function runAgent(config, deps) {
         break
       }
     }
+    // 途中の chunk を残しているときも、確定した batch なら同じIDの分をまとめて消す
+    if (completedBatches.size > 0) {
+      for (const file of await outbox.list()) {
+        const entry = await outbox.read(file).catch(() => null)
+        const batchId = entry ? batchIdOfBody(entry.body) : null
+        if (batchId && completedBatches.has(batchId)) await outbox.remove(file)
+      }
+    }
   }
 
   // 6. 今回の分を送る
   for (const { ds, files, payloads } of prepared) {
     const def = DATASETS[ds.kind]
     let datasetOk = true
-    for (const payload of payloads) {
+    /** @param {Payload} payload */
+    const queuePayload = async (payload) => {
+      await outbox.put({ ...payload, body: { ...payload.body, hotelId: config.expectedHotelId }, path: payload.path ?? def.path, createdAt: new Date().toISOString() })
+      queued++
+    }
+    /** @param {Payload} payload */
+    const batchIdOf = (payload) => batchIdOfBody(payload.body)
+    const recoveredBatches = new Set()
+    for (const [payloadIndex, payload] of payloads.entries()) {
       const path = payload.path ?? def.path
       const pinnedBody = { ...payload.body, hotelId: config.expectedHotelId }
       // Older TL servers only accept complete=true. Fail closed on version mismatch.
@@ -255,8 +290,7 @@ export async function runAgent(config, deps) {
         ? { ...pinnedBody, dryRun: true, ...(ds.kind === 'site-controller-rates' ? { complete: false } : {}) }
         : pinnedBody
       if (offline && !deps.serverDryRun) {
-        await outbox.put({ ...payload, body: pinnedBody, path, createdAt: new Date().toISOString() })
-        queued++
+        await queuePayload(payload)
         continue
       }
       try {
@@ -277,8 +311,16 @@ export async function runAgent(config, deps) {
           continue
         }
         offline = true
-        await outbox.put({ ...payload, body: pinnedBody, path, createdAt: new Date().toISOString() })
-        queued++
+        await queuePayload(payload)
+        // 分割取り込みの途中で切れたときは、送り終わった前の chunk も一緒にためる。
+        // サーバー側の一時保存が消えていても、再送で同じ論理取り込みを全部そろえられるようにするため
+        const batchId = batchIdOf(payload)
+        if (batchId && !recoveredBatches.has(batchId)) {
+          recoveredBatches.add(batchId)
+          for (const earlier of payloads.slice(0, payloadIndex)) {
+            if (batchIdOf(earlier) === batchId) await queuePayload(earlier)
+          }
+        }
         logger.warn(`送れなかったのでためました: ${describe(payload)}`)
       }
     }
