@@ -4,6 +4,7 @@ import { checkStaleIntegrationsService } from '../services/integrationRunService
 import { purgeStaleReservationImportBatchesService } from '../services/reservationImportBatchService.js'
 import { config } from '../lib/config.js'
 import { checkSiteControllerWatchService } from '../services/siteControllerWatchService.js'
+import { runWithScheduledJobLock } from '../services/scheduledJobLockService.js'
 
 // 受信の監視（#141・#144）。開発時は `pnpm --filter backend job:integration-watch`、
 // 本番コンテナでは `job integration-watch`。スケジューラから1時間ごとに呼ぶ。
@@ -26,7 +27,7 @@ export async function runIntegrationWatchJob(siteControllerOnly = false) {
   return { pms, siteController }
 }
 
-runIntegrationWatchJob(process.argv.includes('--site-controller-only'))
+runWithScheduledJobLock('integration-watch', () => runIntegrationWatchJob(process.argv.includes('--site-controller-only')), 55 * 60 * 1000)
   .then(() => {
     process.exitCode = 0
   })
