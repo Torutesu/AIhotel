@@ -20,9 +20,10 @@ export async function importSiteControllerCapture(input: SiteControllerCaptureIn
       'TL-v1', binding.apiBaseUrl, binding.hotelId, binding.facilityId, binding.facilityName,
       binding.netGroup, [...binding.plans].sort(), binding.rateGroupCode, binding.roomTypeCode, input.capturedAt, lines,
     ])).digest('hex')
+    // 画面のランクコードはそのまま送る決まりなので、ここで英字だけの形式に限定しない。
+    // 未設定の日（null）も受け付ける。対象プランの観測に無い人数別料金だけは混ぜない
     if (input.rateGroupCode !== binding.rateGroupCode || input.roomTypeCode !== binding.roomTypeCode ||
-        input.runId !== expected || input.rows.some(row => !row.rankCode || !/^[A-Z]{1,2}$/.test(row.rankCode) ||
-          row.price1P != null || row.price2P != null || row.price3P != null)) {
+        input.runId !== expected || input.rows.some(row => row.price1P != null || row.price2P != null || row.price3P != null)) {
       throw new ApiError(403, 'TLの施設・料金グループ・対象プラン・取得内容の照合に失敗しました')
     }
   }

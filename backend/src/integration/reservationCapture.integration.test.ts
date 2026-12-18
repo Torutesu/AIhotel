@@ -201,6 +201,7 @@ suite('毎日の予約取得: 履歴・最新値・計算・UIの施設分離 (T
 
   it('TL専用の施設では別プラン・別グループ・PMSの送信を拒否する', async () => {
     const path = '/api/v1/integrations/imports/site-controller-rates'
+    await db.hotel.update({ where: { id: A }, data: { scRateGroupCode: 'BASE' } })
     const binding = { tenantId: A, hotelId: A, apiBaseUrl: 'https://test.example.com', facilityId: 'example',
       facilityName: A, netGroup: 'テスト', plans: ['朝食'], rateGroupCode: 'BASE', roomTypeCode: '' }
     config.TL_OBSERVATION_BINDINGS.push(binding)
@@ -215,6 +216,13 @@ suite('毎日の予約取得: 履歴・最新値・計算・UIの施設分離 (T
       expect((await post(path, { ...data, runId: digest('夕食') })).status).toBe(403)
       expect((await post(path, { ...data, rateGroupCode: 'OTHER' })).status).toBe(403)
       expect((await post(path, { ...data, rows: [{ date: iso(stay), rankCode: 'BQ' }] })).status).toBe(403)
+      const unsetAt = new Date().toISOString()
+      const unsetRows = [{ date: iso(stay), rankCode: 'A-17' }, { date: iso(addUtcDays(stay, 1)), rankCode: null }]
+      const unsetLines = unsetRows.map(row => [row.date, row.rankCode].join(','))
+      const unsetRunId = createHash('sha256').update(JSON.stringify([
+        'TL-v1', binding.apiBaseUrl, A, binding.facilityId, A, binding.netGroup, ['朝食'], 'BASE', '', unsetAt, unsetLines,
+      ])).digest('hex')
+      expect((await post(path, { ...data, runId: unsetRunId, capturedAt: unsetAt, stayTo: iso(addUtcDays(stay, 1)), rows: unsetRows })).status).toBe(200)
       expect((await post(base, capture('pms-blocked'))).status).toBe(403)
     } finally {
       config.TL_OBSERVATION_BINDINGS.pop()
