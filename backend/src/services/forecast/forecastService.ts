@@ -22,27 +22,38 @@ const DEFAULT_FORECAST_DAYS = 90
  * @@unique([hotelId, date, roomTypeId]) は roomTypeId が NULL の場合、
  * SQL の仕様上 NULL 同士は等しいとみなされないため upsert が使えない
  * （Prisma が "Argument roomTypeId must not be null" で拒否する）。
- * 対象期間を一度消してから入れ直すことで、並行実行で生じた重複行も同時に解消する。
- * NULL 同士の重複を DB 側で止める部分ユニーク索引は C-4 のマイグレーションで追加している。
+ * 対象期間を一度消してから入れ直す。並行実行はホテル単位の advisory lock で直列化し、
+ * NULL 同士の重複そのものは C-4 のマイグレーションで追加した部分ユニーク索引が防ぐ。
  */
 async function replaceHotelWideRecommendations(
+  tx: Prisma.TransactionClient,
   hotelId: string,
   tenantId: string,
   start: Date,
   end: Date,
-  forecasts: DailyForecast[],
-  lockedDates: Date[] = []
-): Promise<void> {
-  if (forecasts.length === 0) return
+  allForecasts: DailyForecast[]
+): Promise<{ count: number; lockedDays: number }> {
+  if (allForecasts.length === 0) return { count: 0, lockedDays: 0 }
 
   const computedAt = new Date()
 
-  await prisma.$transaction([
-    prisma.aiPriceRecommendation.deleteMany({
-      // 固定期間（#17）の日は消さない＝前回の推奨を残す
-      where: { hotelId, roomTypeId: null, date: { gte: start, lte: end, notIn: lockedDates } },
-    }),
-    prisma.aiPriceRecommendation.createMany({
+  // 固定期間の登録も同じ鍵を使うので、登録と並行した再計算が登録済みの期間を
+  // 古い判定で上書きしないよう、書き込みの直前に読み直す
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('forecast-replace'), hashtext(${hotelId}))`
+  const locks = await tx.pricingLockPeriod.findMany({
+    where: { hotelId, startDate: { lte: end }, endDate: { gte: start } },
+    select: { startDate: true, endDate: true },
+  })
+  const isLocked = (date: Date) => locks.some((l) => l.startDate <= date && date <= l.endDate)
+  const lockedDates = allForecasts.filter((f) => isLocked(f.date)).map((f) => f.date)
+  const forecasts = allForecasts.filter((f) => !isLocked(f.date))
+
+  await tx.aiPriceRecommendation.deleteMany({
+    // 固定期間（#17）の日は消さない＝前回の推奨を残す
+    where: { hotelId, roomTypeId: null, date: { gte: start, lte: end, notIn: lockedDates } },
+  })
+  if (forecasts.length > 0) {
+    await tx.aiPriceRecommendation.createMany({
       data: forecasts.map((forecast) => ({
         hotelId,
         tenantId,
@@ -58,8 +69,9 @@ async function replaceHotelWideRecommendations(
         rationale: forecast.rationale ? (forecast.rationale as unknown as Prisma.InputJsonValue) : Prisma.JsonNull,
         computedAt,
       })),
-    }),
-  ])
+    })
+  }
+  return { count: forecasts.length, lockedDays: lockedDates.length }
 }
 
 export interface RecomputeForecastResult {
@@ -88,27 +100,21 @@ export async function recomputeForecastService(
   const start = startDate ? dateOnly(startDate) : todayJst()
   const end = dateOnly(endDate ?? addUtcDays(start, DEFAULT_FORECAST_DAYS))
 
-  const [allForecasts, locks] = await Promise.all([
-    forecaster.forecast({ hotelId, startDate: start, endDate: end }),
-    prisma.pricingLockPeriod.findMany({
-      where: { hotelId, startDate: { lte: end }, endDate: { gte: start } },
-      select: { startDate: true, endDate: true },
-    }),
-  ])
+  return prisma.$transaction(async (tx) => {
+    // 予測の読み込みから入れ替えまでをホテル単位で直列化する。書き込みだけを直列化すると、
+    // 古い入力で計算を始めた再計算が、新しい入力で終わった再計算をあとから上書きできる。
+    // forecast-replace とは別の鍵にし、固定期間の登録が長い予測計算の終わりを待たないようにする
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('forecast-recompute'), hashtext(${hotelId}))`
+    const allForecasts = await forecaster.forecast({ hotelId, startDate: start, endDate: end, db: tx })
+    const written = await replaceHotelWideRecommendations(tx, hotelId, hotel.tenantId, start, end, allForecasts)
 
-  // 固定期間（#17 のガードレール③）の日は推奨を更新しない
-  const isLocked = (date: Date) => locks.some((l) => l.startDate <= date && date <= l.endDate)
-  const lockedDates = allForecasts.filter((f) => isLocked(f.date)).map((f) => f.date)
-  const forecasts = allForecasts.filter((f) => !isLocked(f.date))
-
-  await replaceHotelWideRecommendations(hotelId, hotel.tenantId, start, end, forecasts, lockedDates)
-
-  return {
-    count: forecasts.length,
-    lockedDays: lockedDates.length,
-    modelVersion: forecaster.name,
-    tenantId: hotel.tenantId,
-    startDate: start.toISOString().slice(0, 10),
-    endDate: end.toISOString().slice(0, 10),
-  }
+    return {
+      count: written.count,
+      lockedDays: written.lockedDays,
+      modelVersion: forecaster.name,
+      tenantId: hotel.tenantId,
+      startDate: start.toISOString().slice(0, 10),
+      endDate: end.toISOString().slice(0, 10),
+    }
+  }, { timeout: 60_000 })
 }
