@@ -162,7 +162,8 @@ integrationsRouter.post(
 integrationsRouter.post('/runs', jsonBody, bindHotelFromIntegrationKey, validate(integrationRunReportSchema), reportIntegrationRun)
 
 // Dedicated PMS capture protocol. No live data changes until every chunk is committed.
+// 分割の受信は予備データなので「届いた」に数えず、確定の成功だけを予約明細の受信として記録する
 integrationsRouter.post('/imports/reservation-snapshots', recordIntegrationRun('reservation-stage'), jsonBody, bindHotelFromIntegrationKey, validate(reservationCaptureChunkSchema), stageCapture)
-integrationsRouter.post('/imports/reservation-snapshots/commit', recordIntegrationRun('reservation-stage'), jsonBody, bindHotelFromIntegrationKey, validate(reservationCaptureCommitSchema), commitCapture)
+integrationsRouter.post('/imports/reservation-snapshots/commit', recordIntegrationRun('reservations'), jsonBody, bindHotelFromIntegrationKey, validate(reservationCaptureCommitSchema), commitCapture)
 
 integrationsRouter.post('/imports/site-controller-rates', recordIntegrationRun('site-controller-rates'), jsonBody, bindHotelFromIntegrationKey, validate(siteControllerCaptureSchema), postSiteControllerCapture)

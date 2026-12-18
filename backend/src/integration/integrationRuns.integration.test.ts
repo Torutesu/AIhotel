@@ -19,6 +19,7 @@ const PASSWORD = 'Test123456'
 const TENANT = `${PREFIX}-tenant`
 const HOTEL_INGEST = `${PREFIX}-hotel-ingest`
 const HOTEL_REPORT = `${PREFIX}-hotel-report`
+const HOTEL_SNAPSHOT = `${PREFIX}-hotel-snapshot`
 const HOTEL_STALE = `${PREFIX}-hotel-stale`
 const HOTEL_REVOKED = `${PREFIX}-hotel-revoked`
 const ADMIN = `${PREFIX}-admin@example.com`
@@ -100,7 +101,7 @@ describeIntegration('受信の記録と通知（#141・#144）', () => {
 
     await prisma.tenant.create({ data: { id: TENANT, code: TENANT, name: 'テナント' } })
     await prisma.hotel.createMany({
-      data: [HOTEL_INGEST, HOTEL_REPORT, HOTEL_STALE, HOTEL_REVOKED].map((id) => ({ id, tenantId: TENANT, name: id, totalRooms: 50 })),
+      data: [HOTEL_INGEST, HOTEL_REPORT, HOTEL_SNAPSHOT, HOTEL_STALE, HOTEL_REVOKED].map((id) => ({ id, tenantId: TENANT, name: id, totalRooms: 50 })),
     })
     const password = await bcrypt.hash(PASSWORD, 10)
     await prisma.user.createMany({
@@ -113,7 +114,7 @@ describeIntegration('受信の記録と通知（#141・#144）', () => {
     tokens.admin = await login(ADMIN)
     tokens.manager = await login(MANAGER)
     tokens.operator = await login(OPERATOR)
-    for (const hotelId of [HOTEL_INGEST, HOTEL_REPORT, HOTEL_STALE, HOTEL_REVOKED]) keys[hotelId] = await issueKey(hotelId)
+    for (const hotelId of [HOTEL_INGEST, HOTEL_REPORT, HOTEL_SNAPSHOT, HOTEL_STALE, HOTEL_REVOKED]) keys[hotelId] = await issueKey(hotelId)
   })
 
   afterAll(async () => {
@@ -270,6 +271,49 @@ describeIntegration('受信の記録と通知（#141・#144）', () => {
         .set('Authorization', `Bearer ${tokens.manager}`)
       expect(view.body.data.lastReceivedByKind.reservations).toBeNull()
       await prisma.alert.deleteMany({ where: { hotelId: HOTEL_INGEST, ruleKey: RULE_INTEGRATION_STALE } })
+    })
+
+    it('予約スナップショットは確定だけを「届いた」に数える', async () => {
+      const { openIntegrationAlert, RULE_INTEGRATION_STALE } = await import('../services/integrationRunService.js')
+      await openIntegrationAlert({ id: HOTEL_SNAPSHOT, tenantId: TENANT }, RULE_INTEGRATION_STALE, 'RED', '届いていない', 'テスト')
+      const { key } = keys[HOTEL_SNAPSHOT]
+      const runId = 'snapshot-ingest-count'
+      const body = {
+        runId,
+        capturedAt: new Date().toISOString(),
+        stayFrom: '2027-01-01',
+        stayTo: '2027-01-31',
+        expectedChunks: 1,
+        chunkIndex: 0,
+        rows: [{ reservationCode: 'SNAPSHOT-COUNT-1', bookedDate: '2026-12-01', checkInDate: '2027-01-10', nights: 1, rooms: 1 }],
+      }
+      const stage = await request(app)
+        .post('/api/v1/integrations/imports/reservation-snapshots')
+        .set('Authorization', `Bearer ${key}`)
+        .send(body)
+      expect(stage.status, JSON.stringify(stage.body)).toBe(200)
+      expect(await openAlerts(HOTEL_SNAPSHOT, RULE_INTEGRATION_STALE)).toHaveLength(1)
+
+      const before = await request(app)
+        .get('/api/v1/settings/integration-runs')
+        .query({ hotelId: HOTEL_SNAPSHOT })
+        .set('Authorization', `Bearer ${tokens.manager}`)
+      expect(before.body.data.lastReceivedAt).toBeNull()
+
+      const commit = await request(app)
+        .post('/api/v1/integrations/imports/reservation-snapshots/commit')
+        .set('Authorization', `Bearer ${key}`)
+        .send({ runId, expectedRows: 1, complete: true })
+      expect(commit.status, JSON.stringify(commit.body)).toBe(200)
+      expect(await openAlerts(HOTEL_SNAPSHOT, RULE_INTEGRATION_STALE)).toHaveLength(0)
+
+      const after = await request(app)
+        .get('/api/v1/settings/integration-runs')
+        .query({ hotelId: HOTEL_SNAPSHOT })
+        .set('Authorization', `Bearer ${tokens.manager}`)
+      expect(after.body.data.lastReceivedAt).not.toBeNull()
+      expect(after.body.data.lastReceivedByKind.reservations).not.toBeNull()
+      await prisma.alert.deleteMany({ where: { hotelId: HOTEL_SNAPSHOT, ruleKey: RULE_INTEGRATION_STALE } })
     })
 
     it('一覧は MANAGER まで見られて、OPERATOR は見られない', async () => {
