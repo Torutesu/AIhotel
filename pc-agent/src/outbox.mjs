@@ -56,15 +56,44 @@ export function createOutbox(dir, integrationKey) {
     return JSON.parse(plain.toString('utf8'))
   }
 
-  /** @returns {Promise<string[]>} 消した書きかけファイル */
-  async function cleanTemporary() {
+  /**
+   * @param {number} expiry この時刻より古いものは期限切れ
+   * @returns {Promise<{ recovered: string[], removed: string[] }>} 復旧した正式ファイルと消した書きかけファイル
+   */
+  async function cleanTemporary(expiry) {
+    /** @type {string[]} */
+    let files
     try {
-      const files = (await readdir(dir)).filter((f) => f.endsWith('.bin.tmp'))
-      await Promise.all(files.map((f) => rm(join(dir, f), { force: true })))
-      return files
+      files = (await readdir(dir)).filter((f) => f.endsWith('.bin.tmp'))
     } catch {
-      return []
+      return { recovered: [], removed: [] }
     }
+    /** @type {string[]} */
+    const recovered = []
+    /** @type {string[]} */
+    const removed = []
+    for (const file of files) {
+      const finalName = file.slice(0, -'.tmp'.length)
+      const created = createdAtOf(file)
+      try {
+        await read(file)
+      } catch {
+        // 読めないだけでは書きかけか鍵の切替か分からない。正式ファイルと同じく期限内は残し、期限切れだけ消す
+        if (!created || created.getTime() < expiry) {
+          await rm(join(dir, file), { force: true })
+          removed.push(file)
+        }
+        continue
+      }
+      try {
+        // AES-GCMの認証タグまで復号できるものは書き終わっている。rename前に止まっただけなので再送対象へ戻す
+        await rename(join(dir, file), join(dir, finalName))
+        recovered.push(finalName)
+      } catch {
+        // renameできないなら次回に残す。書き終わったデータを消さない
+      }
+    }
+    return { recovered, removed }
   }
 
   /** @param {string} file */

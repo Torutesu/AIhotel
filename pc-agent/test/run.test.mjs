@@ -1,7 +1,7 @@
 // @ts-check
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, mkdir, writeFile, readdir, rm, utimes } from 'node:fs/promises'
+import { mkdtemp, mkdir, writeFile, readdir, rename, rm, utimes } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { observationCsv, checkObservation } from '../src/observation.mjs'
@@ -201,7 +201,7 @@ test('書きかけの未送信データは次の実行で消す', async () => {
   const { root, config } = await setup()
   const outboxDir = join(config.stateDir, 'outbox')
   await mkdir(outboxDir, { recursive: true })
-  await writeFile(join(outboxDir, '2026-12-09T00-00-00-000Z_000000_abcd1234.bin.tmp'), 'RVO1 incomplete')
+  await writeFile(join(outboxDir, '2026-11-20T00-00-00-000Z_000000_abcd1234.bin.tmp'), 'RVO1 incomplete')
   const offline = fakeServer(() => 'network')
   const result = await runAgent(
     { ...config, datasets: [], businessDate: { type: 'none' } },
@@ -209,6 +209,23 @@ test('書きかけの未送信データは次の実行で消す', async () => {
   )
   assert.equal(result.code, EXIT.QUEUED)
   assert.deepEqual((await readdir(outboxDir)).filter((f) => f.endsWith('.bin.tmp')), [])
+  await rm(root, { recursive: true, force: true })
+})
+
+test('書き終わった未送信データの一時ファイルは復旧して送る', async () => {
+  const { root, config } = await setup()
+  const outboxDir = join(config.stateDir, 'outbox')
+  const outbox = createOutbox(outboxDir, 'rsk_test')
+  const file = await outbox.put({ kind: 'daily-data', path: '/api/v1/integrations/imports/daily-data', body: { hotelId: config.expectedHotelId, rows: [{ date: '2026-12-09', soldRooms: 120 }] }, rowCount: 1, note: '', createdAt: NOW.toISOString() })
+  await rename(join(outboxDir, file), join(outboxDir, `${file}.tmp`))
+  const online = fakeServer()
+  const result = await runAgent(
+    { ...config, datasets: [], businessDate: { type: 'none' } },
+    { api: online.api, outbox, logger: createLogger(join(root, 'logs'), { quiet: true }), now: NOW }
+  )
+  assert.equal(result.code, EXIT.OK, result.message)
+  assert(online.calls.some((c) => c.path.endsWith('/daily-data')), '復旧したデータを送る')
+  assert.equal((await outbox.list()).length, 0)
   await rm(root, { recursive: true, force: true })
 })
 
@@ -394,14 +411,18 @@ test('TLが認証待ちならCSVと最新値を触らず、中断を施設ID付�
   const { root, config } = await setup()
   await import('node:fs/promises').then(fs => fs.mkdir(config.stateDir, { recursive: true }))
   await writeFile(join(config.stateDir, 'auth-required.json'), '{}')
+  const oldCsvTime = new Date(+NOW - 2 * 86_400_000)
+  await utimes(join(config.workDir, 'daily_1209.csv'), oldCsvTime, oldCsvTime)
   const { api, calls } = fakeServer()
   const outbox = createOutbox(join(config.stateDir, 'outbox'), 'rsk_test')
+  await outbox.put({ kind: 'daily-data', path: '/api/v1/integrations/imports/daily-data', body: { hotelId: config.expectedHotelId, rows: [{ date: '2026-11-20' }] }, rowCount: 1, note: '', createdAt: '2026-11-20T00:00:00.000Z' })
   const result = await runAgent(config, { api, outbox, logger: createLogger(join(root, 'logs'), { quiet: true }), now: NOW })
   assert.equal(result.code, EXIT.ABORTED)
   assert.deepEqual(calls.map(c => c.path), ['/api/v1/integrations/runs'])
   assert.equal(calls[0].body.hotelId, config.expectedHotelId)
   assert.equal(calls[0].body.status, 'ABORTED')
   assert.match(calls[0].body.message, /AUTH_REQUIRED/)
+  assert.equal((await outbox.list()).length, 0, '認証待ちでも期限切れの未送信データは残さない')
   assert.equal((await readdir(config.workDir)).length, 2)
   await rm(root, { recursive: true, force: true })
 })
