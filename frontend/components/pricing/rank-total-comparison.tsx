@@ -22,13 +22,25 @@ export function RankTotalComparison({ days, totalRooms, today, filter, calendars
   const type = calendars.find(c => c.roomTypeId === filter)
   const baseline = filter === 'all' ? dates : (type?.calendar ?? []).filter(d => scope === 'month' || d.date === scope)
   const capacity = filter === 'all' ? totalRooms : type?.totalRooms ?? 0
-  const metrics = (mode: 'budget' | 'current' | 'recommended') => baseline.map(d => dayMetric(d, capacity, mode === 'recommended' && d.date < today ? 'current' : mode))
+  // 現在値は販売可能室数で出す。タイプ別カレンダーのAI予測はAPIでは販売可能室数ベースで返るので、
+  // 室数へ戻すときだけ販売可能室数を使い、表示する予測稼働率は客室数ベースのままにする
+  const capacitiesFor = (d: PricingCalendarDay, base: number, mode: 'budget' | 'current' | 'recommended', typeSpecific = filter !== 'all') => {
+    const capacity = mode === 'current' ? (d.availableRooms ?? base) : base
+    return { capacity, predictionCapacity: mode === 'recommended' && typeSpecific ? (d.availableRooms ?? base) : capacity }
+  }
+  const metrics = (mode: 'budget' | 'current' | 'recommended') => baseline.map(d => {
+    const effectiveMode = mode === 'recommended' && d.date < today ? 'current' : mode
+    const metricCapacities = capacitiesFor(d, capacity, effectiveMode)
+    return dayMetric(d, metricCapacities.capacity, effectiveMode, metricCapacities.predictionCapacity)
+  })
   const revised: ComparisonMetric[] = []
   for (const day of baseline) {
     const relevant = calendars.filter(c => filter === 'all' || c.roomTypeId === filter)
     const edits = relevant.map(c => ({ calendar: c, rank: drafts[rankCellKey({date:day.date,roomTypeId:c.roomTypeId})]?.rank ?? approvals.entries.find(a => a.date === day.date && a.roomTypeId === c.roomTypeId)?.rank }))
     if (day.date < today || !edits.some(e => e.rank != null)) {
-      revised.push(dayMetric(day, capacity, day.date < today ? 'current' : 'recommended'))
+      const mode = day.date < today ? 'current' : 'recommended'
+      const metricCapacities = capacitiesFor(day, capacity, mode)
+      revised.push(dayMetric(day, metricCapacities.capacity, mode, metricCapacities.predictionCapacity))
     } else if (filter === "all" && relevant.reduce((n,c) => n + (c.totalRooms ?? 0),0) !== totalRooms) {
       // 未登録・休止タイプを落とした部分合計をホテル全体の見込みにしない。
       revised.push({capacity,rooms:null,revenue:null})
@@ -37,8 +49,11 @@ export function RankTotalComparison({ days, totalRooms, today, filter, calendars
         const d = calendar.calendar.find(d => d.date === day.date)
         const count = calendar.totalRooms ?? 0
         if (!d) revised.push({capacity:count,rooms:null,revenue:null})
-        else if (rank == null || rank === d.recommendedRank) revised.push(dayMetric(d,count,'recommended'))
-        else revised.push(changedMetric(d,count,ranks.find(r => r.rank === rank)?.price1P ?? null,elasticity))
+        else {
+          const metricCapacities = capacitiesFor(d, count, 'recommended', true)
+          if (rank == null || rank === d.recommendedRank) revised.push(dayMetric(d, metricCapacities.capacity, 'recommended', metricCapacities.predictionCapacity))
+          else revised.push(changedMetric(d, metricCapacities.capacity, ranks.find(r => r.rank === rank)?.price1P ?? null, elasticity, metricCapacities.predictionCapacity))
+        }
       }
     }
   }
