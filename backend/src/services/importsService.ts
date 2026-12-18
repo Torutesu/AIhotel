@@ -3,7 +3,7 @@ import { prisma } from '../lib/prisma.js'
 import { todayJst } from '../lib/date.js'
 import { commitImport, loadImportHotel, rejectRows, RowErrors, toDate, type ImportSummary, type RowError } from './imports/importKit.js'
 import type { ImportDailyDataInput, ImportDailyRoomDataInput, ImportOtaChannelDataInput } from '../lib/validators.js'
-import { loadRoomClosures, sellableRooms } from './capacity.js'
+import { loadRoomClosures, sellableRooms, type ClosureSpan } from './capacity.js'
 import { channelLookup } from './salesChannelService.js'
 
 // 日次実績の取り込み（#82）。PMS 連携（Phase 4、#6 / #18）ができるまでのつなぎ。
@@ -151,7 +151,11 @@ export function findDailyRoomImportRowErrors(
   rows: ImportDailyRoomDataInput['rows'],
   totalRooms: number,
   roomTypes: RoomTypeForImport[],
-  today: string
+  today: string,
+  capacity?: {
+    typeAvailableOf: (roomType: RoomTypeForImport, date: Date) => number
+    totalAvailableOf: (date: Date) => number
+  }
 ): RowError[] {
   const errors = new RowErrors()
   const roomTypeByCode = new Map(roomTypes.map((roomType) => [roomType.code.toUpperCase(), roomType]))
@@ -164,8 +168,13 @@ export function findDailyRoomImportRowErrors(
     const roomType = roomTypeByCode.get(code)
     if (!roomType) {
       errors.add(index, 'roomTypeCode', `部屋タイプのコード ${row.roomTypeCode} は登録されていません`)
-    } else if (row.soldRooms != null && row.soldRooms > roomType.count) {
-      errors.add(index, 'soldRooms', `販売室数 ${row.soldRooms} が部屋タイプ ${roomType.code} の室数 ${roomType.count} を超えています`)
+    } else if (row.soldRooms != null) {
+      const available = capacity?.typeAvailableOf(roomType, toDate(row.date)) ?? roomType.count
+      if (row.soldRooms > available) {
+        errors.add(index, 'soldRooms', available === roomType.count
+          ? `販売室数 ${row.soldRooms} が部屋タイプ ${roomType.code} の室数 ${roomType.count} を超えています`
+          : `販売室数 ${row.soldRooms} が部屋タイプ ${roomType.code} の販売可能室数 ${available} を超えています`)
+      }
     }
     if (row.soldRooms === 0 && row.revenue != null && row.revenue > 0) {
       errors.add(index, 'revenue', '販売室数が0なのに室料売上があります')
@@ -178,8 +187,11 @@ export function findDailyRoomImportRowErrors(
   })
 
   for (const [date, total] of soldRoomsByDate) {
-    if (total.total > totalRooms) {
-      errors.add(total.firstIndex, 'soldRooms', `日付 ${date} の販売室数の合計 ${total.total} がホテルの客室数 ${totalRooms} を超えています`)
+    const available = capacity?.totalAvailableOf(toDate(date)) ?? totalRooms
+    if (total.total > available) {
+      errors.add(total.firstIndex, 'soldRooms', available === totalRooms
+        ? `日付 ${date} の販売室数の合計 ${total.total} がホテルの客室数 ${totalRooms} を超えています`
+        : `日付 ${date} の販売室数の合計 ${total.total} が販売可能室数 ${available} を超えています`)
     }
   }
   return errors.list
@@ -193,15 +205,26 @@ type ExistingDailyRoomImportRow = {
   revenue: number | null
   dailyData: { date: Date }
 }
+type DailyImportParent = { date: Date; availableRooms: number | null }
 type PlannedDailyRoomImportRow = { row: DailyRoomImportRow; index: number; date: Date; roomTypeId: string }
 
 const dailyRoomKeyOf = (date: Date, roomTypeId: string) => `${date.toISOString().slice(0, 10)}:${roomTypeId}`
+
+/** 親の日次実績に保存された販売可能室数を優先し、無ければ販売停止の登録から決める */
+function totalAvailableRoomsOf(parents: DailyImportParent[], closures: ClosureSpan[], totalRooms: number) {
+  const parentAvailableByDate = new Map(
+    parents.filter((parent) => parent.availableRooms != null).map((parent) => [parent.date.getTime(), parent.availableRooms as number])
+  )
+  return (date: Date) => parentAvailableByDate.get(date.getTime()) ?? sellableRooms(totalRooms, closures, date)
+}
 
 /** 部屋タイプと保存済み実績を同じ時点の値として検証し、書き込み対象へ正規化する */
 function planDailyRoomImport(params: {
   inputRows: ImportDailyRoomDataInput['rows']
   roomTypes: RoomTypeForImport[]
   existingRows: ExistingDailyRoomImportRow[]
+  parents: DailyImportParent[]
+  closures: ClosureSpan[]
   totalRooms: number
   today: string
 }): {
@@ -210,8 +233,19 @@ function planDailyRoomImport(params: {
   existingByKey: Map<string, ExistingDailyRoomImportRow>
   existingCount: number
 } {
-  const { inputRows, roomTypes, existingRows, totalRooms, today } = params
-  const errors = findDailyRoomImportRowErrors(inputRows, totalRooms, roomTypes, today)
+  const { inputRows, roomTypes, existingRows, parents, closures, totalRooms, today } = params
+  // 部屋タイプ別の上限は、そのタイプに明示された停止だけを引く。ホテル全体の停止はどのタイプか分からないため、
+  // タイプ別には配らず、日付の合計の上限にだけ入れる
+  const totalAvailableOf = totalAvailableRoomsOf(parents, closures, totalRooms)
+  const typeAvailableOf = (roomType: RoomTypeForImport, date: Date) => {
+    const t = date.getTime()
+    const closed = closures
+      .filter((closure) => closure.roomTypeId === roomType.id && closure.startDate.getTime() <= t && t <= closure.endDate.getTime())
+      .reduce((sum, closure) => sum + closure.rooms, 0)
+    return Math.max(0, roomType.count - closed)
+  }
+  const capacity = { typeAvailableOf, totalAvailableOf }
+  const errors = findDailyRoomImportRowErrors(inputRows, totalRooms, roomTypes, today, capacity)
   const roomTypeByCode = new Map(roomTypes.map((roomType) => [roomType.code.toUpperCase(), roomType]))
   const rows = inputRows.map((row, index) => ({
     row,
@@ -255,9 +289,14 @@ function planDailyRoomImport(params: {
     soldByDate.set(dateKey, (soldByDate.get(dateKey) ?? 0) + (afterRooms ?? 0) - (beforeRooms ?? 0))
   }
   for (const [date, total] of soldByDate) {
-    if (total > totalRooms) {
+    const available = totalAvailableOf(toDate(date))
+    if (total > available) {
       const first = rows.find((r) => r.row.date === date)
-      if (first) mergedErrors.add(first.index, 'soldRooms', `日付 ${date} の販売室数の合計 ${total} がホテルの客室数 ${totalRooms} を超えています`)
+      if (first) {
+        mergedErrors.add(first.index, 'soldRooms', available === totalRooms
+          ? `日付 ${date} の販売室数の合計 ${total} がホテルの客室数 ${totalRooms} を超えています`
+          : `日付 ${date} の販売室数の合計 ${total} が販売可能室数 ${available} を超えています`)
+      }
     }
   }
 
@@ -275,19 +314,27 @@ async function loadDailyRoomImportPlan(
   input: ImportDailyRoomDataInput,
   today: string
 ) {
-  const roomTypes = await db.roomType.findMany({
-    where: { tenantId: hotel.tenantId, hotelId: hotel.id },
-    select: { id: true, code: true, count: true },
-  })
   const inputDates = [...new Set(input.rows.map((row) => toDate(row.date)))]
-  const existingRows = await db.dailyRoomData.findMany({
-    where: {
-      tenantId: hotel.tenantId,
-      dailyData: { hotelId: hotel.id, date: { in: inputDates } },
-    },
-    select: { roomTypeId: true, soldRooms: true, revenue: true, dailyData: { select: { date: true } } },
-  })
-  return planDailyRoomImport({ inputRows: input.rows, roomTypes, existingRows, totalRooms: hotel.totalRooms, today })
+  const sortedDates = [...inputDates].sort((a, b) => a.getTime() - b.getTime())
+  const [roomTypes, existingRows, parents, closures] = await Promise.all([
+    db.roomType.findMany({
+      where: { tenantId: hotel.tenantId, hotelId: hotel.id },
+      select: { id: true, code: true, count: true },
+    }),
+    db.dailyRoomData.findMany({
+      where: {
+        tenantId: hotel.tenantId,
+        dailyData: { hotelId: hotel.id, date: { in: inputDates } },
+      },
+      select: { roomTypeId: true, soldRooms: true, revenue: true, dailyData: { select: { date: true } } },
+    }),
+    db.dailyData.findMany({
+      where: { tenantId: hotel.tenantId, hotelId: hotel.id, date: { in: inputDates } },
+      select: { date: true, availableRooms: true },
+    }),
+    loadRoomClosures(hotel.id, sortedDates[0], sortedDates[sortedDates.length - 1], db),
+  ])
+  return planDailyRoomImport({ inputRows: input.rows, roomTypes, existingRows, parents, closures, totalRooms: hotel.totalRooms, today })
 }
 
 /** 同じホテルの部屋タイプ別実績取り込みを直列化する鍵 */
@@ -377,6 +424,8 @@ function planOtaChannelImport(params: {
   inputRows: ImportOtaChannelDataInput['rows']
   masters: OtaChannelMaster[]
   existingRows: ExistingOtaChannelRow[]
+  parents: DailyImportParent[]
+  closures: ClosureSpan[]
   totalRooms: number
   today: string
 }): {
@@ -385,7 +434,7 @@ function planOtaChannelImport(params: {
   existingByKey: Map<string, ExistingOtaChannelRow>
   existingCount: number
 } {
-  const { inputRows, masters, existingRows, totalRooms, today } = params
+  const { inputRows, masters, existingRows, parents, closures, totalRooms, today } = params
   const rows: PlannedOtaChannelRow[] = []
   const existingByKey = new Map(existingRows.map((existing) => [otaChannelKeyOf(existing.date, existing.channel), existing]))
   if (masters.length === 0) {
@@ -445,10 +494,16 @@ function planOtaChannelImport(params: {
     const dateKey = date.toISOString().slice(0, 10)
     roomsByDate.set(dateKey, (roomsByDate.get(dateKey) ?? 0) + (afterRooms ?? 0) - (beforeRooms ?? 0))
   }
+  const totalAvailableOf = totalAvailableRoomsOf(parents, closures, totalRooms)
   for (const [date, total] of roomsByDate) {
-    if (total > totalRooms) {
+    const available = totalAvailableOf(toDate(date))
+    if (total > available) {
       const first = rows.find((r) => r.row.date === date)
-      if (first) mergedErrors.add(first.index, 'roomsSold', `日付 ${date} の販売室数の合計 ${total} がホテルの客室数 ${totalRooms} を超えています`)
+      if (first) {
+        mergedErrors.add(first.index, 'roomsSold', available === totalRooms
+          ? `日付 ${date} の販売室数の合計 ${total} がホテルの客室数 ${totalRooms} を超えています`
+          : `日付 ${date} の販売室数の合計 ${total} が販売可能室数 ${available} を超えています`)
+      }
     }
   }
 
@@ -466,20 +521,28 @@ async function loadOtaChannelImportPlan(
   input: ImportOtaChannelDataInput,
   today: string
 ) {
-  const masters = await db.salesChannel.findMany({
-    where: { hotelId: hotel.id, tenantId: hotel.tenantId },
-    select: { code: true, name: true, category: true, commissionRate: true },
-  })
   const inputDates = [...new Set(input.rows.map((row) => toDate(row.date)))]
-  const existingRows = await db.otaChannelData.findMany({
-    where: {
-      tenantId: hotel.tenantId,
-      hotelId: hotel.id,
-      date: { in: inputDates },
-    },
-    select: { date: true, channel: true, roomsSold: true, revenue: true },
-  })
-  return planOtaChannelImport({ inputRows: input.rows, masters, existingRows, totalRooms: hotel.totalRooms, today })
+  const sortedDates = [...inputDates].sort((a, b) => a.getTime() - b.getTime())
+  const [masters, existingRows, parents, closures] = await Promise.all([
+    db.salesChannel.findMany({
+      where: { hotelId: hotel.id, tenantId: hotel.tenantId },
+      select: { code: true, name: true, category: true, commissionRate: true },
+    }),
+    db.otaChannelData.findMany({
+      where: {
+        tenantId: hotel.tenantId,
+        hotelId: hotel.id,
+        date: { in: inputDates },
+      },
+      select: { date: true, channel: true, roomsSold: true, revenue: true },
+    }),
+    db.dailyData.findMany({
+      where: { tenantId: hotel.tenantId, hotelId: hotel.id, date: { in: inputDates } },
+      select: { date: true, availableRooms: true },
+    }),
+    loadRoomClosures(hotel.id, sortedDates[0], sortedDates[sortedDates.length - 1], db),
+  ])
+  return planOtaChannelImport({ inputRows: input.rows, masters, existingRows, parents, closures, totalRooms: hotel.totalRooms, today })
 }
 
 /** 同じホテルのチャネル別実績取り込みを直列化する鍵 */
