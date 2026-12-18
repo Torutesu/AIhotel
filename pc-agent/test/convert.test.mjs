@@ -189,6 +189,25 @@ test('予約明細: 境をまたぐ予約は分割取り込みで1回だけ送�
   assert.equal(batch.stayTo, '2027-12-09')
 })
 
+test('予約明細: 取得範囲に0件でも分割取り込みとして送る', () => {
+  const { payloads } = buildPayloads([], { kind: 'reservations' }, new Date('2026-12-09T00:00:00Z'))
+  assert.equal(payloads.length, 1)
+  assert.equal(payloads[0].rowCount, 0)
+  assert.deepEqual(payloads[0].body.rows, [])
+  const batch = /** @type {Record<string, unknown>} */ (payloads[0].body.batch)
+  assert.equal(batch.chunkCount, 1)
+  assert.equal(batch.chunkIndex, 0)
+  assert.equal(batch.stayFrom, '2026-12-02')
+  assert.equal(batch.stayTo, '2027-12-09')
+})
+
+test('予約明細: 範囲外の行だけなら空の replace を送らない', () => {
+  const rows = [r('2025-01-01')]
+  const { payloads, warnings } = buildPayloads(rows, { kind: 'reservations', mode: 'replace' }, new Date('2026-12-09T00:00:00Z'))
+  assert.equal(payloads.length, 0)
+  assert.ok(warnings.some((w) => w.includes('範囲')))
+})
+
 test('受付日が今日より後なら送らない', () => {
   assert.throws(
     () => buildPayloads([{ ...r('2026-12-20'), bookedDate: '2026-12-11' }], { kind: 'reservations' }, new Date('2026-12-09T00:00:00Z')),

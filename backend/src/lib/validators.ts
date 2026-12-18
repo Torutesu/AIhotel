@@ -856,7 +856,6 @@ export const integrationImportReservationsSchema = reservationImportObjectSchema
   .extend({
     rows: z
       .array(reservationImportRowSchema)
-      .min(1, '取り込む行がありません')
       .max(MAX_RESERVATION_IMPORT_ROWS, `1回に取り込めるのは${MAX_RESERVATION_IMPORT_ROWS}行までです`),
     batch: reservationImportBatchSchema.optional(),
   })
@@ -866,7 +865,10 @@ export const integrationImportReservationsSchema = reservationImportObjectSchema
     message: '分割するときも1回の範囲は62日以内で、開始が終了より前になるように指定してください',
   })
   .superRefine((d, ctx) => {
-    if (!d.batch) return
+    if (!d.batch) {
+      if (d.rows.length === 0) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['rows'], message: '取り込む行がありません' })
+      return
+    }
     if (d.batch.chunkIndex >= d.batch.chunkCount) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['batch', 'chunkIndex'], message: 'chunkIndex は chunkCount より小さくしてください' })
     }

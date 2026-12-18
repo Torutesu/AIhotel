@@ -52,7 +52,9 @@ export function reservationsToCurve(
   const from = toTime(stayFrom)
   const to = toTime(stayTo)
   const limit = toTime(asOfLimit)
-  const earliestBooking = Math.min(...rows.map((r) => toTime(r.bookedDate)))
+  // 明細が0件のときは「この範囲に予約が無い」ことを明示した完全な明細として扱い、
+  // すべての時点を0室にする（有限な予約日が無いので、Infinity との比較で全点を捨てない）
+  const earliestBooking = rows.length === 0 ? -Infinity : Math.min(...rows.map((r) => toTime(r.bookedDate)))
   // 宿泊日ごとに、その泊にかかる予約（予約日・取消日・室数）
   const byStay = new Map<number, Array<{ booked: number; cancelled: number | null; rooms: number }>>()
   for (const r of rows) {

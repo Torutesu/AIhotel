@@ -22,6 +22,7 @@ const HOTEL = `${PREFIX}-hotel`
 const HOTEL_NO_COMP = `${PREFIX}-hotel-nocomp`
 const HOTEL_BATCH = `${PREFIX}-hotel-batch`
 const HOTEL_BATCH_EMPTY = `${PREFIX}-hotel-batch-empty`
+const HOTEL_BATCH_ZERO = `${PREFIX}-hotel-batch-zero`
 const ADMIN = `${PREFIX}-admin@example.com`
 
 describeIntegration('予約明細の項目と予約番号での更新', () => {
@@ -59,6 +60,7 @@ describeIntegration('予約明細の項目と予約番号での更新', () => {
         { id: HOTEL_NO_COMP, tenantId: TENANT, name: 'COMPを数えないホテル', totalRooms: 50, compCountsAsSold: false },
         { id: HOTEL_BATCH, tenantId: TENANT, name: '分割取り込みホテル', totalRooms: 1 },
         { id: HOTEL_BATCH_EMPTY, tenantId: TENANT, name: '分割取り込みの空範囲ホテル', totalRooms: 10 },
+        { id: HOTEL_BATCH_ZERO, tenantId: TENANT, name: '分割取り込みの0件ホテル', totalRooms: 10 },
       ],
     })
     await prisma.roomType.create({ data: { tenantId: TENANT, hotelId: HOTEL, name: 'スタンダード', code: 'STD', capacity: 2, count: 30 } })
@@ -264,6 +266,63 @@ describeIntegration('予約明細の項目と予約番号での更新', () => {
     expect(await curveAt(HOTEL_BATCH_EMPTY, '2026-11-10', 0)).toBe(0)
     expect(await curveAt(HOTEL_BATCH_EMPTY, '2026-11-20', 0)).toBe(1)
     expect(await curveAt(HOTEL_BATCH_EMPTY, '2026-11-21', 0)).toBe(1)
+  })
+
+  it('0件の分割取り込みを確定でき、replace では対象範囲を空にする', async () => {
+    const issued = await request(app)
+      .post('/api/v1/settings/integration-keys')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ hotelId: HOTEL_BATCH_ZERO, name: '取得PC（0件）' })
+    expect(issued.status, JSON.stringify(issued.body)).toBe(201)
+    const key = issued.body.data.key
+    const post = (body: Record<string, unknown>) =>
+      request(app).post('/api/v1/integrations/imports/reservations').set('Authorization', `Bearer ${key}`).send(body)
+
+    const initial = await post({
+      mode: 'upsert',
+      stayFrom: '2026-11-01',
+      stayTo: '2026-11-30',
+      rows: [{ reservationCode: 'ZERO-1', bookedDate: '2026-10-01', checkInDate: '2026-11-10', nights: 1, rooms: 1 }],
+    })
+    expect(initial.status, JSON.stringify(initial.body)).toBe(200)
+    expect(await curveAt(HOTEL_BATCH_ZERO, '2026-11-10', 0)).toBe(1)
+
+    // batch の無い0件は、ファイル選択や列対応の誤りを消せないので従来どおり止める
+    const unbatched = await post({ mode: 'replace', stayFrom: '2026-11-01', stayTo: '2026-11-30', rows: [] })
+    expect(unbatched.status).toBe(400)
+    expect(await prisma.reservation.count({ where: { hotelId: HOTEL_BATCH_ZERO } })).toBe(1)
+
+    // upsert は「送らなかった行を消す」取り込みではない。0件で既存の予約を消さない
+    const emptyUpsert = await post({
+      mode: 'upsert',
+      stayFrom: '2026-11-01',
+      stayTo: '2026-11-30',
+      rows: [],
+      batch: { id: 'zero-upsert-0001', chunkIndex: 0, chunkCount: 1, stayFrom: '2026-11-01', stayTo: '2026-11-30' },
+    })
+    expect(emptyUpsert.status, JSON.stringify(emptyUpsert.body)).toBe(200)
+    expect(await prisma.reservation.count({ where: { hotelId: HOTEL_BATCH_ZERO } })).toBe(1)
+    expect(await curveAt(HOTEL_BATCH_ZERO, '2026-11-10', 0)).toBe(1)
+
+    // OTBの取り込みで観測された過去の予約数は、0件になった今の状態とは別の履歴なので残す
+    await prisma.bookingCurveData.create({
+      data: { tenantId: TENANT, hotelId: HOTEL_BATCH_ZERO, stayDate: new Date('2026-11-10T00:00:00Z'), daysBefore: 2, roomsBooked: 7 },
+    })
+
+    // replace は範囲全体の完全な明細なので、明示された0件で予約と今の推移を空にする
+    const emptyReplace = await post({
+      mode: 'replace',
+      stayFrom: '2026-11-01',
+      stayTo: '2026-11-30',
+      rows: [],
+      batch: { id: 'zero-replace-001', chunkIndex: 0, chunkCount: 1, stayFrom: '2026-11-01', stayTo: '2026-11-30' },
+    })
+    expect(emptyReplace.status, JSON.stringify(emptyReplace.body)).toBe(200)
+    expect(emptyReplace.body.data.reservations).toBe(0)
+    expect(emptyReplace.body.data.total).toBeGreaterThan(0)
+    expect(await prisma.reservation.count({ where: { hotelId: HOTEL_BATCH_ZERO } })).toBe(0)
+    expect(await curveAt(HOTEL_BATCH_ZERO, '2026-11-10', 0)).toBe(0)
+    expect(await curveAt(HOTEL_BATCH_ZERO, '2026-11-10', 2)).toBe(7)
   })
 
   it('連携キーの受け口は 1MB を超える本文を受け、人の取り込みは 1MB で止める', async () => {
