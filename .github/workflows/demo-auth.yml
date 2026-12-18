@@ -18,7 +18,8 @@ on:
 jobs:
   demo-auth:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # 通常は10分以内だが、WebKit の依存パッケージ導入が遅い runner では 20 分を超えることがある。
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -27,6 +28,10 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-demo-auth-${{ hashFiles('e2e/package.json') }}
       - run: pnpm --filter @hotel-revenue-system/e2e exec playwright install --with-deps chromium webkit
       # 各設定がローカルfixture KVを起動する。本番の資格情報は渡さない。
       - run: pnpm --filter @hotel-revenue-system/e2e exec playwright test --config playwright.demo.config.ts
