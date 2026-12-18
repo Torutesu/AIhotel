@@ -168,6 +168,17 @@ describe("buildDayPaceRows（日のグラフ）", () => {
     expect(rows[2].yoy).toBeCloseTo(82 / 70 - 1)
     expect(rows[2].budget).toBeCloseTo(0.07)
   })
+
+  it("販売停止のある日は、室数を客室数で割り直さずAPIの販売可能室数ベースの稼働率で差を出す", () => {
+    const rows = buildDayPaceRows({
+      ...curve,
+      points: [{ daysBefore: 30, roomsBooked: 50, occupancy: 0.625 }], // 100室中20室停止
+      actual: { soldRooms: 66, occupancy: 0.825, adr: 12500 },
+    })
+    expect(rows[0].budget).toBeCloseTo(0.625 - 0.75)
+    expect(rows[0].ai).toBeCloseTo(0.625 - 0.8)
+    expect(rows[1].budget).toBeCloseTo(0.825 - 0.75)
+  })
 })
 
 describe("buildMonthPaceRows（月のグラフ — 月全体の 180日前 → 結果）", () => {
