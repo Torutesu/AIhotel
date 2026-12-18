@@ -62,7 +62,8 @@ describe("DailyRoomDataImportSection（R-4-4）", () => {
 
     mocks.hotelId = "hotel-a"
     rerender(<DailyRoomDataImportSection />)
-    expect(screen.getByRole("button", { name: /取り込む/ })).toBeTruthy()
+    expect(screen.queryByRole("button", { name: /取り込む/ })).toBeNull()
+    expect(mocks.importDailyRoomData).toHaveBeenCalledTimes(1)
   })
 
   it("形式の誤りはサーバーに送らずに表示する", async () => {
