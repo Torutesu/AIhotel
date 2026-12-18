@@ -112,9 +112,13 @@ export async function revokeIntegrationKeyService(
   })
   if (!existing) throw new NotFoundError('連携キー')
 
-  const summary = existing.revokedAt
-    ? await prisma.integrationKey.findUniqueOrThrow({ where: { id }, select: summarySelect })
-    : await prisma.integrationKey.update({ where: { id }, data: { revokedAt: new Date() }, select: summarySelect })
+  // 失効日時は最初の1回だけ記録する。読んでから書くまでに別の失効が入っても、
+  // 条件つき UPDATE が行ロック待ちのあと revokedAt を評価し直すので上書きしない
+  await prisma.integrationKey.updateMany({
+    where: { id, hotelId, revokedAt: null },
+    data: { revokedAt: new Date() },
+  })
+  const summary = await prisma.integrationKey.findUniqueOrThrow({ where: { id }, select: summarySelect })
   return { tenantId: existing.tenantId, summary }
 }
 
