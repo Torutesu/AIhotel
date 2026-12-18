@@ -230,7 +230,7 @@ export async function buildChatFocusFacts(hotelId: string, totalRooms: number, f
       select: { date: true, predictedOccupancy: true, predictedAdr: true, recommendedRank: true, recommendedPrice: true, demandLevel: true, confidence: true, computedAt: true },
     }),
     prisma.groupBooking.findMany({
-      where: { hotelId, status: { not: 'cancelled' }, stayStartDate: { lte: to }, stayEndDate: { gte: from } },
+      where: { hotelId, status: { not: 'cancelled' }, stayStartDate: { lte: to }, stayEndDate: { gt: from } },
       orderBy: { stayStartDate: 'asc' },
       take: 30,
       select: { name: true, groupType: true, rooms: true, status: true, certainty: true, stayStartDate: true, stayEndDate: true },
@@ -310,7 +310,7 @@ export async function buildChatFocusFacts(hotelId: string, totalRooms: number, f
           }
         : null,
       groups: groups
-        .filter((g) => g.stayStartDate.getTime() <= t && t <= g.stayEndDate.getTime())
+        .filter((g) => g.stayStartDate.getTime() <= t && t < g.stayEndDate.getTime())
         .map((g) => ({ name: g.name, groupType: g.groupType, rooms: g.rooms, status: g.status, certaintyPct: g.certainty })),
     })
   }
