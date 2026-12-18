@@ -45,7 +45,7 @@ export interface AuditLogEntry {
  */
 export type AuditAction = AuditLogEntry['action']
 
-export async function writeAuditLog(entry: AuditLogEntry, transaction?: Prisma.TransactionClient): Promise<void> {
+export async function writeAuditLog(entry: AuditLogEntry, transaction?: Prisma.TransactionClient): Promise<boolean> {
   try {
     await (transaction ?? prisma).auditLog.create({
       data: {
@@ -60,6 +60,7 @@ export async function writeAuditLog(entry: AuditLogEntry, transaction?: Prisma.T
         userAgent: entry.userAgent,
       },
     })
+    return true
   } catch (error) {
     if (transaction) throw error
     // 監査ログの失敗で本処理を失敗させないが、握り潰さず必ず warn として残す（S-6）
@@ -76,6 +77,7 @@ export async function writeAuditLog(entry: AuditLogEntry, transaction?: Prisma.T
       },
       '監査ログの書き込みに失敗しました'
     )
+    return false
   }
 }
 
@@ -143,6 +145,21 @@ export function apiAreaOf(path: string): string {
   return (v1 >= 0 ? segments[v1 + 1] : segments[0]) ?? ''
 }
 
+function rememberPlatformView(key: string, now: number): boolean {
+  const last = recentPlatformViews.get(key)
+  if (last !== undefined && now - last < PLATFORM_VIEW_INTERVAL_MS) return false
+  recentPlatformViews.set(key, now)
+  // 記憶が増え続けないよう、古いものを捨てる
+  if (recentPlatformViews.size > 5000) {
+    for (const [k, t] of recentPlatformViews) if (now - t >= PLATFORM_VIEW_INTERVAL_MS) recentPlatformViews.delete(k)
+  }
+  return true
+}
+
+function forgetPlatformView(key: string, now: number): void {
+  if (recentPlatformViews.get(key) === now) recentPlatformViews.delete(key)
+}
+
 /**
  * 運営（PLATFORM_ADMIN）がテナントのホテルのデータにアクセスしたことを監査ログに残す。
  * 1時間・領域ごとに1回（コンテナごとの記憶なので、複数台では台数分まで重なる）。
@@ -154,14 +171,8 @@ export async function recordPlatformAccess(
 ): Promise<boolean> {
   const area = apiAreaOf(input.path)
   const key = `${input.userId}|${input.hotelId}|${area}`
-  const last = recentPlatformViews.get(key)
-  if (last !== undefined && now - last < PLATFORM_VIEW_INTERVAL_MS) return false
-  recentPlatformViews.set(key, now)
-  // 記憶が増え続けないよう、古いものを捨てる
-  if (recentPlatformViews.size > 5000) {
-    for (const [k, t] of recentPlatformViews) if (now - t >= PLATFORM_VIEW_INTERVAL_MS) recentPlatformViews.delete(k)
-  }
-  await writeAuditLog({
+  if (!rememberPlatformView(key, now)) return false
+  const written = await writeAuditLog({
     tenantId: input.tenantId,
     userId: input.userId,
     action: 'VIEW',
@@ -171,7 +182,50 @@ export async function recordPlatformAccess(
     ipAddress: input.ipAddress,
     userAgent: input.userAgent,
   })
-  return true
+  if (!written) forgetPlatformView(key, now)
+  return written
+}
+
+/**
+ * ホテル一覧やテナント単位の記録のように、1回の応答がホテル単位に留まらない閲覧を残す。
+ * scope は呼び出し側の単位（hotel-list・audit-logs など）。キーをホテル単位の記録と分け、
+ * 一覧を見たあとのホテル詳細・業務画面の記録まで1時間の間引きで消えないようにする。
+ * tenantId が null のときは運営・テナント外の記録の閲覧として残す
+ */
+export async function recordPlatformTenantAccess(
+  input: {
+    userId: string
+    tenantId: string | null
+    method: string
+    path: string
+    scope: string
+    hotelCount?: number
+    ipAddress?: string
+    userAgent?: string
+  },
+  now: number = Date.now()
+): Promise<boolean> {
+  const area = apiAreaOf(input.path)
+  const key = `${input.userId}|tenant:${input.tenantId ?? '-'}|${area}|${input.scope}`
+  if (!rememberPlatformView(key, now)) return false
+  const written = await writeAuditLog({
+    tenantId: input.tenantId,
+    userId: input.userId,
+    action: 'VIEW',
+    entity: 'PlatformAccess',
+    entityId: input.tenantId,
+    newValue: {
+      area,
+      method: input.method,
+      path: input.path.split('?')[0],
+      scope: input.scope,
+      ...(input.hotelCount !== undefined && { hotelCount: input.hotelCount }),
+    },
+    ipAddress: input.ipAddress,
+    userAgent: input.userAgent,
+  })
+  if (!written) forgetPlatformView(key, now)
+  return written
 }
 
 /** テスト用: 記憶を消す */

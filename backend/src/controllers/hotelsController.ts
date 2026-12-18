@@ -11,7 +11,7 @@ import {
 } from '../services/hotelsService.js'
 import { getSetupStatusService } from '../services/setupStatusService.js'
 import { getForecastReadinessService } from '../services/forecastReadinessService.js'
-import { writeAuditLog } from '../services/auditService.js'
+import { recordPlatformTenantAccess, writeAuditLog } from '../services/auditService.js'
 
 /**
  * ホテル一覧取得。運営（PLATFORM_ADMIN）は全件、それ以外は自テナントのみ（C-3 / #62）
@@ -20,6 +20,26 @@ import { writeAuditLog } from '../services/auditService.js'
 export const getHotels = asyncHandler(async (req: Request, res: Response) => {
   const user = req.user!
   const hotels = await getHotelsService({ role: user.role, tenantId: user.tenantId, hotelId: user.hotelId })
+  if (user.role === 'PLATFORM_ADMIN') {
+    // 一覧の応答にはホテル単位のAPIを開かなくても各テナントのデータが入る。
+    // ホテル詳細とは別キーで、テナントごとに1時間1回だけ残す（R-3-10）
+    const counts = new Map<string, number>()
+    for (const hotel of hotels) counts.set(hotel.tenantId, (counts.get(hotel.tenantId) ?? 0) + 1)
+    await Promise.all(
+      [...counts].map(([tenantId, hotelCount]) =>
+        recordPlatformTenantAccess({
+          userId: user.userId,
+          tenantId,
+          method: req.method,
+          path: req.originalUrl,
+          scope: 'hotel-list',
+          hotelCount,
+          ipAddress: req.ip,
+          userAgent: req.headers['user-agent'],
+        })
+      )
+    )
+  }
   sendSuccess(res, hotels)
 })
 
