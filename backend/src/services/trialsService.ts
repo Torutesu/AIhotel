@@ -254,9 +254,11 @@ export async function updateTrialService(
         ...(trialExpiresAt && { trialExpiresAt }),
       },
     })
-    // 停止したら、ログイン中の端末もすぐに切る。回転と同じく User → RefreshToken の順で直列化する
+    // 停止したら、ログイン中の端末もすぐに切る。回転と同じく User → RefreshToken の順で直列化し、
+    // 再開しても失効前のアクセストークンが復活しないよう版を進める
     if (input.isActive === false) {
       await lockTenantUsersForSessionRevocation(tx, id)
+      await tx.user.updateMany({ where: { tenantId: id }, data: { sessionVersion: { increment: 1 } } })
       await tx.refreshToken.deleteMany({ where: { tenantId: id } })
     }
 
@@ -292,6 +294,7 @@ export async function resetTrialPasswordService(id: string): Promise<{ trial: Tr
       failedLoginCount: 0,
       lockedUntil: null,
       isActive: true,
+      sessionVersion: { increment: 1 },
     })
     await tx.refreshToken.deleteMany({ where: { userId: user.id } })
     return toTrialSummary(lockedTrial)

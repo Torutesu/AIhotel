@@ -16,11 +16,17 @@ export interface JWTPayload {
   hotelId: string | null
 }
 
+/** 検証済みアクセストークンの payload。パスワード変更時刻（ミリ秒）とセッション版を入れ、失効後のトークンを無効にする */
+export interface VerifiedAccessTokenPayload extends JWTPayload {
+  passwordChangedAt: number
+  sessionVersion: number
+}
+
 // トークン種別クレーム。アクセストークンとリフレッシュトークンは同じ秘密鍵で署名するため、
 // type で区別しないとリフレッシュトークンを Bearer として流用できてしまう（S-1）
 type TokenType = 'access' | 'refresh'
 
-interface AccessTokenClaims extends JWTPayload {
+interface AccessTokenClaims extends VerifiedAccessTokenPayload {
   type: 'access'
 }
 
@@ -120,7 +126,7 @@ export async function verifyPasswordConstantWork(
  * アクセストークンを生成する
  */
 export function generateAccessToken(
-  user: Pick<User, 'id' | 'email' | 'role' | 'tenantId' | 'hotelId'>
+  user: Pick<User, 'id' | 'email' | 'role' | 'tenantId' | 'hotelId' | 'passwordChangedAt' | 'sessionVersion'>
 ): string {
   const payload: AccessTokenClaims = {
     userId: user.id,
@@ -128,6 +134,8 @@ export function generateAccessToken(
     role: user.role,
     tenantId: user.tenantId,
     hotelId: user.hotelId,
+    passwordChangedAt: user.passwordChangedAt.getTime(),
+    sessionVersion: user.sessionVersion,
     type: 'access',
   }
 
@@ -158,7 +166,7 @@ export function generateRefreshToken(userId: string): string {
  * トークンペアを生成する
  */
 export function generateTokenPair(
-  user: Pick<User, 'id' | 'email' | 'role' | 'tenantId' | 'hotelId'>
+  user: Pick<User, 'id' | 'email' | 'role' | 'tenantId' | 'hotelId' | 'passwordChangedAt' | 'sessionVersion'>
 ): TokenPair {
   return {
     accessToken: generateAccessToken(user),
@@ -178,11 +186,16 @@ export function hashToken(token: string): string {
  * アクセストークンを検証する。
  * type クレームが 'access' でないトークン（リフレッシュトークン等）は署名が正しくても拒否する（S-1）
  */
-export function verifyAccessToken(token: string): JWTPayload {
+export function verifyAccessToken(token: string): VerifiedAccessTokenPayload {
   try {
     const decoded = jwt.verify(token, JWT_SECRET) as Partial<AccessTokenClaims> & { type?: TokenType }
 
-    if (decoded.type !== 'access' || typeof decoded.userId !== 'string') {
+    if (
+      decoded.type !== 'access' ||
+      typeof decoded.userId !== 'string' ||
+      typeof decoded.passwordChangedAt !== 'number' ||
+      typeof decoded.sessionVersion !== 'number'
+    ) {
       throw new jwt.JsonWebTokenError('invalid token type')
     }
 
@@ -192,6 +205,8 @@ export function verifyAccessToken(token: string): JWTPayload {
       role: decoded.role as UserRole,
       tenantId: decoded.tenantId ?? null,
       hotelId: decoded.hotelId ?? null,
+      passwordChangedAt: decoded.passwordChangedAt,
+      sessionVersion: decoded.sessionVersion,
     }
   } catch (error) {
     if (error instanceof jwt.TokenExpiredError) {

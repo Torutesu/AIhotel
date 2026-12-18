@@ -18,6 +18,8 @@ const sampleUser = {
   role: 'ADMIN' as const,
   tenantId: 'tenant_123',
   hotelId: 'hotel_123',
+  passwordChangedAt: new Date('2026-12-08T00:00:00Z'),
+  sessionVersion: 3,
 }
 
 describe('hashPassword / verifyPassword', () => {
@@ -47,6 +49,8 @@ describe('generateAccessToken / verifyAccessToken', () => {
     expect(decoded.role).toBe(sampleUser.role)
     expect(decoded.tenantId).toBe(sampleUser.tenantId)
     expect(decoded.hotelId).toBe(sampleUser.hotelId)
+    expect(decoded.passwordChangedAt).toBe(sampleUser.passwordChangedAt.getTime())
+    expect(decoded.sessionVersion).toBe(sampleUser.sessionVersion)
   })
 
   it('改ざんされたトークンは検証に失敗する', () => {
@@ -78,6 +82,22 @@ describe('generateAccessToken / verifyAccessToken', () => {
       'test-jwt-secret-please-ignore-0123456789abcdef'
     )
     expect(() => verifyAccessToken(legacy)).toThrow('無効なトークンです')
+  })
+
+  it('パスワード変更時刻かセッション版の無いアクセストークンは拒否する', () => {
+    for (const claims of [
+      { userId: sampleUser.id, email: sampleUser.email, role: sampleUser.role, type: 'access' },
+      {
+        userId: sampleUser.id,
+        email: sampleUser.email,
+        role: sampleUser.role,
+        passwordChangedAt: sampleUser.passwordChangedAt.getTime(),
+        type: 'access',
+      },
+    ]) {
+      const token = jwt.sign(claims, 'test-jwt-secret-please-ignore-0123456789abcdef')
+      expect(() => verifyAccessToken(token)).toThrow('無効なトークンです')
+    }
   })
 })
 

@@ -215,7 +215,7 @@ export async function resetUserMfaService(id: string, actor: UserActor): Promise
   }
   if (!target.mfaEnabled) throw new BadRequestError('この利用者は多要素認証を設定していません')
   await prisma.$transaction([
-    prisma.user.update({ where: { id }, data: CLEARED }),
+    prisma.user.update({ where: { id }, data: { ...CLEARED, sessionVersion: { increment: 1 } } }),
     prisma.refreshToken.deleteMany({ where: { userId: id } }),
   ])
   return { tenantId: target.tenantId, email: target.email }

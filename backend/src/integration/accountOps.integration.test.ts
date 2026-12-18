@@ -161,7 +161,9 @@ describeIntegration('アカウント運用（#89）', () => {
         .send({ currentPassword: temporary, newPassword: 'Operator99!' })
       expect(changed.status).toBe(200)
       expect(changed.body.data.user.mustChangePassword).toBe(false)
-      expect((await request(app).get('/api/v1/hotels').set(auth(token))).status).toBe(200)
+      expect((await request(app).get('/api/v1/hotels').set(auth(token))).status).toBe(401)
+      const renewedToken = changed.body.data.tokens.accessToken as string
+      expect((await request(app).get('/api/v1/hotels').set(auth(renewedToken))).status).toBe(200)
     })
   })
 
@@ -224,8 +226,8 @@ describeIntegration('アカウント運用（#89）', () => {
       const results = await Promise.all([change('Gen5pass!!', 'Gen6pass!!'), change('Gen5pass!!', 'Gen7pass!!')])
       const statuses = results.map((r) => r.status).sort()
       expect(statuses[0]).toBe(200)
-      // 後の方は「別の操作で変わった」（409）か、今のパスワードが合わない（400）
-      expect([400, 409]).toContain(statuses[1])
+      // 後の方は失効したトークン（401）か、「別の操作で変わった」（409）か、今のパスワードが合わない（400）
+      expect([400, 401, 409]).toContain(statuses[1])
       const history = await prisma.passwordHistory.findMany({ where: { userId } })
       expect(new Set(history.map((h) => h.passwordHash)).size).toBe(history.length)
     })
@@ -261,7 +263,9 @@ describeIntegration('アカウント運用（#89）', () => {
         .send({ currentPassword: PASSWORD, newPassword: 'Renewed123!' })
       expect(changed.status, JSON.stringify(changed.body)).toBe(200)
       expect(changed.body.data.user.mustChangePassword).toBe(false)
-      expect((await request(app).get('/api/v1/hotels').set(auth(token))).status).toBe(200)
+      expect((await request(app).get('/api/v1/hotels').set(auth(token))).status).toBe(401)
+      const renewedToken = changed.body.data.tokens.accessToken as string
+      expect((await request(app).get('/api/v1/hotels').set(auth(renewedToken))).status).toBe(200)
       const after = await prisma.user.findUniqueOrThrow({ where: { email } })
       expect(Date.now() - after.passwordChangedAt.getTime()).toBeLessThan(60_000)
     })
