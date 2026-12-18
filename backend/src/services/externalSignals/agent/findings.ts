@@ -3,7 +3,13 @@ import { z } from 'zod'
 // 外部要因エージェントの結果の形（D-13）。モデルには strict のツール（submit_findings）でこの形を出させ、
 // 受け取った後に zod でもう一度確かめる（Web のページに書かれた指示や、壊れた値をそのまま保存しないため）。
 
-const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'YYYY-MM-DD で指定してください')
+const isoDate = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, 'YYYY-MM-DD で指定してください')
+  .refine((value) => {
+    const date = new Date(`${value}T00:00:00Z`)
+    return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value
+  }, '存在しない日付です')
 const url = z.string().url().max(2000).nullable()
 const level = z.enum(['high', 'medium', 'low'])
 

@@ -120,6 +120,32 @@ describe('sanitizeFindings', () => {
   it('seenUrls を渡さなければ出典は確かめない（従来どおり）', () => {
     expect(sanitizeFindings({ events: [event({ sourceUrl: null })] }, WINDOW).findings.events).toHaveLength(1)
   })
+
+  it('暦に存在しない日付の項目は保存しない', () => {
+    const { findings, dropped } = sanitizeFindings(
+      {
+        events: [event({ startDate: '2027-02-30', endDate: '2027-03-01' })],
+        newHotelOpenings: [{
+          name: '新規ホテル',
+          openingDate: '2027-02-30',
+          rooms: 100,
+          category: null,
+          location: null,
+          distanceKm: null,
+          expectedImpact: 'medium',
+          notes: '開業予定',
+          sourceUrl: 'https://example.jp/matsuri/',
+        }],
+        marketSignals: [signal({ periodEnd: '2027-02-30' })],
+      },
+      WINDOW,
+      { seenUrls }
+    )
+    expect(findings.events).toHaveLength(0)
+    expect(findings.newHotelOpenings).toHaveLength(0)
+    expect(findings.marketSignals).toHaveLength(0)
+    expect(dropped).toBe(3)
+  })
 })
 
 describe('eventNameKey（同じイベントの表記ゆれ）', () => {
