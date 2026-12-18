@@ -16,7 +16,7 @@ import { ACCOUNT_LOCK_MINUTES, MAX_FAILED_LOGIN_ATTEMPTS, isLocked, registerFail
 import { consumeMfaCode, MFA_CODE_INVALID_MESSAGE, MFA_CODE_REQUIRED_MESSAGE } from './mfaService.js'
 import { generateTemporaryPassword } from './usersService.js'
 import { logger } from '../utils/logger.js'
-import type { Prisma, UserRole } from '@prisma/client'
+import { Prisma, type UserRole } from '@prisma/client'
 import { PASSWORD_HISTORY_GENERATIONS, PASSWORD_MAX_AGE_DAYS } from '@hotel-revenue-system/shared/validation'
 import { isPasswordExpired, isReusedPassword, replacePassword } from './passwordHistory.js'
 
@@ -497,6 +497,12 @@ export async function registerService(
     tenantId = hotel.tenantId
   }
 
+  // 「運営 ⇔ tenantId が null」（R-3-5）。運営がテナント側のロールを作るときは、
+  // tenantId か所属ホテルを指定させ、どのテナントにも属さない ADMIN / MANAGER / OPERATOR を残さない
+  if (role !== 'PLATFORM_ADMIN' && !tenantId) {
+    throw new ApiError(400, 'テナントのユーザーにはテナントかホテルの指定が必要です')
+  }
+
   // 契約停止中のテナントにはユーザーを増やさない（運営も含む — R-3-7）
   if (tenantId) {
     const tenant = await prisma.tenant.findUnique({ where: { id: tenantId }, select: { isActive: true } })
@@ -509,28 +515,37 @@ export async function registerService(
   const temporaryPassword = password === undefined ? generateTemporaryPassword() : null
   const hashedPassword = await hashPassword(password ?? (temporaryPassword as string))
 
-  const user = await prisma.$transaction(async (tx) => {
-    // 停止・削除と同じ Tenant → User の順でロックし、事前確認のあとに契約状態が変わらないようにする
-    if (tenantId) {
-      const tenants = await tx.$queryRaw<Array<{ isActive: boolean }>>`
-        SELECT "isActive" FROM "Tenant" WHERE "id" = ${tenantId} FOR UPDATE
-      `
-      if (!tenants[0]?.isActive) {
-        throw new ApiError(400, '契約停止中のテナントにはユーザーを作成できません')
+  let user
+  try {
+    user = await prisma.$transaction(async (tx) => {
+      // 停止・削除と同じ Tenant → User の順でロックし、事前確認のあとに契約状態が変わらないようにする
+      if (tenantId) {
+        const tenants = await tx.$queryRaw<Array<{ isActive: boolean }>>`
+          SELECT "isActive" FROM "Tenant" WHERE "id" = ${tenantId} FOR UPDATE
+        `
+        if (!tenants[0]?.isActive) {
+          throw new ApiError(400, '契約停止中のテナントにはユーザーを作成できません')
+        }
       }
-    }
-    return tx.user.create({
-      data: {
-        email,
-        password: hashedPassword,
-        name,
-        role,
-        hotelId,
-        tenantId,
-        mustChangePassword: temporaryPassword !== null,
-      },
+      return tx.user.create({
+        data: {
+          email,
+          password: hashedPassword,
+          name,
+          role,
+          hotelId,
+          tenantId,
+          mustChangePassword: temporaryPassword !== null,
+        },
+      })
     })
-  })
+  } catch (error) {
+    // 同時登録では事前確認のあとに一意制約へ当たる。エラー処理の汎用文言にせず、事前確認と同じ中立の文言にそろえる
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+      throw new ApiError(409, 'このメールアドレスは登録できません')
+    }
+    throw error
+  }
 
   await writeAuditLog({
     tenantId,

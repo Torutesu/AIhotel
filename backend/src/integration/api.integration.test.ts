@@ -349,6 +349,20 @@ describeIntegration('API 統合テスト', () => {
       }
     })
 
+    it('同時登録では片方だけを通常の重複エラーにし、500にしない', async () => {
+      const email = `${PREFIX}-register-race@example.com`
+      const register = () =>
+        request(app)
+          .post('/api/v1/auth/register')
+          .set('Authorization', `Bearer ${tokens.manager}`)
+          .send({ email, password: 'Created1234!', name: '同時登録', role: 'OPERATOR', hotelId: HOTEL_A })
+
+      const results = await Promise.all([register(), register()])
+      expect(results.map((r) => r.status).sort()).toEqual([201, 409])
+      expect(results.find((r) => r.status === 409)?.body).toEqual({ success: false, error: 'このメールアドレスは登録できません' })
+      expect(await prisma.user.count({ where: { email } })).toBe(1)
+    })
+
     it('リフレッシュトークンを Bearer に使うと 401（S-1）', async () => {
       const res = await request(app)
         .get('/api/v1/auth/me')
@@ -785,6 +799,19 @@ describeIntegration('API 統合テスト', () => {
           .set('Authorization', `Bearer ${tokens.platformAdmin}`)
           .send({ role: 'ADMIN' })
         expect(demote.status).toBe(400)
+      })
+
+      it('テナントのロールはテナントかホテルの指定なしでは作れない（R-3-5）', async () => {
+        for (const role of ['ADMIN', 'MANAGER', 'OPERATOR'] as const) {
+          const email = `${PREFIX}-tenantless-${role.toLowerCase()}@example.com`
+          const res = await request(app)
+            .post('/api/v1/auth/register')
+            .set('Authorization', `Bearer ${tokens.platformAdmin}`)
+            .send({ email, password: 'Created1234!', name: 'テナント未所属', role })
+
+          expect(res.status, `${role}: ${JSON.stringify(res.body)}`).toBe(400)
+          expect(await prisma.user.findUnique({ where: { email } })).toBeNull()
+        }
       })
 
       it('契約停止中のテナントにはユーザーを作成できない（R-3-7）', async () => {
