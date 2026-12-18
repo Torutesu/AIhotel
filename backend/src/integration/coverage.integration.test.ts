@@ -1,9 +1,10 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest'
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
 import request from 'supertest'
 import type { Express } from 'express'
 import bcrypt from 'bcryptjs'
 import { PrismaClient } from '@prisma/client'
 import { addUtcDays, todayJst } from '../lib/date.js'
+import { storage } from '../lib/storage.js'
 
 // これまで統合テストで一度も呼ばれていなかったエンドポイントの穴埋め（#87）。
 // 各ルートで「正常系」「他テナントは 403」「オペレーターの変更系は 403」を確かめる。
@@ -259,6 +260,75 @@ describeIntegration('統合テストの穴埋め（#87）', () => {
       expect(
         (await get('/api/v1/reports/monthly', tokens.otherManager, { hotelId: HOTEL_A, year, month, format: 'pdf' })).status
       ).toBe(403)
+    })
+
+    it('キャッシュの読み書きが失敗しても、過去月のレポートは作って返す', async () => {
+      const oldDate = addUtcDays(today, -100)
+      const cacheYear = oldDate.getUTCFullYear()
+      const cacheMonth = oldDate.getUTCMonth() + 1
+      await prisma.dailyData.upsert({
+        where: { hotelId_date: { hotelId: HOTEL_A, date: oldDate } },
+        update: { occupancy: 0.5, adr: 20_000, soldRooms: 30, totalRevenue: 600_000 },
+        create: { tenantId: TENANT_A, hotelId: HOTEL_A, date: oldDate, occupancy: 0.5, adr: 20_000, soldRooms: 30, totalRevenue: 600_000 },
+      })
+      const exists = vi.spyOn(storage, 'exists').mockRejectedValue(new Error('storage down'))
+      const put = vi.spyOn(storage, 'put').mockRejectedValue(new Error('storage down'))
+      try {
+        const res = await get('/api/v1/reports/monthly', tokens.operator, { hotelId: HOTEL_A, year: cacheYear, month: cacheMonth, format: 'csv' })
+        expect(res.status, res.text).toBe(200)
+        expect(res.text).toContain('室料売上')
+      } finally {
+        exists.mockRestore()
+        put.mockRestore()
+      }
+    })
+
+    it('過去月レポートの元データが変わると新しい版だけを残し、古いキャッシュを消す', async () => {
+      const oldDate = addUtcDays(today, -100)
+      const cacheYear = oldDate.getUTCFullYear()
+      const cacheMonth = oldDate.getUTCMonth() + 1
+      const objects = new Map<string, Buffer>()
+      const exists = vi.spyOn(storage, 'exists').mockImplementation(async (key) => objects.has(key))
+      const getObject = vi.spyOn(storage, 'get').mockImplementation(async (key) => {
+        const object = objects.get(key)
+        if (!object) throw new Error('missing')
+        return object
+      })
+      const put = vi.spyOn(storage, 'put').mockImplementation(async (key, data) => {
+        objects.set(key, Buffer.from(data))
+      })
+      const list = vi.spyOn(storage, 'list').mockImplementation(async (prefix) => [...objects.keys()].filter((key) => key.startsWith(prefix)))
+      const deleteObject = vi.spyOn(storage, 'delete').mockImplementation(async (key) => {
+        objects.delete(key)
+      })
+      try {
+        const first = await get('/api/v1/reports/monthly', tokens.operator, { hotelId: HOTEL_A, year: cacheYear, month: cacheMonth, format: 'csv' })
+        expect(first.status, first.text).toBe(200)
+        expect(objects.size).toBe(1)
+        const firstKey = [...objects.keys()][0]
+        expect(firstKey).toContain('-c0.csv')
+
+        await prisma.roomClosure.create({
+          data: { tenantId: TENANT_A, hotelId: HOTEL_A, startDate: oldDate, endDate: oldDate, rooms: 1, reason: 'cache test' },
+        })
+        const second = await get('/api/v1/reports/monthly', tokens.operator, { hotelId: HOTEL_A, year: cacheYear, month: cacheMonth, format: 'csv' })
+        expect(second.status, second.text).toBe(200)
+        expect(objects.size).toBe(1)
+        const secondKey = [...objects.keys()][0]
+        expect(secondKey).not.toBe(firstKey)
+        expect(secondKey).toContain('-c1.csv')
+
+        objects.set(firstKey, Buffer.from('stale'))
+        const third = await get('/api/v1/reports/monthly', tokens.operator, { hotelId: HOTEL_A, year: cacheYear, month: cacheMonth, format: 'csv' })
+        expect(third.status, third.text).toBe(200)
+        expect([...objects.keys()]).toEqual([secondKey])
+      } finally {
+        exists.mockRestore()
+        getObject.mockRestore()
+        put.mockRestore()
+        list.mockRestore()
+        deleteObject.mockRestore()
+      }
     })
 
     it('四半期・年次・カスタムの期間レポートを出せる。24か月を超える期間と他テナントは断る', async () => {

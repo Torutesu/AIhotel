@@ -9,6 +9,7 @@ import { NotFoundError } from '../middlewares/errorHandler.js'
 import { APP_NAME, APP_NAME_EN } from '../lib/brand.js'
 import { DEFAULT_WEEKEND_DAYS, monthRange, todayJst } from '../lib/date.js'
 import { loadSellableRooms } from './capacity.js'
+import { logger } from '../utils/logger.js'
 
 // 月次レポート生成（F-REP-01: Excel / F-REP-02: PDF）。
 // DailyData / MonthlyBudget / MonthlyLandingSimulation を集計し、
@@ -392,7 +393,25 @@ export function reportStorageKey(
   dataVersion: string
 ): string {
   const ext = format === 'excel' ? 'xlsx' : format === 'csv' ? 'csv' : 'pdf'
-  return `reports/v2/${hotelId}/${year}-${month}-${dataVersion}.${ext}`
+  return `${reportStoragePrefix(hotelId, year, month)}${dataVersion}.${ext}`
+}
+
+function reportStoragePrefix(hotelId: string, year: number, month: number): string {
+  return `reports/v2/${hotelId}/${year}-${month}-`
+}
+
+async function pruneOldReportCache(
+  hotelId: string,
+  year: number,
+  month: number,
+  format: 'pdf' | 'excel' | 'csv',
+  currentKey: string
+): Promise<void> {
+  const ext = format === 'excel' ? 'xlsx' : format === 'csv' ? 'csv' : 'pdf'
+  const keys = await storage.list(reportStoragePrefix(hotelId, year, month))
+  for (const key of keys.filter((key) => key !== currentKey && key.endsWith(`.${ext}`))) {
+    await storage.delete(key)
+  }
 }
 
 /**
@@ -444,16 +463,37 @@ export async function getMonthlyReportService(
       reportCacheDataVersion(`${dataVersionKey(latest._max.updatedAt, budget?.updatedAt, hotelRow?.updatedAt, closures._max.updatedAt)}-c${closures._count._all}`)
     )
 
-    if (await storage.exists(key)) {
-      const buffer = await storage.get(key)
-      return { buffer, contentType, filename }
+    try {
+      if (await storage.exists(key)) {
+        const buffer = await storage.get(key)
+        try {
+          await pruneOldReportCache(hotelId, year, month, format, key)
+        } catch (error) {
+          logger.warn({ err: error, hotelId, key }, '古いレポートのキャッシュを消せませんでした（本文は返します）')
+        }
+        return { buffer, contentType, filename }
+      }
+    } catch (error) {
+      // キャッシュは速さだけのため。保存先の障害で、今作れるレポートまで落とさない
+      logger.warn({ err: error, hotelId, key }, 'レポートのキャッシュを読めませんでした（作り直して返します）')
     }
   }
 
   const data = await buildMonthlyReportData(hotelId, year, month)
   const buffer = format === 'csv' ? generateReportCsv(data.hotelName, [{ year, month, ...data.summary }], data.dailyRows) : format === 'excel' ? await generateExcelReport(data) : await generatePdfReport(data)
   if (key) {
-    await storage.put(key, buffer, contentType)
+    try {
+      await storage.put(key, buffer, contentType)
+      try {
+        // 版つきのキーは元データが変わるたびに増える。新しい版を保存できたら、
+        // 同じ月・同じ形式の古い版は消して保存量が増え続けないようにする
+        await pruneOldReportCache(hotelId, year, month, format, key)
+      } catch (error) {
+        logger.warn({ err: error, hotelId, key }, '古いレポートのキャッシュを消せませんでした（本文は返します）')
+      }
+    } catch (error) {
+      logger.warn({ err: error, hotelId, key }, 'レポートのキャッシュを保存できませんでした（本文は返します）')
+    }
   }
 
   return { buffer, contentType, filename }
