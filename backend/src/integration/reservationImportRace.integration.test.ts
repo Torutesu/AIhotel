@@ -110,7 +110,7 @@ describeIntegration('予約明細の同時取り込み', () => {
       hotelId: HOTEL,
       rows: Array.from({ length: 80 }, (_, i) => ({
         stayDate: addUtcDays(today, 130 + i).toISOString().slice(0, 10),
-        daysBefore: 2,
+        daysBefore: 130 + i,
         roomsBooked: 1,
       })),
     }
