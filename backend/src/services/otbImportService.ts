@@ -309,6 +309,7 @@ function reservationData(hotel: ImportHotel, r: ReservationInputRow, roomTypeIdO
     roomTypeCode: r.roomTypeCode ?? null,
     roomTypeId: r.roomTypeCode ? (roomTypeIdOf.get(r.roomTypeCode.toUpperCase()) ?? null) : null,
     segment: r.segment ?? 'INDIVIDUAL',
+    individualConfirmed: r.segment === 'INDIVIDUAL',
     groupType: r.groupType ?? null,
     groupCode: r.groupCode ?? null,
     usage: r.usage ?? 'SALE',

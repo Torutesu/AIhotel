@@ -16,6 +16,7 @@ export interface InventoryReservation {
   cancelledDate: Date | null
   roomTypeId: string | null
   segment: 'INDIVIDUAL' | 'GROUP'
+  individualConfirmed?: boolean
   groupType: string | null
   groupCode: string | null
   noShow?: boolean
@@ -51,6 +52,7 @@ export interface InventoryDay {
   totalDiff: number
   totalOutOfOrder: number
   individualBooked: number
+  unknownBooked: number
   group: GroupFigures
   segments: Record<string, GroupFigures>
   /** 残室想定 = 残室 ＋ wash 想定（団体の取消見込みは売り直せる） */
@@ -158,7 +160,8 @@ export function buildInventory(input: BuildInventoryInput): InventoryDay[] {
       totalRemaining,
       totalDiff: totalRemaining - totalBefore,
       totalOutOfOrder,
-      individualBooked: sumRooms(live.filter((r) => r.segment !== 'GROUP')),
+      individualBooked: sumRooms(live.filter((r) => r.segment === 'INDIVIDUAL' && r.individualConfirmed !== false)),
+      unknownBooked: sumRooms(live.filter((r) => r.segment === 'INDIVIDUAL' && r.individualConfirmed === false)),
       group: { booked: groupBooked, wash: groupWash, expected: groupBooked - groupWash },
       segments,
       sellable: totalRemaining + groupWash,

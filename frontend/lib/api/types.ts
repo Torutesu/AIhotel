@@ -62,7 +62,17 @@ export interface ActualSummary {
   missingDays?: number
 }
 
+type AdrBucket = { adr: number | null; roomNights: number }
+
 export interface DashboardKpi {
+  segmentAdr?: {
+    total: AdrBucket
+    individual: AdrBucket
+    group: AdrBucket
+    unknownRoomNights: number
+    unpricedRoomNights: number
+    groupTypes: Array<AdrBucket & { groupType: string | null }>
+  }
   budgetBridge?: { days: number; targetRevenue: number; gap: number; roomEffect: number; adrEffect: number } | null
   hotelId: string
   year: number
@@ -439,7 +449,7 @@ export interface BookingCurve {
    * adrHistory = 予約のADRの推移、groupRooms = 団体の予約室数（どちらも予約明細から。明細が無い日・団体の無い日は返さない）。
    * rateHistory = 販売価格（料金）の履歴（サイトコントローラー連携で入る。実 API はまだ返さず、デモデータだけが持つ）
    */
-  adrHistory?: Array<{ daysBefore: number; adr: number | null }>
+  adrHistory?: Array<{ daysBefore: number; adr: number | null; individualAdr?: number | null; groupAdr?: number | null }>
   rateHistory?: Array<{ daysBefore: number; price: number | null }>
   groupRooms?: Array<{ daysBefore: number; rooms: number }>
   /** 部屋タイプ別・利用人数別の予約の積み上がりと ADR の推移（予約明細から。明細が無い日は返さない） */
@@ -1197,6 +1207,7 @@ export interface InventoryDayRow {
   totalDiff: number
   totalOutOfOrder: number
   individualBooked: number
+  unknownBooked?: number
   group: InventoryGroupFigures
   segments: Record<string, InventoryGroupFigures>
   /** 残室想定 = 残室 ＋ wash 想定 */

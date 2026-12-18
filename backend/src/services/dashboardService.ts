@@ -1,3 +1,4 @@
+import { loadSegmentAdr } from './segmentAdr.js'
 import { prisma } from '../lib/prisma.js'
 import { kpiRatio, roundDor, roundRate, roundYen } from '@hotel-revenue-system/shared/pricing'
 import { BadRequestError, NotFoundError } from '../middlewares/errorHandler.js'
@@ -312,6 +313,7 @@ export async function getDashboardKpiService(hotelId: string, year: number, mont
     fiscalDailyData,
     fiscalBudgets,
     lastYearDailyData,
+    segmentAdr,
   ] = await Promise.all([
       prisma.dailyData.findMany({
         where: { hotelId, date: { gte: start, lt: end } },
@@ -339,6 +341,7 @@ export async function getDashboardKpiService(hotelId: string, year: number, mont
         where: { hotelId, date: { gte: lastYearRange.start, lt: lastYearRange.end } },
         orderBy: { date: 'asc' },
       }),
+      loadSegmentAdr(hotel, start, end),
     ])
 
   // 実績集計（データが存在する日 = 本日までの実績）
@@ -463,7 +466,7 @@ export async function getDashboardKpiService(hotelId: string, year: number, mont
     })
   }
 
-  return { hotelId, year, month, summary, comparison, dailyTrend, simulation, budgetBridge: computeBudgetBridge(actualDays, budget, daysInMonth) }
+  return { hotelId, year, month, summary, segmentAdr, comparison, dailyTrend, simulation, budgetBridge: computeBudgetBridge(actualDays, budget, daysInMonth) }
 }
 
 /**

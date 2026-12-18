@@ -64,19 +64,20 @@ suite('毎日の予約取得: 履歴・最新値・計算・UIの施設分離 (T
   it('同じ予約番号でも他社を更新せず、再送を重複させずに最新値・履歴を保存する', async () => {
     expect((await post(base, capture('chain-b', [r(9, 99999)]), keyB)).status).toBe(200)
     expect((await commit('chain-b', 1, keyB)).status).toBe(200)
-    const body = capture('first')
+    const body = { ...capture('first'), rows: [{ ...r(), segment: 'GROUP', groupType: '一般団体' }] }
     expect((await post(base, body)).status).toBe(200)
     expect((await post(base, body)).body.data.duplicate).toBe(true)
     expect((await post(base, { ...body, rows: [r(3)] })).status).toBe(409)
     expect((await commit('first')).body.data.status).toBe('APPLIED')
     expect((await commit('first')).body.data.duplicate).toBe(true)
     expect((await db.reservation.findFirstOrThrow({ where: { hotelId: B } })).rooms).toBe(9)
-    expect((await db.reservation.findFirstOrThrow({ where: { hotelId: A } })).rooms).toBe(2)
+    expect(await db.reservation.findFirstOrThrow({ where: { hotelId: A } })).toMatchObject({ rooms: 2, segment: 'GROUP', groupType: '一般団体' })
     expect(await db.reservation.count({ where: { hotelId: C } })).toBe(0)
   })
   it('新しい取得を反映しても前の取得内容は残り、古い取得の遅着は最新値を巻き戻さない', async () => {
-    expect((await post(base, capture('new', [r(4, 20000)]))).status).toBe(200)
+    expect((await post(base, { ...capture('new'), rows: [{ ...r(4, 20000), segment: 'INDIVIDUAL' }] })).status).toBe(200)
     expect((await commit('new')).body.data.status).toBe('APPLIED')
+    expect(await db.reservation.findFirstOrThrow({ where: { hotelId: A } })).toMatchObject({ individualConfirmed: true, groupType: null })
     const comparison = await request(app).get('/api/v1/dashboard/bookings/comparison')
       .query({ hotelId: A, year: stay.getUTCFullYear(), month: stay.getUTCMonth() + 1, baseDate: iso(today) }).set('Authorization', `Bearer ${token}`)
     expect(comparison.status, JSON.stringify(comparison.body)).toBe(200)

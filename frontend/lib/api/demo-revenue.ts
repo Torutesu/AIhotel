@@ -278,15 +278,21 @@ export function mockBookingCurveDetail(hotelId: string, date: string): BookingCu
   // 販売価格は2〜3週ごとに段階的に変える。直前は空室に合わせて下げる
   let price = Math.round((baseAdr * (1.02 + priceRng() * 0.08)) / 100) * 100
   const rateHistory: Array<{ daysBefore: number; price: number | null }> = []
-  const adrHistory: Array<{ daysBefore: number; adr: number | null }> = []
+  const adrHistory: NonNullable<BookingCurve["adrHistory"]> = []
   const groupRooms: Array<{ daysBefore: number; rooms: number }> = []
   for (const l of leads) {
     if (l < lead) break
     if (l % 18 === 0 && l > 0) price = Math.round((price * (0.94 + priceRng() * 0.14)) / 100) * 100
     if (l === 7) price = Math.round((price * 0.85) / 100) * 100
     rateHistory.push({ daysBefore: l, price })
-    adrHistory.push({ daysBefore: l, adr: Math.round(baseAdr * (0.97 - (120 - l) * 0.0006) + priceRng() * 200) })
-    groupRooms.push({ daysBefore: l, rooms: l > 95 ? 0 : l > 12 ? 6 : 12 })
+    const adr = Math.round(baseAdr * (0.97 - (120 - l) * 0.0006) + priceRng() * 200)
+    const rooms = points[adrHistory.length].roomsBooked
+    const groups = Math.min(Math.floor(rooms / 2), l > 95 ? 0 : l > 12 ? 6 : 12)
+    const groupAdr = Math.round(adr * 0.85)
+    adrHistory.push({ daysBefore: l, adr: rooms ? adr : null,
+      individualAdr: rooms ? Math.round((adr * rooms - groupAdr * groups) / (rooms - groups)) : null,
+      groupAdr: groups ? groupAdr : null })
+    groupRooms.push({ daysBefore: l, rooms: groups })
   }
 
   return {

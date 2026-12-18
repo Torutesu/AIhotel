@@ -362,6 +362,7 @@ export function parseReservationCsv(text: string): { rows: ReservationCsvRow[]; 
     }
 
     const problems: string[] = []
+    if (segment !== "GROUP" && (extras.groupType || extras.groupCode)) problems.push("団体種別・団体コードがある場合は団体を指定してください")
     if (segmentRaw !== "" && !segment) problems.push("区分は「個人」か「団体」で入力してください")
     if (usageRaw !== "" && !usage) problems.push("利用区分は「販売」「COMP」「ハウスユース」のどれかで入力してください")
     if (noShow === undefined) problems.push("ノーショーは「1」か空欄で入力してください")

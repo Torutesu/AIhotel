@@ -107,3 +107,18 @@ test('実績は1,000行ずつ、OTB は取得日を付け、故障部屋は0件�
   const closures = buildPayloads([], { kind: 'room-closures', window: { pastDays: 0, futureDays: 30 } }, now).payloads
   assert.deepEqual(closures[0].body, { replaceFrom: '2026-12-09', replaceTo: '2027-01-08', rows: [] })
 })
+
+test('団体種別を保持し、旧設定の既定値でも不明を個人扱いしない', () => {
+  const source = toTable(parseCsv(['区分,種別','個人,','団体,研修','不明,','個人,研修'].join('\n')), 1)
+  const result = convertRows(source, {
+    segment: { column: '区分', map: { 個人: 'INDIVIDUAL', 団体: 'GROUP' }, default: 'INDIVIDUAL' },
+    groupType: '種別',
+  }, fields)
+  assert.deepEqual(result.rows, [
+    { segment: 'INDIVIDUAL', groupType: null },
+    { segment: 'GROUP', groupType: '研修' },
+    { groupType: null },
+  ])
+  assert.equal(result.errors.length, 1)
+  assert.equal(result.errors[0].field, 'segment')
+})

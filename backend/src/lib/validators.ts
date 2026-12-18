@@ -718,6 +718,8 @@ export const importReservationsSchema = z
           market: z.string().trim().max(50).nullable().optional(),
           source: z.string().trim().max(50).nullable().optional(),
           region: z.string().trim().max(50).nullable().optional(),
+        }).refine((r) => r.segment === 'GROUP' || (!r.groupType && !r.groupCode), {
+          path: ['segment'], message: '団体種別・団体コードがある場合は団体を指定してください',
         })
       )
       .min(1, '取り込む行がありません')

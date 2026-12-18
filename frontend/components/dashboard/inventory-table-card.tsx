@@ -515,6 +515,12 @@ export function InventoryTableCard({ year, month }: InventoryTableCardProps) {
                       <NumberCell key={d.date} value={d.individualBooked} />
                     ))}
                   </tr>
+                  {days.some((d) => d.unknownBooked) && (
+                    <tr className="border-b">
+                      <th scope="row" colSpan={2} className="px-2 py-1 text-left font-normal text-muted-foreground">区分未確認</th>
+                      {days.map((d) => <NumberCell key={d.date} value={d.unknownBooked ?? 0} />)}
+                    </tr>
+                  )}
                   <tr>
                     <td
                       colSpan={days.length + 2}

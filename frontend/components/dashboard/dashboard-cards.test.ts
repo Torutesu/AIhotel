@@ -71,7 +71,7 @@ describe("ブッキングカーブCSV", () => {
     const curve: BookingCurve = {hotelId:"h", stayDate:"2027-01-02", totalRooms:100, points:[{daysBefore:3,roomsBooked:0,occupancy:0}]}
     const csv = buildMonthlyBcCsv(curve, undefined, true)
     expect(csv[0]).toContain("ADR（円）")
-    expect(csv[1]).toEqual(["2027-01-02", "2026-12-30", 3, 0, null, null, null, null, null, "デモ・サンプル"])
+    expect(csv[1]).toEqual(["2027-01-02", "2026-12-30", 3, 0, null, null, null, null, null, null, null, "デモ・サンプル"])
     expect(csv.at(-1)?.slice(0, 4)).toEqual(["2027-01-02", "2027-01-02", 0, null])
   })
 })

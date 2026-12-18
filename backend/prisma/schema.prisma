@@ -785,6 +785,8 @@ model Reservation {
   roomType        RoomType?          @relation(fields: [roomTypeId], references: [id], onDelete: SetNull)
   // 個人・団体（P1-4）と団体の種別・団体コード（GroupBooking.code と照合）
   segment         ReservationSegment @default(INDIVIDUAL)
+  // 旧データの既定値とPMSで明示した個人を区別する
+  individualConfirmed Boolean @default(false)
   groupType       String?
   groupCode       String?
   // 販売・COMP・ハウスユース（P1-8）とノーショー（P1-11）

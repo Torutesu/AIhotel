@@ -1,4 +1,5 @@
 "use client"
+import { SegmentAdrCard } from "@/components/dashboard/segment-adr-card"
 import { BookingComparisonSection } from "@/components/dashboard/booking-comparison-section"
 
 import { PageHeading } from "@/components/page-heading"
@@ -197,6 +198,7 @@ export function DashboardTab({ onAlertNavigate }: DashboardTabProps) {
           </div>
 
           {/* 稼働・ADR月間推移（PDF a01・xlsx DB01: 左軸＝室数・右軸＝ADR の積み上げ折れ線 — GET /daily/booking-curve） */}
+          {!kpiLoading && !kpiError && kpi?.hotelId === hotelId && kpi?.year === year && kpi.month === month && kpi.segmentAdr && <SegmentAdrCard data={kpi.segmentAdr} />}
           <BookingCurveMonthCard year={year} month={month} />
 
           {/* 対象年月の実績が取れないときは、実績を使う 月初比較・日付比較・KPI進捗 の代わりにエラーと再試行を出す */}

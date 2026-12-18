@@ -23,6 +23,7 @@ export interface CrossReservation {
   market: string | null
   source: string | null
   segment: 'INDIVIDUAL' | 'GROUP'
+  individualConfirmed?: boolean
   groupType: string | null
   roomTypeId: string | null
 }
@@ -69,7 +70,7 @@ export function crossKeyOf(r: CrossReservation, key: CrossKey, roomTypes: Map<st
     case 'source':
       return clean(r.source)
     case 'segment':
-      return r.segment === 'GROUP' ? `団体${r.groupType ? `（${r.groupType}）` : ''}` : '個人'
+      return r.segment === 'GROUP' ? `団体${r.groupType ? `（${r.groupType}）` : ''}` : r.individualConfirmed === false ? '区分未確認' : '個人'
     case 'roomType':
       return (r.roomTypeId && roomTypes.get(r.roomTypeId)?.name) || UNKNOWN
     case 'typeGroup':
@@ -87,7 +88,7 @@ export function aggregateCross(
   const daily = new Map<string, Map<string, number>>()
   rows.forEach((r, index) => {
     if (opts.cancelled ? r.cancelledDate == null : r.cancelledDate != null) return
-    if (opts.scope === 'individual' && r.segment === 'GROUP') return
+    if (opts.scope === 'individual' && (r.segment === 'GROUP' || r.individualConfirmed === false)) return
     if (opts.scope === 'group' && r.segment !== 'GROUP') return
     const key = crossKeyOf(r, opts.key, types)
     const roomType = opts.includeRoomType ? (r.roomTypeId && types.get(r.roomTypeId)?.name) || UNKNOWN : null
@@ -159,6 +160,7 @@ export async function getSegmentCrossService(q: {
         market: true,
         source: true,
         segment: true,
+        individualConfirmed: true,
         groupType: true,
         roomTypeId: true,
       },

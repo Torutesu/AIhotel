@@ -1,4 +1,5 @@
 "use client"
+import { AdrSeriesPicker, type AdrSeries } from "@/components/adr-series-picker"
 
 // 日のAI分析の各セクション（2026-10 の画面修正 PDF b01・b03、xlsx DP03）。
 //   - 日のタイプと優先モデル（今の型・推移・同じ区分の型の一覧）
@@ -189,6 +190,11 @@ export function buildDayCurveRows(
       if (curve.adrHistory?.some((a) => a.adr != null)) {
         for (const a of curve.adrHistory) put(a.daysBefore, "adr", a.adr)
         series.push({ key: "adr", label: "予約のADR", axis: "yen" })
+        for (const [key, label] of [["individualAdr", "個人ADR"], ["groupAdr", "団体ADR"]] as const) {
+          if (!curve.adrHistory.some((a) => a[key] != null)) continue
+          for (const a of curve.adrHistory) put(a.daysBefore, key, a[key] ?? null)
+          series.push({ key, label, axis: "yen", dashed: key === "groupAdr" })
+        }
       }
     }
     if (insight?.typeProfile?.referenceCurve.length) {
@@ -233,6 +239,7 @@ function CurveTooltip({ active, payload }: ChartTooltipProps) {
 
 export function DayCurveSection({ date, insight }: { date: string; insight: DayInsight | null }) {
   const { hotelId } = useAuth()
+  const [adrView, setAdrView] = useState<AdrSeries>("all")
   const [view, setView] = useState<CurveView>("total")
   const { data: curve, loading, error, reload } = useApiQuery<BookingCurve>(
     hotelId ? () => api.bookingCurve(hotelId, date) : null,
@@ -279,6 +286,8 @@ export function DayCurveSection({ date, insight }: { date: string; insight: DayI
         ) : rows.length === 0 ? (
           <p className="py-10 text-center text-xs text-muted-foreground">この日の予約の記録（OTB の取り込み）がありません。</p>
         ) : (
+          <>
+          {view === "total" && <AdrSeriesPicker value={adrView} onChange={setAdrView} available={{ adr: series.some(s => s.key === "adr"), individualAdr: series.some(s => s.key === "individualAdr"), groupAdr: series.some(s => s.key === "groupAdr") }} />}
           <ResponsiveContainer width="100%" height={240}>
             <ComposedChart data={rows} margin={{ top: 6, right: 8, left: -8, bottom: 0 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="currentColor" opacity={0.1} />
@@ -306,7 +315,7 @@ export function DayCurveSection({ date, insight }: { date: string; insight: DayI
               )}
               <Tooltip content={<CurveTooltip />} />
               <Legend wrapperStyle={{ fontSize: "11px" }} />
-              {series.map((s, i) => (
+              {series.map((s, i) => view === "total" && s.axis === "yen" && adrView !== "all" && s.key !== adrView ? null : (
                 <Line
                   key={s.key}
                   yAxisId={s.axis}
@@ -317,11 +326,12 @@ export function DayCurveSection({ date, insight }: { date: string; insight: DayI
                   strokeWidth={s.key === "rooms" ? 2.5 : 1.5}
                   strokeDasharray={s.dashed ? "5 3" : undefined}
                   dot={false}
-                  connectNulls
+                  connectNulls={s.axis !== "yen"}
                 />
               ))}
             </ComposedChart>
           </ResponsiveContainer>
+          </>
         )}
         <p className="text-[11px] text-muted-foreground">
           左軸: 室数／右軸: 円。初期値は「合計」です。
