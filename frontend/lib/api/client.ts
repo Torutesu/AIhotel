@@ -228,10 +228,11 @@ export async function rawRequest<T>(
   // ログイン自体の 401（認証情報の誤り）はリフレッシュ対象外
   if (res.status === 401 && retryOn401 && !path.startsWith("/api/v1/auth/login")) {
     // 並列に 401 を受けても tryRefresh() は single-flight なので実際の更新は 1 回だけ
-    const refreshed = await tryRefresh()
-    if (refreshed) {
+    const refresh = await tryRefresh()
+    if (refresh.outcome === "refreshed") {
       return rawRequest<T>(path, options, false)
     }
+    if (refresh.outcome !== "expired") throw refreshFailureError(refresh, isWriteMethod(options.method) ? DEMO_WRITE_MESSAGE : null)
   }
 
   let body: ApiResponse<T>
@@ -280,8 +281,9 @@ export async function rawBinaryRequest(path: string, retryOn401 = true): Promise
   }
 
   if (res.status === 401 && retryOn401) {
-    const refreshed = await tryRefresh()
-    if (refreshed) return rawBinaryRequest(path, false)
+    const refresh = await tryRefresh()
+    if (refresh.outcome === "refreshed") return rawBinaryRequest(path, false)
+    if (refresh.outcome !== "expired") throw refreshFailureError(refresh, DEMO_DOWNLOAD_MESSAGE)
   }
 
   if (!res.ok) {
@@ -334,39 +336,103 @@ export function notifyAuthExpired() {
  * 各々がリフレッシュを投げるとトークンローテーションで後続が無効トークンを掴み、
  * 結果として全員ログアウトになってしまうため（F-2）。
  */
-export let refreshInFlight: Promise<boolean> | null = null
+type RefreshResult =
+  | { outcome: "refreshed" }
+  | { outcome: "expired" }
+  | { outcome: "unreachable" }
+  | { outcome: "retryable"; status: number; message?: string }
 
-export async function performRefresh(refreshToken: string): Promise<boolean> {
+export let refreshInFlight: Promise<RefreshResult> | null = null
+
+/** 失効以外で更新できなかったときの、元リクエスト側のエラー */
+function refreshFailureError(result: RefreshResult, demoMessage: string | null): ApiClientError {
+  if (result.outcome === "unreachable") return backendUnreachableError(demoMessage)
+  if (result.outcome === "retryable") {
+    return new ApiClientError(result.status, result.message ?? `認証の更新に失敗しました (${result.status})`)
+  }
+  return new ApiClientError(401, "認証エラー")
+}
+
+/** 試したトークンとは別の新しいリフレッシュトークンが保存されているか（消えただけなら false） */
+function hasRotatedRefreshToken(refreshToken: string): boolean {
+  const current = getRefreshToken()
+  return current !== null && current !== refreshToken
+}
+
+export async function performRefresh(refreshToken: string): Promise<RefreshResult> {
+  let res: Response
   try {
-    const res = await fetch(`${BASE_URL}/api/v1/auth/refresh`, {
+    res = await fetch(`${BASE_URL}/api/v1/auth/refresh`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ refreshToken }),
     })
-    // 中継がバックエンドに到達できなかっただけなら、下の catch と同じくトークンを破棄しない
-    if (isBackendUnreachableResponse(res)) return false
-    const body = await res.json()
-    if (res.ok && body.success && body.data?.tokens) {
-      storeTokens(body.data.tokens.accessToken, body.data.tokens.refreshToken)
-      return true
-    }
-    // サーバーがリフレッシュを拒否した（期限切れ・失効済み）→ 認証終了
-    notifyAuthExpired()
-    return false
   } catch {
     // ネットワーク到達不可。トークンは失効していない可能性が高いので破棄しない。
-    return false
+    return { outcome: "unreachable" }
+  }
+  // 中継がバックエンドに到達できなかっただけなら、上の catch と同じくトークンを破棄しない
+  if (isBackendUnreachableResponse(res)) return { outcome: "unreachable" }
+
+  let body: ApiResponse<{ tokens: { accessToken: string; refreshToken: string } }>
+  try {
+    body = await res.json()
+  } catch {
+    return { outcome: "retryable", status: res.status, message: `認証の更新応答を読み取れませんでした (${res.status})` }
+  }
+
+  if (res.ok) {
+    if (body.success && body.data?.tokens) {
+      storeTokens(body.data.tokens.accessToken, body.data.tokens.refreshToken)
+      return { outcome: "refreshed" }
+    }
+    // 成功応答の形が壊れているだけではトークンの失効と断定できない
+    return { outcome: "retryable", status: res.status, message: "認証の更新応答を読み取れませんでした" }
+  }
+
+  // 別タブが先に回転させていたなら、拒否されたのはこのタブの古いトークンだけ。
+  // 新しいトークンまで消すと全タブがログアウトするため、そのまま再試行させる
+  if (hasRotatedRefreshToken(refreshToken)) return { outcome: "refreshed" }
+
+  // 401 だけをトークン失効として扱う。403（IP制限など）・429・5xx・応答不良で消すと、
+  // 一時的な利用条件や障害のたびに全タブがログアウトする
+  if (res.status === 401) {
+    notifyAuthExpired()
+    return { outcome: "expired" }
+  }
+  return {
+    outcome: "retryable",
+    status: res.status,
+    message: body.error || `認証の更新に失敗しました (${res.status})`,
   }
 }
 
-export async function tryRefresh(): Promise<boolean> {
+const REFRESH_LOCK_NAME = "hrms.auth.refresh"
+
+/** ブラウザの Web Locks があればタブをまたいで直列化する（無ければタブ内の single-flight だけに落ちる） */
+function withRefreshLock<T>(callback: () => Promise<T>): Promise<T> {
+  if (typeof navigator !== "undefined" && "locks" in navigator) {
+    try {
+      return (async () => await navigator.locks.request(REFRESH_LOCK_NAME, callback))()
+    } catch {
+      return callback()
+    }
+  }
+  return callback()
+}
+
+export async function tryRefresh(): Promise<RefreshResult> {
   const refreshToken = getRefreshToken()
   if (!refreshToken) {
     notifyAuthExpired()
-    return false
+    return { outcome: "expired" }
   }
   if (!refreshInFlight) {
-    refreshInFlight = performRefresh(refreshToken).finally(() => {
+    refreshInFlight = withRefreshLock(async () => {
+      // 別タブのリフレッシュ完了を待って取れたロックなら、保存済みの新しいトークンで再試行できる
+      if (hasRotatedRefreshToken(refreshToken)) return { outcome: "refreshed" as const }
+      return performRefresh(refreshToken)
+    }).finally(() => {
       refreshInFlight = null
     })
   }
