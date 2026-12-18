@@ -28,6 +28,7 @@ const KIND_LABELS: Record<IntegrationRunsView["runs"][number]["kind"], string> =
   "ota-promotions": "OTA 販促",
   "competitor-prices": "競合価格",
   "booking-curve": "過去の予約積上",
+  "ota-channel-data": "チャネル別の日次実績",
   "agent-report": "DGAP の実行報告",
   "dgap-logon": "DGAP のWindowsログオン監視",
 }

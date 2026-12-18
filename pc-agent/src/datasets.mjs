@@ -91,6 +91,19 @@ export const DATASETS = {
       revenue: { type: 'number', min: 0, nullable: true },
     },
   },
+  'ota-channel-data': {
+    label: 'チャネル別の日次実績',
+    path: '/api/v1/integrations/imports/ota-channel-data',
+    order: 3,
+    maxRows: 5000,
+    fields: {
+      date: { type: 'date', required: true },
+      channel: { type: 'string', required: true, maxLength: 100 },
+      roomsSold: { type: 'int', min: 0, nullable: true },
+      revenue: { type: 'number', min: 0, nullable: true },
+      campaignFlag: { type: 'bool' },
+    },
+  },
   reservations: {
     label: '予約明細',
     path: '/api/v1/integrations/imports/reservations',
@@ -299,9 +312,14 @@ export function buildPayloads(rows, opts, now = new Date()) {
     if (sameDay.length > 0) warnings.push(`当日の部屋タイプ別実績 ${sameDay.length} 件があります（前日までの実績を送る想定です）`)
   }
 
-  if (opts.kind === 'daily-data') {
-    const future = rows.filter((r) => /** @type {string} */ (r.date) >= today)
-    if (future.length > 0) warnings.push(`今日以降の日付の実績 ${future.length} 件があります（前日までの実績を送る想定です）`)
+  if (opts.kind === 'ota-channel-data') {
+    const future = rows.filter((r) => /** @type {string} */ (r.date) > today)
+    if (future.length > 0) throw new Error(`日付が今日（${today}）より後のチャネル別実績が ${future.length} 件あります。PC の日付か CSV の列を確かめてください`)
+  }
+
+  if (opts.kind === 'daily-data' || opts.kind === 'ota-channel-data') {
+    const sameDayOrFuture = rows.filter((r) => /** @type {string} */ (r.date) >= today)
+    if (sameDayOrFuture.length > 0) warnings.push(`今日以降の日付の実績 ${sameDayOrFuture.length} 件があります（前日までの実績を送る想定です）`)
   }
 
   /** @type {Record<string, unknown>} */
@@ -316,6 +334,15 @@ export function buildPayloads(rows, opts, now = new Date()) {
     const empty = rows.filter((row) => !metrics.some((key) => key in row))
     if (empty.length > 0) throw new Error(`部屋タイプ別の実績で、料金ランク・人数別料金・販売室数・室料売上のどれも無い行が ${empty.length} 件あります`)
   }
+
+  if (opts.kind === 'ota-channel-data') {
+    const metrics = ['roomsSold', 'revenue', 'campaignFlag']
+    // 列があって空なら null（消す）または false の修正なので、項目が row に載っているかで見る。
+    // 新規行として実績が足りるかは、保存済みの値を見られるサーバー側で判定する
+    const empty = rows.filter((row) => !metrics.some((key) => key in row))
+    if (empty.length > 0) throw new Error(`チャネル別の実績で、販売室数・室料売上・販促のどれも無い行が ${empty.length} 件あります`)
+  }
+
   return {
     payloads: parts.map((part, i, all) => ({
       kind: opts.kind,

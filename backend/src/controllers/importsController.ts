@@ -2,10 +2,10 @@ import type { Request, Response } from 'express'
 import { asyncHandler } from '../middlewares/errorHandler.js'
 import { sendSuccess } from '../utils/response.js'
 import { writeAuditLog } from '../services/auditService.js'
-import { importDailyDataService, importDailyRoomDataService } from '../services/importsService.js'
+import { importDailyDataService, importDailyRoomDataService, importOtaChannelDataService } from '../services/importsService.js'
 import { importCompetitorPricesService } from '../services/competitorPriceImportService.js'
 import { importOtbService, importBookingCurveService, importReservationsService } from '../services/otbImportService.js'
-import type { ImportReservationsInput, ImportBookingCurveInput, ImportCompetitorPricesInput, ImportDailyDataInput, ImportDailyRoomDataInput, ImportOtbInput } from '../lib/validators.js'
+import type { ImportReservationsInput, ImportBookingCurveInput, ImportCompetitorPricesInput, ImportDailyDataInput, ImportDailyRoomDataInput, ImportOtaChannelDataInput, ImportOtbInput } from '../lib/validators.js'
 
 /**
  * 日次実績の取り込み（MANAGER 以上・監査対象 — #82）
@@ -31,6 +31,20 @@ export const importDailyData = asyncHandler(async (req: Request, res: Response) 
     ? `${result.total}行を確認しました（新規 ${result.created} / 更新 ${result.updated}）`
     : `${result.total}行を取り込みました（新規 ${result.created} / 更新 ${result.updated}）`
   sendSuccess(res, result, 200, message)
+})
+
+
+/**
+ * チャネル別の日次実績の取り込み（MANAGER 以上・監査対象 — R-4-4）
+ * POST /api/v1/imports/ota-channel-data
+ */
+export const importOtaChannelData = asyncHandler(async (req: Request, res: Response) => {
+  const input = req.body as ImportOtaChannelDataInput
+  const { tenantId, ...result } = await importOtaChannelDataService(input)
+  await auditImport(req, tenantId, 'OtaChannelData', 'ota-channel-data', result)
+
+  const verb = result.dryRun ? '確認しました' : '取り込みました'
+  sendSuccess(res, result, 200, `チャネル別の実績 ${result.total}行を${verb}（新規 ${result.created} / 更新 ${result.updated}）`)
 })
 
 /**

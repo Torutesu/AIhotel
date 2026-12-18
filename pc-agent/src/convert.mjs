@@ -157,18 +157,23 @@ function pick(spec, cells, headers, preserveMissing = false, isSegment = false) 
   if ('sum' in spec) {
     let total = 0
     let any = false
+    let anyPresent = false
     for (const c of spec.sum) {
-      const n = parseNumber(cell(c) ?? '')
+      const rawCell = cell(c)
+      if (rawCell !== undefined) anyPresent = true
+      const n = parseNumber(rawCell ?? '')
       if (n === null) continue
       if (Number.isNaN(n)) throw new Error(`「${c}」が数として読めません`)
       total += n
       any = true
     }
+    // 足す列がどれも行に無いときは「送らない」。空欄として null を送ると既存の売上を消す
+    if (!anyPresent && preserveMissing) return undefined
     return any ? String(total) : ''
   }
   const rawCell = cell(spec.column)
   if (isSegment && !rawCell?.trim()) return null
-  if (rawCell === undefined && preserveMissing) return 'default' in spec ? spec.default : undefined
+  if (rawCell === undefined && preserveMissing) return undefined
   const raw = (rawCell ?? '').trim()
   if (spec.map) {
     if (Object.prototype.hasOwnProperty.call(spec.map, raw)) return spec.map[raw]

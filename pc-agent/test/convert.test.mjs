@@ -234,3 +234,74 @@ test('部屋タイプ別の実績は実績項目が1つも無い行を送らな�
     /どれも無い行が 1 件/
   )
 })
+
+test('チャネル別の実績は行が短く終わった任意列を送らず、末尾カンマは null にする', () => {
+  const table = {
+    headers: ['宿泊日', 'チャネル', '販売室数', '室料'],
+    records: [
+      { cells: ['2026/12/01', 'RAKUTEN', '30'], line: 2 },
+      { cells: ['2026/12/01', 'RAKUTEN', '30', ''], line: 3 },
+    ],
+  }
+  const { rows, errors } = convertRows(table, { date: '宿泊日', channel: 'チャネル', roomsSold: '販売室数', revenue: '室料' }, DATASETS['ota-channel-data'].fields, [], true)
+  assert.deepEqual(errors, [])
+  assert.deepEqual(rows, [
+    { date: '2026-12-01', channel: 'RAKUTEN', roomsSold: 30 },
+    { date: '2026-12-01', channel: 'RAKUTEN', roomsSold: 30, revenue: null },
+  ])
+  assert.equal(Object.hasOwn(rows[0], 'revenue'), false)
+
+  const objectMapped = convertRows(table, { date: '宿泊日', channel: 'チャネル', roomsSold: '販売室数', revenue: { column: '室料' } }, DATASETS['ota-channel-data'].fields, [], true)
+  assert.equal(Object.hasOwn(objectMapped.rows[0], 'revenue'), false)
+  assert.equal(objectMapped.rows[1].revenue, null)
+})
+
+test('チャネル別の実績で未来の日付は送らない', () => {
+  assert.throws(
+    () => buildPayloads([{ date: '2026-12-10', channel: 'RAKUTEN', roomsSold: 10 }], { kind: 'ota-channel-data' }, new Date('2026-12-09T00:00:00Z')),
+    /今日（2026-12-09）より後/
+  )
+})
+
+test('チャネル別の実績は販促だけの修正を送れ、実績項目が無い行は止める', () => {
+  const { payloads } = buildPayloads([{ date: '2026-12-01', channel: 'RAKUTEN', campaignFlag: false }], { kind: 'ota-channel-data' }, new Date('2026-12-09T00:00:00Z'))
+  assert.equal(payloads.length, 1)
+  assert.deepEqual(payloads[0].body.rows, [{ date: '2026-12-01', channel: 'RAKUTEN', campaignFlag: false }])
+  assert.throws(
+    () => buildPayloads([{ date: '2026-12-01', channel: 'RAKUTEN' }], { kind: 'ota-channel-data' }, new Date('2026-12-09T00:00:00Z')),
+    /どれも無い行が 1 件/
+  )
+})
+
+test('既存値を残す取り込みでも、必須列が短く切れていれば default にせずエラーにする', () => {
+  const table = {
+    headers: ['宿泊日', 'チャネル', '販売室数'],
+    records: [{ cells: ['2026/12/01'], line: 2 }],
+  }
+  const { rows, errors } = convertRows(
+    table,
+    { date: '宿泊日', channel: { column: 'チャネル', default: 'OTHER' }, roomsSold: '販売室数' },
+    DATASETS['ota-channel-data'].fields,
+    [],
+    true
+  )
+  assert.deepEqual(rows, [])
+  assert.equal(errors[0].field, 'channel')
+})
+
+test('既存値を残す取り込みでは、sum の列が行に無ければ送らない', () => {
+  const table = {
+    headers: ['宿泊日', 'チャネル', '販売室数', '室料A', '室料B'],
+    records: [
+      { cells: ['2026/12/01', 'RAKUTEN', '30'], line: 2 },
+      { cells: ['2026/12/01', 'RAKUTEN', '30', '', ''], line: 3 },
+    ],
+  }
+  const columns = { date: '宿泊日', channel: 'チャネル', roomsSold: '販売室数', revenue: { sum: ['室料A', '室料B'] } }
+  const omitted = convertRows(table, columns, DATASETS['ota-channel-data'].fields, [], true)
+  assert.equal(Object.hasOwn(omitted.rows[0], 'revenue'), false)
+  assert.equal(omitted.rows[1].revenue, null)
+
+  const legacy = convertRows(table, columns, DATASETS['ota-channel-data'].fields)
+  assert.equal(legacy.rows[0].revenue, null)
+})

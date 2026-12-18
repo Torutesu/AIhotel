@@ -1,8 +1,8 @@
 import { Router, type Router as ExpressRouter } from 'express'
 import { authenticate, requireHotelAccess, requireRole } from '../middlewares/auth.js'
 import { validate } from '../middlewares/validate.js'
-import { importBookingCurveSchema, importReservationsSchema, importCompetitorPricesSchema, importDailyDataSchema, importDailyRoomDataSchema, importOtbSchema } from '../lib/validators.js'
-import { importBookingCurve, importReservations, importCompetitorPrices, importDailyData, importDailyRoomData, importOtb } from '../controllers/importsController.js'
+import { importBookingCurveSchema, importReservationsSchema, importCompetitorPricesSchema, importDailyDataSchema, importDailyRoomDataSchema, importOtaChannelDataSchema, importOtbSchema } from '../lib/validators.js'
+import { importBookingCurve, importReservations, importCompetitorPrices, importDailyData, importDailyRoomData, importOtaChannelData, importOtb } from '../controllers/importsController.js'
 
 // 実績データの取り込み（#82）。PMS 連携までのつなぎで、MANAGER 以上だけが実行できる
 export const importsRouter: ExpressRouter = Router()
@@ -25,6 +25,15 @@ importsRouter.post(
   validate(importDailyRoomDataSchema),
   requireHotelAccess((req) => req.body?.hotelId),
   importDailyRoomData
+)
+
+// POST /api/v1/imports/ota-channel-data — チャネル別の日次実績（R-4-4）
+importsRouter.post(
+  '/ota-channel-data',
+  requireRole('ADMIN', 'MANAGER'),
+  validate(importOtaChannelDataSchema),
+  requireHotelAccess((req) => req.body?.hotelId),
+  importOtaChannelData
 )
 
 // POST /api/v1/imports/competitor-prices — 競合価格（#9）

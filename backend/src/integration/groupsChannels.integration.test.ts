@@ -115,6 +115,7 @@ describeIntegration('団体・販売チャネル', () => {
       request(app).post('/api/v1/settings/sales-channels').set('Authorization', `Bearer ${tokens.manager}`).send({ hotelId: HOTEL, code, name, category, commissionRate })
     expect((await add('RAKUTEN', '楽天トラベル', 'OTA', 0.1)).status).toBe(201)
     expect((await add('RAKUTEN', '楽天', 'OTA', 0.1)).status).toBe(400)
+    expect((await add('rakuten', '楽天', 'OTA', 0.1)).status).toBe(400)
     const denied = await request(app).post('/api/v1/settings/sales-channels').set('Authorization', `Bearer ${tokens.operator}`).send({ hotelId: HOTEL, code: 'A', name: 'A' })
     expect(denied.status).toBe(403)
 
@@ -135,5 +136,27 @@ describeIntegration('団体・販売チャネル', () => {
     expect(list.body.data).toHaveLength(1)
     const del = await request(app).delete(`/api/v1/settings/sales-channels/${list.body.data[0].id}`).query({ hotelId: HOTEL }).set('Authorization', `Bearer ${tokens.manager}`)
     expect(del.status).toBe(200)
+  })
+
+  it('アンダースコアを含む別コードを重複と誤認しない', async () => {
+    const add = (code: string) =>
+      request(app).post('/api/v1/settings/sales-channels').set('Authorization', `Bearer ${tokens.manager}`).send({ hotelId: HOTEL, code, name: code })
+    expect((await add('AGT1A')).status).toBe(201)
+    // PostgreSQL の ILIKE では _ が1文字ワイルドカードなので、AGT_A が AGT1A に当たってはいけない
+    expect((await add('AGT_A')).status).toBe(201)
+    expect((await add('agt1a')).status).toBe(400)
+
+    await prisma.salesChannel.deleteMany({ where: { hotelId: HOTEL, code: { in: ['AGT1A', 'AGT_A'] } } })
+  })
+
+  it('大文字小文字だけ違う販売チャネルの同時作成は1件だけ成功する', async () => {
+    const add = (code: string) =>
+      request(app).post('/api/v1/settings/sales-channels').set('Authorization', `Bearer ${tokens.manager}`).send({ hotelId: HOTEL, code, name: code })
+    const results = await Promise.all([add('CASECH'), add('casech')])
+    expect(results.map((res) => res.status).sort()).toEqual([201, 400])
+
+    const saved = await prisma.salesChannel.findMany({ where: { hotelId: HOTEL, code: { in: ['CASECH', 'casech'] } } })
+    expect(saved).toHaveLength(1)
+    await prisma.salesChannel.deleteMany({ where: { hotelId: HOTEL, code: { in: ['CASECH', 'casech'] } } })
   })
 })

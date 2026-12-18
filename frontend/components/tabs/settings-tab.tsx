@@ -47,6 +47,7 @@ import { OperatorAccountsSection } from "@/components/settings/operator-accounts
 import { TrialManagementSection } from "@/components/settings/trials/trial-management-section"
 import { DailyDataImportSection } from "@/components/settings/daily-data-import-section"
 import { DailyRoomDataImportSection } from "@/components/settings/daily-room-data-import-section"
+import { OtaChannelDataImportSection } from "@/components/settings/ota-channel-data-import-section"
 import {
   BookingCurveImportSection,
   CompetitorPriceImportSection,
@@ -207,6 +208,7 @@ export function SettingsTab() {
       <h2 className="settings-group-title">データの取り込み</h2>
       <DailyDataImportSection />
       <DailyRoomDataImportSection />
+      <OtaChannelDataImportSection />
 
       {/* 予約数（OTB）の取り込み（#24 E2） */}
       <OtbImportSection />

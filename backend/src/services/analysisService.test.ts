@@ -210,6 +210,33 @@ describe('ネット ADR・区分（販売チャネルのマスタ — A-06）', 
     expect(cats.find((c) => c.category === '未分類')).toMatchObject({ netRevenue: 120000 })
   })
 
+  it('表示名が別チャネルの code と同じでも、code の指定は code 側に当てる', async () => {
+    const { channelLookup } = await import('./salesChannelService.js')
+    const lookup = channelLookup([
+      { code: 'RAKUTEN', name: '楽天トラベル', category: 'OTA', commissionRate: 0.1 },
+      { code: 'DIRECT_PLUS', name: 'RAKUTEN', category: '直販', commissionRate: 0 },
+    ])
+    expect(lookup('rakuten')?.code).toBe('RAKUTEN')
+    expect(lookup('direct_plus')?.code).toBe('DIRECT_PLUS')
+  })
+
+  it('大文字小文字だけの違いで重なった code でも完全一致は当て、曖昧な表記だけ外す', async () => {
+    const { channelLookup } = await import('./salesChannelService.js')
+    const lookup = channelLookup([
+      { code: 'RAKUTEN', name: '楽天トラベル', category: 'OTA', commissionRate: 0.1 },
+      { code: 'rakuten', name: '楽天（旧）', category: 'OTA', commissionRate: 0.1 },
+      { code: 'JTB', name: '代理店', category: 'リアルAGT', commissionRate: 0.15 },
+      { code: 'AGT', name: '代理店', category: 'リアルAGT', commissionRate: 0.12 },
+    ])
+    expect(lookup('RAKUTEN')?.code).toBe('RAKUTEN')
+    expect(lookup('rakuten')?.code).toBe('rakuten')
+    expect(lookup('Rakuten')).toBeUndefined()
+    expect(lookup('楽天（旧）')?.code).toBe('rakuten')
+    expect(lookup('代理店')).toBeUndefined()
+    expect(lookup('JTB')?.code).toBe('JTB')
+    expect(lookup('AGT')?.code).toBe('AGT')
+  })
+
   it('売上の定義が税込みなら、税を外してから手数料を引く（A-05）', async () => {
     const { aggregateChannelCategories } = await import('./analysisService.js')
     const { channelLookup } = await import('./salesChannelService.js')

@@ -96,6 +96,21 @@
       }
     },
     {
+      // チャネル別の実績。TAP にチャネル別の日次実績の帳票が無ければこの塊を消し、予約明細からの集計に任せる
+      "kind": "ota-channel-data",
+      "file": "ota-channel*.csv",
+      "encoding": "auto",
+      "required": false,
+      "columns": {
+        "date": "【宿泊日】",
+        // 販売チャネルのマスタのコードに読み替える
+        "channel": { "column": "【チャネル】", "map": { "楽天トラベル": "RAKUTEN", "じゃらん": "JALAN", "一休": "IKKYU", "直販": "DIRECT" }, "default": "OTHER" },
+        "roomsSold": "【販売室数】",
+        "revenue": "【室料売上】",
+        "campaignFlag": "【販促】"
+      }
+    },
+    {
       // 故障部屋（TAP に登録がある — ID2）。出せなければこの塊を消し、画面の「販売停止」で入れる
       "kind": "room-closures",
       "file": "closures*.csv",
