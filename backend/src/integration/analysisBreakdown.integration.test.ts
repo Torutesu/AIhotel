@@ -114,6 +114,36 @@ describeIntegration('分析の内訳 API（#88）', () => {
     expect(res.body.data.roomTypes[0]).toMatchObject({ code: 'TWN', soldRooms: 90, occupancy: 0.75, roomsShare: 64.3, revenueShare: 70 })
   })
 
+  it('部屋タイプ別の稼働率はタイプの販売停止を引いた販売可能室数で出す', async () => {
+    const twin = await prisma.roomType.findFirstOrThrow({ where: { hotelId: HOTEL_A, code: 'TWN' } })
+    await prisma.roomClosure.create({
+      data: {
+        tenantId: TENANT_A,
+        hotelId: HOTEL_A,
+        roomTypeId: twin.id,
+        startDate: new Date('2026-09-01T00:00:00Z'),
+        endDate: new Date('2026-09-02T00:00:00Z'),
+        rooms: 30,
+      },
+    })
+    for (const date of ['2026-09-01', '2026-09-02']) {
+      const day = await prisma.dailyData.create({
+        data: { tenantId: TENANT_A, hotelId: HOTEL_A, date: new Date(`${date}T00:00:00Z`), soldRooms: 30, totalRevenue: 600_000 },
+      })
+      await prisma.dailyRoomData.create({
+        data: { tenantId: TENANT_A, dailyDataId: day.id, roomTypeId: twin.id, soldRooms: 30, revenue: 600_000 },
+      })
+    }
+
+    const res = await request(app)
+      .get('/api/v1/analysis/room-types')
+      .query({ hotelId: HOTEL_A, year: 2026, month: 9 })
+      .set('Authorization', `Bearer ${tokens.op}`)
+    expect(res.status, JSON.stringify(res.body)).toBe(200)
+    const row = res.body.data.roomTypes.find((type: { code: string }) => type.code === 'TWN')
+    expect(row).toMatchObject({ soldRooms: 60, occupancy: 1 })
+  })
+
   it('曜日別（金曜は週末）', async () => {
     const res = await get('/api/v1/analysis/day-of-week', tokens.op)
     expect(res.status).toBe(200)
