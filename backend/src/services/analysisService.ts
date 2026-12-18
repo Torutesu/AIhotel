@@ -402,9 +402,10 @@ export async function getRoomTypeBreakdownService(hotelId: string, year: number,
   if (rows.length > 0) {
     return { hotelId, year, month, actualDays, source: 'daily' as const, roomTypes: aggregateRoomTypes(roomTypes, rows, actualDays, lastYearRows) }
   }
-  // 部屋タイプ別の日次実績が無い月は、予約明細（部屋タイプつき）から作る。先の日は予約済みの室数（オンハンド）
+  // 部屋タイプ別の日次実績が無い月は、予約明細（部屋タイプつき）から作る。先の日は予約済みの室数（オンハンド）。
+  // 前年は実績が残っていればそちらを優先し、無いときだけ予約明細に倒す（チャネル別と同じ）
   const fromReservations = await getSegmentCurvesService(hotelId, year, month, 'roomType')
-  const lastYear = await getSegmentCurvesService(hotelId, year - 1, month, 'roomType')
+  const lastYear = lastYearRows.length > 0 ? null : await getSegmentCurvesService(hotelId, year - 1, month, 'roomType')
   const toRows = (segments: typeof fromReservations.segments) =>
     segments.map((seg) => ({ roomTypeId: seg.key, soldRooms: seg.roomNights, revenue: seg.revenue }))
   const days = Math.round((end.getTime() - start.getTime()) / 86_400_000)
@@ -414,7 +415,7 @@ export async function getRoomTypeBreakdownService(hotelId: string, year: number,
     month,
     actualDays: fromReservations.reservations > 0 ? days : 0,
     source: fromReservations.reservations > 0 ? ('reservations' as const) : ('daily' as const),
-    roomTypes: aggregateRoomTypes(roomTypes, toRows(fromReservations.segments), days, toRows(lastYear.segments)),
+    roomTypes: aggregateRoomTypes(roomTypes, toRows(fromReservations.segments), days, lastYear ? toRows(lastYear.segments) : lastYearRows),
   }
 }
 
