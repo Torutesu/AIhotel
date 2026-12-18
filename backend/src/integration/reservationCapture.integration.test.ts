@@ -303,6 +303,34 @@ suite('毎日の予約取得: 履歴・最新値・計算・UIの施設分離 (T
       } finally { await db.roomClosure.delete({ where: { id: closure.id } }) }
     }
   })
+  it('DGAPの変更0件の確定でも、その日時点の予約推移を残す', async () => {
+    const hotelId = 'dgap-empty-hotel'
+    const h = { tenantId: A, hotelId }
+    await db.hotel.create({ data: { id: hotelId, tenantId: A, name: hotelId, totalRooms: 20 } })
+    await db.roomType.create({ data: { ...h, code: 'TWN', name: 'ツイン', count: 20, capacity: 2 } })
+    const key = 'rsk_' + randomBytes(32).toString('base64url')
+    await db.integrationKey.create({ data: { ...h, name: 'dgap-empty', keyPrefix: key.slice(0, 12), keyHash: createHash('sha256').update(key).digest('hex') } })
+    const format = 'DGAP_V12'
+    const date = (offset: number) => iso(addUtcDays(today, offset))
+    const stayDate = date(10)
+    const first = { operation: 'NEW', recordedOn: date(-1), reservationCode: 'R-STABLE', stayDate,
+      roomTypeCode: 'TWN', rooms: 1, guests: 2, roomRevenueNet: 20000, mealRevenueNet: 0, reservationRoute: '個人' }
+    const body = (runId: string, rows: object[], capturedAt: string) => ({ hotelId, format, runId, capturedAt,
+      stayFrom: date(1), stayTo: date(40), chunkIndex: 0, expectedChunks: 1, rows })
+    const finish = (runId: string, expectedRows: number) => post(base + '/commit', { hotelId, format, runId, expectedRows, complete: true }, key)
+    config.DGAP_SETTINGS.push({ ...h, individualPricing: true, emails: [], nightlyRoutes: { '個人': 'INDIVIDUAL' } })
+    try {
+      expect((await post(base, body('stable-initial', [first], date(-1) + 'T02:00:00Z'), key)).status).toBe(200)
+      expect((await finish('stable-initial', 1)).status).toBe(200)
+      expect((await post(base, body('stable-empty', [], new Date().toISOString()), key)).status).toBe(200)
+      expect((await finish('stable-empty', 0)).status).toBe(200)
+      const points = await db.bookingCurveData.findMany({ where: { hotelId, stayDate: new Date(stayDate) }, orderBy: { daysBefore: 'desc' } })
+      expect(points.map((p) => [p.daysBefore, p.roomsBooked])).toEqual([[11, 1], [10, 1]])
+    } finally {
+      config.DGAP_SETTINGS = config.DGAP_SETTINGS.filter((s) => s.hotelId !== hotelId)
+    }
+  })
+
   it('DGAP v1.2 は宿泊日単位で振替・差額・取消を確定し、再送や別施設を混ぜない', async () => {
     const scope = { tenantId: A }
     const id = 'dgap-v12-hotel'
@@ -320,7 +348,8 @@ suite('毎日の予約取得: 履歴・最新値・計算・UIの施設分離 (T
     const change = { ...first, operation: 'CHANGE', recordedOn: date(-6), roomTypeCode: 'DLX', roomRevenueNet: 28000 }
     const meal = { ...change, recordedOn: date(-3), mealRevenueNet: 6000 }
     const cancel = { ...meal, recordedOn: date(-1), operation: 'CANCEL', rooms: -1, guests: -2, roomRevenueNet: -28000, mealRevenueNet: -6000 }
-    const body = (runId: string, rows: object[], offset: number) => ({ hotelId, format, runId, capturedAt: date(offset)+'T02:00:00Z',
+    // 当日分は JST の日付が変わった直後でも未来時刻にならないよう、実際の送信時刻を使う
+    const body = (runId: string, rows: object[], offset: number) => ({ hotelId, format, runId, capturedAt: offset === 0 ? new Date().toISOString() : date(offset)+'T02:00:00Z',
       stayFrom: date(1), stayTo: date(40), chunkIndex: 0, expectedChunks: 1, rows })
     const finish = (runId: string, expectedRows = 1) => post(base+'/commit', { hotelId, format, runId, expectedRows, complete: true },key)
     const stage = (runId: string, rows: object[], offset: number) => post(base, body(runId,rows,offset),key)
