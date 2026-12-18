@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest'
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
 import request from 'supertest'
 import type { Express } from 'express'
 import bcrypt from 'bcryptjs'
@@ -17,6 +17,7 @@ const TENANT = `${PREFIX}-tenant`
 const OTHER_TENANT = `${PREFIX}-tenant-b`
 const HOTEL = `${PREFIX}-hotel`
 const NEW_HOTEL = `${PREFIX}-hotel-new`
+const RACE_HOTEL = `${PREFIX}-hotel-race`
 const PASSWORD = 'Test1234'
 
 describeIntegration('初期設定（#13）', () => {
@@ -53,6 +54,7 @@ describeIntegration('初期設定（#13）', () => {
     await prisma.tenant.create({ data: { id: OTHER_TENANT, code: OTHER_TENANT, name: OTHER_TENANT } })
     await prisma.hotel.create({ data: { id: HOTEL, tenantId: TENANT, name: '初期設定ホテル', totalRooms: 10 } })
     await prisma.hotel.create({ data: { id: NEW_HOTEL, tenantId: TENANT, name: '系列の新ホテル', totalRooms: 10 } })
+    await prisma.hotel.create({ data: { id: RACE_HOTEL, tenantId: TENANT, name: '複製競合の確認ホテル', totalRooms: 10 } })
     await prisma.user.createMany({
       data: [
         { email: `${PREFIX}-admin@example.com`, password, name: 'a', role: 'ADMIN', tenantId: TENANT },
@@ -253,6 +255,45 @@ describeIntegration('初期設定（#13）', () => {
       const again = await request(app).post('/api/v1/settings/copy-from').set(auth('admin')).send(body)
       expect(again.status).toBe(400)
       expect(again.body.error).toContain('部屋タイプ・料金ランク・価格戦略')
+    })
+
+    it('複製の確認中に価格戦略が登録されても汎用の409ではなく400にする', async () => {
+      const servicePrisma = (await import('../lib/prisma.js')).prisma
+      const transaction = servicePrisma.$transaction
+      let entered!: () => void
+      let release!: () => void
+      const checking = new Promise<void>((resolve) => {
+        entered = resolve
+      })
+      const gate = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      const transactionSpy = vi.spyOn(servicePrisma, '$transaction')
+      transactionSpy.mockImplementationOnce((async (callback: unknown, options?: unknown) => {
+        entered()
+        await gate
+        return transaction.call(servicePrisma, callback as never, options as never)
+      }) as never)
+
+      try {
+        const copying = request(app)
+          .post('/api/v1/settings/copy-from')
+          .set(auth('admin'))
+          .send({ hotelId: RACE_HOTEL, sourceHotelId: HOTEL, items: ['strategy'] })
+          .then((response) => response)
+        await checking
+        // 複製元と複製先を読んだあと、複製用のトランザクションへ入る前に画面から登録された場合を再現する
+        await prisma.pricingStrategyConfig.create({
+          data: { tenantId: TENANT, hotelId: RACE_HOTEL, weightOccupancy: 100, weightAdr: 0, weightCompetitor: 0 },
+        })
+        release()
+        const res = await copying
+        expect(res.status, JSON.stringify(res.body)).toBe(400)
+        expect(res.body.error).toContain('複製先に既に設定がある')
+      } finally {
+        release()
+        transactionSpy.mockRestore()
+      }
     })
 
     it('他テナントのホテルからは複製できない', async () => {

@@ -102,70 +102,83 @@ export async function copyHotelSettingsService(
   // 運営は requireHotelAccess をテナントに関係なく通るので、ここでもテナントの一致を確かめる
   if (!source || source.tenantId !== target.tenantId) throw new NotFoundError('複製元のホテル')
 
-  const [roomTypeCount, priceRankCount, strategy] = await Promise.all([
-    prisma.roomType.count({ where: { hotelId: targetHotelId, isActive: true } }),
-    prisma.priceRank.count({ where: { hotelId: targetHotelId, isActive: true } }),
-    prisma.pricingStrategyConfig.findUnique({ where: { hotelId: targetHotelId } }),
-  ])
-  const conflicts = items.filter(
-    (item) =>
-      (item === 'roomTypes' && roomTypeCount > 0) ||
-      (item === 'priceRanks' && priceRankCount > 0) ||
-      (item === 'strategy' && strategy !== null)
-  )
-  if (conflicts.length > 0) {
-    throw new BadRequestError(
-      `複製先に既に設定があるため複製できません: ${conflicts.map((c) => ITEM_LABELS[c]).join('・')}`,
-      conflicts.map((c) => ({ field: 'items', message: `${ITEM_LABELS[c]}が既に登録されています` }))
-    )
-  }
-
   const tenantId = target.tenantId
   const copied: CopySettingsResult['copied'] = {}
-  await prisma.$transaction(async (tx) => {
-    if (items.includes('roomTypes')) {
-      const rows = await tx.roomType.findMany({ where: { hotelId: sourceHotelId, isActive: true } })
-      // 論理削除済みの同じコードが残っていると一意制約に当たるので、先に消しておく
-      await tx.roomType.deleteMany({ where: { hotelId: targetHotelId, isActive: false } })
-      await tx.roomType.createMany({
-        data: rows.map((r) => ({
-          tenantId,
-          hotelId: targetHotelId,
-          name: r.name,
-          code: r.code,
-          capacity: r.capacity,
-          count: r.count,
-          sortOrder: r.sortOrder,
-        })),
-      })
-      copied.roomTypes = rows.length
-    }
-    if (items.includes('priceRanks')) {
-      const rows = await tx.priceRank.findMany({ where: { hotelId: sourceHotelId, isActive: true } })
-      await tx.priceRank.deleteMany({ where: { hotelId: targetHotelId, isActive: false } })
-      await tx.priceRank.createMany({
-        data: rows.map((r) => ({
-          tenantId,
-          hotelId: targetHotelId,
-          rank: r.rank,
-          label: r.label,
-          price1P: r.price1P,
-          price2P: r.price2P,
-          price3P: r.price3P,
-          price4P: r.price4P,
-        })),
-      })
-      copied.priceRanks = rows.length
-    }
-    if (items.includes('strategy')) {
-      const config = await tx.pricingStrategyConfig.findUnique({ where: { hotelId: sourceHotelId } })
-      if (config) {
-        const { id: _id, hotelId: _h, tenantId: _t, createdAt: _c, updatedAt: _u, updatedByUserId: _by, ...values } = config
-        await tx.pricingStrategyConfig.create({ data: { ...values, tenantId, hotelId: targetHotelId } })
+  try {
+    await prisma.$transaction(async (tx) => {
+      // 複製先が空かの確認を書き込みと同じトランザクションに入れる。
+      // トランザクション外で確認すると、確認後に画面や別の複製が入ったことに気付かず一意制約違反になる
+      const [roomTypeCount, priceRankCount, strategy] = await Promise.all([
+        tx.roomType.count({ where: { hotelId: targetHotelId, isActive: true } }),
+        tx.priceRank.count({ where: { hotelId: targetHotelId, isActive: true } }),
+        tx.pricingStrategyConfig.findUnique({ where: { hotelId: targetHotelId } }),
+      ])
+      const conflicts = items.filter(
+        (item) =>
+          (item === 'roomTypes' && roomTypeCount > 0) ||
+          (item === 'priceRanks' && priceRankCount > 0) ||
+          (item === 'strategy' && strategy !== null)
+      )
+      if (conflicts.length > 0) {
+        throw new BadRequestError(
+          `複製先に既に設定があるため複製できません: ${conflicts.map((c) => ITEM_LABELS[c]).join('・')}`,
+          conflicts.map((c) => ({ field: 'items', message: `${ITEM_LABELS[c]}が既に登録されています` }))
+        )
       }
-      copied.strategy = config ? 1 : 0
+
+      if (items.includes('roomTypes')) {
+        const rows = await tx.roomType.findMany({ where: { hotelId: sourceHotelId, isActive: true } })
+        // 論理削除済みの同じコードが残っていると一意制約に当たるので、先に消しておく
+        await tx.roomType.deleteMany({ where: { hotelId: targetHotelId, isActive: false } })
+        await tx.roomType.createMany({
+          data: rows.map((r) => ({
+            tenantId,
+            hotelId: targetHotelId,
+            name: r.name,
+            code: r.code,
+            capacity: r.capacity,
+            count: r.count,
+            sortOrder: r.sortOrder,
+          })),
+        })
+        copied.roomTypes = rows.length
+      }
+      if (items.includes('priceRanks')) {
+        const rows = await tx.priceRank.findMany({ where: { hotelId: sourceHotelId, isActive: true } })
+        await tx.priceRank.deleteMany({ where: { hotelId: targetHotelId, isActive: false } })
+        await tx.priceRank.createMany({
+          data: rows.map((r) => ({
+            tenantId,
+            hotelId: targetHotelId,
+            rank: r.rank,
+            label: r.label,
+            price1P: r.price1P,
+            price2P: r.price2P,
+            price3P: r.price3P,
+            price4P: r.price4P,
+          })),
+        })
+        copied.priceRanks = rows.length
+      }
+      if (items.includes('strategy')) {
+        const config = await tx.pricingStrategyConfig.findUnique({ where: { hotelId: sourceHotelId } })
+        if (config) {
+          const { id: _id, hotelId: _h, tenantId: _t, createdAt: _c, updatedAt: _u, updatedByUserId: _by, ...values } = config
+          await tx.pricingStrategyConfig.create({ data: { ...values, tenantId, hotelId: targetHotelId } })
+        }
+        copied.strategy = config ? 1 : 0
+      }
+    })
+  } catch (error) {
+    // 確認後に入った同時書き込みが一意制約に当たった場合も、部分適用はロールバックされる。
+    // 既存データを上書きしたわけではないので、500/409 ではなく複製先が空でないことを示す 400 にそろえる
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+      throw new BadRequestError('複製先に既に設定があるため複製できません', [
+        { field: 'items', message: '同時に登録された設定があります。内容を確認してからやり直してください' },
+      ])
     }
-  })
+    throw error
+  }
 
   return { tenantId, copied }
 }
