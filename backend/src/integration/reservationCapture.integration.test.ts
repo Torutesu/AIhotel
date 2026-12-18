@@ -320,7 +320,8 @@ suite('毎日の予約取得: 履歴・最新値・計算・UIの施設分離 (T
     const change = { ...first, operation: 'CHANGE', recordedOn: date(-6), roomTypeCode: 'DLX', roomRevenueNet: 28000 }
     const meal = { ...change, recordedOn: date(-3), mealRevenueNet: 6000 }
     const cancel = { ...meal, recordedOn: date(-1), operation: 'CANCEL', rooms: -1, guests: -2, roomRevenueNet: -28000, mealRevenueNet: -6000 }
-    const body = (runId: string, rows: object[], offset: number) => ({ hotelId, format, runId, capturedAt: date(offset)+'T02:00:00Z',
+    // 当日分は JST の日付が変わった直後でも未来時刻にならないよう、実際の送信時刻を使う
+    const body = (runId: string, rows: object[], offset: number) => ({ hotelId, format, runId, capturedAt: offset === 0 ? new Date().toISOString() : date(offset)+'T02:00:00Z',
       stayFrom: date(1), stayTo: date(40), chunkIndex: 0, expectedChunks: 1, rows })
     const finish = (runId: string, expectedRows = 1) => post(base+'/commit', { hotelId, format, runId, expectedRows, complete: true },key)
     const stage = (runId: string, rows: object[], offset: number) => post(base, body(runId,rows,offset),key)
