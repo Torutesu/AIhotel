@@ -1,6 +1,6 @@
 import { beforeEach, afterEach, describe, it, expect, vi } from 'vitest'
 import { memoryKv } from './kv'
-import { adminLogin, createTrial, trialLogin, updateTrial } from './service'
+import { adminLogin, createTrial, deleteTrial, trialLogin, updateTrial } from './service'
 import { demoApproveRanks, demoRankApprovals, rankApprovalSchema } from './rank-approvals'
 const period={hotelId:'demo-hotel-001' as const,year:2030,month:2}
 const changes=[{date:'2030-02-02',roomTypeId:'mock-room-type-1',rank:1},{date:'2030-02-02',roomTypeId:'mock-room-type-2',rank:2}]
@@ -19,6 +19,9 @@ describe('demo rank approval storage',()=>{
   expect(raw).not.toContain(a.password);expect(JSON.parse(raw!).history).toHaveLength(1)
   await updateTrial(kv,a.trial.id,{isActive:false})
   await expect(demoRankApprovals(kv,ca,period)).rejects.toMatchObject({status:401})
+  await deleteTrial(kv,a.trial.id)
+  expect(await kv.get(`pricing:approved:${a.trial.id}:2030-2`)).toBeNull()
+  expect(await kv.hgetall(`pricing:approved:index:${a.trial.id}`)).toEqual({})
  })
  it('rejects invalid or duplicated cells and concurrent overwrites atomically',async()=>{
   const {kv,a,ca}=await setup(),input={...period,expectedVersion:0,password:a.password,changes}

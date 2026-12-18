@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState } from "react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogTrigger } from "@/components/ui/dialog"
+import { DataTableViewport } from "@/components/ui/data-table-viewport"
 import { PasswordInput } from "@/components/ui/password-input"
 import { ErrorState } from "@/components/error-state"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -12,6 +13,7 @@ import { useApiQuery } from "@/hooks/use-api-query"
 import { useIsMobile } from "@/hooks/use-mobile"
 import { useAuth } from "@/components/auth-provider"
 import { useRankDrafts } from "./rank-draft-provider"
+import { unusableRankDraftKeys } from "./rank-draft-cleanup"
 import { api, ApiClientError, isDemoModeEnabled, type PricingCalendarDay } from "@/lib/api"
 import { canManage, type RankApprovalState } from "@shared/types"
 import { rankCellKey, highestDemandAlert } from "@shared/pricing"
@@ -43,8 +45,8 @@ export function RankReviewSection({ hotelId, year, month, days }: { hotelId: str
     return { ranks: ranks.filter(r => r.isActive).sort((a, b) => a.rank - b.rank), types, calendars, approvals, strategy }
   }, [hotelId, year, month, approvalAvailable, today], "部屋タイプ別の料金情報を取得できませんでした")
   const data = query.data
-  const types = data?.types ?? []
-  const ranks = data?.ranks ?? []
+  const types = useMemo(() => data?.types ?? [], [data])
+  const ranks = useMemo(() => data?.ranks ?? [], [data])
   const effectiveFilter = mobile && filter === "all" ? types[0]?.id ?? "all" : filter
   const visibleTypes = types.filter(t => effectiveFilter === "all" || effectiveFilter === t.id)
   const saved = useMemo(() => new Map((data?.approvals.entries ?? []).map(e => [rankCellKey(e), e])), [data?.approvals])
@@ -65,7 +67,12 @@ export function RankReviewSection({ hotelId, year, month, days }: { hotelId: str
     const diff = difference(date, id)
     return <span className={`block text-xs ${diff.changed ? "font-medium text-blue-700 dark:text-blue-300" : "text-muted-foreground"}`}>{diff.text}</span>
   }
-  const changes = Object.values(drafts).sort((a, b) => rankCellKey(a).localeCompare(rankCellKey(b)))
+  const unusableDraftKeys = useMemo(
+    () => unusableRankDraftKeys(drafts, saved, today, types.map(t => t.id), ranks.map(r => r.rank)),
+    [drafts, saved, today, types, ranks],
+  )
+  const unusableDraftKeySet = useMemo(() => new Set(unusableDraftKeys), [unusableDraftKeys])
+  const changes = Object.values(drafts).filter(c => !unusableDraftKeySet.has(rankCellKey(c))).sort((a, b) => rankCellKey(a).localeCompare(rankCellKey(b)))
   const hiddenCount = changes.filter(c => !visibleTypes.some(t => t.id === c.roomTypeId) || !futureDays.some(d => d.date === c.date)).length
   const label = (rank: number | undefined) => ranks.find(r => r.rank === rank)?.label ?? "—"
   const typeName = (id: string) => types.find(t => t.id === id)?.name ?? "部屋タイプを再確認してください"
@@ -74,17 +81,17 @@ export function RankReviewSection({ hotelId, year, month, days }: { hotelId: str
     const d = parseDateStr(date)
     return <span className={holidayNameOf(d) || d.getDay() === 0 ? "text-negative" : d.getDay() === 6 ? "text-blue-700 dark:text-blue-300" : ""}>{d.getMonth() + 1}/{d.getDate()}（{DAY_NAMES[d.getDay()]}）</span>
   }
-  // A competing approval may already contain our proposed value. Do not keep a false pending change.
+  // Drop drafts that a competing approval made redundant, and drafts whose row became impossible to edit or submit.
   useEffect(() => {
     if (!data) return
     setDrafts(previous => {
-      const redundant = Object.keys(previous).filter(key => !previous[key].keep && saved.get(key)?.rank === previous[key].rank)
-      if (!redundant.length) return previous
+      const keysToRemove = unusableRankDraftKeys(previous, saved, today, data.types.map(t => t.id), data.ranks.map(r => r.rank))
+      if (!keysToRemove.length) return previous
       const next = { ...previous }
-      for (const key of redundant) delete next[key]
+      for (const key of keysToRemove) delete next[key]
       return next
     })
-  }, [data, saved, setDrafts])
+  }, [data, saved, setDrafts, today])
   const setRank = (date: string, roomTypeId: string, value: string) => {
     const key = rankCellKey({ date, roomTypeId }), rank = value === "keep" ? saved.get(rankCellKey({ date, roomTypeId }))?.rank : Number(value)
     if (rank == null) return
@@ -186,7 +193,7 @@ export function RankReviewSection({ hotelId, year, month, days }: { hotelId: str
         {!futureDays.length && <p className="p-4 text-sm">表示条件に該当する日がありません。対象月と絞り込み条件を確認してください。</p>}
       </div> : <>
         <p className="text-xs text-muted-foreground">横スクロールで他の部屋タイプを確認できます。枠の付いた入力欄は未承認の変更です。</p>
-        <div className="data-grid-scroll" role="region" aria-label="部屋タイプ別ランク変更の表" tabIndex={0}>
+        <DataTableViewport label="部屋タイプ別ランク変更の表" bounded>
           <table className="text-sm" style={{ minWidth: Math.max(440, visibleTypes.length * 290 + 330) }}>
             <thead><tr><th rowSpan={2} scope="col" className="text-left">宿泊日</th><th rowSpan={2} scope="col">日のタイプ</th><th rowSpan={2} scope="col">需要アラート</th>{visibleTypes.map(t => <th key={t.id} colSpan={3} scope="colgroup">{t.name}</th>)}</tr><tr>{visibleTypes.flatMap(t => [<th key={`${t.id}-saved`} scope="col">承認済み</th>, <th key={`${t.id}-suggested`} scope="col">推奨</th>, <th key={`${t.id}-edit`} scope="col">変更ランク</th>])}</tr></thead>
             <tbody>{futureDays.map(day => <tr key={day.date}><th scope="row" className="text-left">{dateLabel(day.date)}</th><td className="whitespace-nowrap text-xs">{day.dayType ?? "未分類"}</td><td className="whitespace-nowrap text-xs">{demand(day.date) ?? "未取得"}</td>{visibleTypes.map(t => {
@@ -195,9 +202,9 @@ export function RankReviewSection({ hotelId, year, month, days }: { hotelId: str
             })}</tr>)}</tbody>
           </table>
           {!futureDays.length && <p className="p-6 text-sm">表示条件に該当する日がありません。対象月と絞り込み条件を確認してください。</p>}
-        </div>
+        </DataTableViewport>
       </>}
-      <details className="border-t pt-3"><summary className="min-h-11 cursor-pointer text-sm font-medium">料金マスタ・保存について</summary><p className="pb-3 text-xs leading-relaxed text-muted-foreground">ランクは人数共通、料金は人数別マスタに従います。未承認案はこのブラウザタブ内で一時保持し、ページを閉じると消えます。承認済みランクはサーバーに保存されますが、サイトコントローラーへは送信されません。</p><div className="data-grid-scroll" role="region" aria-label="人数別料金マスタ" tabIndex={0}><table className="text-sm"><thead><tr><th>ランク</th><th>1名</th><th>2名</th><th>3名</th><th>4名</th></tr></thead><tbody>{ranks.map(r => <tr key={r.id}><th scope="row">{r.label}</th>{[r.price1P, r.price2P, r.price3P, r.price4P].map((price, i) => <td key={i} className="text-right">{formatYen(price)}</td>)}</tr>)}</tbody></table></div></details>
+      <details className="border-t pt-3"><summary className="min-h-11 cursor-pointer text-sm font-medium">料金マスタ・保存について</summary><p className="pb-3 text-xs leading-relaxed text-muted-foreground">ランクは人数共通、料金は人数別マスタに従います。未承認案はこのブラウザタブ内で一時保持し、ページを閉じると消えます。承認済みランクはサーバーに保存されますが、サイトコントローラーへは送信されません。</p><DataTableViewport label="人数別料金マスタ"><table className="text-sm"><thead><tr><th>ランク</th><th>1名</th><th>2名</th><th>3名</th><th>4名</th></tr></thead><tbody>{ranks.map(r => <tr key={r.id}><th scope="row">{r.label}</th>{[r.price1P, r.price2P, r.price3P, r.price4P].map((price, i) => <td key={i} className="text-right">{formatYen(price)}</td>)}</tr>)}</tbody></table></DataTableViewport></details>
     </>}
     <Dialog open={confirmOpen} onOpenChange={open => { if (!saving) { setConfirmOpen(open); setPassword("") } }}>
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl" showCloseButton={!saving} onEscapeKeyDown={e => { if (saving) e.preventDefault() }} onInteractOutside={e => { if (saving) e.preventDefault() }}>

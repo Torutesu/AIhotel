@@ -23,6 +23,7 @@ type ChatInterfaceProps = {
   triggerRef?: React.RefObject<HTMLButtonElement | null>
   /** 開いている画面と月（質問に日付・月が無いとき、AI はこの月の日ごとの材料を見る） */
   context?: { tab?: string; year?: number; month?: number }
+  onRestoreFocus?: () => void
 }
 
 /** API に送る会話の上限（サーバーの上限と同じ） */
@@ -51,7 +52,7 @@ export function toConversation(history: Message[]): Array<{ role: "user" | "assi
   return list.map((m) => ({ role: m.role, content: m.content }))
 }
 
-export function ChatInterface({ isOpen, onClose, triggerRef, context }: ChatInterfaceProps) {
+export function ChatInterface({ isOpen, onClose, triggerRef, context, onRestoreFocus }: ChatInterfaceProps) {
   const [mobile, setMobile] = useState(false)
   useEffect(() => {
     const query = window.matchMedia("(max-width: 767px)")
@@ -142,7 +143,7 @@ export function ChatInterface({ isOpen, onClose, triggerRef, context }: ChatInte
   return (
     <DialogPrimitive.Root open={isOpen} modal={mobile} onOpenChange={open => { if (!open) onClose() }}>
     <DialogPrimitive.Portal>
-    <DialogPrimitive.Content aria-describedby="chat-scope" onCloseAutoFocus={event => { event.preventDefault(); triggerRef?.current?.focus() }} onInteractOutside={event => { if (!mobile) event.preventDefault() }} className="fixed inset-0 md:inset-auto md:bottom-24 md:right-6 w-full md:w-[420px] h-dvh md:h-[min(600px,calc(100dvh-7rem))] bg-card border-0 md:border border-border rounded-none md:rounded-2xl shadow-xl outline-none flex flex-col overflow-hidden z-50">
+    <DialogPrimitive.Content aria-describedby="chat-scope" onCloseAutoFocus={event => { event.preventDefault(); if (onRestoreFocus) onRestoreFocus(); else triggerRef?.current?.focus() }} onInteractOutside={event => { if (!mobile) event.preventDefault() }} className="fixed inset-0 md:inset-auto md:bottom-24 md:right-6 w-full md:w-[420px] h-dvh md:h-[min(600px,calc(100dvh-7rem))] bg-card border-0 md:border border-border rounded-none md:rounded-2xl shadow-xl outline-none flex flex-col overflow-hidden z-50">
       {/* Header */}
       <div className="flex items-center justify-between p-4 border-b border-border bg-muted/50">
         <div className="flex items-center gap-3">

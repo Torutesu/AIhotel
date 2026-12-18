@@ -17,6 +17,7 @@ import {
 import { authAudit } from "./audit"
 import type { DemoKv } from "./kv"
 import { encryptTrialPassword, decryptTrialPassword, trialLoginUrl } from "./credentials"
+import { rankApprovalIndexKey } from "./rank-approval-keys"
 
 const scrypt = promisify(scryptCallback) as (password: string, salt: Buffer, keylen: number) => Promise<Buffer>
 
@@ -227,6 +228,9 @@ export async function trialLoginInfo(kv: DemoKv, id: string, now = Date.now()): 
 
 export async function deleteTrial(kv: DemoKv, id: string): Promise<void> {
   await findTrial(kv, id)
+  const approvalKeys = Object.values(await kv.hgetall(rankApprovalIndexKey(id)))
+  await Promise.all(approvalKeys.map(key => kv.del(key)))
+  await kv.del(rankApprovalIndexKey(id))
   await kv.hdel(KEY_TRIALS, id)
 }
 

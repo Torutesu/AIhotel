@@ -3,7 +3,7 @@
 // 共有保存（Upstash Redis）が設定されていれば、運営用 URL で発行したトライアルの ID が
 // 配布用 URL や他の人の端末でも使える。未設定ならブラウザ内の保存（demo-admin.ts）に戻る。
 
-import type { CreateTrialRequest, TrialCredentials, TrialLoginInfo, TrialSummary, UpdateTrialRequest } from "@shared/types"
+import type { ApproveRanksRequest, CreateTrialRequest, RankApprovalState, TrialCredentials, TrialLoginInfo, TrialSummary, UpdateTrialRequest } from "@shared/types"
 import { ApiClientError } from "./client"
 
 export interface DemoSharedStatus {
@@ -51,8 +51,12 @@ export function resetDemoSharedStatus() {
 
 export interface OperatorSummary { email: string; active: boolean; configured: boolean; self: boolean; primary: boolean }
 export const demoShared = {
-  rankApprovals: (hotelId:string,year:number,month:number) => call<import('@shared/types').RankApprovalState>(`/api/demo/rank-approvals?hotelId=${encodeURIComponent(hotelId)}&year=${year}&month=${month}`),
-  approveRanks: (input:import('@shared/types').ApproveRanksRequest) => call<import('@shared/types').RankApprovalState>('/api/demo/rank-approvals',{method:'POST',body:JSON.stringify(input)}),
+  rankApprovals(hotelId: string, year: number, month: number): Promise<RankApprovalState> {
+    return call(`/api/demo/rank-approvals?hotelId=${encodeURIComponent(hotelId)}&year=${year}&month=${month}`)
+  },
+  approveRanks(input: ApproveRanksRequest): Promise<RankApprovalState> {
+    return call("/api/demo/rank-approvals", { method: "POST", body: JSON.stringify(input) })
+  },
   operators(): Promise<OperatorSummary[]> { return call("/api/demo/admin/operators") },
   manageOperator(email: string, action: "invite" | "reset" | "disable" | "enable"): Promise<{ email: string; expiresAt: string | null; url: string | null }> {
     return call("/api/demo/admin/operators", { method: "POST", body: JSON.stringify({ email, action }) })

@@ -12,7 +12,7 @@ import { bookingBalance, type BookingComparison, type BookingLedgerRow } from "@
 import type {
   User, HotelDto as Hotel, Event as HotelEvent, PriceRank, BudgetYear, UpsertBudgetsRequest,
   CompetitorSetting, RegisterUserRequest, UpdateUserRequest, UpdateAlertStatusRequest, ReviewScore,
-  RoomType, RoomTypeInput, TenantSummary, AuditLogItem, RegisteredUser
+  RoomType, RoomTypeInput, TenantSummary, AuditLogItem, RegisteredUser, RankApprovalState, ApproveRanksRequest
 } from "@shared/types"
 import {
   ApiClientError, getRefreshToken, storeTokens, clearTokens, MOCK_HOTEL, isDemoModeEnabled,
@@ -144,11 +144,17 @@ async function restoreDemoUser(user: User): Promise<User & { hotel?: Hotel | nul
 }
 
 export const api = {
-  rankApprovals(hotelId: string, year: number, month: number): Promise<import('@shared/types').RankApprovalState> {
-    return isDemoModeEnabled() ? demoShared.rankApprovals(hotelId,year,month) : rawRequest(`/api/v1/pricing/rank-approvals?hotelId=${encodeURIComponent(hotelId)}&year=${year}&month=${month}`)
+  rankApprovals(hotelId: string, year: number, month: number): Promise<RankApprovalState> {
+    return withDemoFallback(
+      () => rawRequest(`/api/v1/pricing/rank-approvals?hotelId=${encodeURIComponent(hotelId)}&year=${year}&month=${month}`),
+      () => demoShared.rankApprovals(hotelId, year, month),
+    )
   },
-  approveRanks(input: import('@shared/types').ApproveRanksRequest): Promise<import('@shared/types').RankApprovalState> {
-    return isDemoModeEnabled() ? demoShared.approveRanks(input) : rawRequest('/api/v1/pricing/rank-approvals',{method:'POST',body:JSON.stringify(input)})
+  approveRanks(input: ApproveRanksRequest): Promise<RankApprovalState> {
+    return withDemoFallback(
+      () => rawRequest("/api/v1/pricing/rank-approvals", { method: "POST", body: JSON.stringify(input) }),
+      () => demoShared.approveRanks(input),
+    )
   },
   // 運営・管理者向け（取り込み・ホテル・部屋タイプ・テナント・一時パスワード・監査ログ）は admin.ts
   ...adminEndpoints,
