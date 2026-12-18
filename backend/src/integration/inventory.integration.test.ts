@@ -75,6 +75,14 @@ describeIntegration('在庫表', () => {
     await prisma.$disconnect()
   })
 
+  it('存在しない開始日は400にする', async () => {
+    const res = await request(app)
+      .get('/api/v1/dashboard/inventory')
+      .query({ hotelId: HOTEL, start: '2026-02-30', days: 3 })
+      .set('Authorization', `Bearer ${token}`)
+    expect(res.status).toBe(400)
+  })
+
   it('タイプ別の残室・増減・故障部屋・団体の wash（団体の登録の率を優先）', async () => {
     const res = await request(app)
       .get('/api/v1/dashboard/inventory')

@@ -41,13 +41,12 @@ export interface InventoryResult {
 
 export async function getInventoryService(
   hotelId: string,
-  startDate: string,
+  start: Date,
   days: number,
   compareDays: number,
   now: Date = new Date(),
 ): Promise<InventoryResult> {
   const hotel = await loadReservationHotel(hotelId)
-  const start = new Date(`${startDate}T00:00:00Z`)
   const end = addUtcDays(start, days - 1)
   const today = todayJst(now)
 
@@ -100,7 +99,7 @@ export async function getInventoryService(
   for (const row of rows) for (const key of groupTypes) row.segments[key] ??= { booked: 0, wash: 0, expected: 0 }
 
   return {
-    start: startDate,
+    start: start.toISOString().slice(0, 10),
     days,
     compareDays,
     compareDate: addUtcDays(today, -compareDays).toISOString().slice(0, 10),
