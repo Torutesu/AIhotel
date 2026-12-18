@@ -173,6 +173,44 @@ test('分割取り込みの途中で切れたら送り終わった chunk もた�
   await rm(root, { recursive: true, force: true })
 })
 
+test('回線が切れたままでも、期限を過ぎた未送信データは消す', async () => {
+  const { root, config } = await setup()
+  const outbox = createOutbox(join(config.stateDir, 'outbox'), 'rsk_test')
+  await outbox.put({ kind: 'daily-data', path: '/api/v1/integrations/imports/daily-data', body: { rows: [{ date: '2026-11-20' }] }, rowCount: 1, note: '', createdAt: '2026-11-20T00:00:00.000Z' })
+  await outbox.put({ kind: 'otb', path: '/api/v1/integrations/imports/otb', body: { rows: [{ stayDate: '2026-12-24' }] }, rowCount: 1, note: '', createdAt: '2026-12-09T00:00:00.000Z' })
+  await writeFile(join(config.stateDir, 'outbox', 'broken.bin'), 'broken')
+  const offline = fakeServer(() => 'network')
+  const result = await runAgent(
+    { ...config, datasets: [], businessDate: { type: 'none' } },
+    { api: offline.api, outbox, logger: createLogger(join(root, 'logs'), { quiet: true }), now: NOW }
+  )
+  assert.equal(result.code, EXIT.FAILED)
+  assert.match(result.message, /14日を過ぎて送れなかったデータを消しました/)
+  const files = await outbox.list()
+  assert(!files.includes('broken.bin'), '期限を確認できないデータは残さない')
+  const remaining = []
+  for (const file of files) remaining.push((await outbox.read(file)).kind)
+  assert(!remaining.includes('daily-data'), '期限切れの実績データは残さない')
+  assert(remaining.includes('otb'), '期限内のデータは回線が戻るまで残す')
+  assert(remaining.includes('runs'), '今回の実行報告は新しいデータとしてためる')
+  await rm(root, { recursive: true, force: true })
+})
+
+test('前日の実績が無くて中断するときも、期限を過ぎた未送信データは消す', async () => {
+  const { root, config } = await setup()
+  await writeFile(join(config.workDir, 'daily_1209.csv'), '日付,販売室数,室料\n2026/12/08,120,0\n')
+  const outbox = createOutbox(join(config.stateDir, 'outbox'), 'rsk_test')
+  await outbox.put({ kind: 'daily-data', path: '/api/v1/integrations/imports/daily-data', body: { rows: [{ date: '2026-11-20' }] }, rowCount: 1, note: '', createdAt: '2026-11-20T00:00:00.000Z' })
+  const { api, calls } = fakeServer()
+  const result = await runAgent(config, { api, outbox, logger: createLogger(join(root, 'logs'), { quiet: true }), now: NOW })
+  assert.equal(result.code, EXIT.ABORTED)
+  assert.equal((await outbox.list()).length, 0)
+  assert.deepEqual(calls.map((c) => c.path), ['/api/v1/integrations/runs'])
+  assert.equal(calls[0].body.status, 'ABORTED')
+  assert.match(calls[0].body.message, /14日を過ぎて送れなかったデータを消しました/)
+  await rm(root, { recursive: true, force: true })
+})
+
 test('データの誤り（400）はためずに失敗として報告し、CSV は残す', async () => {
   const { root, config } = await setup()
   const outbox = createOutbox(join(config.stateDir, 'outbox'), 'rsk_test')

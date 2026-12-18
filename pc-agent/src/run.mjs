@@ -128,6 +128,27 @@ export async function runAgent(config, deps) {
     }
   }
 
+  // 期限切れの未送信データは、業務日付の確認や回線の確認で中断する前に消す。
+  // 中断が続いても、端末にデータを残さない約束（最大 outboxMaxDays 日）を守るため
+  /** @type {string[]} */
+  const pendingOutbox = []
+  if (!deps.serverDryRun) {
+    const expiry = now.getTime() - config.outboxMaxDays * 86_400_000
+    for (const file of await outbox.list()) {
+      const created = createdAtOf(file)
+      if (!created || created.getTime() < expiry) {
+        await outbox.remove(file)
+        const message = created
+          ? `${config.outboxMaxDays}日を過ぎて送れなかったデータを消しました（${file}）`
+          : `期限を確認できない未送信データを消しました（${file}）`
+        failures.push(message)
+        logger.warn(message)
+      } else {
+        pendingOutbox.push(file)
+      }
+    }
+  }
+
   // 2. CSV を読んで変換する
   /** @type {{ ds: DatasetConfig, files: string[], payloads: Payload[] }[]} */
   const prepared = []
@@ -192,9 +213,11 @@ export async function runAgent(config, deps) {
   if (!deps.skipBusinessDate) {
     const bd = await checkBusinessDate(config.businessDate, { workDir: config.workDir, now, latestDailyDate })
     if (!bd.ok) {
-      logger.warn(bd.message)
-      if (!deps.serverDryRun) await sendReport({ ...deps, api, expectedHotelId: config.expectedHotelId }, { status: 'ABORTED', startedAt, finishedAt: new Date().toISOString(), message: bd.message })
-      return { code: EXIT.ABORTED, message: bd.message }
+      // 中断そのものとは別に、期限切れの未送信データを消した場合は報告へ残す
+      const message = failures.length > 0 ? `${bd.message} / ${failures.join('、')}` : bd.message
+      logger.warn(message)
+      if (!deps.serverDryRun) await sendReport({ ...deps, api, expectedHotelId: config.expectedHotelId }, { status: 'ABORTED', startedAt, finishedAt: new Date().toISOString(), message })
+      return { code: EXIT.ABORTED, message }
     }
     logger.info(bd.message)
   }
@@ -219,15 +242,8 @@ export async function runAgent(config, deps) {
 
   // 5. ためていたデータを古い順に送る（順番を守るため、1つ送れなければそこで止める）
   if (!offline && !deps.serverDryRun) {
-    const expiry = now.getTime() - config.outboxMaxDays * 86_400_000
     const completedBatches = new Set()
-    for (const file of await outbox.list()) {
-      const created = createdAtOf(file)
-      if (created && created.getTime() < expiry) {
-        await outbox.remove(file)
-        failures.push(`${config.outboxMaxDays}日を過ぎて送れなかったデータを消しました（${file}）`)
-        continue
-      }
+    for (const file of pendingOutbox) {
       let entry
       try {
         entry = await outbox.read(file)
