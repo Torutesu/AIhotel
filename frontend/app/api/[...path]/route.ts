@@ -13,7 +13,7 @@
 import { type NextRequest } from 'next/server'
 
 import { BACKEND_UNREACHABLE_HEADER } from '@/lib/backend-unreachable'
-import { clientIpOptionsFromEnv, resolveClientIp } from '@/lib/client-ip'
+import { HOP_BY_HOP, upstreamRequestHeaders } from '@/lib/backend-proxy'
 
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
@@ -24,49 +24,15 @@ function backendOrigin(): string {
   ).replace(/\/$/, '')
 }
 
-// 中継してはいけないホップバイホップヘッダー。
-const HOP_BY_HOP = new Set([
-  'connection',
-  'keep-alive',
-  'proxy-authenticate',
-  'proxy-authorization',
-  'te',
-  'trailer',
-  'transfer-encoding',
-  'upgrade',
-  'host',
-  'content-length',
-])
-
-// クライアントが偽装できる転送元ヘッダー。そのまま中継せず、解決した IP で入れ直す（#85）
-const CLIENT_FORWARDING = new Set(['x-forwarded-for', 'x-real-ip', 'forwarded'])
-
 function filterHeaders(source: Headers): Headers {
   const out = new Headers()
   source.forEach((value, key) => {
     const lower = key.toLowerCase()
-    // 到達不能の目印はこの中継だけが付ける。上流の同名ヘッダーは中継しない
-    if (!HOP_BY_HOP.has(lower) && lower !== BACKEND_UNREACHABLE_HEADER) out.append(key, value)
+    // 到達不能の目印はこの中継だけが付ける。上流の同名ヘッダーは中継しない。
+    // content-encoding は Node/undici の fetch がbodyを展開した後でも残るため、
+    // そのまま返すとブラウザが二重に展開しようとする。展開済みのbodyに合わせて外す
+    if (!HOP_BY_HOP.has(lower) && lower !== BACKEND_UNREACHABLE_HEADER && lower !== 'content-encoding') out.append(key, value)
   })
-  return out
-}
-
-/**
- * バックエンドへ送るリクエストヘッダー。
- * X-Forwarded-For はクライアント IP 1つだけにする。バックエンドは TRUST_PROXY=1
- * （この Next.js の1段だけを信頼）で req.ip を取り、ログインのレート制限と監査ログに使う
- */
-function upstreamRequestHeaders(request: NextRequest): Headers {
-  const out = new Headers()
-  request.headers.forEach((value, key) => {
-    const lower = key.toLowerCase()
-    if (!HOP_BY_HOP.has(lower) && !CLIENT_FORWARDING.has(lower)) out.append(key, value)
-  })
-  const clientIp = resolveClientIp(
-    request.headers.get('x-forwarded-for'),
-    clientIpOptionsFromEnv(process.env)
-  )
-  if (clientIp) out.set('x-forwarded-for', clientIp)
   return out
 }
 
@@ -76,13 +42,17 @@ async function proxy(request: NextRequest, path: string[]): Promise<Response> {
   const hasBody = request.method !== 'GET' && request.method !== 'HEAD'
   let upstream: Response
   try {
-    upstream = await fetch(target, {
+    const init: RequestInit & { duplex?: 'half' } = {
       method: request.method,
       headers: upstreamRequestHeaders(request),
-      body: hasBody ? await request.arrayBuffer() : undefined,
+      // 本文を一度 ArrayBuffer にすると、大きいリクエストが全量メモリに乗る。
+      // Node runtime では stream をそのまま中継し、backend 側の body 制限に任せる
+      body: hasBody ? request.body : undefined,
       redirect: 'manual',
       cache: 'no-store',
-    })
+    }
+    if (hasBody) init.duplex = 'half'
+    upstream = await fetch(target, init)
   } catch {
     // バックエンドに到達できない場合も API 契約どおりの JSON を返す。
     // これによりクライアント側は「サーバーエラー(502)」ではなく通常のエラー表示ができる。
@@ -93,9 +63,9 @@ async function proxy(request: NextRequest, path: string[]): Promise<Response> {
     )
   }
 
-  // PDF / Excel などバイナリもそのまま返せるよう ArrayBuffer で受け渡す。
-  const body = await upstream.arrayBuffer()
-  return new Response(body, {
+  // PDF / Excel などバイナリも、そのまま stream で返す。ArrayBuffer にすると
+  // 大きい応答が全量メモリに乗り、同時接続数だけ frontend のメモリを使う
+  return new Response(upstream.body, {
     status: upstream.status,
     statusText: upstream.statusText,
     headers: filterHeaders(upstream.headers),
