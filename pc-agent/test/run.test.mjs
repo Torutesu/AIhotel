@@ -149,7 +149,7 @@ test('分割取り込みの途中で切れたら送り終わった chunk もた�
     return { status: 200 }
   })
   const replay = await runAgent({ ...config, datasets: [], businessDate: { type: 'none' } }, { api: failingReplay.api, outbox, logger: createLogger(join(root, 'logs'), { quiet: true }), now: NOW })
-  assert.equal(replay.code, EXIT.OK, replay.message)
+  assert.equal(replay.code, EXIT.QUEUED, replay.message)
   const remaining = []
   for (const file of await outbox.list()) remaining.push(await outbox.read(file))
   assert.equal(remaining.filter((e) => e.kind === 'reservations').length, 2)

@@ -67,33 +67,33 @@ test('設定: コメントを書け、足りない項目はまとめて知らせ
 test('設定: http の接続先は localhost だけにする', () => {
   const datasets = [{ kind: 'daily-data', file: 'd.csv', columns: {} }]
   for (const apiBaseUrl of ['http://localhost:3001', 'http://127.0.0.1:3001', 'http://[::1]:3001']) {
-    assert.equal(validateConfig({ apiBaseUrl, datasets }, '/tmp/config.json').apiBaseUrl, apiBaseUrl)
+    assert.equal(validateConfig({ expectedHotelId: 'test-hotel', apiBaseUrl, datasets }, '/tmp/config.json').apiBaseUrl, apiBaseUrl)
   }
   for (const apiBaseUrl of ['http://localhost.example.com', 'http://127.0.0.1.example.com', 'http://example.com', 'ftp://example.com']) {
-    assert.throws(() => validateConfig({ apiBaseUrl, datasets }, '/tmp/config.json'), /https/)
+    assert.throws(() => validateConfig({ expectedHotelId: 'test-hotel', apiBaseUrl, datasets }, '/tmp/config.json'), /https/)
   }
 })
 
 test('設定: afterSend の誤字では送った CSV を消さない', () => {
   const datasets = [{ kind: 'daily-data', file: 'd.csv', columns: {} }]
   assert.throws(
-    () => validateConfig({ apiBaseUrl: 'https://stg.example.com', datasets, afterSend: 'kep' }, '/tmp/config.json'),
+    () => validateConfig({ expectedHotelId: 'test-hotel', apiBaseUrl: 'https://stg.example.com', datasets, afterSend: 'kep' }, '/tmp/config.json'),
     /afterSend/
   )
-  assert.equal(validateConfig({ apiBaseUrl: 'https://stg.example.com', datasets, afterSend: 'keep' }, '/tmp/config.json').afterSend, 'keep')
+  assert.equal(validateConfig({ expectedHotelId: 'test-hotel', apiBaseUrl: 'https://stg.example.com', datasets, afterSend: 'keep' }, '/tmp/config.json').afterSend, 'keep')
 })
 
 test('設定: 日数と時間は読める正の数だけにする', () => {
   const datasets = [{ kind: 'daily-data', file: 'd.csv', columns: {} }]
   for (const extra of [{ maxSourceAgeHours: 'abc' }, { outboxMaxDays: 0 }, { logRetentionDays: -1 }]) {
-    assert.throws(() => validateConfig({ apiBaseUrl: 'https://stg.example.com', datasets, ...extra }, '/tmp/config.json'), /0より大きい数/)
+    assert.throws(() => validateConfig({ expectedHotelId: 'test-hotel', apiBaseUrl: 'https://stg.example.com', datasets, ...extra }, '/tmp/config.json'), /0より大きい数/)
   }
-  const ok = validateConfig({ apiBaseUrl: 'https://stg.example.com', datasets, outboxMaxDays: '14' }, '/tmp/config.json')
+  const ok = validateConfig({ expectedHotelId: 'test-hotel', apiBaseUrl: 'https://stg.example.com', datasets, outboxMaxDays: '14' }, '/tmp/config.json')
   assert.equal(ok.outboxMaxDays, 14)
 })
 
 test('設定: フォルダ・業務日付・CSVの形の誤りを起動前に止める', () => {
-  const base = { apiBaseUrl: 'https://stg.example.com', datasets: [{ kind: 'daily-data', file: 'd.csv', columns: {} }] }
+  const base = { expectedHotelId: 'test-hotel', apiBaseUrl: 'https://stg.example.com', datasets: [{ kind: 'daily-data', file: 'd.csv', columns: {} }] }
   for (const extra of [
     { workDir: 0 },
     { stateDir: '' },
@@ -108,7 +108,7 @@ test('設定: フォルダ・業務日付・CSVの形の誤りを起動前に止
     { kind: 'reservations', file: 'r.csv', columns: {}, window: { pastDays: -1 } },
     { kind: 'reservations', file: 'r.csv', columns: {}, window: { futureDays: '365' } },
   ]) {
-    assert.throws(() => validateConfig({ apiBaseUrl: 'https://stg.example.com', datasets: [dataset] }, '/tmp/config.json'), /required|headerRow|delimiter|window/)
+    assert.throws(() => validateConfig({ expectedHotelId: 'test-hotel', apiBaseUrl: 'https://stg.example.com', datasets: [dataset] }, '/tmp/config.json'), /required|headerRow|delimiter|window/)
   }
   const ok = validateConfig(
     {
@@ -133,12 +133,12 @@ test('設定: 送らない条件の形の誤りを起動前に止める', () => 
     [{ column: '状態', equals: ['仮'], empty: 'false' }],
   ]) {
     assert.throws(
-      () => validateConfig({ apiBaseUrl: 'https://stg.example.com', datasets: [{ ...base, skip }] }, '/tmp/config.json'),
+      () => validateConfig({ expectedHotelId: 'test-hotel', apiBaseUrl: 'https://stg.example.com', datasets: [{ ...base, skip }] }, '/tmp/config.json'),
       /skip/
     )
   }
   const ok = validateConfig(
-    { apiBaseUrl: 'https://stg.example.com', datasets: [{ ...base, skip: [{ column: '状態', equals: ['仮'] }, { column: '枝番', empty: true }] }] },
+    { expectedHotelId: 'test-hotel', apiBaseUrl: 'https://stg.example.com', datasets: [{ ...base, skip: [{ column: '状態', equals: ['仮'] }, { column: '枝番', empty: true }] }] },
     '/tmp/config.json'
   )
   assert.equal(ok.datasets[0].skip?.length, 2)
@@ -159,7 +159,7 @@ test('設定: 列の対応表の形の誤りを起動前に止める', () => {
     { bookedDate: { column: '経路', mapping: { 楽天: 'RAKUTEN' } } },
   ]) {
     assert.throws(
-      () => validateConfig({ apiBaseUrl: 'https://stg.example.com', datasets: [{ ...base, columns }] }, '/tmp/config.json'),
+      () => validateConfig({ expectedHotelId: 'test-hotel', apiBaseUrl: 'https://stg.example.com', datasets: [{ ...base, columns }] }, '/tmp/config.json'),
       /columns/
     )
   }
@@ -184,7 +184,7 @@ test('設定: 列の対応表の形の誤りを起動前に止める', () => {
 
 test('設定: 使えない項目や項目名の誤字を黙って無視しない', () => {
   const dataset = { kind: 'reservations', file: 'r.csv', columns: { bookedDate: '受付日' } }
-  const base = { apiBaseUrl: 'https://stg.example.com', datasets: [dataset] }
+  const base = { expectedHotelId: 'test-hotel', apiBaseUrl: 'https://stg.example.com', datasets: [dataset] }
   for (const raw of [
     { ...base, outboxMaxDay: 14 },
     { ...base, businesDate: { type: 'none' } },

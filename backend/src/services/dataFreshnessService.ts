@@ -24,6 +24,10 @@ export interface FreshnessInput {
 }
 
 export interface Freshness {
+  /** 予約（OTB・予約明細）を最後に取り込んだ時点。一度も無ければ null */
+  latestBookingAt: Date | null
+  /** 実績のある最後の日。一度も無ければ null */
+  latestActualDate: Date | null
   bookingAgeDays: number | null
   actualLagDays: number | null
   staleBooking: boolean
@@ -46,16 +50,17 @@ export function assessFreshness(input: FreshnessInput, today: Date): Freshness {
   const reasons: string[] = []
   if (staleBooking) reasons.push(`予約の取り込みが ${bookingAgeDays} 日前で止まっています（予測・オンハンドは、その時点の予約数で計算しています）`)
   if (staleActuals) reasons.push(`日次実績が ${actualLagDays} 日前の分までしかありません（それより後の日は実績なしとして扱っています）`)
-  return { bookingAgeDays, actualLagDays, staleBooking, staleActuals, reasons }
+  return { latestBookingAt: input.latestBookingAt, latestActualDate: input.latestActualDate, bookingAgeDays, actualLagDays, staleBooking, staleActuals, reasons }
 }
 
-/** ホテルのデータの古さを確かめ、アラートを開く・消す（日次バッチ） */
-export async function checkDataFreshnessService(hotelId: string, today: Date): Promise<Freshness> {
-  const [hotel, curve, reservation, actual] = await Promise.all([
-    prisma.hotel.findUnique({
-      where: { id: hotelId },
-      select: { id: true, tenantId: true, tenant: { select: { code: true, trialExpiresAt: true } } },
-    }),
+/** デモ（デモテナント・トライアル）は、作ったときのデータのまま取り込みが無いのが正常 */
+export function isDemoTenant(tenant: { code: string; trialExpiresAt: Date | null }): boolean {
+  return tenant.code === DEMO_TENANT_CODE || tenant.trialExpiresAt != null
+}
+
+/** データの古さを読むだけの判定（アラートは開かない。AI の材料・日次バッチの共通入力） */
+export async function measureDataFreshnessService(hotelId: string, today: Date): Promise<Freshness> {
+  const [curve, reservation, actual] = await Promise.all([
     prisma.bookingCurveData.findFirst({ where: { hotelId }, orderBy: { capturedAt: 'desc' }, select: { capturedAt: true } }),
     prisma.reservation.findFirst({ where: { hotelId }, orderBy: { updatedAt: 'desc' }, select: { updatedAt: true } }),
     prisma.dailyData.findFirst({
@@ -67,11 +72,21 @@ export async function checkDataFreshnessService(hotelId: string, today: Date): P
   // 予約の推移の capturedAt は「その時点の予約数」の業務上の取得時点。明細行の updatedAt は、
   // 古い範囲を取り込み直しただけでも今の時刻になるため、推移が1件も無い旧データだけの目安に使う
   const latestBookingAt = curve?.capturedAt ?? reservation?.updatedAt ?? null
-  const assessed = assessFreshness({ latestBookingAt, latestActualDate: actual?.date ?? null }, today)
+  return assessFreshness({ latestBookingAt, latestActualDate: actual?.date ?? null }, today)
+}
+
+/** ホテルのデータの古さを確かめ、アラートを開く・消す（日次バッチ） */
+export async function checkDataFreshnessService(hotelId: string, today: Date): Promise<Freshness> {
+  const [hotel, assessed] = await Promise.all([
+    prisma.hotel.findUnique({
+      where: { id: hotelId },
+      select: { id: true, tenantId: true, tenant: { select: { code: true, trialExpiresAt: true } } },
+    }),
+    measureDataFreshnessService(hotelId, today),
+  ])
   if (!hotel) return assessed
-  // デモ（デモテナント・トライアル）のホテルは、作ったときのデモデータのまま取り込みが無いので確かめない（アラートを出さない）
-  const isDemo = hotel.tenant.code === DEMO_TENANT_CODE || hotel.tenant.trialExpiresAt != null
-  const freshness = isDemo ? { ...assessed, staleBooking: false, staleActuals: false, reasons: [] } : assessed
+  // デモのホテルは確かめない（アラートを出さない）
+  const freshness = isDemoTenant(hotel.tenant) ? { ...assessed, staleBooking: false, staleActuals: false, reasons: [] } : assessed
   if (freshness.reasons.length === 0) {
     await resolveIntegrationAlerts(hotelId, RULE_DATA_STALE)
   } else {

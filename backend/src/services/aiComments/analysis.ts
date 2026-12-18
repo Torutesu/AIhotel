@@ -8,6 +8,8 @@ import type { MessagesClient } from '../externalSignals/agent/collect.js'
 import { getChannelBreakdownService, getRoomTypeBreakdownService } from '../analysisService.js'
 import { currentDatabaseTime, replaceSameDayAiComments } from './replace.js'
 import { getBookingWindowsService, getGuestCountsService } from '../reservationAnalysis.js'
+import { measureDataFreshnessService } from '../dataFreshnessService.js'
+import { staleDataFacts, type StaleDataFacts } from './staleData.js'
 
 // 分析タブのインサイトの文章（D-13）。日次バッチがホテルごとに1日1回、当月について作る。
 // generate.ts（ダッシュボード・価格・外部需要）とは別の呼び出しにして、片方の失敗がもう片方を止めないようにする。
@@ -32,13 +34,18 @@ export interface AnalysisFacts {
   guestCounts: Array<{ segment: string; soldRooms: number; adr: number | null; guestUnitPrice: number | null; roomsSharePct: number | null; revenueYoyPct: number | null }>
   leadTimes: Array<{ window: string; soldRooms: number; adr: number | null; revenueSharePct: number | null; cancelRatePct: number | null; yoyPct: number | null }>
   dayTypes: Array<{ dayType: string; days: number; actualDays: number; avgOccupancyPct: number | null; avgAdr: number | null; avgPredictedOccupancyPct: number | null }>
+  /** 予約・日次実績の取り込みが止まっているときだけ入れる（#144） */
+  staleData: StaleDataFacts | null
 }
 
 export async function buildAnalysisFacts(hotelId: string, year: number, month: number, today: Date): Promise<AnalysisFacts> {
-  const hotel = await prisma.hotel.findFirst({ where: { id: hotelId, isActive: true }, select: { name: true } })
+  const hotel = await prisma.hotel.findFirst({
+    where: { id: hotelId, isActive: true },
+    select: { name: true, tenant: { select: { code: true, trialExpiresAt: true } } },
+  })
   if (!hotel) throw new NotFoundError('ホテル')
   const { start, end } = monthRange(year, month)
-  const [channels, roomTypes, guestCounts, windows, recs, actuals] = await Promise.all([
+  const [channels, roomTypes, guestCounts, windows, recs, actuals, freshness] = await Promise.all([
     getChannelBreakdownService(hotelId, year, month),
     getRoomTypeBreakdownService(hotelId, year, month),
     getGuestCountsService(hotelId, year, month),
@@ -48,6 +55,7 @@ export async function buildAnalysisFacts(hotelId: string, year: number, month: n
       select: { date: true, predictedOccupancy: true, rationale: true },
     }),
     prisma.dailyData.findMany({ where: { hotelId, date: { gte: start, lt: end } }, select: { date: true, occupancy: true, adr: true } }),
+    measureDataFreshnessService(hotelId, today),
   ])
 
   // 日のタイプ（v6 の型の名前）ごとに、実績のある日の平均と予測の平均
@@ -95,6 +103,7 @@ export async function buildAnalysisFacts(hotelId: string, year: number, month: n
     leadTimes: windows.bookings
       .filter((w) => w.soldRooms > 0)
       .map((w) => ({ window: w.window, soldRooms: w.soldRooms, adr: w.adr, revenueSharePct: w.revenueShare, cancelRatePct: w.cancelRate, yoyPct: w.yoy })),
+    staleData: staleDataFacts(freshness, hotel.tenant),
     dayTypes: [...byType.entries()].map(([dayType, v]) => ({
       dayType,
       days: v.days,
@@ -118,6 +127,7 @@ const SYSTEM = `あなたはホテルのレベニューマネージャーを手�
 - segments は切り口（部屋タイプ・利用人数・チャネル・日のタイプ）ごとに最大1件。その切り口の集計が空なら出さない
 - composition はチャネル・部屋タイプ・利用人数をまたいだ需要構成全体へのコメント。leadTime は予約が入った時期（リードタイム）のコメント。材料が無ければ空の配列
 - 敬体（です・ます）で、1件は2文まで。料金ランクの具体的な数字は勧めない
+- staleData があるときは、staleBooking・staleActuals と reasons を見て、古くなっている対象だけを先に伝える。新しい実績・予約があるように断定しない
 - revenueYoyPct・yoyPct は前年同月からの増減率（%。0 が前年と同じ、+10 は1割増）、cancelRatePct はキャンセル率（%）`
 
 const SUBMIT_SCHEMA = {

@@ -5,6 +5,8 @@ import { NotFoundError } from '../../middlewares/errorHandler.js'
 import { loadBudgetStances } from '../budgetStance.js'
 import { getDemandIndexService } from '../externalSignals/demandIndex.js'
 import { travelSeasonsOf, TRAVEL_SEASON_LABELS } from '../../lib/travelSeasons.js'
+import { measureDataFreshnessService } from '../dataFreshnessService.js'
+import { staleDataFacts, type StaleDataFacts } from './staleData.js'
 
 // AI 解説の材料（D-13）。Claude に渡す「事実の束」を DB から決まった形で作る。
 // 文章の中の数字は、ここに入れた値からしか使わせない（作文の段階で数字を作らせない）。純粋な読み出しだけで、書き込まない。
@@ -37,6 +39,8 @@ export interface HotelFacts {
   marketSignals: Array<{ kind: string; title: string; summary: string; period: string; direction: string; magnitude: string }>
   events: Array<{ name: string; period: string; impact: string | null; source: string }>
   newHotelOpenings: Array<{ name: string; openingDate: string; rooms: number | null }>
+  /** 予約・日次実績の取り込みが止まっているときだけ入れる（#144） */
+  staleData: StaleDataFacts | null
 }
 
 const WEEKDAYS = ['日', '月', '火', '水', '木', '金', '土']
@@ -50,7 +54,10 @@ const ADJUSTMENT_NAMES: Record<string, string> = {
 }
 
 export async function buildHotelFacts(hotelId: string, today: Date, forChat = false): Promise<HotelFacts> {
-  const hotel = await prisma.hotel.findFirst({ where: { id: hotelId, isActive: true }, select: { name: true, totalRooms: true, weekendDays: true } })
+  const hotel = await prisma.hotel.findFirst({
+    where: { id: hotelId, isActive: true },
+    select: { name: true, totalRooms: true, weekendDays: true, tenant: { select: { code: true, trialExpiresAt: true } } },
+  })
   if (!hotel) throw new NotFoundError('ホテル')
   const months = Array.from({ length: 3 }, (_, i) => {
     const offset = today.getUTCMonth() + i
@@ -58,7 +65,7 @@ export async function buildHotelFacts(hotelId: string, today: Date, forChat = fa
   })
   const until30 = addUtcDays(today, 29)
 
-  const [budgets, landings, stances, demand, recs, alerts, signals, events, openings] = await Promise.all([
+  const [budgets, landings, stances, demand, recs, alerts, signals, events, openings, freshness] = await Promise.all([
     prisma.monthlyBudget.findMany({ where: { hotelId, OR: months }, select: { year: true, month: true, budgetRevenue: true, budgetRooms: true, budgetAdr: true } }),
     prisma.monthlyLandingSimulation.findMany({ where: { hotelId, OR: months }, select: { year: true, month: true, projectedRevenue: true, projectedOccupancy: true } }),
     loadBudgetStances(hotelId, months, today),
@@ -92,6 +99,7 @@ export async function buildHotelFacts(hotelId: string, today: Date, forChat = fa
       take: 5,
       select: { name: true, openingDate: true, rooms: true },
     }),
+    measureDataFreshnessService(hotelId, today),
   ])
 
   const monthFacts: MonthFact[] = months.map(({ year, month }) => {
@@ -131,6 +139,8 @@ export async function buildHotelFacts(hotelId: string, today: Date, forChat = fa
     }
   })
 
+  const staleData = staleDataFacts(freshness, hotel.tenant)
+
   const period = (a: Date, b: Date) => (iso(a) === iso(b) ? iso(a) : `${iso(a)}〜${iso(b)}`)
   return {
     hotelName: hotel.name,
@@ -143,5 +153,6 @@ export async function buildHotelFacts(hotelId: string, today: Date, forChat = fa
     marketSignals: signals.map((s) => ({ kind: s.kind, title: s.title, summary: s.summary, period: period(s.periodStart, s.periodEnd), direction: s.direction, magnitude: s.magnitude })),
     events: events.map((e) => ({ name: e.name, period: period(e.startDate, e.endDate), impact: e.expectedImpact, source: e.source })),
     newHotelOpenings: openings.map((o) => ({ name: o.name, openingDate: iso(o.openingDate), rooms: o.rooms })),
+    staleData,
   }
 }

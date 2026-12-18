@@ -12,6 +12,7 @@ const describeIntegration = hasDatabase ? describe : describe.skip
 const PREFIX = 'actest'
 const TENANT = `${PREFIX}-tenant`
 const HOTEL = `${PREFIX}-hotel`
+const STALE_HOTEL = `${PREFIX}-stale-hotel`
 
 describeIntegration('AI 解説の生成（D-13）', () => {
   let prisma: PrismaClient
@@ -51,6 +52,10 @@ describeIntegration('AI 解説の生成（D-13）', () => {
     await prisma.tenant.deleteMany({ where: { id: TENANT } })
     await prisma.tenant.create({ data: { id: TENANT, code: TENANT, name: TENANT } })
     await prisma.hotel.create({ data: { id: HOTEL, tenantId: TENANT, name: 'テストホテル', totalRooms: 100 } })
+    await prisma.hotel.create({ data: { id: STALE_HOTEL, tenantId: TENANT, name: '取り込みの止まったホテル', totalRooms: 50 } })
+    await prisma.bookingCurveData.create({
+      data: { tenantId: TENANT, hotelId: STALE_HOTEL, stayDate: addUtcDays(today, 5), daysBefore: 5, roomsBooked: 4, capturedAt: addUtcDays(today, -5) },
+    })
     await prisma.monthlyBudget.create({
       data: { tenantId: TENANT, hotelId: HOTEL, year: today.getUTCFullYear(), month: today.getUTCMonth() + 1, budgetRevenue: 10_000_000 },
     })
@@ -102,6 +107,19 @@ describeIntegration('AI 解説の生成（D-13）', () => {
     const day = facts.next30Days.find((d) => d.predictedOccupancyPct === 92)
     expect(day?.drivers).toContain('イベント +15pt')
     expect(day?.dayType).toBe('平日A型')
+  })
+
+  it('事実の束にデータの古さを入れ、取り込みが新しいホテルでは入れない（#144）', async () => {
+    const fresh = await buildHotelFacts(HOTEL, today)
+    expect(fresh.staleData).toBeNull()
+
+    const stale = await buildHotelFacts(STALE_HOTEL, today)
+    expect(stale.staleData).toMatchObject({ bookingAgeDays: 5, staleBooking: true, staleActuals: false, latestActualDate: null })
+    expect(stale.staleData?.latestBookingDate).toBe(addUtcDays(today, -5).toISOString().slice(0, 10))
+    expect(stale.staleData?.reasons[0]).toContain('予約の取り込みが 5 日前で止まっています')
+
+    const staleAnalysis = await analysis.buildAnalysisFacts(STALE_HOTEL, today.getUTCFullYear(), today.getUTCMonth() + 1, today)
+    expect(staleAnalysis.staleData?.staleBooking).toBe(true)
   })
 
   it('3つのセクションを保存し、価格の提案は JSON の配列。古い解説は消す', async () => {
@@ -232,7 +250,7 @@ describeIntegration('AI 解説の生成（D-13）', () => {
 
   it('分析インサイト: 材料が無ければ呼び出さない', () => {
     expect(
-      analysis.hasAnalysisFacts({ hotelName: 'x', month: 'x', today: 'x', channels: [], roomTypes: [], guestCounts: [], leadTimes: [], dayTypes: [] }),
+      analysis.hasAnalysisFacts({ hotelName: 'x', month: 'x', today: 'x', channels: [], roomTypes: [], guestCounts: [], leadTimes: [], dayTypes: [], staleData: null }),
     ).toBe(false)
   })
 })
