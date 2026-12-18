@@ -24,6 +24,10 @@ const scrypt = promisify(scryptCallback) as (password: string, salt: Buffer, key
 
 const KEY_ADMIN = "demo:admin"
 const KEY_TRIALS = "demo:trials"
+const KEY_TRIAL_CREATE_LOCK = "demo:trials:create-lock"
+const TRIAL_CREATE_LOCK_MS = 10_000
+const TRIAL_CREATE_LOCK_WAIT_MS = 1_000
+const TRIAL_CREATE_LOCK_RETRY_MS = 25
 const FAIL_LIMIT = 10
 const FAIL_WINDOW_SECONDS = 15 * 60
 export const ADMIN_SESSION_SECONDS = 12 * 60 * 60
@@ -82,10 +86,6 @@ async function readTrialEntries(kv: DemoKv): Promise<{ raw: string; record: Demo
 
 async function readTrials(kv: DemoKv): Promise<DemoTrialRecord[]> {
   return (await readTrialEntries(kv)).map(({ record }) => record)
-}
-
-async function writeTrial(kv: DemoKv, record: DemoTrialRecord) {
-  await kv.hset(KEY_TRIALS, record.id, JSON.stringify(record))
 }
 
 async function readTrialEntry(kv: DemoKv, id: string, actor?: OperationsIdentity): Promise<{ raw: string; record: DemoTrialRecord }> {
@@ -217,12 +217,30 @@ export async function listTrials(kv: DemoKv, now = Date.now(), actor?: Operation
 
 export async function createTrial(kv: DemoKv, input: CreateTrialRequest, now = Date.now(), actor?: OperationsIdentity, agencyId?: string | null): Promise<TrialCredentials> {
   const password = randomPassword()
-  const record = newTrialRecord(input, await readTrials(kv), await hashPassword(password), now)
-  record.encryptedPassword = encryptTrialPassword(record.id, password)
-  record.agencyId = actor?.role === "AGENCY" ? actor.id : agencyId ?? null
-  const loginUrl = trialLoginUrl(record.id)
-  await writeTrial(kv, record)
-  return { trial: summarize(record, now), password, loginUrl, shareUrl: trialShareUrl(record), redisplayable: true }
+  const secret = await hashPassword(password)
+  // ログインIDの重複確認と件数上限は読んだ時点の一覧に依存する。hash の個別CASでは新規IDどうしを
+  // 比べられないため、作成だけは短いロックで直列化する。更新・削除はレコードごとのCASが守る
+  const owner = randomUUID()
+  const started = Date.now()
+  while (!(await kv.setIfAbsent(KEY_TRIAL_CREATE_LOCK, owner, TRIAL_CREATE_LOCK_MS))) {
+    if (Date.now() - started >= TRIAL_CREATE_LOCK_WAIT_MS) {
+      throw new DemoTrialError(409, "別のトライアル作成を処理しています。少し待ってからやり直してください")
+    }
+    await new Promise((resolve) => setTimeout(resolve, TRIAL_CREATE_LOCK_RETRY_MS))
+  }
+  try {
+    const record = newTrialRecord(input, await readTrials(kv), secret, now)
+    record.encryptedPassword = encryptTrialPassword(record.id, password)
+    record.agencyId = actor?.role === "AGENCY" ? actor.id : agencyId ?? null
+    const loginUrl = trialLoginUrl(record.id)
+    // 10秒を過ぎてロックが別の作成へ移っていたら、古い作成を書き込まない
+    if (!(await kv.hsetIfEquals(KEY_TRIAL_CREATE_LOCK, owner, KEY_TRIALS, record.id, JSON.stringify(record)))) {
+      throw new DemoTrialError(409, "別のトライアル作成を処理しています。少し待ってからやり直してください")
+    }
+    return { trial: summarize(record, now), password, loginUrl, shareUrl: trialShareUrl(record), redisplayable: true }
+  } finally {
+    await kv.compareAndDelete(KEY_TRIAL_CREATE_LOCK, owner).catch(() => false)
+  }
 }
 
 export async function updateTrial(kv: DemoKv, id: string, input: UpdateTrialRequest, now = Date.now(), actor?: OperationsIdentity): Promise<TrialSummary> {

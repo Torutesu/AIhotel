@@ -261,4 +261,33 @@ describe("トライアル", () => {
     await expect(updateTrial(kv, trial.id, { extendDays: 61 })).rejects.toThrow("90日以内")
     expect((await updateTrial(kv, trial.id, { extendDays: 60 })).daysLeft).toBe(90)
   })
+
+  it("同じログインIDの同時作成は1件だけにする", async () => {
+    const kv = await setup()
+    const input = { name: "Race", kind: "DEALER" as const, loginEmail: "same@example.com" }
+    const originalWrite = kv.hsetIfEquals.bind(kv)
+    let entered!: () => void
+    let release!: () => void
+    const writing = new Promise<void>((resolve) => { entered = resolve })
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    const writeSpy = vi.spyOn(kv, "hsetIfEquals")
+    writeSpy.mockImplementationOnce((async (...args: Parameters<typeof originalWrite>) => {
+      entered()
+      await gate
+      return originalWrite(...args)
+    }) as never)
+
+    try {
+      const firstCreating = createTrial(kv, input)
+      await writing
+      const secondCreating = createTrial(kv, input)
+      release()
+      await firstCreating
+      await expect(secondCreating).rejects.toMatchObject({ status: 409 })
+      expect((await listTrials(kv)).filter((trial) => trial.loginEmail === "same@example.com")).toHaveLength(1)
+    } finally {
+      release()
+      writeSpy.mockRestore()
+    }
+  })
 })
