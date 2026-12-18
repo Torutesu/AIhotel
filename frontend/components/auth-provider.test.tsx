@@ -258,6 +258,8 @@ describe("AuthProvider", () => {
     mockApi.hotels.mockResolvedValue([HOTEL_A])
     renderAuth()
     await waitFor(() => expect(screen.getByTestId("user")).toHaveTextContent(USER.email))
+    // 表示の更新だけでは focus 監視の passive effect 登録を待てないので、先に React の effect を flush する
+    await act(async () => {})
     mockApi.me.mockRejectedValueOnce(new ApiClientError(503, "共有保存に接続できません"))
     await act(async () => { window.dispatchEvent(new Event("focus")) })
     await waitFor(() => expect(screen.getByTestId("restore-error")).toHaveTextContent("共有保存に接続できません"))
