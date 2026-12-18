@@ -380,6 +380,7 @@ export function mockAiSummary(section?: string): AiSummary {
         { level: "medium", text: "平日の稼働が予算を下回っています。平日の料金ランクの引き下げか、平日限定プランを検討してください。" },
         { level: "low", text: "競合価格は直近で大きな動きがありません。今の価格の幅を維持してください。" },
       ]),
+      modelVersion: "demo-v1",
       generatedAt: new Date().toISOString(),
     }
   }
@@ -400,6 +401,7 @@ export function mockAiSummary(section?: string): AiSummary {
         composition: ["上位2チャネルの前年同月比はともにプラスで、伸びの中心は公式サイトです。"],
         leadTime: ["8-14日前と15-30日前の予約で販売室数の約4割を占めます。この期間の料金ランクが月の売上に大きく効きます。"],
       }),
+      modelVersion: "demo-v1",
       generatedAt: now.toISOString(),
     }
   }
@@ -411,6 +413,7 @@ export function mockAiSummary(section?: string): AiSummary {
         "【総合見通し】年末年始と春節に向けて需要が強まる見込みです。直行便の増便でインバウンドも追い風です。\n" +
         "【注意事項】正月明けは1年で稼働が最も落ちる時期です。周辺で新規ホテルの開業が予定されています。\n" +
         "【推奨アクション】年末年始は価格の幅の上限を確かめ、正月明けは早めに平日プランを準備してください。",
+      modelVersion: "demo-v1",
       generatedAt: new Date().toISOString(),
     }
   }
@@ -424,6 +427,7 @@ export function mockAiSummary(section?: string): AiSummary {
       `【先々】${upcoming.nextMonth.getMonth() + 1}月は平日の予約の入りが前年同時期の88%と遅れています。` +
       "早期割引の販売期間の延長を検討してください。" +
       `${upcoming.aheadLabel}は予約の入りが前年同曜日の1.3倍と早く、料金ランクの引き上げ余地があります。`,
+    modelVersion: "demo-v1",
     generatedAt: new Date().toISOString(),
   }
 }

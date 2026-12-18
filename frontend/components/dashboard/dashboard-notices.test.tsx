@@ -65,6 +65,16 @@ describe("AiSummaryCard", () => {
     const paragraphs = screen.getAllByText(/好調です。|11月は遅れています。/)
     expect(paragraphs.map((p) => p.textContent)).toEqual(["【当月】好調です。", "【先々】11月は遅れています。"])
   })
+
+  it("seed の固定文は AI の解説ではなくサンプルと明示する", () => {
+    render(
+      <AiSummaryCard
+        loading={false}
+        summary={{ id: "s", section: "dashboard-summary", content: "【当月】好調です。", modelVersion: "seed-v1", generatedAt: "2026-10-23T00:00:00.000Z" }}
+      />,
+    )
+    expect(screen.getByText(/デモ用のサンプル文/)).toBeTruthy()
+  })
 })
 
 it("タイプとTOTALを分離し、ALLは最高レベルを表示、解決済みを除く", () => {

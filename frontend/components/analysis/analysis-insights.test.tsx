@@ -63,4 +63,11 @@ describe("分析インサイト・需要構成インサイト", () => {
     render(<CompositionInsightSection />)
     expect(await screen.findByText(/まだ AI のインサイトがありません/)).toBeTruthy()
   })
+
+  it("seed のインサイトは AI が作ったと書かずサンプルと出す", async () => {
+    aiSummary.mockResolvedValue({ id: "x", section: "analysis-insights", content, modelVersion: "seed-v1", generatedAt: "2026-11-12T06:00:00+09:00" })
+    render(<CompositionInsightSection />)
+    expect(await screen.findByText(/デモ用サンプル文/)).toBeTruthy()
+    expect(screen.queryByText(/に AI が当月の集計から作成/)).toBeNull()
+  })
 })
