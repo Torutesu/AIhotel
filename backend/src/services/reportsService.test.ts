@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { dataVersionKey, isReportCacheable, monthsElapsedSince, periodMonths, totalPeriod } from './reportsService.js'
+import { dataVersionKey, isReportCacheable, monthsElapsedSince, periodMonths, reportCacheDataVersion, reportStorageKey, totalPeriod } from './reportsService.js'
 
 const today = new Date(Date.UTC(2026, 8, 11)) // 2026-09-11
 
@@ -85,6 +85,14 @@ describe('dataVersionKey (C-2)', () => {
   })
 })
 
+describe('reportStorageKey', () => {
+  it('生成版をキーに入れ、計算変更前に作ったキャッシュと同じキーにしない', () => {
+    const key = reportStorageKey('hotel-1', 2026, 6, 'pdf', reportCacheDataVersion('v123-c0'))
+    expect(key).toBe('reports/v2/hotel-1/2026-6-gen1-v123-c0.pdf')
+    expect(key).not.toBe('reports/v2/hotel-1/2026-6-v123-c0.pdf')
+  })
+})
+
 describe('期間レポート', () => {
   it('年をまたいで月を並べる', () => {
     expect(periodMonths(2026, 11, 3)).toEqual([
@@ -101,6 +109,8 @@ describe('期間レポート', () => {
       roomRevenue,
       soldRooms,
       roomNights,
+      revenueSoldRooms: soldRooms,
+      revenueRoomNights: roomNights,
       adr: 0,
       occupancyRate: 0,
       revPar: 0,
@@ -116,6 +126,28 @@ describe('期間レポート', () => {
     expect(total.budgetRevenue).toBeNull()
     expect(total.budgetRatio).toBeNull()
     expect(total.lastYearRevenue).toBe(2000)
+  })
+
+  it('期間合計でも室料の分かる室数・室泊だけを ADR・RevPAR の分母にする', () => {
+    const row = {
+      year: 2026,
+      month: 1,
+      roomRevenue: 1_000_000,
+      soldRooms: 100,
+      roomNights: 200,
+      revenueSoldRooms: 50,
+      revenueRoomNights: 100,
+      adr: 0,
+      occupancyRate: 0,
+      revPar: 0,
+      guests: 100,
+      daysWithActuals: 30,
+      budgetRevenue: null,
+      budgetRatio: null,
+      lastYearRevenue: null,
+      lastYearRatio: null,
+    }
+    expect(totalPeriod([row])).toMatchObject({ adr: 20_000, occupancyRate: 0.5, revPar: 10_000 })
   })
 })
 

@@ -23,6 +23,10 @@ export interface CompositionRow {
   /** 1列目の表示（省略時は name） */
   label?: ReactNode
   soldRooms: number | null
+  /** 室料の分かる販売室数（ADRの分母。無ければ soldRooms を使う） */
+  revenueRoomsSold?: number | null
+  /** 室料の分かる行の室料（ADRの分子。無ければ revenue を使う） */
+  revenueForAdr?: number | null
   occupancy: number | null
   adr: number | null
   /** 客単価 = 室料売上 ÷ 宿泊人数 */
@@ -54,7 +58,9 @@ export function topWithOthers(rows: CompositionRow[], limit: number, unit: strin
     return values.every((v) => v == null) ? null : values.reduce<number>((a, v) => a + (v ?? 0), 0)
   }
   const soldRooms = sum((r) => r.soldRooms)
+  const revenueRoomsSold = sum((r) => r.revenueRoomsSold ?? r.soldRooms)
   const revenue = sum((r) => r.revenue)
+  const revenueForAdr = sum((r) => r.revenueForAdr ?? r.revenue)
   const lastYearRevenue = rest.every((r) => r.lastYearRevenue != null) ? sum((r) => r.lastYearRevenue) : null
   // 積み上がりはまとめる区分すべてにあるときだけ足す（一部だけ足すと小さく見える）
   const curve = rest.every((r) => r.curve)
@@ -71,10 +77,12 @@ export function topWithOthers(rows: CompositionRow[], limit: number, unit: strin
       key: "__others",
       name: `その他（${rest.length}${unit}）`,
       soldRooms,
+      revenueRoomsSold,
       occupancy: totalCapacityShare ? sum((r) => r.occupancy) : null,
-      adr: soldRooms != null && revenue != null && soldRooms > 0 ? Math.round(revenue / soldRooms) : null,
+      adr: revenueRoomsSold != null && revenueForAdr != null && revenueRoomsSold > 0 ? Math.round(revenueForAdr / revenueRoomsSold) : null,
       guestUnitPrice: null,
       revenue,
+      revenueForAdr,
       revenueShare: sum((r) => r.revenueShare) != null ? round1(sum((r) => r.revenueShare) as number) : null,
       roomsShare: sum((r) => r.roomsShare) != null ? round1(sum((r) => r.roomsShare) as number) : null,
       dor: null,

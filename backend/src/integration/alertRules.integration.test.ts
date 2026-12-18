@@ -134,7 +134,10 @@ describeIntegration('アラートの自動生成（#83）', () => {
     for (const n of [1,2]) await prisma.roomType.create({data:{id:`${HOTEL}-r${n}`,tenantId:TENANT,hotelId:HOTEL,name:`Type ${n}`,code:`T${n}`,capacity:2,count:50}})
     const daily=await prisma.dailyData.create({data:{tenantId:TENANT,hotelId:HOTEL,date:addUtcDays(today,-1)}})
     for (const n of [1,2]) await prisma.dailyRoomData.create({data:{tenantId:TENANT,dailyDataId:daily.id,roomTypeId:`${HOTEL}-r${n}`,soldRooms:n===1?40:10,revenue:n===1?400000:100000}})
-    await prisma.aiPriceRecommendation.updateMany({where:{hotelId:HOTEL},data:{predictedOccupancy:0.7,demandLevel:'C'}})
+    // 室料が分からない日の販売室数まで ADR の分母に入れると、r1 だけ単価が低く見える
+    const revenueMissingDaily=await prisma.dailyData.create({data:{tenantId:TENANT,hotelId:HOTEL,date:addUtcDays(today,-2)}})
+    await prisma.dailyRoomData.create({data:{tenantId:TENANT,dailyDataId:revenueMissingDaily.id,roomTypeId:`${HOTEL}-r1`,soldRooms:40,revenue:null}})
+    await prisma.aiPriceRecommendation.updateMany({where:{hotelId:HOTEL},data:{predictedOccupancy:0.7,predictedAdr:10000,demandLevel:'C'}})
     await evaluateAlertsService(HOTEL,months,today)
     const scoped=await prisma.alert.findMany({where:{hotelId:HOTEL,roomTypeId:{not:null},status:{not:'RESOLVED'}}})
     expect(scoped.map(a=>a.roomTypeId)).toEqual([`${HOTEL}-r1`])
@@ -143,6 +146,8 @@ describeIntegration('アラートの自動生成（#83）', () => {
     const date=target.toISOString().slice(0,10)
     const calendars=await Promise.all([undefined,`${HOTEL}-r1`,`${HOTEL}-r2`].map(type=>getPricingCalendarService(HOTEL,y,m,type)))
     expect(calendars.map(c=>c.calendar.find(d=>d.date===date)?.demandLevel)).toEqual(['A','A','E'])
+    // どちらのタイプも室料の分かる行では ADR 10,000 なので、予測 ADR は全体と同じまま
+    expect(calendars.map(c=>c.calendar.find(d=>d.date===date)?.predictedAdr)).toEqual([10_000,10_000,10_000])
     await expect(getPricingCalendarService(HOTEL,y,m,'foreign-type')).rejects.toThrow('部屋タイプ')
     await prisma.alert.update({where:{id:scoped[0].id},data:{status:'ACKNOWLEDGED'}})
     await evaluateAlertsService(HOTEL,months,today)

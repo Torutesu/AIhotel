@@ -219,8 +219,10 @@ export interface PricingCalendarDay {
   currentOccupancy: number | null
   /** 予約（オンハンド）のADR。結果の出た日は実績、先の日は予約明細の売上 ÷ 室数（予約明細が無ければ null） */
   onHandAdr: number | null
-  /** 現在売上（結果の出た日は実績。先の日は予約明細の売上） */
+  /** 現在売上（結果の出た日は実績。先の日は室料の分かる予約明細の売上） */
   currentRevenue: number | null
+  /** 現在売上に含まれる室数（先の日は室料の分かる予約だけ）。この列を返さない古いAPIでは undefined */
+  currentRevenueRooms?: number | null
   /** 販売可能室数（客室数から故障・休館を除いた室数 — P1-3）。API が返さないとき（デモ）は undefined */
   availableRooms?: number | null
   /** 想定売上 = AI の予測稼働率 × 客室数 × 予測ADR */
@@ -558,6 +560,8 @@ export interface DayMetrics {
   adr: number | null
   revPar: number | null
   revenue: number | null
+  /** 売上に含まれる室数（予約実数では室料の分かる予約だけ）。この列を返さない古いAPIでは undefined */
+  revenueRooms?: number | null
 }
 
 export interface DailyPerformanceDay {
@@ -844,6 +848,10 @@ export interface ChannelBreakdown {
     channel: string
     roomsSold: number
     revenue: number
+    /** 室料の分かる販売室数（ADRの分母） */
+    revenueRoomsSold: number
+    /** 室料の分かる行の室料（ADRの分子。この列を返さない古いAPIでは undefined） */
+    revenueForAdr?: number
     adr: number | null
     /** 稼働率への寄与 = 販売室数 ÷（客室数 × 実績のある日数） */
     occupancy: number | null
@@ -907,12 +915,14 @@ export interface RoomTypeBreakdown {
     name: string
     code: string
     count: number
-    soldRooms: number
+    soldRooms: number | null
     revenue: number
+    /** 室料の分かる販売室数（ADRの分母） */
+    revenueRoomsSold: number
     adr: number | null
     occupancy: number | null
     revenueShare: number
-    roomsShare: number
+    roomsShare: number | null
     lastYearSoldRooms: number | null
     lastYearRevenue: number | null
     /** 室料売上の前年同月比（%） */

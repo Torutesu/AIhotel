@@ -45,9 +45,13 @@ interface MonthlyReportData {
   year: number
   month: number
   totalRooms: number
-  /** 実績のある日の販売可能室数の合計（稼働率・RevPAR の分母） */
+  /** 販売室数の分かる日の販売可能室数の合計（稼働率の分母） */
   roomNights: number
   budgetBridge: ReturnType<typeof computeBudgetBridge>
+  /** 室料の分かる日の販売室数（ADR の分母。期間合計用の内部情報） */
+  revenueSoldRooms: number
+  /** 室料の分かる日の販売可能室数の合計（RevPAR の分母。期間合計用の内部情報） */
+  revenueRoomNights: number
   summary: {
     roomRevenue: number
     soldRooms: number
@@ -110,13 +114,18 @@ export async function buildMonthlyReportData(hotelId: string, year: number, mont
     })
   }
 
-  const actualDays = dailyData.filter((d) => d.totalRevenue != null)
-  const totalRevenue = actualDays.reduce((sum, d) => sum + (d.totalRevenue ?? 0), 0)
-  const soldRooms = actualDays.reduce((sum, d) => sum + (d.soldRooms ?? 0), 0)
-  const guests = actualDays.reduce((sum, d) => sum + (d.guests ?? 0), 0)
-  // 稼働率・RevPAR の分母は実績のある日の販売可能室数（故障・休館を除く — P1-3）
+  // 室料が未取り込みの日も販売室数・稼働率には入れる。ADR・RevPAR は室料の分かる日だけで出す
+  const revenueDays = dailyData.filter((d) => d.totalRevenue != null)
+  const roomDays = dailyData.filter((d) => d.soldRooms != null)
+  const totalRevenue = revenueDays.reduce((sum, d) => sum + (d.totalRevenue ?? 0), 0)
+  const revenueSoldRooms = revenueDays.reduce((sum, d) => sum + (d.soldRooms ?? 0), 0)
+  const soldRooms = roomDays.reduce((sum, d) => sum + (d.soldRooms ?? 0), 0)
+  const guests = dailyData.reduce((sum, d) => sum + (d.guests ?? 0), 0)
+  // 分母は実績のある日の販売可能室数（故障・休館を除く — P1-3）
   const sellableOf = await loadSellableRooms(hotelId, hotel.totalRooms, start, new Date(end.getTime() - 86_400_000))
-  const roomNights = actualDays.reduce((sum, d) => sum + sellableOf(d.date), 0)
+  const roomNights = roomDays.reduce((sum, d) => sum + sellableOf(d.date), 0)
+  const revenueRoomNights = revenueDays.reduce((sum, d) => sum + sellableOf(d.date), 0)
+  const actualDays = dailyData.filter((d) => d.soldRooms != null || d.totalRevenue != null || d.guests != null)
 
   return {
     hotelId,
@@ -126,12 +135,14 @@ export async function buildMonthlyReportData(hotelId: string, year: number, mont
     totalRooms: hotel.totalRooms,
     roomNights,
     budgetBridge: computeBudgetBridge(actualDays, budget, daysInMonth),
+    revenueSoldRooms,
+    revenueRoomNights,
     summary: {
       roomRevenue: Math.round(totalRevenue),
       soldRooms,
-      adr: roundYen(kpiRatio(totalRevenue, soldRooms)),
+      adr: roundYen(kpiRatio(totalRevenue, revenueSoldRooms)),
       occupancyRate: roundRate(kpiRatio(soldRooms, roomNights)),
-      revPar: roundYen(kpiRatio(totalRevenue, roomNights)),
+      revPar: roundYen(kpiRatio(totalRevenue, revenueRoomNights)),
       guests,
       daysWithActuals: actualDays.length,
       budgetRevenue: budget?.budgetRevenue ?? null,
@@ -362,7 +373,18 @@ export function dataVersionKey(...updatedAts: Array<Date | null | undefined>): s
   return latest > 0 ? `v${latest}` : 'v0'
 }
 
-function reportStorageKey(
+/**
+ * レポートの計算・帳票の作り方を変えたときに繰り上げるキャッシュの生成版。
+ * データの版だけでは、デプロイ前の計算で作られた PDF/Excel/CSV を返し続けてしまう
+ */
+const REPORT_CACHE_GENERATION = 'gen1'
+
+/** キャッシュのデータ版に、レポートの計算・帳票の生成版を載せる */
+export function reportCacheDataVersion(dataVersion: string): string {
+  return `${REPORT_CACHE_GENERATION}-${dataVersion}`
+}
+
+export function reportStorageKey(
   hotelId: string,
   year: number,
   month: number,
@@ -419,7 +441,7 @@ export async function getMonthlyReportService(
       year,
       month,
       format,
-      `${dataVersionKey(latest._max.updatedAt, budget?.updatedAt, hotelRow?.updatedAt, closures._max.updatedAt)}-c${closures._count._all}`
+      reportCacheDataVersion(`${dataVersionKey(latest._max.updatedAt, budget?.updatedAt, hotelRow?.updatedAt, closures._max.updatedAt)}-c${closures._count._all}`)
     )
 
     if (await storage.exists(key)) {
@@ -459,11 +481,16 @@ export interface PeriodSummaryRow {
 }
 
 /** 月ごとの数字を期間の合計にする（純関数）。ADR・稼働率・RevPAR は合計から出し直す（月の値の平均にしない） */
-export function totalPeriod(rows: Array<PeriodSummaryRow & { roomNights: number }>): Omit<PeriodSummaryRow, 'year' | 'month'> {
-  const sum = (pick: (r: PeriodSummaryRow & { roomNights: number }) => number) => rows.reduce((acc, r) => acc + pick(r), 0)
+export function totalPeriod(
+  rows: Array<PeriodSummaryRow & { roomNights: number; revenueSoldRooms: number; revenueRoomNights: number }>
+): Omit<PeriodSummaryRow, 'year' | 'month'> {
+  type TotalInput = PeriodSummaryRow & { roomNights: number; revenueSoldRooms: number; revenueRoomNights: number }
+  const sum = (pick: (r: TotalInput) => number) => rows.reduce((acc, r) => acc + pick(r), 0)
   const revenue = sum((r) => r.roomRevenue)
   const sold = sum((r) => r.soldRooms)
   const nights = sum((r) => r.roomNights)
+  const revenueSold = sum((r) => r.revenueSoldRooms)
+  const revenueNights = sum((r) => r.revenueRoomNights)
   // 予算・前年は全部の月にあるときだけ比べる（欠けた月があると比が大きく出る）
   const budgets = rows.map((r) => r.budgetRevenue)
   const lastYears = rows.map((r) => r.lastYearRevenue)
@@ -473,9 +500,9 @@ export function totalPeriod(rows: Array<PeriodSummaryRow & { roomNights: number 
   return {
     roomRevenue: revenue,
     soldRooms: sold,
-    adr: roundYen(kpiRatio(revenue, sold)),
+    adr: roundYen(kpiRatio(revenue, revenueSold)),
     occupancyRate: roundRate(kpiRatio(sold, nights)),
-    revPar: roundYen(kpiRatio(revenue, nights)),
+    revPar: roundYen(kpiRatio(revenue, revenueNights)),
     guests: sum((r) => r.guests),
     daysWithActuals: sum((r) => r.daysWithActuals),
     budgetRevenue,
@@ -506,12 +533,19 @@ async function buildPeriodReportData(hotelId: string, fromYear: number, fromMont
   const monthly: MonthlyReportData[] = []
   // 月ごとに順に集める（並べると接続を食い尽くす）
   for (const { year, month } of list) monthly.push(await buildMonthlyReportData(hotelId, year, month))
-  const rows = monthly.map((m) => ({ year: m.year, month: m.month, roomNights: m.roomNights, ...m.summary }))
+  const rows = monthly.map((m) => ({
+    year: m.year,
+    month: m.month,
+    roomNights: m.roomNights,
+    revenueSoldRooms: m.revenueSoldRooms,
+    revenueRoomNights: m.revenueRoomNights,
+    ...m.summary,
+  }))
   const last = list[list.length - 1]
   return {
     hotelName: monthly[0].hotelName,
     label: `${fromYear}年${fromMonth}月〜${last.year}年${last.month}月`,
-    rows: rows.map(({ roomNights: _roomNights, ...r }) => r),
+    rows: rows.map(({ roomNights: _roomNights, revenueSoldRooms: _revenueSoldRooms, revenueRoomNights: _revenueRoomNights, ...r }) => r),
     total: totalPeriod(rows),
     dailyRows: monthly.flatMap((m) => m.dailyRows),
   }

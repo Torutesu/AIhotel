@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { roomTypeMixFrom, toRoomTypeDay } from '@hotel-revenue-system/shared/pricing'
+import { roomTypeMixFrom, roomTypeTotalsFrom, toRoomTypeDay } from '@hotel-revenue-system/shared/pricing'
 import { computeLandingProjection } from './pricingService.js'
 
 // 着地シミュレーションの積み上げ計算（N-5）。DB に触れない純関数として検証する。
@@ -26,6 +26,20 @@ describe('computeLandingProjection', () => {
     expect(result.projectedRevPar).toBe(Math.round(2_300_000 / 300))
     expect(result.actualDays).toBe(2)
     expect(result.predictedDays).toBe(1)
+  })
+
+  it('室料の無い実績日は着地ADRの分母に入れない', () => {
+    const result = computeLandingProjection(
+      [
+        { soldRooms: 50, totalRevenue: 500_000 },
+        { soldRooms: 50, totalRevenue: null },
+      ],
+      [],
+      totalRooms,
+      2
+    )
+    expect(result.projectedRooms).toBe(100)
+    expect(result.projectedAdr).toBe(10_000)
   })
 
   it('予測ADRが無い日は推奨価格で代用する', () => {
@@ -77,18 +91,50 @@ describe('computeLandingProjection', () => {
 })
 
 // 日別価格カレンダーのタイプ切り替え（2026-10-24 の画面修正）
+describe('roomTypeTotalsFrom', () => {
+  it('部屋の構成比は全部の販売室数、ADR用の室数は室料のある行だけで集計する', () => {
+    expect(roomTypeTotalsFrom([
+      { roomTypeId: 'a', soldRooms: 10, revenue: 100_000 },
+      { roomTypeId: 'a', soldRooms: 10, revenue: null },
+      { roomTypeId: 'a', soldRooms: null, revenue: null },
+      { roomTypeId: 'b', soldRooms: 10, revenue: 0 },
+    ])).toEqual([
+      { roomTypeId: 'a', soldRooms: 20, revenue: 100_000, revenueSoldRooms: 10 },
+      { roomTypeId: 'b', soldRooms: 10, revenue: 0, revenueSoldRooms: 10 },
+    ])
+  })
+
+  it('室数の分からない室料はADRの分子に入れない', () => {
+    expect(roomTypeTotalsFrom([
+      { roomTypeId: 'a', soldRooms: 10, revenue: 100_000 },
+      { roomTypeId: 'a', soldRooms: null, revenue: 50_000 },
+    ])).toEqual([
+      { roomTypeId: 'a', soldRooms: 10, revenue: 100_000, revenueSoldRooms: 10 },
+    ])
+  })
+})
+
 describe('roomTypeMixFrom', () => {
   it('過去の販売室数の比と、ADR の比（このタイプ ÷ 全タイプ）を出す', () => {
     const totals = [
-      { roomTypeId: 'a', soldRooms: 40, revenue: 440_000 }, // ADR 11,000
-      { roomTypeId: 'b', soldRooms: 20, revenue: 280_000 }, // ADR 14,000
+      { roomTypeId: 'a', soldRooms: 40, revenue: 440_000, revenueSoldRooms: 40 }, // ADR 11,000
+      { roomTypeId: 'b', soldRooms: 20, revenue: 280_000, revenueSoldRooms: 20 }, // ADR 14,000
     ]
     expect(roomTypeMixFrom(totals, 'b', 0.4)).toEqual({ roomShare: 20 / 60, adrRatio: 14_000 / 12_000 })
   })
 
   it('実績が無ければ客室数の比・単価は同じとみなし、売れていないタイプは 0 にする', () => {
     expect(roomTypeMixFrom([], 'b', 0.4)).toEqual({ roomShare: 0.4, adrRatio: 1 })
-    expect(roomTypeMixFrom([{ roomTypeId: 'a', soldRooms: 10, revenue: 100_000 }], 'b', 0.4)).toEqual({ roomShare: 0, adrRatio: 1 })
+    expect(roomTypeMixFrom([{ roomTypeId: 'a', soldRooms: 10, revenue: 100_000, revenueSoldRooms: 10 }], 'b', 0.4)).toEqual({ roomShare: 0, adrRatio: 1 })
+  })
+
+  it('室料が無い日の販売室数は ADR の比の分母に入れない', () => {
+    const totals = [
+      // 20室売れているが、室料が分かるのは10室だけ。部屋の構成比は20室で、ADR比は10室で出す
+      { roomTypeId: 'a', soldRooms: 20, revenue: 100_000, revenueSoldRooms: 10 }, // 室料の分かる分のADR 10,000
+      { roomTypeId: 'b', soldRooms: 10, revenue: 200_000, revenueSoldRooms: 10 }, // ADR 20,000
+    ]
+    expect(roomTypeMixFrom(totals, 'a', 0.5)).toEqual({ roomShare: 20 / 30, adrRatio: 10_000 / 15_000 })
   })
 })
 
@@ -123,6 +169,7 @@ describe('toRoomTypeDay', () => {
       onHandRooms: null,
       currentOccupancy: null,
       currentRevenue: null,
+      currentRevenueRooms: null,
       predictedOccupancy: 0.575, // 70室 × 1/3 = 23室 ÷ 40室
       predictedAdr: 12_833,
       expectedRevenue: Math.round(23 * 11_000 * (14_000 / 12_000)),
@@ -140,7 +187,29 @@ describe('toRoomTypeDay', () => {
       onHandAdr: 14_000,
       actualAdr: 14_000,
       currentRevenue: 280_000,
+      currentRevenueRooms: 20,
     })
+  })
+
+  it('室料だけの実績は売上に出し、価格だけの行は予約明細を隠さない', () => {
+    const revenueOnly = toRoomTypeDay(day, { count: 40, hotelRooms: 100, mix, actual: { soldRooms: null, revenue: 280_000 } })
+    expect(revenueOnly).toMatchObject({ onHandRooms: null, actualAdr: null, currentRevenue: 280_000 })
+
+    const priceOnly = toRoomTypeDay(day, {
+      count: 40,
+      hotelRooms: 100,
+      mix,
+      actual: { soldRooms: null, revenue: null },
+      onHand: { rooms: 10, revenue: 100_000, revenueRooms: 10 },
+    })
+    expect(priceOnly).toMatchObject({ onHandRooms: 10, onHandAdr: 10_000, currentRevenue: 100_000 })
+  })
+
+  it('先の日の予約は室料の分かる室数を返し、0室の日は売上0にする', () => {
+    const partial = toRoomTypeDay(day, { count: 40, hotelRooms: 100, mix, actual: null, onHand: { rooms: 10, revenue: 100_000, revenueRooms: 8 } })
+    expect(partial).toMatchObject({ currentRevenue: 100_000, currentRevenueRooms: 8, onHandAdr: 12_500 })
+    const empty = toRoomTypeDay(day, { count: 40, hotelRooms: 100, mix, actual: null, onHand: { rooms: 0, revenue: 0, revenueRooms: 0 } })
+    expect(empty).toMatchObject({ currentRevenue: 0, currentRevenueRooms: 0 })
   })
 
   it('予測の稼働率は 100% を超えず、想定売上もこのタイプの室数までで出す', () => {

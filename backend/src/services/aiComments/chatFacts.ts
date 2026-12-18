@@ -17,6 +17,21 @@ const pct = (v: number | null | undefined) => (v == null ? null : Math.round(v *
 const yen = (v: number | null | undefined) => (v == null ? null : Math.round(v))
 const WEEKDAYS = ['日', '月', '火', '水', '木', '金', '土']
 
+/** 日次実績の室料の合計と、ADRの分母になる室数。室料の無い日は分母に入れず、室数の分からない室料はADRの分子に入れない */
+export function summarizeRevenueForAdr(rows: Array<{ soldRooms: number | null; totalRevenue?: number | null }>) {
+  let revenue = 0
+  let revenueForAdr = 0
+  let revenueRooms = 0
+  for (const row of rows) {
+    if (row.totalRevenue == null) continue
+    revenue += row.totalRevenue
+    if (row.soldRooms == null || row.soldRooms <= 0) continue
+    revenueForAdr += row.totalRevenue
+    revenueRooms += row.soldRooms
+  }
+  return { revenue, revenueForAdr, revenueRooms }
+}
+
 /** 見る期間の最大日数（1か月＋前後） */
 export const CHAT_FOCUS_MAX_DAYS = 31
 /** 期間を指さない質問で見る日数（今日から） */
@@ -298,16 +313,17 @@ export async function buildChatFocusFacts(hotelId: string, totalRooms: number, f
   }
 
   let previousMonth: ChatFocusFacts['previousMonth'] = null
-  if (prevDaily.length > 0) {
-    const sold = prevDaily.reduce((s, x) => s + (x.soldRooms ?? 0), 0)
-    const revenue = prevDaily.reduce((s, x) => s + (x.totalRevenue ?? 0), 0)
-    const available = prevDaily.reduce((s, x) => s + (x.availableRooms ?? totalRooms), 0) + (prevRange.daysInMonth - prevDaily.length) * totalRooms
+  const prevActuals = prevDaily.filter((x) => x.soldRooms != null || x.totalRevenue != null)
+  if (prevActuals.length > 0) {
+    const sold = prevActuals.reduce((s, x) => s + (x.soldRooms ?? 0), 0)
+    const revenueTotals = summarizeRevenueForAdr(prevActuals)
+    const available = prevActuals.reduce((s, x) => s + (x.availableRooms ?? totalRooms), 0) + (prevRange.daysInMonth - prevActuals.length) * totalRooms
     previousMonth = {
       month: `${prevMonthYear}年${prevMonth}月`,
       soldRooms: sold,
       occupancyPct: available > 0 ? pct(sold / available) : null,
-      adr: sold > 0 ? Math.round(revenue / sold) : null,
-      revenue: Math.round(revenue),
+      adr: revenueTotals.revenueRooms > 0 ? Math.round(revenueTotals.revenueForAdr / revenueTotals.revenueRooms) : null,
+      revenue: Math.round(revenueTotals.revenue),
     }
   }
 

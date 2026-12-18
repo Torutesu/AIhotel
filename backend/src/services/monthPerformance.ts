@@ -72,17 +72,22 @@ export function aggregatePerformance(
   const onHandRooms = counted.filter((d) => d.soldRooms == null).reduce((a, d) => a + (d.onHandRooms ?? 0), 0)
   // 売上は結果の出た日の実績と、先の日の予約明細の室料（P2-6）
   const reserved = counted.filter((d) => d.soldRooms == null && d.onHandRevenue != null && d.onHandRevenue.rooms > 0)
-  const revenue = actual.reduce((a, d) => a + (d.revenue ?? 0), 0) + reserved.reduce((a, d) => a + (d.onHandRevenue?.revenue ?? 0), 0)
-  const revenueRooms = actualRooms + reserved.reduce((a, d) => a + (d.onHandRevenue?.rooms ?? 0), 0)
+  // 予約0室の先の日は売上0と分かる。室料が未取り込みの実績日まで ADR・REV-Per の分母に入れると、分かっている室料を無関係の室数・日数で割って低く見せる
+  const zeroReserved = counted.filter((d) => d.soldRooms == null && d.onHandRooms === 0)
+  const actualWithRevenue = actual.filter((d) => d.revenue != null)
+  const revenue = actualWithRevenue.reduce((a, d) => a + (d.revenue ?? 0), 0) + reserved.reduce((a, d) => a + (d.onHandRevenue?.revenue ?? 0), 0)
+  const revenueRooms = actualWithRevenue.reduce((a, d) => a + (d.soldRooms ?? 0), 0) + reserved.reduce((a, d) => a + (d.onHandRevenue?.rooms ?? 0), 0)
   const soldRooms = actualRooms + onHandRooms
   // 分母は販売可能室数の合計（A-03）
   const capacityOf = (list: PerformanceDay[]) => list.reduce((a, d) => a + (d.availableRooms ?? totalRooms), 0)
   const capacity = capacityOf(counted)
-  const revenueCapacity = capacityOf([...actual, ...reserved])
+  const revenueCapacity = capacityOf([...actualWithRevenue, ...reserved, ...zeroReserved])
 
   const ly = counted.map((d) => lastYear.get(lastYearSameWeekday(d.date).getTime())).filter((v): v is PerformanceLastYear => v != null && v.soldRooms != null)
+  const lyWithRevenue = ly.filter((d) => d.revenue != null)
   const lyRooms = ly.reduce((a, d) => a + (d.soldRooms ?? 0), 0)
-  const lyRevenue = ly.reduce((a, d) => a + (d.revenue ?? 0), 0)
+  const lyRevenueRooms = lyWithRevenue.reduce((a, d) => a + (d.soldRooms ?? 0), 0)
+  const lyRevenue = lyWithRevenue.reduce((a, d) => a + (d.revenue ?? 0), 0)
 
   return {
     days: counted.length,
@@ -104,7 +109,7 @@ export function aggregatePerformance(
               const lyCapacity = ly.reduce((a, d) => a + (d.availableRooms ?? totalRooms), 0)
               return lyCapacity > 0 ? round3(lyRooms / lyCapacity) : null
             })(),
-            adr: lyRooms > 0 ? Math.round(lyRevenue / lyRooms) : null,
+            adr: lyRevenueRooms > 0 ? Math.round(lyRevenue / lyRevenueRooms) : null,
           }
         : null,
     dates: counted.map((d) => iso(d.date)),

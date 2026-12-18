@@ -120,4 +120,22 @@ describe("topWithOthers", () => {
     expect(rows[1].yoy).toBeNull()
     expect(rows[1].occupancy).toBeNull()
   })
+
+  it("室料の分かる室数だけでその他のADRを出す", () => {
+    const rows = topWithOthers([
+      row("a", 50, 1_000_000, 900_000),
+      { ...row("b", 20, 300_000, 200_000), revenueRoomsSold: 10 },
+      { ...row("c", 10, 100_000, 50_000), revenueRoomsSold: 5 },
+    ], 1, "社")
+    expect(rows[1]).toMatchObject({ soldRooms: 30, revenue: 400_000, adr: 26667 })
+  })
+
+  it("室数の分からない室料はその他のADRの分子に戻さない", () => {
+    const rows = topWithOthers([
+      row("a", 50, 1_000_000, 900_000),
+      { ...row("b", 20, 300_000, 200_000), revenueRoomsSold: 10, revenueForAdr: 150_000 },
+      { ...row("c", 10, 100_000, 50_000), revenueRoomsSold: 5, revenueForAdr: 50_000 },
+    ], 1, "社")
+    expect(rows[1]).toMatchObject({ soldRooms: 30, revenue: 400_000, revenueForAdr: 200_000, adr: 13333 })
+  })
 })

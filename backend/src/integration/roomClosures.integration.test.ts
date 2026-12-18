@@ -278,6 +278,7 @@ describeIntegration('販売可能室数・年度の起算月・先の日の予�
       data: [
         { tenantId: TENANT, hotelId: HOTEL, bookedDate: today, checkInDate: stay, nights: 2, rooms: 2, revenue: 80_000 },
         { tenantId: TENANT, hotelId: HOTEL, bookedDate: today, checkInDate: stay, nights: 1, rooms: 1, revenue: 25_000 },
+        { tenantId: TENANT, hotelId: HOTEL, bookedDate: today, checkInDate: stay, nights: 1, rooms: 4, revenue: null },
         { tenantId: TENANT, hotelId: HOTEL, bookedDate: today, checkInDate: stay, nights: 1, rooms: 5, revenue: 0, usage: 'HOUSE_USE' },
         { tenantId: TENANT, hotelId: HOTEL, bookedDate: today, checkInDate: stay, nights: 1, rooms: 3, revenue: 90_000, cancelledDate: today },
       ],
@@ -288,7 +289,22 @@ describeIntegration('販売可能室数・年度の起算月・先の日の予�
       .set('Authorization', `Bearer ${tokens.manager}`)
     expect(res.status, JSON.stringify(res.body)).toBe(200)
     const day = res.body.data.calendar.find((d: { date: string }) => d.date === iso(stay))
-    expect(day).toMatchObject({ availableRooms: 50, onHandRooms: 10, currentOccupancy: 0.2, currentRevenue: 65000, onHandAdr: 21667 })
+    expect(day).toMatchObject({ availableRooms: 50, onHandRooms: 10, currentOccupancy: 0.2, currentRevenue: 65000, currentRevenueRooms: 3, onHandAdr: 21667 })
+  })
+
+  it('予約の無い先の日は価格カレンダーの現在売上を0にする', async () => {
+    const today = jstToday()
+    const stay = new Date(today.getTime() + 25 * DAY_MS)
+    await prisma.bookingCurveData.create({
+      data: { tenantId: TENANT, hotelId: HOTEL, stayDate: stay, daysBefore: 25, roomsBooked: 0, capturedAt: today },
+    })
+    const res = await request(app)
+      .get('/api/v1/pricing/calendar')
+      .query({ hotelId: HOTEL, year: stay.getUTCFullYear(), month: stay.getUTCMonth() + 1 })
+      .set('Authorization', `Bearer ${tokens.manager}`)
+    expect(res.status, JSON.stringify(res.body)).toBe(200)
+    const day = res.body.data.calendar.find((d: { date: string }) => d.date === iso(stay))
+    expect(day).toMatchObject({ onHandRooms: 0, currentRevenue: 0, currentRevenueRooms: 0 })
   })
 
   it('年度累計はホテルの起算月から数える', async () => {

@@ -177,11 +177,15 @@ export function summarizeFigures(days: DailyPerformanceDay[], totalRooms: number
   const actualTotal = totalOf(done.map((d) => d.actual), caps(done))
   const rooms = (actualTotal?.soldRooms ?? 0) + pending.reduce((a, d) => a + (d.onHand?.soldRooms ?? 0), 0)
   const countedDays = done.length + pending.length
-  // 先の日の予約の売上（予約明細から — P2-6）が全部の日にあれば、実績＋予約で ADR・REV-Per・売上を出す。無ければ結果の出た日だけ
-  const withRevenue = pending.length > 0 && pending.every((d) => d.onHand?.revenue != null)
+  // 先の日の予約の売上（予約明細から — P2-6）が全部の日にあれば、実績＋予約で ADR・REV-Per・売上を出す。無ければ結果の出た日だけ。
+  // 0室の日は売上0と分かる。ADRの分母は売上に入っている室数だけ（室料不明の予約室数を入れない）
+  const withRevenue = pending.length > 0 && pending.every((d) => d.onHand?.revenue != null || d.onHand?.soldRooms === 0)
   const onHandRevenue = withRevenue ? pending.reduce((a, d) => a + (d.onHand?.revenue ?? 0), 0) : 0
+  const onHandRevenueRooms = withRevenue
+    ? pending.reduce((a, d) => a + (d.onHand?.revenueRooms ?? (d.onHand?.revenue != null ? (d.onHand?.soldRooms ?? 0) : 0)), 0)
+    : 0
   const revenue = withRevenue && (done.length === 0 || actualTotal?.revenue != null) ? (actualTotal?.revenue ?? 0) + onHandRevenue : (actualTotal?.revenue ?? null)
-  const revenueRooms = withRevenue ? rooms : (actualTotal?.soldRooms ?? 0)
+  const revenueRooms = withRevenue ? (actualTotal?.soldRooms ?? 0) + onHandRevenueRooms : (actualTotal?.soldRooms ?? 0)
   const countedCapacity = sumCaps(done) + sumCaps(pending)
   const revenueCapacity = withRevenue ? countedCapacity : sumCaps(done)
   const value: DayMetrics = {

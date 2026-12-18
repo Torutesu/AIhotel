@@ -1,20 +1,23 @@
 import type { PricingCalendarDay } from '@/lib/api'
 
-export interface ComparisonMetric { rooms: number | null; revenue: number | null; capacity: number }
+export interface ComparisonMetric { rooms: number | null; revenue: number | null; revenueRooms?: number | null; capacity: number }
 export interface ComparisonTotal { adr: number | null; occupancy: number | null; revenue: number | null }
 
-/** 欠損をゼロで埋めない。ADR は室数加重、稼働率は延べ販売可能室数で計算する。 */
+/** 欠損をゼロで埋めない。ADR は売上の分かる室数で加重し、稼働率は延べ販売可能室数で計算する。 */
 export function totalMetrics(values: ComparisonMetric[]): ComparisonTotal {
   const sum = (key: 'rooms' | 'revenue') => values.length && values.every(v => v[key] != null && Number.isFinite(v[key]))
     ? values.reduce((n, v) => n + v[key]!, 0) : null
   const rooms = sum('rooms'), revenue = sum('revenue')
+  const revenueRooms = values.length && values.every(v => v.rooms != null && Number.isFinite(v.rooms))
+    ? values.reduce((n, v) => n + (v.revenueRooms ?? v.rooms ?? 0), 0)
+    : null
   const capacity = values.reduce((n, v) => n + v.capacity, 0)
-  return { revenue, adr: rooms != null && rooms > 0 && revenue != null ? revenue / rooms : null, occupancy: rooms != null && capacity > 0 ? rooms / capacity : null }
+  return { revenue, adr: revenueRooms != null && revenueRooms > 0 && revenue != null ? revenue / revenueRooms : null, occupancy: rooms != null && capacity > 0 ? rooms / capacity : null }
 }
 
 export function dayMetric(day: PricingCalendarDay, capacity: number, mode: 'budget' | 'current' | 'recommended'): ComparisonMetric {
   if (mode === 'budget') return { capacity, rooms: day.budgetRooms, revenue: day.budgetRevenue }
-  if (mode === 'current') return { capacity, rooms: day.onHandRooms, revenue: day.currentRevenue }
+  if (mode === 'current') return { capacity, rooms: day.onHandRooms, revenue: day.currentRevenue, revenueRooms: day.currentRevenueRooms ?? null }
   // 過去は変更不可。月合計には予測でなく結果を使う（呼び出し側でモードを指定）。
   return { capacity, rooms: day.predictedOccupancy == null ? null : Math.round(day.predictedOccupancy * capacity), revenue: day.expectedRevenue }
 }

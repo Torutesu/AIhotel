@@ -3,7 +3,6 @@ import { loadSiteControllerDays } from './siteControllerCaptureService.js'
 import { Prisma } from '@prisma/client'
 import { prisma } from '../lib/prisma.js'
 import { resolveCompetitorOccupancy, COMPETITOR_PRICE_MAX_AGE_HOURS } from './forecast/strategyWeighting.js'
-import { Prisma } from '@prisma/client'
 import { lockPricingStrategyConfig } from './pricingStrategyLock.js'
 import { ApiError, ConflictError, NotFoundError } from '../middlewares/errorHandler.js'
 import { addUtcDays, monthRange, todayJst } from '../lib/date.js'
@@ -16,7 +15,7 @@ import { leadDaysBetween, otbAtLead } from './forecast/pace.js'
 import { loadDayTypeModel } from './dayTypeService.js'
 import { loadDayClassOverrides } from './dayClassService.js'
 import { specialDayName } from './forecast/specialDays.js'
-import { highestDemandAlert, kpiRatio, roomTypeMixFrom, roundRate, roundYen, toRoomTypeDay } from '@hotel-revenue-system/shared/pricing'
+import { highestDemandAlert, kpiRatio, roomTypeMixFrom, roomTypeTotalsFrom, roundRate, roundYen, toRoomTypeDay } from '@hotel-revenue-system/shared/pricing'
 
 /** タイプ別の AI 想定値に使う、過去の販売構成を見る日数 */
 export const ROOM_TYPE_MIX_DAYS = 90
@@ -29,11 +28,10 @@ function loadRoomTypeQueries(hotelId: string, roomTypeId: string | undefined, st
       where: { roomTypeId, dailyData: { hotelId, date: { gte: start, lt: end } } },
       select: { soldRooms: true, revenue: true, dailyData: { select: { date: true } } },
     }) : Promise.resolve([]),
-    prisma.dailyRoomData.groupBy({
-      by: ['roomTypeId'],
+    prisma.dailyRoomData.findMany({
       where: { roomType: { hotelId, isActive: true }, dailyData: { hotelId, date: { gte: mixFrom, lt: today } } },
-      _sum: { soldRooms: true, revenue: true },
-    }),
+      select: { roomTypeId: true, soldRooms: true, revenue: true },
+    }).then(roomTypeTotalsFrom),
     prisma.roomType.findMany({ where: { hotelId, isActive: true }, select: { id: true, count: true } }),
   ])
 }
@@ -146,8 +144,21 @@ export async function getPricingCalendarService(hotelId: string, year: number, m
     const budget = context.budgets[index]
     const currentOccupancy =
       actual?.occupancy ?? (onHandRooms != null && sellable > 0 ? Math.round((onHandRooms / sellable) * 1000) / 1000 : null)
-    // 先の日の予約の単価・売上は、取り込んだ予約明細から（明細の無い日は null）
+    // 先の日の予約の単価・売上は、取り込んだ予約明細から（明細の無い日は null）。0室の日は売上0と分かる
     const reserved = actual ? undefined : onHandRevenue.get(day.getTime())
+    const currentRevenue =
+      actual?.totalRevenue ??
+      (reserved ? (reserved.roomsWithRevenue > 0 ? reserved.revenue : reserved.rooms === 0 ? 0 : null) : onHandRooms === 0 ? 0 : null)
+    // 売上に入っている室数。実績は売上のある日は販売室数、先の日は室料のある予約だけ
+    const currentRevenueRooms = actual
+      ? actual.soldRooms != null && actual.totalRevenue != null
+        ? actual.soldRooms
+        : 0
+      : reserved
+        ? reserved.roomsWithRevenue
+        : onHandRooms === 0
+          ? 0
+          : null
 
     // 想定売上: AI の予測稼働率 × 客室数 × 予測ADR（無ければ推奨価格）。着地シミュレーションと同じ積み方
     const expectedAdr = rec?.predictedAdr ?? rec?.recommendedPrice ?? null
@@ -210,7 +221,8 @@ export async function getPricingCalendarService(hotelId: string, year: number, m
       currentOccupancy,
       // 予約（オンハンド）の単価・売上: 結果の出た日は実績、先の日は予約明細から（はいむるぶし導入計画 P2-6）
       onHandAdr: actual?.adr ?? reserved?.adr ?? null,
-      currentRevenue: actual?.totalRevenue ?? (onHandRooms === 0 ? 0 : reserved && reserved.roomsWithRevenue === reserved.rooms ? reserved.revenue : null),
+      currentRevenue,
+      currentRevenueRooms,
       availableRooms: sellable,
       expectedRevenue,
       dayType: dayType.current?.name ?? null,
@@ -231,7 +243,7 @@ export async function getPricingCalendarService(hotelId: string, year: number, m
     const mixes = types.filter(t => t.count > 0).map(t => ({
       id: t.id,
       count: t.count, hotelRooms: totalRooms, actual: null,
-      mix: roomTypeMixFrom(totals.map(v => ({roomTypeId:v.roomTypeId,soldRooms:v._sum.soldRooms ?? 0,revenue:v._sum.revenue ?? 0})), t.id, count > 0 ? t.count / count : 0),
+      mix: roomTypeMixFrom(totals, t.id, count > 0 ? t.count / count : 0),
     }))
     return { hotelId, year, month, totalRooms, maxRank, roomType: null,
       calendar: calendar.map(day => ({
@@ -245,7 +257,7 @@ export async function getPricingCalendarService(hotelId: string, year: number, m
   const [typeActuals, mixTotals, activeTypes] = typeQueries
   const activeCount = activeTypes.reduce((a, t) => a + t.count, 0)
   const mix = roomTypeMixFrom(
-    mixTotals.map((t) => ({ roomTypeId: t.roomTypeId, soldRooms: t._sum.soldRooms ?? 0, revenue: t._sum.revenue ?? 0 })),
+    mixTotals,
     roomType.id,
     activeCount > 0 ? roomType.count / activeCount : 0
   )
@@ -530,11 +542,17 @@ export function computeLandingProjection(
   sellableRoomNights?: number
 ): LandingProjection {
   let revenue = 0
+  let revenueForAdr = 0
   let rooms = 0
+  let revenueRooms = 0
 
   for (const day of actuals) {
     revenue += day.totalRevenue ?? 0
     rooms += day.soldRooms ?? 0
+    if (day.totalRevenue != null && day.soldRooms != null && day.soldRooms > 0) {
+      revenueForAdr += day.totalRevenue
+      revenueRooms += day.soldRooms
+    }
   }
 
   let predictedDays = 0
@@ -542,8 +560,11 @@ export function computeLandingProjection(
     const adr = day.predictedAdr ?? day.recommendedPrice
     if (day.predictedOccupancy == null || adr == null) continue
     const predictedRooms = Math.round(totalRooms * day.predictedOccupancy)
-    revenue += predictedRooms * adr
+    const predictedRevenue = predictedRooms * adr
+    revenue += predictedRevenue
+    revenueForAdr += predictedRevenue
     rooms += predictedRooms
+    revenueRooms += predictedRooms
     predictedDays += 1
   }
 
@@ -552,7 +573,7 @@ export function computeLandingProjection(
   return {
     projectedRevenue: Math.round(revenue),
     projectedRooms: rooms,
-    projectedAdr: rooms > 0 ? Math.round(revenue / rooms) : null,
+    projectedAdr: revenueRooms > 0 ? Math.round(revenueForAdr / revenueRooms) : null,
     projectedOccupancy: roundRate(kpiRatio(rooms, roomNights)),
     projectedRevPar: roundYen(kpiRatio(revenue, roomNights)),
     actualDays: actuals.length,

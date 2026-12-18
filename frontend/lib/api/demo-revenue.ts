@@ -188,6 +188,7 @@ export function enrichMockPricingCalendar(calendar: ReturnType<typeof mockPricin
         currentOccupancy: day.actualOccupancy ?? Math.round((onHandRooms / totalRooms) * 1000) / 1000,
         onHandAdr,
         currentRevenue: onHandAdr != null ? Math.round(onHandRooms * onHandAdr) : null,
+        currentRevenueRooms: onHandAdr != null ? onHandRooms : 0,
         expectedRevenue: expectedRooms != null && expectedAdr != null ? expectedRooms * expectedAdr : null,
         dayType: current?.name ?? null,
         dayTypeModel: current?.model ?? null,

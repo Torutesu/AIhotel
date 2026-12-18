@@ -423,6 +423,7 @@ describeIntegration('初期設定（#13）', () => {
 
       const workbook = async (label: '推奨ランクの下限' | '推奨ランクの上限', value: number, fiscalMonth: number) => {
         const wb = new ExcelJS.Workbook()
+        wb.addWorksheet('説明').getCell('B1').value = JSON.stringify([TENANT, hotelId])
         const basic = wb.addWorksheet('基本情報')
         basic.addRow(['項目', '値'])
         basic.addRow(['年度の起算月', fiscalMonth])
@@ -478,6 +479,7 @@ describeIntegration('初期設定（#13）', () => {
 
       const workbook = async (value: number) => {
         const wb = new ExcelJS.Workbook()
+        wb.addWorksheet('説明').getCell('B1').value = JSON.stringify([TENANT, hotelId])
         const strategy = wb.addWorksheet('価格戦略')
         strategy.addRow(['項目', '値', '書き出したときの値'])
         strategy.addRow(['推奨ランクの上限', value, null])
