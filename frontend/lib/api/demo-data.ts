@@ -162,6 +162,9 @@ export function mockDashboardKpi(hotelId: string, year: number, month: number): 
   const fiscalGuests = guestsSum * elapsedFiscalMonths
   const fiscalAdr = fiscalSoldRooms > 0 ? Math.round(fiscalRevenue / fiscalSoldRooms) : 0
 
+  const groupNights = Math.floor(soldRoomsSum * 0.22)
+  const individualNights = soldRoomsSum - groupNights
+  const groupAdr = Math.round(adr * 0.85)
   const monthSummary: ActualSummary = {
     roomRevenue: Math.round(totalRevenue),
     soldRooms: soldRoomsSum,
@@ -179,6 +182,13 @@ export function mockDashboardKpi(hotelId: string, year: number, month: number): 
     year,
     month,
     summary: monthSummary,
+    segmentAdr: {
+      total: { roomNights: soldRoomsSum, adr: soldRoomsSum ? adr : null },
+      individual: { roomNights: individualNights, adr: individualNights ? Math.round((totalRevenue - groupNights * groupAdr) / individualNights) : null },
+      group: { roomNights: groupNights, adr: groupNights ? groupAdr : null },
+      groupTypes: groupNights ? [{ groupType: "一般団体", roomNights: groupNights, adr: groupAdr }] : [],
+      unpricedRoomNights: 0, unknownRoomNights: 0,
+    },
     comparison:
       actualDays > 0 && budgetRevenueToDate
         ? {

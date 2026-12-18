@@ -31,5 +31,7 @@ export type BookingBalance = ReturnType<typeof bookingBalance>
 export interface BookingComparison {
   hotelId: string; year: number; month: number; baseDate: string; currentDate: string
   records: number; before: BookingBalance | null; current: BookingBalance | null
-  source: 'ledger' | 'sample'
+  source: 'ledger' | 'sample' | 'snapshot'
+  beforeCapturedAt?: string
+  currentCapturedAt?: string
 }

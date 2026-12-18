@@ -19,11 +19,14 @@ import { notifyIntegrationIssue, type NotifierDeps } from './integrationNotifier
 export const INGEST_KINDS = ['reservations', 'otb', 'daily-data'] as const
 export type IngestKind = (typeof INGEST_KINDS)[number]
 /** 受け口で記録するもの（販売停止・団体は「届いた」には数えない） */
-export type RecordedKind = IngestKind | 'room-closures' | 'groups' | 'ota-promotions' | 'competitor-prices' | 'booking-curve'
+export type RecordedKind = IngestKind | 'site-controller-rates' | 'reservation-stage' | 'recompute' | 'room-closures' | 'groups' | 'ota-promotions' | 'competitor-prices' | 'booking-curve'
 export type IntegrationRunKind = RecordedKind | 'agent-report'
 
 const KIND_LABELS: Record<IntegrationRunKind, string> = {
   reservations: '予約明細',
+  'site-controller-rates': 'TLリンカーン料金ランク',
+  'reservation-stage': '予約履歴の分割受信・確定',
+  recompute: '受信後の再計算',
   otb: '予約数（OTB）',
   'daily-data': '日次実績',
   'room-closures': '販売停止（故障部屋）',
@@ -184,6 +187,7 @@ export async function recordIntegrationRunService(
 }
 
 export interface IntegrationRunsView {
+  latestTl: { receiptId: string; capturedAt: Date; receivedAt: Date; rateGroupCode: string; stayFrom: string; stayTo: string } | null
   /** 最後に取り込みが届いた日時（試行を除く） */
   lastReceivedAt: Date | null
   lastReceivedByKind: Record<IngestKind, Date | null>
@@ -238,7 +242,8 @@ export async function getIntegrationRunsService(
   limit: number,
   now: Date = new Date()
 ): Promise<IntegrationRunsView> {
-  const [runs, lastReceivedAt, byKind, lastReport, firstKey] = await Promise.all([
+  const hotel = await prisma.hotel.findUniqueOrThrow({ where: { id: hotelId }, select: { tenantId: true, scRateGroupCode: true } })
+  const [runs, lastReceivedAt, byKind, lastReport, firstKey, tl] = await Promise.all([
     prisma.integrationRun.findMany({
       where: { hotelId },
       orderBy: { createdAt: 'desc' },
@@ -270,15 +275,23 @@ export async function getIntegrationRunsService(
       orderBy: { createdAt: 'asc' },
       select: { createdAt: true },
     }),
+    // Use the same group and aggregate room scope as the ALL calendar. A retry is not a new observation.
+    hotel.scRateGroupCode ? prisma.siteControllerCapture.findFirst({
+      where: { tenantId: hotel.tenantId, hotelId, source: 'TL_LINCOLN', roomTypeCode: '', rateGroupCode: hotel.scRateGroupCode },
+      orderBy: [{ capturedAt: 'desc' }, { id: 'desc' }],
+      select: { id: true, createdAt: true, capturedAt: true, rateGroupCode: true, stayFrom: true, stayTo: true },
+    }) : null,
   ])
 
   const staleHours = config.INTEGRATION_STALE_HOURS
   return {
+    latestTl: tl ? { receiptId: tl.id, capturedAt: tl.capturedAt, receivedAt: tl.createdAt, rateGroupCode: tl.rateGroupCode,
+      stayFrom: tl.stayFrom.toISOString().slice(0, 10), stayTo: tl.stayTo.toISOString().slice(0, 10) } : null,
     lastReceivedAt,
     lastReceivedByKind: Object.fromEntries(INGEST_KINDS.map((kind, i) => [kind, byKind[i]])) as Record<IngestKind, Date | null>,
     lastReport: lastReport ? { status: lastReport.status, at: lastReport.createdAt, message: lastReport.message } : null,
     staleHours,
-    stale: firstKey !== null && isStale(staleSince(lastReceivedAt, firstKey.createdAt), now, staleHours),
+    stale: !config.TL_OBSERVATION_BINDINGS.some(b => b.hotelId === hotelId) && firstKey !== null && isStale(staleSince(lastReceivedAt, firstKey.createdAt), now, staleHours),
     hasActiveKey: firstKey !== null,
     runs: runs.map(({ integrationKey, ...run }) => ({ ...run, integrationKeyName: integrationKey?.name ?? null })),
   }
@@ -302,7 +315,7 @@ export async function checkStaleIntegrationsService(
   // ホテルごとに、最初に発行した有効な鍵
   const hotels = new Map<string, { tenantId: string; firstKeyCreatedAt: Date }>()
   for (const key of keys) {
-    if (isTrialExpired(key.tenant, now)) continue
+    if (isTrialExpired(key.tenant, now) || config.TL_OBSERVATION_BINDINGS.some(b => b.hotelId === key.hotelId)) continue
     if (!hotels.has(key.hotelId)) hotels.set(key.hotelId, { tenantId: key.tenantId, firstKeyCreatedAt: key.createdAt })
   }
 

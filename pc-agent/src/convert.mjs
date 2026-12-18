@@ -113,7 +113,7 @@ function coerce(value, def) {
  * @param {string[]} cells
  * @param {string[]} headers
  */
-function pick(spec, cells, headers) {
+function pick(spec, cells, headers, isSegment = false) {
   /** @param {string} col */
   const cell = (col) => cells[columnIndex(col, headers)] ?? ''
   if (typeof spec === 'string') return cell(spec)
@@ -135,8 +135,11 @@ function pick(spec, cells, headers) {
     return any ? String(total) : ''
   }
   const raw = cell(spec.column).trim()
+  // Even older configs defaulted unmapped values to INDIVIDUAL. Never guess a segment.
+  if (isSegment && !raw) return null
   if (spec.map) {
     if (Object.prototype.hasOwnProperty.call(spec.map, raw)) return spec.map[raw]
+    if (isSegment) return null
     if ('default' in spec) return spec.default
     throw new Error(`対応表（map）に無い値です（列「${spec.column}」）`)
   }
@@ -179,7 +182,7 @@ export function convertRows(table, columns, fields, skip = []) {
       const def = fields[target]
       if (!def) continue
       try {
-        const value = coerce(pick(spec, record.cells, table.headers), def)
+        const value = coerce(pick(spec, record.cells, table.headers, target === 'segment'), def)
         if (value === null) {
           if (def.required) throw new Error('値がありません')
           if (def.nullable) row[target] = null
@@ -198,6 +201,10 @@ export function convertRows(table, columns, fields, skip = []) {
         ok = false
         errors.push({ line: record.line, field: target, reason: error instanceof Error ? error.message : String(error) })
       }
+    }
+    if (ok && fields.segment && row.segment !== 'GROUP' && (row.groupType || row.groupCode)) {
+      ok = false
+      errors.push({ line: record.line, field: 'segment', reason: '団体種別・団体コードがある場合は団体を指定してください' })
     }
     if (ok) rows.push(row)
   }

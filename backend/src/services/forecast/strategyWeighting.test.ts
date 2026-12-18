@@ -23,6 +23,15 @@ function d(y: number, m: number, day: number): Date {
 // rank 1 = 10000円, rank 2 = 20000円 ... rank 5 = 50000円
 const RANKS: RankPrice[] = [1, 2, 3, 4, 5].map((rank) => ({ rank, price: rank * 10_000 }))
 
+it('時刻が未来の観測とゼロ・異常値を除き、48時間の境界は採用する', () => {
+  const date = d(2026,12,16)
+  const now = d(2026,12,12)
+  const rows = [0, -1, NaN, 50000, 20000].map((price, i) => ({
+    price, date, observedAt: new Date(now.getTime() + (i === 3 ? 1 : -48 * 3600000)),
+  }))
+  expect(computeCompetitorRank(rows, date, RANKS, { now })).toMatchObject({ count: 1, median: 20000, rank: 2 })
+})
+
 describe('mapPriceToRank', () => {
   it('最も近い価格のランクを返す', () => {
     expect(mapPriceToRank(31_000, RANKS)).toBe(3)

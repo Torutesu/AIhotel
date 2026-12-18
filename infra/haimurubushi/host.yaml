@@ -1,0 +1,94 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Isolated Tokyo host for Revest Haimurubushi
+Parameters:
+  Image:
+    Type: AWS::EC2::Image::Id
+Resources:
+  Network:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: 10.79.0.0/24
+      EnableDnsSupport: true
+      EnableDnsHostnames: true
+  Gateway:
+    Type: AWS::EC2::InternetGateway
+  Attach:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties: {VpcId: !Ref Network, InternetGatewayId: !Ref Gateway}
+  Subnet:
+    Type: AWS::EC2::Subnet
+    Properties: {CidrBlock: 10.79.0.0/26, VpcId: !Ref Network, AvailabilityZone: ap-northeast-1c}
+  Routes:
+    Type: AWS::EC2::RouteTable
+    Properties: {VpcId: !Ref Network}
+  Route:
+    Type: AWS::EC2::Route
+    DependsOn: Attach
+    Properties: {GatewayId: !Ref Gateway, RouteTableId: !Ref Routes, DestinationCidrBlock: 0.0.0.0/0}
+  Bind:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: {SubnetId: !Ref Subnet, RouteTableId: !Ref Routes}
+  Firewall:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: No ingress - outbound tunnel only
+      VpcId: !Ref Network
+      SecurityGroupEgress:
+        - {IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0}
+        - {IpProtocol: tcp, FromPort: 80, ToPort: 80, CidrIp: 0.0.0.0/0}
+        - {IpProtocol: tcp, FromPort: 7844, ToPort: 7844, CidrIp: 0.0.0.0/0}
+        - {IpProtocol: udp, FromPort: 7844, ToPort: 7844, CidrIp: 0.0.0.0/0}
+  Host:
+    Type: AWS::EC2::Instance
+    DependsOn: [Route, Bind]
+    Properties:
+      ImageId: !Ref Image
+      InstanceType: t3.micro
+      IamInstanceProfile: revest-prod-haimurubushi
+      NetworkInterfaces:
+        - DeviceIndex: '0'
+          AssociatePublicIpAddress: true
+          SubnetId: !Ref Subnet
+          GroupSet: [!Ref Firewall]
+      BlockDeviceMappings:
+        - DeviceName: /dev/sda1
+          Ebs: {VolumeSize: 24, VolumeType: gp3, Encrypted: true, DeleteOnTermination: false}
+      MetadataOptions: {HttpTokens: required, HttpPutResponseHopLimit: 1}
+      CreditSpecification: {CPUCredits: standard}
+      Tags: [{Key: Name, Value: revest-prod-haimurubushi}]
+      UserData:
+        Fn::Base64: |
+          #!/bin/bash
+          set -euo pipefail
+          umask 077
+          fallocate -l 1G /swapfile-revest
+          chmod 600 /swapfile-revest
+          mkswap /swapfile-revest
+          swapon /swapfile-revest
+          echo '/swapfile-revest none swap sw 0 0' >> /etc/fstab
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get -o Acquire::Retries=3 update
+          apt-get -o Acquire::Retries=3 install -y postgresql-16 nginx
+          systemctl disable --now nginx
+          install -d -m 755 /usr/share/keyrings
+          curl -fsSL https://pkg.cloudflare.com/cloudflare-main.gpg -o /usr/share/keyrings/cloudflare-main.gpg
+          chmod 644 /usr/share/keyrings/cloudflare-main.gpg
+          echo 'deb [signed-by=/usr/share/keyrings/cloudflare-main.gpg] https://pkg.cloudflare.com/cloudflared any main' >/etc/apt/sources.list.d/cloudflared.list
+          chmod 644 /etc/apt/sources.list.d/cloudflared.list
+          apt-get update
+          apt-get install -y cloudflared
+          touch /root/revest-ready
+  Health:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      Namespace: AWS/EC2
+      MetricName: StatusCheckFailed
+      Dimensions: [{Name: InstanceId, Value: !Ref Host}]
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 2
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: breaching
+Outputs:
+  HostId: {Value: !Ref Host}

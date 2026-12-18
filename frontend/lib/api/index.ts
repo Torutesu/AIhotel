@@ -809,7 +809,7 @@ export const api = {
   /** 競合ホテル一覧（有効なもののみ。最大5件） */
   competitorSettings(hotelId: string): Promise<CompetitorSetting[]> {
     return withDemoFallback(
-      () => rawRequest(`/api/v1/settings/competitors?hotelId=${hotelId}`),
+      () => rawRequest(`/api/v1/settings/competitors?hotelId=${hotelId}`, { headers: { "X-Revest-Include-Paused": "1" } }),
       () => mockCompetitorSettings(hotelId)
     )
   },

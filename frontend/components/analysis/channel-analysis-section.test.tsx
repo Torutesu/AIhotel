@@ -61,8 +61,10 @@ describe("ChannelAnalysisSection", () => {
     expect(screen.queryByText(/前月比/)).toBeNull()
     expect(screen.getByTestId("share-rooms")).toBeTruthy()
     expect(screen.getByTestId("share-revenue")).toBeTruthy()
-    // 区分ごとの月のブッキングカーブはサンプルと明示する
-    expect(within(screen.getByTestId("segment-month-curve")).getAllByText(/サンプル/).length).toBeGreaterThan(0)
+    // 明細がない場合は擬似カーブを出さない
+    const curve = screen.getByTestId("segment-month-curve")
+    expect(within(curve).getByText(/予約明細が未取得/)).toBeTruthy()
+    expect(curve.querySelector(".recharts-responsive-container")).toBeNull()
   })
 
   it("11社目以降は「その他」にまとめる", async () => {

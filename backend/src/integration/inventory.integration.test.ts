@@ -56,8 +56,8 @@ describeIntegration('在庫表', () => {
     await prisma.roomClosure.create({ data: { tenantId: TENANT, hotelId: HOTEL, roomTypeId: twn.id, kind: 'OUT_OF_ORDER', startDate: day(1), endDate: day(1), rooms: 2 } })
     const base = { tenantId: TENANT, hotelId: HOTEL, nights: 1, revenue: 20000, guests: 2 }
     await prisma.reservation.createMany({ data: [
-      { ...base, reservationCode: 'R1', bookedDate: day(-20), checkInDate: day(1), rooms: 3, roomTypeId: twn.id, roomTypeCode: 'TWN', channel: '楽天トラベル' },
-      { ...base, reservationCode: 'R2', bookedDate: day(-2), checkInDate: day(1), rooms: 2, roomTypeId: twn.id, roomTypeCode: 'TWN' },
+      { ...base, reservationCode: 'R1', individualConfirmed: true, bookedDate: day(-20), checkInDate: day(1), rooms: 3, roomTypeId: twn.id, roomTypeCode: 'TWN', channel: '楽天トラベル' },
+      { ...base, reservationCode: 'R2', individualConfirmed: true, bookedDate: day(-2), checkInDate: day(1), rooms: 2, roomTypeId: twn.id, roomTypeCode: 'TWN' },
       { ...base, reservationCode: 'G1', bookedDate: day(-30), checkInDate: day(1), rooms: 10, roomTypeId: twn.id, segment: 'GROUP', groupType: 'AGT団体', groupCode: 'GRP1' },
       // 過去の団体（AGT団体の wash 率の材料）: 30日前時点の 20室のうち 5室を取消
       { ...base, reservationCode: 'H1', bookedDate: day(-120), checkInDate: day(-40), rooms: 15, segment: 'GROUP', groupType: 'AGT団体' },

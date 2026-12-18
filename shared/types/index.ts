@@ -140,6 +140,7 @@ export interface Hotel {
   /** 開業日（D-13）。API は ISO 文字列（"YYYY-MM-DDT00:00:00.000Z"）で返す。未設定は null */
   openedOn?: Date | string | null
   /** 年度の起算月（1〜12。既定4 — はいむるぶし導入計画 P1-12） */
+  scRateGroupCode?: string | null
   fiscalYearStartMonth?: number
   /** 客室売上の定義（P1-2） */
   revenueBasis?: RevenueBasis
@@ -557,6 +558,7 @@ export interface CompetitorOtaUrls {
   expedia?: string | null
   agoda?: string | null
   booking?: string | null
+  jtb?: string | null
   tripcom?: string | null
   /** 公式サイト（最安値保証のため取得対象 — #9） */
   official?: string | null

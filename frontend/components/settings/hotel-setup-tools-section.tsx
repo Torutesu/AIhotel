@@ -81,6 +81,7 @@ function SetupWorkbookPanel() {
   const { hotelId } = useAuth()
   const inputRef = useRef<HTMLInputElement>(null)
   const [busy, setBusy] = useState(false)
+  const [partial, setPartial] = useState(false)
   const [pending, setPending] = useState<{ fileName: string; base64: string; result: SetupWorkbookResult } | null>(null)
   const [errors, setErrors] = useState<Array<{ field: string; message: string }>>([])
 
@@ -117,7 +118,7 @@ function SetupWorkbookPanel() {
     setBusy(true)
     try {
       const base64 = await readFileAsBase64(file)
-      const result = await api.importSetupWorkbook(hotelId, base64, true)
+      const result = await api.importSetupWorkbook(hotelId, base64, true, partial)
       setPending({ fileName: file.name, base64, result })
     } catch (err) {
       if (err instanceof ApiClientError && err.fieldErrors.length > 0) setErrors(err.fieldErrors)
@@ -131,7 +132,7 @@ function SetupWorkbookPanel() {
     if (!hotelId || !pending) return
     setBusy(true)
     try {
-      await api.importSetupWorkbook(hotelId, pending.base64, false)
+      await api.importSetupWorkbook(hotelId, pending.base64, false, partial)
       toast.success("初期設定シートを取り込みました", { description: "設定タブの各項目を開き直すと反映されています" })
       reset()
     } catch (err) {
@@ -158,6 +159,12 @@ function SetupWorkbookPanel() {
         基本情報（年度の起算月・売上の定義・COMP の扱いを含む）・部屋タイプ・料金ランク・競合・予算・販売チャネルと手数料率・価格戦略を1つのシートでまとめて入れられます。出力したシートには現在の設定が入っています。
         行を消しても設定は消えません（削除は各設定から行います）。
       </p>
+      <label className="flex items-start gap-2 text-sm">
+        <input type="checkbox" className="mt-1" checked={partial} disabled={busy || !!pending} onChange={e => setPartial(e.target.checked)} />
+        <span>確定分のみ取り込む
+          <span className="block text-xs text-muted-foreground">空欄は既存値を維持します。必須欄が欠けた行、料金ランクと価格戦略の全体は保留します。通常取込では空欄で設定が消える項目があります。</span>
+        </span>
+      </label>
       <div className="flex flex-wrap gap-2">
         <Button variant="outline" size="sm" className="gap-2" disabled={busy} onClick={() => void handleDownload()}>
           <Download className="h-4 w-4" aria-hidden />
@@ -199,8 +206,13 @@ function SetupWorkbookPanel() {
           <p>
             <span className="font-medium">{pending.fileName}</span> の内容
           </p>
+          {pending.result.deferred && (
+            <div className="max-h-36 overflow-auto rounded border p-2" role="status">
+              保留（今回は反映しません）　{pending.result.deferred.join("、")}
+            </div>
+          )}
           <ul className="grid gap-1 text-muted-foreground sm:grid-cols-2">
-            <li>基本情報：{pending.result.basicUpdated ? "シートの値に揃える" : "変更なし"}</li>
+            <li>基本情報：{pending.result.basicUpdated ? (partial ? "入力済みの項目のみ" : "シートの値に揃える") : "変更なし"}</li>
             <li>部屋タイプ：{summary(pending.result.roomTypes)}</li>
             <li>料金ランク：{summary(pending.result.priceRanks)}</li>
             <li>競合：{summary(pending.result.competitors)}</li>

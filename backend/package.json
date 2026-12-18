@@ -10,6 +10,7 @@
     "job:daily": "tsx src/jobs/daily.ts",
     "job:competitor-prices": "tsx src/jobs/competitor-prices.ts",
     "job:external-signals": "tsx src/jobs/external-signals.ts",
+    "job:integration-recompute": "tsx src/jobs/integration-recompute.ts",
     "job:integration-watch": "tsx src/jobs/integration-watch.ts",
     "job:seed-demo": "tsx src/jobs/seed-demo.ts",
     "job:create-platform-admin": "tsx src/jobs/create-platform-admin.ts",

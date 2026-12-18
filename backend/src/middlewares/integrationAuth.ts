@@ -1,3 +1,4 @@
+import { config } from '../lib/config.js'
 import type { Request, Response, NextFunction } from 'express'
 import { ApiError } from './errorHandler.js'
 import { resolveIntegrationKeyService } from '../services/integrationKeyService.js'
@@ -38,6 +39,14 @@ export async function authenticateIntegrationKey(req: Request, _res: Response, n
       throw new ApiError(401, '連携キーが無効です（失効・期限切れ・誤りのいずれか）')
     }
 
+    const binding = config.TL_OBSERVATION_BINDINGS.find(b => b.hotelId === result.hotelId)
+    if (binding) {
+      const allowed = (req.method === 'GET' && req.path === '/status') ||
+        (req.method === 'POST' && ['/imports/site-controller-rates', '/runs'].includes(req.path))
+      if (!allowed || binding.tenantId !== result.tenantId || binding.facilityName !== result.hotelName) {
+        throw new ApiError(403, 'TL専用の接続先と施設設定を確認してください')
+      }
+    }
     req.integration = {
       keyId: result.keyId,
       tenantId: result.tenantId,

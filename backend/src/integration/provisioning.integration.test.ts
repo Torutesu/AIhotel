@@ -169,6 +169,9 @@ describeIntegration('新しいテナントの立ち上げと、開業直後の�
     expect(res.status, JSON.stringify(res.body)).toBe(200)
     const rec = await prisma.aiPriceRecommendation.findFirstOrThrow({ where: { hotelId, date: stay, roomTypeId: null } })
     const cold = (rec.rationale as { adjustments: Array<{ key: string; input?: Record<string, unknown> }> }).adjustments.find((a) => a.key === 'coldStart')
+    expect(rec.recommendedRank).toBeNull()
+    expect(rec.recommendedPrice).toBeNull()
+    expect(rec.rationale).toMatchObject({ recommendedRank: null, factors: [] })
     expect(cold?.input?.method).toBe('extrapolated')
     // 宿泊特化の残14日の典型の割合 0.65 → 60 ÷ 0.65 ÷ 120 ≈ 77%。典型 78% と混ぜる
     expect(rec.predictedOccupancy).toBeGreaterThan(0.7)
@@ -262,7 +265,7 @@ describeIntegration('新しいテナントの立ち上げと、開業直後の�
     // ブッキングカーブの系列: 宿泊日のカーブに ADR の推移と利用人数別の内訳、月単位の積み上がり
     const stayCurve = await request(app).get(`/api/v1/daily/booking-curve?hotelId=${hotelId}&date=${iso(stay)}`).set('Authorization', `Bearer ${tokens.newAdmin}`)
     expect(stayCurve.status, JSON.stringify(stayCurve.body)).toBe(200)
-    expect(stayCurve.body.data.adrHistory.at(-1)).toEqual({ daysBefore: 0, adr: 20_000 }) // 12万円 ÷ 2泊 ÷ 3室
+    expect(stayCurve.body.data.adrHistory.at(-1)).toEqual({ daysBefore: 0, adr: 20_000, individualAdr: null, groupAdr: null }) // 12万円 ÷ 2泊 ÷ 3室
     expect(stayCurve.body.data.breakdowns.guests).toEqual([
       expect.objectContaining({ label: '2名利用', points: expect.arrayContaining([{ daysBefore: 0, roomsBooked: 3, adr: 20_000 }]) }),
     ])

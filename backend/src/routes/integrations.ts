@@ -1,3 +1,7 @@
+import { postSiteControllerCapture } from '../controllers/siteControllerCaptureController.js'
+import { siteControllerCaptureSchema } from '../lib/validators.js'
+import { stageCapture, commitCapture } from '../controllers/reservationCaptureController.js'
+import { reservationCaptureChunkSchema, reservationCaptureCommitSchema } from '../lib/validators.js'
 import express, { Router, type Router as ExpressRouter } from 'express'
 import { importGroups } from '../controllers/groupsAndChannelsController.js'
 import { authenticateIntegrationKey, bindHotelFromIntegrationKey } from '../middlewares/integrationAuth.js'
@@ -122,3 +126,9 @@ integrationsRouter.post(
 // POST /api/v1/integrations/runs — 取得 PC からの実行の報告（成功・失敗・中断）。
 // PMS の夜間バッチが終わっていなくて取得を始めなかったときも、ここに ABORTED で送る
 integrationsRouter.post('/runs', jsonBody, bindHotelFromIntegrationKey, validate(integrationRunReportSchema), reportIntegrationRun)
+
+// Dedicated PMS capture protocol. No live data changes until every chunk is committed.
+integrationsRouter.post('/imports/reservation-snapshots', recordIntegrationRun('reservation-stage'), jsonBody, bindHotelFromIntegrationKey, validate(reservationCaptureChunkSchema), stageCapture)
+integrationsRouter.post('/imports/reservation-snapshots/commit', recordIntegrationRun('reservation-stage'), jsonBody, bindHotelFromIntegrationKey, validate(reservationCaptureCommitSchema), commitCapture)
+
+integrationsRouter.post('/imports/site-controller-rates', recordIntegrationRun('site-controller-rates'), jsonBody, bindHotelFromIntegrationKey, validate(siteControllerCaptureSchema), postSiteControllerCapture)

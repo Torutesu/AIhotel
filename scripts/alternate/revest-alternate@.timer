@@ -1,0 +1,8 @@
+[Unit]
+Description=Revest supplementary rate schedule
+[Timer]
+OnCalendar=*-*-* 03,09,15,21:00:00 Asia/Tokyo
+AccuracySec=30s
+Persistent=false
+[Install]
+WantedBy=timers.target

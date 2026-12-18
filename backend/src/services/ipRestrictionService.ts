@@ -30,6 +30,8 @@ export async function updateIpRestrictionService(
   clientIp: string | undefined
 ): Promise<{ before: IpRestrictionSettings; after: IpRestrictionSettings }> {
   const before = await getIpRestrictionService(tenantId, clientIp)
+  // The generic settings form cannot preserve network scopes.
+  if (before.entries.some(e => e.scope)) throw new BadRequestError('用途別の接続元設定は運営にお問い合わせください')
   if (input.enabled && input.entries.length === 0) {
     throw new BadRequestError('IP 制限を有効にするには、許可するアドレスを1件以上登録してください')
   }

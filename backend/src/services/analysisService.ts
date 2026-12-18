@@ -1,3 +1,4 @@
+import { rateStatus } from './competitorRates/freshness.js'
 import { prisma } from '../lib/prisma.js'
 import { channelLookup, listSalesChannelsService } from './salesChannelService.js'
 import { getSegmentCurvesService } from './reservationAnalysis.js'
@@ -71,6 +72,12 @@ export async function getCompetitorAnalysisService(
   const competitors = await prisma.competitor.findMany({
     where: { hotelId, isActive: true },
     include: {
+      observations: {
+        where: { source: { in: ['official-breakfast', 'jtb-breakfast'] }, stayDate: { gte: startDate, lte: endDate } },
+        orderBy: { observedAt: 'desc' },
+        distinct: ['stayDate'],
+        select: { stayDate: true, price2P: true, observedAt: true, source: true },
+      },
       priceData: {
         where: { date: { gte: startDate, lte: endDate } },
       },
@@ -82,16 +89,26 @@ export async function getCompetitorAnalysisService(
     startDate: startDate.toISOString().slice(0, 10),
     endDate: endDate.toISOString().slice(0, 10),
     competitors: competitors.map((c) => {
-      const prices = c.priceData.map((p) => p.price1P).filter((p): p is number => p != null)
+      const current = c.priceData.filter(p => rateStatus(p) === 'ok')
+      const last = c.priceData.map(p => p.observedAt ?? p.updatedAt).filter(Boolean).sort((a,b) => b.getTime()-a.getTime())[0]
+      const summary = (key: 'price1P' | 'price2P' | 'price3P') => {
+        const prices = current.map(p => p[key])
+          .filter((p): p is number => p != null && p > 0)
+        return { sampleSize: prices.length, minPrice: minOf(prices), maxPrice: maxOf(prices), medianPrice: median(prices) }
+      }
+      const byOccupancy = { 1: summary('price1P'), 2: summary('price2P'), 3: summary('price3P') }
       return {
         id: c.id,
         name: c.name,
         category: c.category,
-        sampleSize: prices.length,
-        minPrice: minOf(prices),
-        maxPrice: maxOf(prices),
-        // 競合料金の代表値。1社の極端な価格に引きずられない中央値を使う（C-9）
-        medianPrice: median(prices),
+        ...byOccupancy[1], // 旧クライアント向け
+        byOccupancy,
+        lastObservedAt: last?.toISOString() ?? null,
+        unverified: c.priceData.filter(p => rateStatus(p) === 'unverified').length,
+        stale: c.priceData.filter(p => rateStatus(p) === 'stale').length,
+        breakfastReference: (c.observations ?? []).flatMap(o => o.price2P && o.price2P > 0 ? [{
+          source: o.source, date: o.stayDate.toISOString().slice(0, 10), price: o.price2P, stale: rateStatus({ date: o.stayDate, observedAt: o.observedAt }) !== 'ok', observedAt: o.observedAt.toISOString(),
+        }] : []).sort((a, b) => a.date.localeCompare(b.date)),
       }
     }),
   }

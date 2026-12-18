@@ -1,0 +1,15 @@
+[Unit]
+Description=Revest supplementary rate collection
+After=network-online.target
+[Service]
+Type=oneshot
+User=revest
+WorkingDirectory=/opt/revest/backend
+EnvironmentFile=/etc/revest/prod-api
+ExecStart=/usr/local/bin/node /usr/local/lib/revest/rate-range.mjs /etc/revest/%i-range.json
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+MemoryMax=384M
+TimeoutStartSec=5h

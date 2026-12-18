@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest"
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 
-import { DayAnalysisDialog } from "./day-analysis-dialog"
+import { DayAnalysisDialog, buildCalendarInsights } from "./day-analysis-dialog"
 import type { DayInsight, DaySimulation, PricingCalendarDay } from "@/lib/api"
 
 // 日のAI分析（2026-10 の画面修正 PDF b01・b03、xlsx DP03）: 日のタイプと優先モデル、同じタイプの日、
@@ -256,4 +256,13 @@ describe("DayAnalysisDialog", () => {
     fireEvent.click(screen.getAllByRole("button", { name: "再試行" })[0])
     await waitFor(() => expect(screen.getAllByTestId("similar-day")).toHaveLength(5))
   })
+})
+
+it("2名の推奨ランクと2名の競合を比較し、未設定や保留を値引き扱いしない", () => {
+  const base = day(FUTURE, { competitorPeople: 2, price2P: 30000, competitorMedianPrice: 25000 })
+  const comparison = (d: PricingCalendarDay) => buildCalendarInsights(d).find(i => i.title === "競合分析")?.content
+  expect(comparison(base)).toContain("20.0% 高め")
+  expect(comparison({ ...base, price2P: null })).toBeUndefined()
+  expect(comparison({ ...base, recommendedPrice: null })).toBeUndefined()
+  expect(comparison({ ...base, recommendationHold: "確認中" })).toBeUndefined()
 })

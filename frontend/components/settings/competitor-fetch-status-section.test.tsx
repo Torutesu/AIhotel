@@ -52,3 +52,14 @@ describe("CompetitorFetchStatusSection（#9 段階C）", () => {
     await waitFor(() => expect(screen.getByRole("alert")).toBeTruthy())
   })
 })
+
+it("成功ステータスでも一部失敗と空の観測を正常と表示しない", async () => {
+  mocks.competitorFetchStatus.mockResolvedValue(["jalan", "rakuten"].map((source, i) => ({
+    source, automated: true, competitorsWithUrl: 2, lastSucceededAt: recent, consecutiveFailures: 0,
+    lastRun: { startedAt: recent, finishedAt: recent, status: "succeeded", observations: i, errorMessage: i ? "一施設で失敗" : null },
+  })))
+  render(<CompetitorFetchStatusSection />)
+  await screen.findByText("一部取得失敗")
+  expect(screen.getByText("有効な観測なし")).toBeTruthy()
+  expect(screen.queryByText("正常")).toBeNull()
+})

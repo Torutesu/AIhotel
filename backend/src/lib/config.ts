@@ -14,7 +14,26 @@ import { z } from 'zod'
 // 呼んでも他モジュールの評価に間に合わない。config を import した時点で読み込む。
 dotenv.config()
 
+const tlBindings = z.array(z.object({
+  tenantId: z.string().min(1),
+  hotelId: z.string().min(1),
+  apiBaseUrl: z.string().url().regex(/^https:\/\/[^/]+$/),
+  facilityId: z.string().min(1),
+  facilityName: z.string().min(1),
+  netGroup: z.string().min(1),
+  plans: z.array(z.string().min(1)).min(1),
+  rateGroupCode: z.string().min(1),
+  roomTypeCode: z.string(),
+}).strict()).refine(items => new Set(items.map(item => item.hotelId)).size === items.length, 'TLの施設設定が重複しています')
+
 const envSchema = z.object({
+  TL_OBSERVATION_BINDINGS: z.string().default('[]').transform((value, ctx) => {
+    try { return tlBindings.parse(JSON.parse(value)) }
+    catch {
+      ctx.addIssue({ code: 'custom', message: 'TLの取込対象設定を確認してください' })
+      return z.NEVER
+    }
+  }),
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().min(1).max(65535).default(3001),
   // CORS で許可するオリジン。カンマ区切りで複数指定できる（S-10）。

@@ -307,6 +307,89 @@ describeIntegration('受信の記録と通知（#141・#144）', () => {
       expect(await openAlerts(HOTEL_STALE, 'INTEGRATION_STALE')).toHaveLength(0)
     })
 
+    it('運用中のTLは、別施設・別料金グループ・古い再送・PMSの成功で回復したことにしない', async () => {
+      const { checkSiteControllerWatchService, RULE_TL_CAPTURE_STALE } = await import('../services/siteControllerWatchService.js')
+      const { config } = await import('../lib/config.js')
+      const now = new Date()
+      const old = new Date(now.getTime() - (config.INTEGRATION_STALE_HOURS + 1) * 3_600_000)
+      const title = 'TLリンカーンの料金ランクが届いていません'
+      const otherTenant = `${PREFIX}-other-tenant`
+      const otherHotel = `${PREFIX}-other-hotel`
+      await prisma.tenant.create({ data: { id: otherTenant, code: otherTenant, name: '別テナント' } })
+      await prisma.hotel.create({ data: { id: otherHotel, tenantId: otherTenant, name: '別施設', scRateGroupCode: 'BASE', totalRooms: 50 } })
+
+      await prisma.hotel.updateMany({
+        where: { id: { in: [HOTEL_INGEST, HOTEL_REPORT] } },
+        data: { scRateGroupCode: 'BASE' },
+      })
+      const kind = 'SITE_CONTROLLER' as const
+      const product = 'TLリンカーン'
+      await prisma.hotelIntegration.createMany({ data: [
+        { tenantId: TENANT, hotelId: HOTEL_INGEST, kind, product, status: 'ACTIVE', updatedAt: old },
+        { tenantId: TENANT, hotelId: HOTEL_REPORT, kind, product, status: 'TESTING', updatedAt: old },
+      ] })
+
+      const stayDate = '2026-12-20'
+      const capture = {
+        runId: 'tl-old-capture', source: 'TL_LINCOLN', capturedAt: old.toISOString(),
+        rateGroupCode: 'BASE', stayFrom: stayDate, stayTo: stayDate, complete: true,
+        rows: [{ date: stayDate, rankCode: 'A' }],
+      }
+      const ingest = (payload: typeof capture) => request(app)
+        .post('/api/v1/integrations/imports/site-controller-rates')
+        .set('Authorization', `Bearer ${keys[HOTEL_INGEST].key}`)
+        .send(payload)
+      expect((await ingest(capture)).status).toBe(200)
+      expect((await ingest({ ...capture, runId: 'tl-fresh-other-group', rateGroupCode: 'OTHER', capturedAt: now.toISOString() })).status).toBe(200)
+      await prisma.siteControllerCapture.create({
+        data: {
+          tenantId: otherTenant, hotelId: otherHotel, runId: 'tl-fresh-other-tenant', source: 'TL_LINCOLN',
+          capturedAt: now, rateGroupCode: 'BASE', stayFrom: new Date(stayDate), stayTo: new Date(stayDate),
+          hash: 'other', rows: [{ date: stayDate, rankCode: 'B' }],
+        },
+      })
+      await prisma.siteControllerCapture.create({
+        data: { tenantId: TENANT, hotelId: HOTEL_INGEST, runId: 'fresh-room', capturedAt: now, roomTypeCode: 'TWN',
+          rateGroupCode: 'BASE', stayFrom: new Date(stayDate), stayTo: new Date(stayDate), hash: 'twn', rows: capture.rows },
+      })
+      const pms = await request(app).post('/api/v1/integrations/imports/otb')
+        .set('Authorization', `Bearer ${keys[HOTEL_INGEST].key}`)
+        .send({ capturedDate: '2026-11-01', rows: [{ stayDate, roomsBooked: 3 }] })
+      expect(pms.status).toBe(200)
+
+      const monitor = () => checkSiteControllerWatchService({ now, notifier: { emails: [], webhookUrl: '' } })
+      await monitor()
+      const alerts = await openAlerts(HOTEL_INGEST, RULE_TL_CAPTURE_STALE)
+      expect(alerts).toHaveLength(1)
+      expect(alerts[0].title).toBe(title)
+      expect(await openAlerts(HOTEL_REPORT, RULE_TL_CAPTURE_STALE)).toHaveLength(0)
+      expect(await openAlerts(otherHotel, RULE_TL_CAPTURE_STALE)).toHaveLength(0)
+
+      const replay = await ingest(capture)
+      expect(replay.status).toBe(200)
+      expect(replay.body.data.duplicate).toBe(true)
+      await monitor()
+      expect((await openAlerts(HOTEL_INGEST, RULE_TL_CAPTURE_STALE)).map(a => a.id)).toEqual([alerts[0].id])
+
+      expect((await ingest({ ...capture, runId: 'tl-fresh-capture', capturedAt: now.toISOString() })).status).toBe(200)
+      await monitor()
+      expect(await openAlerts(HOTEL_INGEST, RULE_TL_CAPTURE_STALE)).toHaveLength(0)
+
+      // 設定を運用中に切り替えたが対象データが一度も来ないケースも監視する。
+      await prisma.hotelIntegration.update({
+        where: { hotelId_kind: { hotelId: HOTEL_REPORT, kind } },
+        data: { status: 'ACTIVE', updatedAt: old },
+      })
+      await monitor()
+      expect(await openAlerts(HOTEL_REPORT, RULE_TL_CAPTURE_STALE)).toHaveLength(1)
+      await prisma.hotelIntegration.update({
+        where: { hotelId_kind: { hotelId: HOTEL_REPORT, kind } },
+        data: { status: 'TESTING' },
+      })
+      await monitor()
+      expect(await openAlerts(HOTEL_REPORT, RULE_TL_CAPTURE_STALE)).toHaveLength(0)
+    })
+
     it('保持期間を過ぎた記録は消える', async () => {
       const { purgeOldIntegrationRunsService } = await import('../services/integrationRunService.js')
       const old = await prisma.integrationRun.create({

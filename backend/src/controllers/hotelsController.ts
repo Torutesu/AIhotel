@@ -19,7 +19,7 @@ import { writeAuditLog } from '../services/auditService.js'
  */
 export const getHotels = asyncHandler(async (req: Request, res: Response) => {
   const user = req.user!
-  const hotels = await getHotelsService({ role: user.role, tenantId: user.tenantId })
+  const hotels = await getHotelsService(user)
   sendSuccess(res, hotels)
 })
 

@@ -1,0 +1,3 @@
+interface:
+  display_name: "TLリンカーン料金管理"
+  short_description: "PC操作で料金ランクを読み取り、承認済みのランク変更を照合する"

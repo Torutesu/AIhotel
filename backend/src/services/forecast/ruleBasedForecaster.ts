@@ -336,7 +336,8 @@ async function loadForecastContext(input: Pick<ForecastInput, 'hotelId' | 'start
     // 対象期間の競合価格。論理削除した競合は含めない（#90）
     prisma.competitorPriceData.findMany({
       where: {
-        competitor: { hotelId, isActive: true },
+        competitor: { hotelId, isActive: true }, soldOut: false, tenantId: hotel.tenantId,
+        OR: [{ reliability: null }, { reliability: { not: 'low' } }],
         date: { gte: startDate, lte: endDate },
       },
       select: { date: true, price1P: true, price2P: true, observedAt: true, updatedAt: true },
@@ -403,7 +404,7 @@ async function loadForecastContext(input: Pick<ForecastInput, 'hotelId' | 'start
   const competitorOccupancy = resolveCompetitorOccupancy(strategyConfig?.competitorOccupancy, hotel.hotelType)
   const competitorHistory: CompetitorPriceRecord[] = competitorPrices.flatMap((c) => {
     const price = competitorOccupancy === 2 ? c.price2P : c.price1P
-    return price == null ? [] : [{ date: c.date, price, observedAt: c.observedAt ?? c.updatedAt }]
+    return price == null || price <= 0 ? [] : [{ date: c.date, price, observedAt: c.observedAt ?? c.updatedAt }]
   })
 
   const maxRank = priceRanks.length > 0 ? Math.max(...priceRanks.map((r) => r.rank)) : DEFAULT_MAX_RANK
@@ -586,15 +587,20 @@ function computeForecasts(ctx: ForecastContext, modelOverride?: ForecastInput['m
       maxRank,
     })
 
+    // Keep the demand forecast even when the active price table has no matching step.
+    // A missing step cannot be priced or approved.
+    const hasRank = sellableOf(date) > 0 && (pace?.otbRooms ?? 0) <= sellableOf(date) &&
+      (priceByRank.get(guarded.rank) ?? 0) > 0
     results.push({
       ...core,
-      recommendedRank: guarded.rank,
-      recommendedPrice: priceByRank.get(guarded.rank) ?? null,
+      recommendedRank: hasRank ? guarded.rank : null,
+      recommendedPrice: hasRank ? priceByRank.get(guarded.rank) ?? null : null,
       // 予測ADRは着地シミュレーション（F-DP-04）とダッシュボードの予測ADR系列の元になる。
       // 書き込まないと再計算のたびに消え、着地が1名料金ベースで過小になっていた（#77）
-      predictedAdr: computePredictedAdr({ baseAdr, recommendedRank: guarded.rank, ranks: rankPrices }),
+      predictedAdr: hasRank ? computePredictedAdr({ baseAdr, recommendedRank: guarded.rank, ranks: rankPrices }) : baseAdr,
       modelVersion: MODEL_VERSION,
       rationale: buildRationale({
+        hasRank,
         date,
         core,
         blended,
@@ -647,6 +653,7 @@ export const ruleBasedForecaster: RuleBasedForecaster = {
 
 /** 推奨理由（#24 E4）を組み立てる。計算の途中結果を捨てずに残すだけで、値は変えない */
 function buildRationale(params: {
+  hasRank: boolean
   date: Date
   core: ReturnType<typeof computeDailyForecastCore>
   blended: ReturnType<typeof blendRanksByStrategy>
@@ -760,11 +767,11 @@ function buildRationale(params: {
   return {
     version: RATIONALE_VERSION,
     modelVersion: MODEL_VERSION,
-    recommendedRank: params.guarded.rank,
-    factors,
+    recommendedRank: params.hasRank ? params.guarded.rank : null,
+    factors: params.hasRank ? factors : [],
     adjustments,
     excluded,
-    guardrails: params.guarded.applied,
+    guardrails: params.hasRank ? params.guarded.applied : [],
     ...(params.dayType ? { dayType: params.dayType } : {}),
     ...(params.budget ? { budget: params.budget } : {}),
   }

@@ -1,4 +1,5 @@
 "use client"
+import { AdrSeriesPicker, type AdrSeries } from "@/components/adr-series-picker"
 
 // ブッキングカーブ（U-15 で daily-analysis-tab.tsx から分割。D-13 ですべて実データに）
 // 日単位: GET /daily/booking-curve。稼働室数の実測・前年同曜日（364日前）・日割り予算・AI の予測に加え、
@@ -86,6 +87,7 @@ export function BookingCurveSection({
   const [bookingCurveLoading, setBookingCurveLoading] = useState(false)
   const [bookingCurveError, setBookingCurveError] = useState<string | null>(null)
   // 表示単位（日単位 / 月単位）と表示区分（全体 / 部屋タイプ別 / 利用人数別）
+  const [adrView, setAdrView] = useState<AdrSeries>("all")
   const [curveUnit, setCurveUnit] = useState<"daily" | "monthly">("daily")
   const [curveSegmentType, setCurveSegmentType] = useState<SegmentType>("total")
   const [curveSegmentValue, setCurveSegmentValue] = useState("")
@@ -145,7 +147,7 @@ export function BookingCurveSection({
   // 区分別: その区分の予約室数と ADR（前年・予算・AI の予測は全体にしか無いので出さない）
   const bookingCurveData = useMemo(() => {
     if (!bookingCurve) return []
-    const rows = new Map<number, { daysBefore: number; occActual: number | null; occForecast: number | null; adrActual: number | null; lastYearOcc: number | null }>()
+    const rows = new Map<number, { daysBefore: number; occActual: number | null; occForecast: number | null; adrActual: number | null; individualAdr?: number | null; groupAdr?: number | null; lastYearOcc: number | null }>()
     const row = (daysBefore: number) => {
       let r = rows.get(daysBefore)
       if (!r) {
@@ -158,7 +160,9 @@ export function BookingCurveSection({
       for (const p of bookingCurve.points) row(p.daysBefore).occActual = p.roomsBooked
       if (bookingCurve.actual?.soldRooms != null && daysUntilStay === 0) row(0).occActual = bookingCurve.actual.soldRooms
       for (const p of bookingCurve.reference?.points ?? []) row(p.daysBefore).lastYearOcc = p.roomsBooked
-      for (const a of bookingCurve.adrHistory ?? []) if (a.adr != null) row(a.daysBefore).adrActual = a.adr
+      for (const a of bookingCurve.adrHistory ?? []) {
+        Object.assign(row(a.daysBefore), { adrActual: a.adr, individualAdr: a.individualAdr, groupAdr: a.groupAdr })
+      }
       // AI の予測: 直近の実測から宿泊日の予測室数へ
       const latest = [...bookingCurve.points].sort((a, b) => a.daysBefore - b.daysBefore)[0]
       if (bookingCurve.prediction && daysUntilStay > 0 && latest) {
@@ -351,6 +355,7 @@ export function BookingCurveSection({
           <ErrorState message={bookingCurveError} onRetry={loadBookingCurve} />
         ) : bookingCurveData.length > 0 ? (
           <div className="space-y-2">
+            {segmentType === "total" && <AdrSeriesPicker value={adrView} onChange={setAdrView} available={{ adr: hasAdr, individualAdr: bookingCurveData.some(r => r.individualAdr != null), groupAdr: bookingCurveData.some(r => r.groupAdr != null) }} />}
             <ResponsiveContainer width="100%" height={320}>
               <LineChart data={bookingCurveData} margin={{ top: 5, right: 30, left: 20, bottom: 5 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="currentColor" opacity={0.1} />
@@ -400,7 +405,9 @@ export function BookingCurveSection({
                 {hasForecast && (
                   <Line yAxisId="left" type="linear" dataKey="occForecast" stroke="#2563eb" strokeWidth={2.5} strokeDasharray="5 5" dot={false} name="稼働室数（AI予測）" connectNulls />
                 )}
-                {hasAdr && <Line yAxisId="right" type="monotone" dataKey="adrActual" stroke="#ef4444" strokeWidth={2.5} dot={false} name="予約のADR" connectNulls />}
+                {(segmentType !== "total" || adrView === "all" || adrView === "adr") && hasAdr && <Line yAxisId="right" type="monotone" dataKey="adrActual" stroke="#ef4444" strokeWidth={2.5} dot={false} name="予約のADR" />}
+                {(adrView === "all" || adrView === "individualAdr") && bookingCurveData.some((r) => r.individualAdr != null) && <Line yAxisId="right" dataKey="individualAdr" name="個人ADR" stroke="#0d9488" strokeWidth={2} dot={false} />}
+                {(adrView === "all" || adrView === "groupAdr") && bookingCurveData.some((r) => r.groupAdr != null) && <Line yAxisId="right" dataKey="groupAdr" name="団体ADR" stroke="#a855f7" strokeDasharray="5 3" strokeWidth={2} dot={false} />}
                 {hasLastYear && (
                   <Line yAxisId="left" type="monotone" dataKey="lastYearOcc" stroke="#9ca3af" strokeWidth={1.5} strokeDasharray="3 3" dot={false} name="前年同曜日の稼働室数" connectNulls />
                 )}

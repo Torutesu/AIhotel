@@ -1,3 +1,4 @@
+import { rateStatus, readOwnRates } from './competitorRates/freshness.js'
 import { prisma } from '../lib/prisma.js'
 import { NotFoundError } from '../middlewares/errorHandler.js'
 import { addUtcDays, eachUtcDay, todayJst } from '../lib/date.js'
@@ -185,6 +186,8 @@ export async function getCompetitorPricesService(
     prisma.priceRank.findMany({ where: { hotelId, isActive: true } }),
   ])
 
+  const hotel = await prisma.hotel.findUniqueOrThrow({ where: { id: hotelId }, select: { tenantId: true } })
+  const published = await readOwnRates(hotelId, hotel.tenantId)
   const ownActualByDate = new Map(ownActuals.map((d) => [d.date.toISOString().slice(0, 10), d]))
   const ownRecommendationByDate = new Map(ownRecommendations.map((r) => [r.date.toISOString().slice(0, 10), r]))
   const rankByNumber = new Map(priceRanks.map((r) => [r.rank, r]))
@@ -200,12 +203,20 @@ export async function getCompetitorPricesService(
       const key = day.toISOString().slice(0, 10)
       const actual = ownActualByDate.get(key)
       const r = ownRecommendationByDate.get(key)
+      const publicRate = published?.[key]
       const rank = r?.recommendedRank != null ? rankByNumber.get(r.recommendedRank) : undefined
+      const guest = resolveOwnGuestPrices(actual?.roomData ?? [], rank)
+      const actual2 = resolveOwnGuestPrices(actual?.roomData ?? [], undefined).price2P
+      const public2 = publicRate?.price && rateStatus({ date: day, observedAt: new Date(publicRate.observedAt) }) === 'ok' ? publicRate.price : null
+      const usePublished = !!published && day >= todayJst()
       return {
         date: key,
         price: actual?.adr != null ? Math.round(actual.adr) : (r?.recommendedPrice ?? null),
         isActual: actual?.adr != null,
-        ...resolveOwnGuestPrices(actual?.roomData ?? [], rank),
+        ...guest,
+        price2P: usePublished ? public2 : guest.price2P,
+        source2P: usePublished ? (public2 ? 'JTB公開' : 'JTB未取得') : actual2 != null ? '実績' : guest.price2P ? 'AI推奨' : null,
+        publicObservedAt: publicRate?.observedAt ?? null,
       }
     }),
     competitors: competitors.map((c) => ({
@@ -214,9 +225,12 @@ export async function getCompetitorPricesService(
       category: c.category,
       prices: c.priceData.map((p) => ({
         date: p.date.toISOString().slice(0, 10),
-        price1P: p.price1P,
-        price2P: p.price2P,
-        price3P: p.price3P,
+        price1P: rateStatus(p) === 'ok' ? p.price1P : null,
+        price2P: rateStatus(p) === 'ok' ? p.price2P : null,
+        price3P: rateStatus(p) === 'ok' ? p.price3P : null,
+        status: rateStatus(p),
+        observedAt: (p.observedAt ?? p.updatedAt).toISOString(),
+        source: p.dataSource,
         reliability: p.reliability,
       })),
     })),

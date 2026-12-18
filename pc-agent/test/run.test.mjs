@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { mkdtemp, writeFile, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { observationCsv, checkObservation } from '../src/observation.mjs'
 import { createApi, ApiError } from '../src/api.mjs'
 import { createOutbox } from '../src/outbox.mjs'
 import { createLogger } from '../src/log.mjs'
@@ -19,6 +20,7 @@ async function setup() {
   const config = validateConfig(
     {
       apiBaseUrl: 'https://stg.example.com',
+      expectedHotelId: 'haimurubushi-test',
       credential: { type: 'env', name: 'X' },
       businessDate: { type: 'daily-data' },
       datasets: [
@@ -52,7 +54,7 @@ function fakeServer(respond) {
     calls.push({ path, body })
     const r = respond?.(path, body) ?? { status: 200 }
     if (r === 'network') throw new TypeError('fetch failed')
-    const json = r.json ?? { success: r.status < 400, data: path.endsWith('/status') ? { hotelName: 'はいむるぶし', otaRefreshRequests: [] } : { imported: 1 } }
+    const json = r.json ?? { success: r.status < 400, data: path.endsWith('/status') ? { hotelId: 'haimurubushi-test', hotelName: 'はいむるぶし', otaRefreshRequests: [] } : { imported: 1 } }
     return new Response(JSON.stringify(json), { status: r.status, headers: { 'Content-Type': 'application/json' } })
   }
   const api = createApi({ baseUrl: 'https://stg.example.com', key: 'rsk_test', fetchImpl, sleepImpl: async () => {} })
@@ -85,7 +87,7 @@ test('回線が切れていたら暗号化してため、次の実行で古い�
   const logger = createLogger(join(root, 'logs'), { quiet: true })
   const offline = fakeServer(() => 'network')
   const first = await runAgent(config, { api: offline.api, outbox, logger, now: NOW })
-  assert.equal(first.code, EXIT.OK, first.message)
+  assert.equal(first.code, EXIT.QUEUED, first.message)
   const files = await outbox.list()
   assert.equal(files.length, 3) // 実績・予約明細・実行の報告
   assert.deepEqual(await readdir(config.workDir), [], '暗号化してためたら CSV は消す')
@@ -184,4 +186,117 @@ test('同じ時刻にためたものも、ためた順に並ぶ', async () => {
   for (const file of await outbox.list()) kinds.push((await outbox.read(file)).kind)
   assert.deepEqual(kinds, Array.from({ length: 20 }, (_, i) => `k${i}`))
   await rm(root, { recursive: true, force: true })
+})
+
+
+test('別施設の有効な鍵でも、端末の施設IDと違えばCSVも再送も送らない', async () => {
+  const { root, config } = await setup()
+  const outbox = createOutbox(join(config.stateDir, 'outbox'), 'rsk_test')
+  const { api, calls } = fakeServer(() => ({ status: 200, json: { success: true, data: { hotelId: 'wrong-hotel', hotelName: '別施設' } } }))
+  const result = await runAgent(config, { api, outbox, logger: createLogger(join(root, 'logs'), { quiet: true }), now: NOW })
+  assert.equal(result.code, EXIT.FAILED)
+  assert.match(result.message, /施設ID/)
+  assert.deepEqual(calls.map(c => c.path), ['/api/v1/integrations/status'])
+  assert.equal((await readdir(config.workDir)).length, 2)
+  await rm(root, { recursive: true, force: true })
+})
+
+test('履歴モードは全分割を送ってから確定し、各送信に施設IDを固定する', async () => {
+  const { root, config } = await setup()
+  const { api, calls } = fakeServer()
+  const outbox = createOutbox(join(config.stateDir, 'outbox'), 'rsk_test')
+  const result = await runAgent({ ...config, reservationSnapshots: true }, { api, outbox, logger: createLogger(join(root, 'logs'), { quiet: true }), now: NOW })
+  assert.equal(result.code, EXIT.OK, result.message)
+  const chunk = calls.find(c => c.path.endsWith('/reservation-snapshots'))
+  const commit = calls.find(c => c.path.endsWith('/reservation-snapshots/commit'))
+  assert.ok(chunk)
+  assert.ok(commit)
+  assert.equal(chunk.body.hotelId, config.expectedHotelId)
+  assert.equal(commit.body.hotelId, config.expectedHotelId)
+  assert.equal(commit.body.runId, chunk.body.runId)
+  assert.equal(commit.body.expectedRows, 2)
+  assert.equal(commit.body.complete, true)
+  assert.ok(calls.indexOf(commit) > calls.indexOf(chunk))
+  await rm(root, { recursive: true, force: true })
+})
+
+
+test('TLが認証待ちならCSVと最新値を触らず、中断を施設ID付きで報告する', async () => {
+  const { root, config } = await setup()
+  await import('node:fs/promises').then(fs => fs.mkdir(config.stateDir, { recursive: true }))
+  await writeFile(join(config.stateDir, 'auth-required.json'), '{}')
+  const { api, calls } = fakeServer()
+  const outbox = createOutbox(join(config.stateDir, 'outbox'), 'rsk_test')
+  const result = await runAgent(config, { api, outbox, logger: createLogger(join(root, 'logs'), { quiet: true }), now: NOW })
+  assert.equal(result.code, EXIT.ABORTED)
+  assert.deepEqual(calls.map(c => c.path), ['/api/v1/integrations/runs'])
+  assert.equal(calls[0].body.hotelId, config.expectedHotelId)
+  assert.equal(calls[0].body.status, 'ABORTED')
+  assert.match(calls[0].body.message, /AUTH_REQUIRED/)
+  assert.equal((await readdir(config.workDir)).length, 2)
+  await rm(root, { recursive: true, force: true })
+})
+
+test('TL料金画面はランクコードを変換せず、料金グループと施設IDを固定して送る', async () => {
+  const { root, config } = await setup()
+  const tl = { ...config, tlScreen: { facilityId: '001', facilityName: 'test', netGroup: 'garden', plans: ['test'] }, businessDate: /** @type {const} */ ({ type: 'none' }), datasets: [{ kind: 'site-controller-rates', file: 'tl-rates.csv', rateGroupCode: 'BASE', roomTypeCode: 'TWN', columns: { date: '宿泊日', rankCode: '料金ランク' } }] }
+  const time = new Date(NOW.getTime() - 60000).toISOString()
+  const text = observationCsv(tl, time, ['2026-12-24,A-17', '2026-12-25,B-03'])
+  await writeFile(join(config.workDir, 'tl-rates.csv'), text)
+  const trial = fakeServer((path, body) => path.endsWith('/site-controller-rates')
+    ? { status: 200, json: { success: true, data: { runId: body.runId, rows: 2, dryRun: true } } } : { status: 200 })
+  const outbox = createOutbox(join(config.stateDir, 'outbox'), 'rsk_test')
+  const trialResult = await runAgent(tl, { api: trial.api, outbox, logger: createLogger(join(root, 'logs'), { quiet: true }), now: NOW, serverDryRun: true })
+  assert.equal(trialResult.code, EXIT.OK)
+  assert.equal(trial.calls.length, 2)
+  assert.equal(trial.calls[1].body.complete, false)
+  assert.equal(trial.calls[1].body.dryRun, true)
+  assert.deepEqual(await outbox.list(), [])
+  assert.ok((await readdir(config.workDir)).includes('tl-rates.csv'))
+  const { api, calls } = fakeServer((path, body) => path.endsWith('/site-controller-rates')
+    ? { status: 200, json: { success: true, data: { runId: body.runId, rows: 2 } } } : { status: 200 })
+  const result = await runAgent(tl, { api, outbox: createOutbox(join(config.stateDir, 'outbox'), 'rsk_test'), logger: createLogger(join(root, 'logs'), { quiet: true }), now: NOW })
+  assert.equal(result.code, EXIT.OK, result.message)
+  const post = calls.find(c => c.path.endsWith('/site-controller-rates'))
+  assert.ok(post)
+  assert.equal(post.body.hotelId, config.expectedHotelId)
+  assert.equal(post.body.rateGroupCode, 'BASE')
+  assert.equal(post.body.roomTypeCode, 'TWN')
+  assert.equal(post.body.capturedAt, time)
+  assert.equal(post.body.runId, trial.calls[1].body.runId)
+  assert.equal(checkObservation(tl, text, post.body.rows, NOW).runId, post.body.runId)
+  for (const changed of [{ expectedHotelId: 'other' }, { tlScreen: { ...tl.tlScreen, facilityId: '002' } }, { datasets: [{ ...tl.datasets[0], rateGroupCode: 'OTHER' }] }]) {
+    assert.throws(() => checkObservation({ ...tl, ...changed }, text, post.body.rows, NOW))
+  }
+  assert.throws(() => checkObservation(tl, text, post.body.rows.slice(0, 1), NOW))
+  assert.equal(post.body.source, 'TL_LINCOLN')
+  assert.deepEqual(post.body.rows, [{ date: '2026-12-24', rankCode: 'A-17' }, { date: '2026-12-25', rankCode: 'B-03' }])
+  await rm(root, { recursive: true, force: true })
+})
+
+test('転送・HTML・誤った受領IDは成功扱いにしない', async () => {
+  for (const status of [307, 200, 201]) {
+    const api = createApi({ baseUrl: 'https://stg.example.com', key: 'test', retries: 0,
+      fetchImpl: async (_, init) => {
+        assert.equal(init?.redirect, 'manual')
+        return new Response(status === 200 ? '<html>login</html>' : JSON.stringify({ success: true, data: { runId: 'other', rows: 1 } }), { status })
+      },
+    })
+    await assert.rejects(api.post('/imports/site-controller-rates', { runId: 'mine', rows: [{}] }), /受領確認/)
+  }
+})
+
+test('鍵の切替時に未送信データを消さない', async () => {
+  const { root, config } = await setup()
+  try {
+    const dir = join(config.stateDir, 'outbox')
+    const original = createOutbox(dir, 'first')
+    const file = await original.put({ kind: 'runs', body: { hotelId: config.expectedHotelId }, path: '/api/v1/integrations/runs', note: '', rowCount: 0, createdAt: NOW.toISOString() })
+    const { api } = fakeServer()
+    const result = await runAgent({ ...config, datasets: [], businessDate: { type: 'none' } }, {
+      api, outbox: createOutbox(dir, 'second'), logger: createLogger(join(root, 'logs'), { quiet: true }), now: NOW,
+    })
+    assert.equal(result.code, EXIT.FAILED)
+    assert.equal((await original.read(file)).body.hotelId, config.expectedHotelId)
+  } finally { await rm(root, { recursive: true, force: true }) }
 })

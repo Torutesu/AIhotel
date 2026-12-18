@@ -127,3 +127,10 @@ temp/
 # Playwright の実行結果（#87）
 e2e/test-results/
 e2e/playwright-report/
+
+# Terraform: provider binaries and state can contain secrets
+**/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+crash.log

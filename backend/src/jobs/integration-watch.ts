@@ -2,25 +2,29 @@ import { logger } from '../utils/logger.js'
 import { disconnectDatabase } from '../services/healthService.js'
 import { checkStaleIntegrationsService } from '../services/integrationRunService.js'
 import { config } from '../lib/config.js'
+import { checkSiteControllerWatchService } from '../services/siteControllerWatchService.js'
 
 // 受信の監視（#141・#144）。開発時は `pnpm --filter backend job:integration-watch`、
 // 本番コンテナでは `job integration-watch`。スケジューラから1時間ごとに呼ぶ。
 //
 // 有効な連携キーがあるホテルについて、INTEGRATION_STALE_HOURS を超えてデータが届いていなければ
 // ダッシュボードにアラートを立て、運用担当・サポートに通知する（INTEGRATION_ALERT_EMAILS・INTEGRATION_ALERT_WEBHOOK_URL）。
-// 止まっている間は最初の1回だけ通知する。届いていればアラートを解決する。冪等なので何度動かしてもよい。
+// 止まっている間は最初の1回だけ通知する。届いていればアラートを解決する。
+// TAP/PMSの導入前にTLだけ監視する場合は --site-controller-only を使う。
 
-export async function runIntegrationWatchJob() {
+export async function runIntegrationWatchJob(siteControllerOnly = false) {
   const startedAt = Date.now()
-  const result = await checkStaleIntegrationsService()
+  const pms = siteControllerOnly ? null : await checkStaleIntegrationsService()
+  const siteController = await checkSiteControllerWatchService()
   logger.info(
-    { ...result, staleHours: config.INTEGRATION_STALE_HOURS, durationMs: Date.now() - startedAt },
-    `受信の監視が完了しました（対象 ${result.checked} / 届いていない ${result.stale} / 通知 ${result.notified} / 解決 ${result.resolved}）`
+    { pms, siteController, staleHours: config.INTEGRATION_STALE_HOURS, durationMs: Date.now() - startedAt },
+    '受信の監視が完了しました',
   )
-  return result
+  if (siteController.failed > 0) throw new Error('TLリンカーンの受信監視が一部失敗しました')
+  return { pms, siteController }
 }
 
-runIntegrationWatchJob()
+runIntegrationWatchJob(process.argv.includes('--site-controller-only'))
   .then(() => {
     process.exitCode = 0
   })

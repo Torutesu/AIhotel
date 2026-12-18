@@ -16,6 +16,7 @@ const RESERVATION_FIELDS = {
   cancelledDate: true,
   roomTypeId: true,
   segment: true,
+  individualConfirmed: true,
   groupType: true,
   groupCode: true,
   noShow: true,

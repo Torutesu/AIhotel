@@ -471,7 +471,7 @@ export async function loadStayDateSeries(hotelId: string, date: Date, today: Dat
   const [rows, roomTypes] = await Promise.all([
     prisma.reservation.findMany({
       where: { hotelId, ...soldReservationWhere(hotel.compCountsAsSold), checkInDate: around },
-      select: { ...CURVE_SELECT, segment: true, roomTypeId: true },
+      select: { ...CURVE_SELECT, segment: true, individualConfirmed: true, roomTypeId: true, noShow: true },
     }),
     prisma.roomType.findMany({ where: { hotelId }, orderBy: [{ sortOrder: 'asc' }, { code: 'asc' }], select: { id: true, name: true } }),
   ])
@@ -482,7 +482,15 @@ export async function loadStayDateSeries(hotelId: string, date: Date, today: Dat
   return {
     groupRooms: breakdowns.groupRooms,
     roomType: breakdowns.roomType,
-    adrHistory: curve.points.map((p) => ({ daysBefore: p.daysBefore, adr: p.adr })),
+    adrHistory: curve.points.map(({ daysBefore, adr }) => {
+      const asOf = date.getTime() - daysBefore * DAY_MS
+      const live = rows.filter((r) => covers(r, date) && onBooks(r, asOf) && !(daysBefore === 0 && r.noShow))
+      return {
+        daysBefore, adr: daysBefore === 0 ? adrOf(live) : adr,
+        individualAdr: adrOf(live.filter((r) => r.segment === 'INDIVIDUAL' && r.individualConfirmed)),
+        groupAdr: adrOf(live.filter((r) => r.segment === 'GROUP')),
+      }
+    }),
     guests: GUEST_SEGMENTS.filter((seg) => curve.points.some((p) => p.segments[seg].rooms > 0)).map((seg) => ({
       label: seg === '人数不明' ? seg : `${seg}利用`,
       points: curve.points.map((p) => ({ daysBefore: p.daysBefore, roomsBooked: p.segments[seg].rooms, adr: p.segments[seg].adr })),

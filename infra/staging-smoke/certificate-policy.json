@@ -1,0 +1,47 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": "acm:RequestCertificate",
+      "Resource": "*",
+      "Condition": {
+        "ForAllValues:StringEquals": {
+          "acm:DomainNames": [
+            "staging.revenewstream.com",
+            "origin.staging.revenewstream.com"
+          ]
+        },
+        "StringEquals": {
+          "acm:ValidationMethod": "DNS"
+        }
+      }
+    },
+    {
+      "Effect": "Allow",
+      "Action": [
+        "acm:DescribeCertificate",
+        "acm:ListTagsForCertificate",
+        "acm:AddTagsToCertificate",
+        "acm:DeleteCertificate"
+      ],
+      "Resource": "arn:aws:acm:ap-northeast-1:255378883650:certificate/*"
+    },
+    {
+      "Effect": "Allow",
+      "Action": [
+        "kms:DescribeKey",
+        "kms:CreateGrant",
+        "kms:GenerateDataKey*",
+        "kms:Encrypt",
+        "kms:Decrypt"
+      ],
+      "Resource": "arn:aws:kms:ap-northeast-1:255378883650:key/*",
+      "Condition": {
+        "StringEquals": {
+          "kms:ViaService": "acm.ap-northeast-1.amazonaws.com"
+        }
+      }
+    }
+  ]
+}

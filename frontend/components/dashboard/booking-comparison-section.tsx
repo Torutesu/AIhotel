@@ -25,7 +25,7 @@ export function BookingComparisonSection({year,month}:{year:number;month:number}
  <div className="flex flex-wrap items-center gap-3"><Label htmlFor="booking-base-date">比較日（365日前まで）</Label><Input id="booking-base-date" type="date" value={date} min={oldest} max={today} onChange={e=>setDate(e.target.value)} className="w-44"/><span className="text-sm">→ 現在：{today}</span></div>
  {!valid?<p role="alert">比較日は{oldest}〜{today}で選択してください。</p>:loading?<p role="status">予約履歴を集計中…</p>:error?<ErrorState message={error} onRetry={reload}/>:ready&&data.before&&data.current?<>
  <div className="data-grid-scroll comparison-grid" role="region" aria-label="予約残高の比較表" tabIndex={0}><table><thead><tr><th>指標</th><th>{date}時点</th><th>{today}時点</th><th>増減</th></tr></thead><tbody>{columns.map(([key,label,unit])=>{const b=data.before![key],c=data.current![key],diff=b==null||c==null?null:c-b;return <tr key={key}><th scope="row">{label}</th><td>{format(b,key,unit)}</td><td>{format(c,key,unit)}</td><td>{diff==null?KPI_EMPTY:`${diff>0?'+':''}${format(diff,key,unit)}`}</td></tr>})}</tbody></table></div>
- <p className="text-xs text-muted-foreground">{data.source==='sample'?'デモの予約明細サンプルです。':'取り込み済み予約明細から再集計しています。'} 比較日までの予約を含み、比較日までの取消を除外します。月をまたぐ宿泊は対象月の泊数で按分します。予約の変更前の金額・泊数は、変更履歴がない場合は再現できません。未取込の予約は含まれません。</p>
- </>:ready?<p>対象月の予約履歴がありません。予約日・取消日を含む予約明細を取り込むと比較できます。</p>:null}
+ <p className="text-xs text-muted-foreground">{data.source==='snapshot'?'比較日は、その日に保存した予約明細です。':'取り込み済み予約明細から再集計しています。'} 比較日までの予約を含み、比較日までの取消を除外します。月をまたぐ宿泊は対象月の泊数で按分します。{data.source!=='snapshot'&&'予約の変更前の金額・泊数は、変更履歴がない場合は再現できません。'}未取込の予約は含まれません。</p>
+ </>:ready?<p>対象月・比較日をカバーする予約履歴がありません。取得開始前の日や取得に失敗した日の数値は表示しません。</p>:null}
  </CardContent></Card>
 }

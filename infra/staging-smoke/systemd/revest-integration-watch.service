@@ -1,0 +1,13 @@
+[Unit]
+Description=Check for missing Revest TL Lincoln imports
+After=network.target postgresql.service
+
+[Service]
+Type=oneshot
+User=revest
+WorkingDirectory=/opt/revest/backend
+EnvironmentFile=/etc/revest-api
+ExecStart=/usr/local/bin/node dist/jobs/integration-watch.js --site-controller-only
+TimeoutStartSec=3min
+CPUWeight=20
+NoNewPrivileges=yes

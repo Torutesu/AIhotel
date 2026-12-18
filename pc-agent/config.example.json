@@ -3,6 +3,8 @@
 // 項目の意味: docs/はいむるぶし_TAPのCSV項目.md
 {
   // レブストの URL（検証環境）。末尾の / は不要
+  "expectedHotelId": "REPLACE_WITH_ASSIGNED_HOTEL_ID",
+  "reservationSnapshots": true,
   "apiBaseUrl": "https://【検証環境のホスト】",
 
   // 連携キーの置き場所。Windows の資格情報マネージャー（windows\set-credential.ps1 で登録）
@@ -52,7 +54,8 @@
         // 販売チャネルのマスタのコードに読み替える。対応表に無い経路は OTHER
         "channel": { "column": "【経路】", "map": { "楽天トラベル": "RAKUTEN", "じゃらん": "JALAN", "一休": "IKKYU", "直販": "DIRECT" }, "default": "OTHER" },
         "roomTypeCode": "【部屋タイプコード】",
-        "segment": { "column": "【個人団体区分】", "map": { "個人": "INDIVIDUAL", "団体": "GROUP" }, "default": "INDIVIDUAL" },
+        "segment": { "column": "【個人団体区分】", "map": { "個人": "INDIVIDUAL", "団体": "GROUP" }, "default": null },
+        "groupType": "【団体種別】",
         "groupCode": "【団体コード】",
         // COMP・ハウスユースの区別（H5）。空なら販売
         "usage": { "column": "【利用区分】", "map": { "COMP": "COMP", "ハウスユース": "HOUSE_USE" }, "default": "SALE" },

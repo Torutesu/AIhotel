@@ -1,0 +1,9 @@
+[Unit]
+Description=Check for pending reservation imports
+[Timer]
+OnBootSec=30s
+OnUnitInactiveSec=30s
+AccuracySec=2s
+Unit=revest-recompute.service
+[Install]
+WantedBy=timers.target

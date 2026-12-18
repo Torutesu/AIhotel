@@ -191,11 +191,11 @@ describeIntegration('初期設定（#13）', () => {
       await wb.xlsx.load(res.body as unknown as ArrayBuffer)
       return wb
     }
-    const upload = async (hotelId: string, wb: ExcelJS.Workbook, dryRun = false) =>
+    const upload = async (hotelId: string, wb: ExcelJS.Workbook, dryRun = false, partial = false) =>
       request(app)
         .post(`/api/v1/hotels/${hotelId}/setup-workbook`)
         .set(auth('admin'))
-        .send({ dryRun, fileBase64: Buffer.from(await wb.xlsx.writeBuffer()).toString('base64') })
+        .send({ dryRun, partial, fileBase64: Buffer.from(await wb.xlsx.writeBuffer()).toString('base64') })
 
     it('現在の設定が埋まったシートを出力し、書き換えて取り込むと差分が反映される', async () => {
       const wb = await download(HOTEL)
@@ -296,6 +296,33 @@ describeIntegration('初期設定（#13）', () => {
       expect(fields).toContain('部屋タイプ!4')
       expect(fields).toContain('競合!2')
       expect(await prisma.competitor.count({ where: { hotelId: NEW_HOTEL } })).toBe(before)
+    })
+
+    it('確定分のみは施設を照合し、空欄・未完成行・料金体系を保留して明示ゼロを反映する', async () => {
+      const wb = await download(HOTEL)
+      expect((await upload(NEW_HOTEL, wb, true, true)).status).toBe(400)
+      wb.worksheets[0].getCell('B2').value = 'partial-only'
+      expect((await upload(HOTEL, wb, true)).status).toBe(400)
+      for (const addr of ['B2','B3','B4']) wb.getWorksheet('基本情報')!.getCell(addr).value = null
+      wb.getWorksheet('部屋タイプ')!.addRow(['HOLD', '保留', 2])
+      wb.getWorksheet('部屋タイプ')!.addRow(['READY', '確定', 2, 1])
+      wb.getWorksheet('料金ランク')!.addRow([100, '保留'])
+      const where = { hotelId: HOTEL, year: 2032, month: 1 }
+      await prisma.monthlyBudget.create({ data: { tenantId: TENANT, ...where, budgetRooms: 99, budgetRevenue: 123 } })
+      wb.getWorksheet('予算')!.addRow([2032, 1, 0])
+      const comp = await prisma.competitor.create({ data: { tenantId: TENANT, hotelId: HOTEL, name: '部分競合', otaUrls: { other: 'https://example.org' } } })
+      wb.getWorksheet('競合')!.addRow([comp.name])
+      const dry = await upload(HOTEL, wb, true, true)
+      expect(dry.status, JSON.stringify(dry.body)).toBe(200)
+      expect(dry.body.data.deferred).toContain('料金ランク（全体）')
+      expect((await prisma.monthlyBudget.findFirstOrThrow({ where })).budgetRevenue).toBe(123)
+      const result = await upload(HOTEL, wb, false, true)
+      expect(result.status, JSON.stringify(result.body)).toBe(200)
+      expect(await prisma.monthlyBudget.findFirstOrThrow({ where })).toMatchObject({ budgetRooms: 99, budgetRevenue: 0 })
+      expect((await prisma.competitor.findUniqueOrThrow({ where: { id: comp.id } })).otaUrls).toEqual(comp.otaUrls)
+      expect(await prisma.roomType.findMany({ where: { hotelId: HOTEL, code: { in: ['READY','HOLD'] } }, select: { code: true } })).toEqual([{ code: 'READY' }])
+      wb.getWorksheet('部屋タイプ')!.addRow(['BAD', '不正', 0, 1])
+      expect((await upload(HOTEL, wb, false, true)).status).toBe(400)
     })
 
     it('Excel でないファイルは 400', async () => {

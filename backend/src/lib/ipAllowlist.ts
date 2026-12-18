@@ -9,6 +9,7 @@ import { BlockList, isIP } from 'node:net'
 export interface IpAllowEntry {
   cidr: string
   label: string | null
+  scope?: 'web' | 'integration'
 }
 
 /** 許可リストの上限（テナントごと） */
@@ -45,7 +46,9 @@ export function readAllowlist(value: unknown): IpAllowEntry[] {
     const cidr = (item as { cidr?: unknown })?.cidr
     const label = (item as { label?: unknown })?.label
     if (typeof cidr !== 'string' || !parseCidr(cidr)) return []
-    return [{ cidr, label: typeof label === 'string' && label !== '' ? label : null }]
+    const scope = (item as { scope?: unknown }).scope
+    if (scope !== undefined && scope !== 'web' && scope !== 'integration') return []
+    return [{ cidr, ...(scope ? { scope: scope as 'web' | 'integration' } : {}), label: typeof label === 'string' && label !== '' ? label : null }]
   })
 }
 
@@ -64,10 +67,11 @@ export function isIpAllowed(ip: string | undefined | null, entries: IpAllowEntry
 /** テナントの IP 制限でこのアクセスを止めるか（制限が無効なら常に通す） */
 export function isBlockedByIpRestriction(
   tenant: { ipRestrictionEnabled: boolean; ipAllowlist: unknown } | null | undefined,
-  ip: string | undefined | null
+  ip: string | undefined | null,
+  scope: 'web' | 'integration' = 'web'
 ): boolean {
   if (!tenant?.ipRestrictionEnabled) return false
-  return !isIpAllowed(ip, readAllowlist(tenant.ipAllowlist))
+  return !isIpAllowed(ip, readAllowlist(tenant.ipAllowlist).filter(e => !e.scope || e.scope === scope))
 }
 
 export const IP_NOT_ALLOWED_MESSAGE =

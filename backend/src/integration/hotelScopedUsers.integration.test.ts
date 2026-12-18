@@ -64,6 +64,19 @@ describeIntegration('ホテル所属の利用者のユーザー管理（#79）',
     }
   })
 
+  it('施設限定の閲覧者はカレンダーを読めるが、イベント登録と他館の参照は不可', async () => {
+    const email = PREFIX + '-view@example.com'
+    await prisma.user.create({ data: { id: 'viewer-' + PREFIX, email, name: '閲覧', password: await bcrypt.hash(PASSWORD, 10), tenantId: TENANT, hotelId: HOTEL_2 } })
+    const login = await request(app).post('/api/v1/auth/login').send({ email, password: PASSWORD })
+    tokens.viewer = login.body.data.tokens.accessToken
+    const calendar = (hotelId: string) => request(app).get('/api/v1/pricing/calendar').query({ hotelId, year: 2026, month: 12 }).set(auth('viewer'))
+    const hotels = await request(app).get('/api/v1/hotels').set(auth('viewer'))
+    expect(hotels.body.data.map((h: { id: string }) => h.id)).toEqual([HOTEL_2])
+    expect((await calendar(HOTEL_2)).status).toBe(200)
+    expect([403,404]).toContain((await calendar(HOTEL_1)).status)
+    expect((await request(app).post('/api/v1/events').set(auth('viewer')).send({ hotelId: HOTEL_2 })).status).toBe(403)
+  })
+
   afterAll(async () => {
     if (!prisma) return
     await cleanup()

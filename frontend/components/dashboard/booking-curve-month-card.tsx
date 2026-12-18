@@ -1,4 +1,5 @@
 "use client"
+import { AdrSeriesPicker, type AdrSeries } from "@/components/adr-series-picker"
 
 // 稼働・ADR月間推移（2026-10 の画面修正 PDF a01・xlsx DB01「OCC・ADR月間BCグラフ」）。
 // 先方の指示「左の軸に室数（稼働率ではなく室数）・右の軸にADR・室数は各日の積み上げ折れ線。表題の稼働・ADR月間推移は現状でOK」に合わせ、
@@ -36,6 +37,8 @@ export interface MonthlyBcRow {
   rooms: number | null
   reference: number | null
   group: number | null
+  individualAdr: number | null
+  groupAdr: number | null
   adr: number | null
   rate: number | null
 }
@@ -47,7 +50,7 @@ export function buildMonthlyBcRows(curve: BookingCurve): MonthlyBcRow[] {
   const rooms = toMap(curve.points, (p) => p.daysBefore, (p) => p.roomsBooked)
   const reference = toMap(curve.reference?.points, (p) => p.daysBefore, (p) => p.roomsBooked)
   const group = toMap(curve.groupRooms, (p) => p.daysBefore, (p) => p.rooms)
-  const adr = toMap(curve.adrHistory, (p) => p.daysBefore, (p) => p.adr)
+  const adr = new Map(curve.adrHistory?.map((p) => [p.daysBefore, p]))
   const rate = toMap(curve.rateHistory, (p) => p.daysBefore, (p) => p.price)
   const maxLead = Math.max(0, ...rooms.keys(), ...reference.keys(), ...group.keys(), ...adr.keys(), ...rate.keys())
   const [y, m, d] = curve.stayDate.split("-").map(Number)
@@ -61,7 +64,9 @@ export function buildMonthlyBcRows(curve: BookingCurve): MonthlyBcRow[] {
       rooms: rooms.get(lead) ?? null,
       reference: reference.get(lead) ?? null,
       group: group.get(lead) ?? null,
-      adr: adr.get(lead) ?? null,
+      adr: adr.get(lead)?.adr ?? null,
+      individualAdr: adr.get(lead)?.individualAdr ?? null,
+      groupAdr: adr.get(lead)?.groupAdr ?? null,
       rate: rate.get(lead) ?? null,
     }
   })
@@ -70,8 +75,8 @@ export function buildMonthlyBcRows(curve: BookingCurve): MonthlyBcRow[] {
 /** 年跨ぎでも日付を特定でき、空欄をゼロと混同しない明細CSV。 */
 export function buildMonthlyBcCsv(curve: BookingCurve, rows = buildMonthlyBcRows(curve), demo = false) {
   return [
-    ["宿泊日", "予約日", "宿泊日までの日数", "予約室数（室）", "前年同曜日の予約室数（室）", "団体予約室数（室）", "ADR（円）", "販売価格（円）", "前年比較宿泊日", "データ区分"],
-    ...rows.map(r => [curve.stayDate, r.date, r.daysBefore, r.rooms, r.reference, r.group, r.adr, r.rate, curve.reference?.date ?? null, demo ? "デモ・サンプル" : "実データ"]),
+    ["宿泊日", "予約日", "宿泊日までの日数", "予約室数（室）", "前年同曜日の予約室数（室）", "団体予約室数（室）", "ADR（円）", "販売価格（円）", "個人ADR（円）", "団体ADR（円）", "前年比較宿泊日", "データ区分"],
+    ...rows.map(r => [curve.stayDate, r.date, r.daysBefore, r.rooms, r.reference, r.group, r.adr, r.rate, r.individualAdr, r.groupAdr, curve.reference?.date ?? null, demo ? "デモ・サンプル" : "実データ"]),
   ]
 }
 
@@ -118,6 +123,7 @@ export function BookingCurveMonthCard({ year, month }: BookingCurveMonthCardProp
   const daysInMonth = new Date(year, month, 0).getDate()
   // 対象月を切り替えたら既定の日に戻す（選んだ日は月ごとに持つ）
   const monthKey = `${year}-${month}`
+  const [adrView, setAdrView] = useState<AdrSeries>("all")
   const [picked, setPicked] = useState<{ monthKey: string; day: number } | null>(null)
   const day = picked?.monthKey === monthKey ? picked.day : defaultStayDay(year, month)
   const setDay = (next: number) => setPicked({ monthKey, day: next })
@@ -212,7 +218,9 @@ export function BookingCurveMonthCard({ year, month }: BookingCurveMonthCardProp
                 )}
                 <Line isAnimationActive={false} yAxisId="rooms" type="linear" dataKey="reference" name="参考カーブ（前年同曜日）" stroke="#f19a9a" strokeWidth={1.5} dot={false} connectNulls />
                 <Line isAnimationActive={false} yAxisId="rooms" type="linear" dataKey="rooms" name="Booking Curve" stroke="var(--positive)" strokeWidth={3} dot={false} connectNulls />
-                {hasAdr && <Line isAnimationActive={false} yAxisId="yen" type="linear" dataKey="adr" name="ADR" stroke="var(--negative)" strokeWidth={1.5} dot={false} connectNulls />}
+                {(adrView === "all" || adrView === "adr") && hasAdr && <Line isAnimationActive={false} yAxisId="yen" type="linear" dataKey="adr" name="トータルADR" stroke="var(--negative)" strokeWidth={1.5} dot={false} />}
+                {(adrView === "all" || adrView === "individualAdr") && rows.some(r => r.individualAdr != null) && <Line isAnimationActive={false} yAxisId="yen" type="linear" dataKey="individualAdr" name="個人ADR" stroke="#0d9488" strokeWidth={1.5} dot={false} />}
+                {(adrView === "all" || adrView === "groupAdr") && rows.some(r => r.groupAdr != null) && <Line isAnimationActive={false} yAxisId="yen" type="linear" dataKey="groupAdr" name="団体ADR" stroke="#a855f7" strokeWidth={1.5} dot={false} strokeDasharray="5 3" />}
                 {hasRate && (
                   <Line isAnimationActive={false} yAxisId="yen" type="stepAfter" dataKey="rate" name="HR（販売価格）" stroke="var(--negative)" strokeDasharray="5 3" strokeWidth={1.5} dot={false} connectNulls />
                 )}
@@ -310,6 +318,7 @@ export function BookingCurveMonthCard({ year, month }: BookingCurveMonthCardProp
             </dl>
             <div>
             {renderChart()}
+            <AdrSeriesPicker value={adrView} onChange={setAdrView} available={{ adr: hasAdr, individualAdr: rows.some(r => r.individualAdr != null), groupAdr: rows.some(r => r.groupAdr != null) }} />
             </div>
             {(!hasAdr || !hasRate || !hasGroup) && (
               <p className="text-[11px] text-muted-foreground">

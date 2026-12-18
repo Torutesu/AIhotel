@@ -1,0 +1,36 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: CloudWatch health checks for the Revest staging host and Tunnel.
+Metadata:
+  AWSToolsMetrics:
+    AWSAgentToolkit: aws-cloudformation
+  com.aws.cloudformation.Context:
+    ref: [infra/terraform/staging/README.md]
+    must:
+      - Use the dedicated staging host.
+      - No alarm actions until an operations destination is provisioned.
+Parameters:
+  MonitorInstanceId:
+    Type: String
+    AllowedPattern: 'i-[a-f0-9]{17}'
+Resources:
+  HostHealthCheckFailed:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${AWS::StackName}-host-health-failed'
+      AlarmDescription: Staging API, database or recalculation check failed or stopped reporting.
+      Namespace: Revest/Staging
+      MetricName: HostHealthy
+      Dimensions:
+        - Name: InstanceId
+          Value: !Ref MonitorInstanceId
+      Statistic: Minimum
+      Period: 60
+      EvaluationPeriods: 3
+      DatapointsToAlarm: 2
+      Threshold: 1
+      ComparisonOperator: LessThanThreshold
+      TreatMissingData: breaching
+      ActionsEnabled: false
+Outputs:
+  HostAlarmName:
+    Value: !Ref HostHealthCheckFailed

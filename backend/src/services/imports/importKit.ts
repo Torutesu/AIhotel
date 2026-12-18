@@ -22,8 +22,8 @@ export interface ImportHotel {
   compCountsAsSold: boolean
 }
 
-export async function loadImportHotel(hotelId: string): Promise<ImportHotel> {
-  const hotel = await prisma.hotel.findFirst({
+export async function loadImportHotel(hotelId: string, db: Prisma.TransactionClient | typeof prisma = prisma): Promise<ImportHotel> {
+  const hotel = await db.hotel.findFirst({
     where: { id: hotelId, isActive: true },
     select: { id: true, tenantId: true, totalRooms: true, compCountsAsSold: true },
   })
@@ -84,6 +84,7 @@ export async function commitImport<E extends object>(params: {
   existing: number
   extra?: E
   write: (tx: Prisma.TransactionClient) => Promise<void>
+  transaction?: Prisma.TransactionClient
 }): Promise<ImportSummary & E> {
   const sorted = [...params.dates].sort()
   const summary = {
@@ -96,7 +97,10 @@ export async function commitImport<E extends object>(params: {
     endDate: sorted[sorted.length - 1],
     tenantId: params.hotel.tenantId,
   }
-  if (!params.dryRun) await prisma.$transaction(params.write, { timeout: IMPORT_TX_TIMEOUT_MS })
+  if (!params.dryRun) {
+    if (params.transaction) await params.write(params.transaction)
+    else await prisma.$transaction(params.write, { timeout: IMPORT_TX_TIMEOUT_MS })
+  }
   return summary
 }
 

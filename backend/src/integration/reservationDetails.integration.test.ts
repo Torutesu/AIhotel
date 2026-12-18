@@ -207,4 +207,28 @@ describeIntegration('予約明細の項目と予約番号での更新', () => {
     // 本文を読む前の認証拒否は integrationEarlyRejection.test.ts で、
     // ヘッダーだけ送って本文の送信完了を待たずに401が返ることを検証する。
   })
+
+  it('予約区分ごとに月をまたぐ室料を按分し、未確認・室料欠損・別館を混ぜない', async () => {
+    const base = { bookedDate: '2026-01-01', checkInDate: '2026-02-01', nights: 1, rooms: 1 }
+    const period = { stayFrom: '2026-02-01', stayTo: '2026-02-02' }
+    const fit = { ...base, segment: 'INDIVIDUAL', revenue: 20000 }
+    expect((await importReservations({ ...period, rows: [{ ...fit, groupType: '修学旅行' }] })).status).toBe(400)
+    expect((await importReservations({ ...period, rows: [{ ...fit, revenue: 90000 }] }, HOTEL_NO_COMP)).status).toBe(200)
+    const res = await importReservations({ ...period, rows: [
+      fit, { ...fit, rooms: 2, revenue: 50000 },
+      { ...base, checkInDate: '2026-01-31', nights: 2, rooms: 3, revenue: 60000, segment: 'GROUP', groupType: '修学旅行' },
+      { ...base, revenue: 12000 }, { ...base, segment: 'GROUP' },
+      { ...fit, noShow: true }, { ...fit, cancelledDate: '2026-01-03' }, { ...fit, usage: 'HOUSE_USE' },
+    ] })
+    expect(res.status).toBe(200)
+    const get = (url: string) => request(app).get('/api/v1/' + url + '&hotelId=' + HOTEL).set('Authorization', 'Bearer ' + token)
+    const kpi = await get('dashboard/kpi?year=2026&month=2')
+    expect(kpi.body.data.segmentAdr).toEqual({
+      total: { roomNights: 7, adr: 16000 }, individual: { roomNights: 3, adr: 23333 },
+      group: { roomNights: 3, adr: 10000 }, unknownRoomNights: 1, unpricedRoomNights: 1,
+      groupTypes: [{ groupType: '修学旅行', roomNights: 3, adr: 10000 }],
+    })
+    const curve = await get('daily/booking-curve?date=2026-02-01')
+    expect(curve.body.data.adrHistory.at(-1)).toMatchObject({ adr: 16000, individualAdr: 23333, groupAdr: 10000 })
+  })
 })

@@ -180,3 +180,27 @@ describe('computeConfidence', () => {
     expect(computeConfidence({ movingAverage: null, yearOverYear: null })).toBe(0.4)
   })
 })
+
+it('リゾートの80段階・当日から400日先で、予約増だけでは基準ランクが下がらず、予約済み室数を割らない', async () => {
+  const { coldStartOccupancy } = await import('./coldStart.js')
+  const { computeDailyForecastCore } = await import('./ruleBasedForecaster.js')
+  const totalRooms = 156
+  const today = d(2026, 12, 11)
+  for (let lead = 0; lead <= 400; lead++) {
+    const date = new Date(today.getTime() + lead * 86400000)
+    let previous = 1
+    for (let rooms = 0; rooms <= totalRooms; rooms++) {
+      const cold = coldStartOccupancy({ hotelType: 'RESORT', totalRooms, lead, otbRooms: rooms })
+      const result = computeDailyForecastCore(date, [], [], [5,6], 80, {
+        totalRooms, leadDays: lead, otbRooms: rooms, lastYearFinalRooms: null, lastYearOtbRooms: null,
+      }, undefined, cold?.occupancy, 0, today)
+      const rank = result.recommendedRank
+      if (rank == null || !Number.isInteger(rank) || rank < previous || rank > 80 ||
+          !Number.isFinite(result.predictedOccupancy) || result.predictedOccupancy > 1 ||
+          Math.round(result.predictedOccupancy * totalRooms) < rooms) {
+        throw new Error(JSON.stringify({ lead, rooms, previous, result }))
+      }
+      previous = rank
+    }
+  }
+})

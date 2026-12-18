@@ -51,7 +51,7 @@ export async function getExternalFactorsService(hotelId: string) {
       select: { kind: true, title: true, summary: true, periodStart: true, periodEnd: true, direction: true, magnitude: true, sourceUrl: true },
     }),
     prisma.weatherForecast.findMany({
-      where: { hotelId, date: { gte: today, lte: addUtcDays(today, 7) } },
+      where: { hotelId, date: { gte: today, lt: addUtcDays(today, 7) }, reportedAt: { gte: new Date(Date.now() - 86400000), lte: new Date() } },
       orderBy: { date: 'asc' },
       select: { date: true, weatherCode: true, pop: true, tempMax: true, tempMin: true, reportedAt: true },
     }),
@@ -70,10 +70,10 @@ export async function getExternalFactorsService(hotelId: string) {
 
   if (weather.length > 0) {
     const rainy = weather.filter((w) => (weatherClassOf(w.weatherCode) ?? 1) >= 3).length
-    const maxPop = Math.max(...weather.map((w) => w.pop ?? 0))
+    const pops = weather.flatMap(w => w.pop == null ? [] : [w.pop])
     const highs = weather.map((w) => w.tempMax).filter((v): v is number => v != null)
     categories.climate.push({
-      name: '今後7日の天気',
+      name: weather.length === 7 ? '今後7日の天気' : `天気（${weather.length}日分）`,
       status: rainy >= 4 ? 'warning' : 'normal',
       trend: 'neutral',
       note:
@@ -82,7 +82,7 @@ export async function getExternalFactorsService(hotelId: string) {
           : `雨・雪の予報が ${rainy} 日あります。日々の天気は宿泊への影響が小さいので、似た日の探索で弱く使っています`,
       kpis: [
         { label: '雨・雪の日', value: `${rainy}日`, hint: `${md(weather[0].date)}〜${md(weather[weather.length - 1].date)}` },
-        { label: '最大の降水確率', value: `${maxPop}%` },
+        { label: '最大の降水確率', value: pops.length ? `${Math.max(...pops)}%` : '未取得' },
         ...(highs.length > 0 ? [{ label: '最高気温', value: `${Math.min(...highs)}〜${Math.max(...highs)}°C` }] : []),
       ],
       source: 'jma',

@@ -30,6 +30,7 @@ export const OTA_FIELDS: Array<{ key: keyof CompetitorOtaUrls; label: string }> 
   { key: "expedia", label: "Expedia" },
   { key: "agoda", label: "Agoda" },
   { key: "booking", label: "Booking.com" },
+  { key: "jtb", label: "JTB" },
   { key: "tripcom", label: "Trip.com" },
   { key: "official", label: "公式サイト" },
 ]
@@ -54,6 +55,7 @@ export const competitorFormSchema = z.object({
   expedia: urlField,
   agoda: urlField,
   booking: urlField,
+  jtb: urlField,
   tripcom: urlField,
   official: urlField,
 })
@@ -70,6 +72,7 @@ export const EMPTY_COMPETITOR_FORM: CompetitorFormValues = {
   expedia: "",
   agoda: "",
   booking: "",
+  jtb: "",
   tripcom: "",
   official: "",
 }
@@ -87,6 +90,7 @@ export function toFormValues(competitor: CompetitorSetting): CompetitorFormValue
     expedia: ota.expedia ?? "",
     agoda: ota.agoda ?? "",
     booking: ota.booking ?? "",
+    jtb: ota.jtb ?? "",
     tripcom: ota.tripcom ?? "",
     official: ota.official ?? "",
   }

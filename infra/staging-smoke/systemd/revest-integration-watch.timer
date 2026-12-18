@@ -1,0 +1,11 @@
+[Unit]
+Description=Check recent Revest imports hourly
+
+[Timer]
+OnCalendar=*-*-* *:25:00
+AccuracySec=10s
+Persistent=true
+Unit=revest-integration-watch.service
+
+[Install]
+WantedBy=timers.target

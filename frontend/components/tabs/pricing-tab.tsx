@@ -7,9 +7,9 @@ import { PageHeading } from "@/components/page-heading"
 // 実データ: GET /pricing/calendar・GET/PUT /pricing/strategy・GET /pricing/simulation・
 //           POST /pricing/recompute・GET /events（登録・取り込みは外部需要動向 — 2026-10）
 // AI価格最適化の提案は日次バッチが Claude API で作る（D-13。ANTHROPIC_API_KEY が無いときは出さない）。
-// サンプル表示: 現在の料金ランク（SC）・販売価格の履歴（HR）— サイトコントローラー連携の後
+// 現在ランク（SC）はTL料金画面の取得値。販売価格の履歴（HR）は別途取得が必要。
 
-import { useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -68,6 +68,7 @@ export function PricingTab({ focusDate, onFocusDateHandled }: PricingTabProps = 
   const [calendarRoomType, setCalendarRoomType] = useState(ALL_ROOM_TYPES)
   const [roomTypeHotel, setRoomTypeHotel] = useState(hotelId)
   if (roomTypeHotel !== hotelId) {
+    setSelectedRowForAnalysis(null)
     setRoomTypeHotel(hotelId)
     setCalendarRoomType(ALL_ROOM_TYPES)
   }
@@ -141,6 +142,26 @@ export function PricingTab({ focusDate, onFocusDateHandled }: PricingTabProps = 
     [hotelId, selectedYear, selectedMonth, calendarRoomType],
     "タイプ別の数値の取得に失敗しました",
   )
+
+  const refreshCalendar = useCallback(() => {
+    if (!hotelId || loading || typeCalendarLoading) return
+    void loadData()
+    if (calendarRoomType !== ALL_ROOM_TYPES) void reloadTypeCalendar()
+  }, [hotelId, loading, typeCalendarLoading, loadData, calendarRoomType, reloadTypeCalendar])
+
+  // PCからの受信は別セッションで起きる。非表示中や分析ダイアログの操作中は再取得しない。
+  useEffect(() => {
+    if (pricingView !== "calendar" || selectedRowForAnalysis || !hotelId) return
+    const refreshVisible = () => {
+      if (document.visibilityState === "visible") refreshCalendar()
+    }
+    const timer = window.setInterval(refreshVisible, 60_000)
+    document.addEventListener("visibilitychange", refreshVisible)
+    return () => {
+      window.clearInterval(timer)
+      document.removeEventListener("visibilitychange", refreshVisible)
+    }
+  }, [pricingView, selectedRowForAnalysis, hotelId, refreshCalendar])
 
   // 当月の登録済みイベント。一覧カード・カレンダー・日別詳細で同じデータを使う（#80）
   const {
@@ -267,7 +288,13 @@ export function PricingTab({ focusDate, onFocusDateHandled }: PricingTabProps = 
 
           <div className="my-4 border-t"></div>
 
-          {loading ? (
+          <div className="mb-2 flex flex-wrap items-center justify-end gap-2 text-xs text-muted-foreground">
+            <span>表示中は1分ごとに自動更新</span>
+            <Button variant="outline" size="sm" disabled={loading || typeCalendarLoading} onClick={refreshCalendar}>
+              {loading || typeCalendarLoading ? "更新中…" : "料金カレンダーを更新"}
+            </Button>
+          </div>
+          {loading && !calendarData ? (
             <Skeleton className="h-96 w-full" />
           ) : (
             monthsData.map((monthData) => (
@@ -284,7 +311,7 @@ export function PricingTab({ focusDate, onFocusDateHandled }: PricingTabProps = 
                   value: calendarRoomType,
                   onChange: setCalendarRoomType,
                   data: typeCalendarData,
-                  loading: typeCalendarLoading,
+                  loading: typeCalendarLoading && !typeCalendarData,
                   error: typeCalendarError,
                   onRetry: reloadTypeCalendar,
                 }}

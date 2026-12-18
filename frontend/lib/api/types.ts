@@ -62,7 +62,18 @@ export interface ActualSummary {
   missingDays?: number
 }
 
+type AdrBucket = { adr: number | null; roomNights: number }
+
 export interface DashboardKpi {
+  segmentAdr?: {
+    total: AdrBucket
+    individual: AdrBucket
+    group: AdrBucket
+    unknownRoomNights: number
+    unpricedRoomNights: number
+    groupTypes: Array<AdrBucket & { groupType: string | null }>
+  }
+  budgetBridge?: { days: number; targetRevenue: number; gap: number; roomEffect: number; adrEffect: number } | null
   hotelId: string
   year: number
   month: number
@@ -158,6 +169,13 @@ export interface AiSummary {
 }
 
 export interface PricingCalendarDay {
+  currentScRankCode?: string | null
+  currentScReceiptId?: string | null
+  currentScReceivedAt?: string | null
+  currentScCapturedAt?: string | null
+  currentScStale?: boolean
+  recommendationHold?: string | null
+  currentScRateGroupCode?: string | null
   date: string
   demandLevel: "A" | "B" | "C" | "D" | "E" | null
   recommendedRank: number | null
@@ -171,6 +189,8 @@ export interface PricingCalendarDay {
   actualOccupancy: number | null
   actualAdr: number | null
   /** 競合価格水準の代表値。1社の極端な価格に引きずられない中央値を使う（C-9） */
+  competitorPeople?: 1 | 2
+  competitorSampleCount?: number
   competitorMedianPrice: number | null
   competitorMinPrice: number | null
   competitorMaxPrice: number | null
@@ -191,6 +211,7 @@ export interface PricingCalendarDay {
    */
   budgetSource?: "imported" | "ai" | "lastYear" | null
   /** オンハンド（今の予約室数）。結果の出た日は販売室数 */
+  onHandGuests?: number | null
   onHandRooms: number | null
   /** 現在稼働率（結果の出た日は実績、先の日はオンハンド ÷ 客室数） */
   currentOccupancy: number | null
@@ -374,7 +395,7 @@ export interface CreatePriceBoundInput {
 export interface RecommendationRationale {
   version: 1
   modelVersion: string
-  recommendedRank: number
+  recommendedRank: number | null
   factors: Array<{
     key: "occupancy" | "adr" | "competitor"
     rank: number
@@ -428,7 +449,7 @@ export interface BookingCurve {
    * adrHistory = 予約のADRの推移、groupRooms = 団体の予約室数（どちらも予約明細から。明細が無い日・団体の無い日は返さない）。
    * rateHistory = 販売価格（料金）の履歴（サイトコントローラー連携で入る。実 API はまだ返さず、デモデータだけが持つ）
    */
-  adrHistory?: Array<{ daysBefore: number; adr: number | null }>
+  adrHistory?: Array<{ daysBefore: number; adr: number | null; individualAdr?: number | null; groupAdr?: number | null }>
   rateHistory?: Array<{ daysBefore: number; price: number | null }>
   groupRooms?: Array<{ daysBefore: number; rooms: number }>
   /** 部屋タイプ別・利用人数別の予約の積み上がりと ADR の推移（予約明細から。明細が無い日は返さない） */
@@ -645,6 +666,8 @@ export interface CompetitorPrices {
    * `price1P`〜`price3P` は利用人数別の価格（#57）。値が無い人数は null。
    */
   ownPrices: Array<{
+    source2P?: string | null
+    publicObservedAt?: string | null
     date: string
     price: number | null
     isActual: boolean
@@ -662,6 +685,9 @@ export interface CompetitorPrices {
       price2P: number | null
       price3P: number | null
       reliability: string | null
+      source?: string
+      status?: string
+      observedAt?: string
     }>
   }>
 }
@@ -691,6 +717,16 @@ export interface CompetitorAnalysis {
     id: string
     name: string
     category: string | null
+    lastObservedAt?: string | null
+    stale?: number
+    unverified?: number
+    breakfastReference?: { source?: string; stale?: boolean; date: string; price: number; observedAt: string }[]
+    byOccupancy?: Partial<Record<number, {
+      sampleSize: number
+      minPrice: number | null
+      maxPrice: number | null
+      medianPrice: number | null
+    }>>
     sampleSize: number
     minPrice: number | null
     maxPrice: number | null
@@ -728,6 +764,7 @@ export interface CreatePriceRankInput {
 }
 
 export interface UpdateHotelSettingsInput {
+  scRateGroupCode?: string | null
   name?: string
   address?: string
   phone?: string
@@ -775,7 +812,7 @@ export interface CreateCompetitorInput {
 }
 
 /** PUT /api/v1/settings/competitors/:id のリクエスト（hotelId はクエリで渡す） */
-export type UpdateCompetitorInput = Partial<Omit<CreateCompetitorInput, "hotelId">>
+export type UpdateCompetitorInput = Partial<Omit<CreateCompetitorInput, "hotelId">> & { collectionPaused?: boolean }
 
 /** ダッシュボードの表示設定（#51-2。サーバ保存され端末間で共有される） */
 export interface DashboardPreference {
@@ -960,6 +997,7 @@ export type IntegrationIngestKind = "reservations" | "otb" | "daily-data"
 
 /** 受信の記録（#141・#144）。最後に届いた日時と、新しい順の記録 */
 export interface IntegrationRunsView {
+  latestTl?: { receiptId: string; receivedAt: string; capturedAt: string; rateGroupCode: string; stayFrom: string; stayTo: string } | null
   lastReceivedAt: string | null
   lastReceivedByKind: Record<IntegrationIngestKind, string | null>
   lastReport: { status: IntegrationRunStatus; at: string; message: string | null } | null
@@ -968,7 +1006,7 @@ export interface IntegrationRunsView {
   hasActiveKey: boolean
   runs: Array<{
     id: string
-    kind: IntegrationIngestKind | "room-closures" | "groups" | "ota-promotions" | "competitor-prices" | "booking-curve" | "agent-report"
+    kind: IntegrationIngestKind | "site-controller-rates" | "reservation-stage" | "recompute" | "room-closures" | "groups" | "ota-promotions" | "competitor-prices" | "booking-curve" | "agent-report"
     status: IntegrationRunStatus
     dryRun: boolean
     rowCount: number | null
@@ -991,6 +1029,7 @@ export type CopyableSettingsItem = "roomTypes" | "priceRanks" | "strategy"
 
 /** 初期設定シートの取り込み結果（シートごとの新規・更新の件数） */
 export interface SetupWorkbookResult {
+  deferred?: string[]
   dryRun: boolean
   basicUpdated: boolean
   roomTypes: { created: number; updated: number }
@@ -1168,6 +1207,7 @@ export interface InventoryDayRow {
   totalDiff: number
   totalOutOfOrder: number
   individualBooked: number
+  unknownBooked?: number
   group: InventoryGroupFigures
   segments: Record<string, InventoryGroupFigures>
   /** 残室想定 = 残室 ＋ wash 想定 */

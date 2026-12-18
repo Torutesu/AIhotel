@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
+  computeBudgetBridge,
   computeSummary,
   ratio,
   buildComparisonAxis,
@@ -360,4 +361,14 @@ describe('年度累計の実績サマリー (#54)', () => {
     expect(summary.revPar).toBeNull()
     expect(summary.soldRooms).toBe(250)
   })
+})
+
+it('実績登録分だけを日割りし室数差と単価差の合計を売上差と一致させる', () => {
+  const budget = { budgetRooms: 300, budgetRevenue: 3000000 }
+  const day = { soldRooms: 8, totalRevenue: 88000 }
+  expect(computeBudgetBridge([day], budget, 30)).toEqual({ days: 1, targetRevenue: 100000, gap: -12000, roomEffect: -20000, adrEffect: 8000 })
+  expect(computeBudgetBridge([{ soldRooms: 0, totalRevenue: 0 }], budget, 31)?.adrEffect).toBe(0)
+  expect(computeBudgetBridge([{ ...day, soldRooms: null }], budget, 30)).toBeNull()
+  expect(computeBudgetBridge([day], null, 30)).toBeNull()
+  expect(computeBudgetBridge([], budget, 30)).toBeNull()
 })

@@ -28,6 +28,17 @@ const view = (patch: Partial<IntegrationRunsView> = {}): IntegrationRunsView => 
 describe("IntegrationRunsSection", () => {
   beforeEach(() => mocks.integrationRuns.mockReset())
 
+  it("連携キー失効後もTLの取得と受信を別々に表示する", async () => {
+    mocks.integrationRuns.mockResolvedValue(view({ hasActiveKey: false, latestTl: {
+      receiptId: "receipt-1", capturedAt: "2026-12-11T09:03:04Z", receivedAt: "2026-12-11T09:10:00Z",
+      rateGroupCode: "GVD", stayFrom: "2026-12-16", stayTo: "2026-12-17",
+    } }))
+    render(<IntegrationRunsSection />)
+    expect(await screen.findByText("receipt-1")).toBeTruthy()
+    expect(screen.getByText(/取得 .*18:03:04.*受信 .*18:10:00/)).toBeTruthy()
+    expect(screen.getByText(/GVD.*2026-12-16〜2026-12-17/)).toBeTruthy()
+  })
+
   it("届いていなければ警告を出し、記録の結果と内容を並べる", async () => {
     mocks.integrationRuns.mockResolvedValue(
       view({
