@@ -210,8 +210,8 @@ export function InventoryTableCard({ year, month }: InventoryTableCardProps) {
 
   return (
     <Card>
-      <CardHeader className="pb-1">
-        <div className="flex flex-wrap items-center justify-between gap-2">
+      <CardHeader className="min-w-0 pb-1">
+        <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
           <div>
             <CardTitle className="text-base font-medium">
               在庫表（{INVENTORY_DAYS}日間・タイプ別残室）
@@ -222,10 +222,10 @@ export function InventoryTableCard({ year, month }: InventoryTableCardProps) {
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-3">
-            <div className="flex items-center gap-1">
+            <div className="flex min-w-0 flex-wrap items-center gap-1">
               <Label
                 htmlFor="inventory-start"
-                className="whitespace-nowrap text-xs"
+                className="w-full whitespace-nowrap text-xs sm:w-auto"
               >
                 対象日
               </Label>
@@ -271,7 +271,7 @@ export function InventoryTableCard({ year, month }: InventoryTableCardProps) {
               />
               <Label
                 htmlFor="inventory-segment"
-                className="whitespace-nowrap text-xs"
+                className="min-h-11 cursor-pointer whitespace-nowrap text-xs sm:min-h-0"
               >
                 団体をセグメント別に表示
               </Label>

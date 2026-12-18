@@ -52,6 +52,13 @@ export async function checkSharedUI(page: Page, testInfo: TestInfo, theme: "ligh
   expect(chatBounds!.width).toBeLessThanOrEqual(390)
   expect(chatBounds!.y + chatBounds!.height).toBeLessThanOrEqual(844)
   await page.screenshot({ path: testInfo.outputPath(`chat-mobile-${theme}.png`) })
+  // Androidのキーボードで縮んだ高さに相当する画面でも、質問候補を畳んで会話を残す。
+  await page.setViewportSize({ width: 390, height: 360 })
+  const chatScroll = chat.locator("[data-slot=scroll-area-viewport]")
+  await expect.poll(async () => (await chatScroll.boundingBox())?.height ?? 0).toBeGreaterThan(96)
+  await expect(chat.getByText("よくある質問:", { exact: true })).toBeHidden()
+  await page.screenshot({ path: testInfo.outputPath(`chat-mobile-short-${theme}.png`) })
+  await page.setViewportSize({ width: 390, height: 844 })
   for (let i = 0; i < 10; i++) {
     await page.keyboard.press("Tab")
     expect(await chat.evaluate(el => el.contains(document.activeElement))).toBe(true)
