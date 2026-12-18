@@ -696,6 +696,9 @@ export async function getMeService(
   return { ...userWithoutPassword, trial }
 }
 
+/** 期限切れトークンの削除を1クエリに閉じ込める件数。導入後の最初の削除でも長時間実行にしないようにする */
+export const REFRESH_TOKEN_PURGE_BATCH_SIZE = 1000
+
 /**
  * 期限切れリフレッシュトークンの一括削除（#49-4）。
  *
@@ -704,10 +707,16 @@ export async function getMeService(
  * 失効済み（revokedAt あり）の行も expiresAt を過ぎれば再利用検知の役目を終えるので同時に消す。
  */
 export async function purgeExpiredRefreshTokensService(): Promise<{ deleted: number }> {
-  const { count } = await prisma.refreshToken.deleteMany({
-    where: { expiresAt: { lt: new Date() } },
-  })
-  return { deleted: count }
+  const where = { expiresAt: { lt: new Date() } }
+  let deleted = 0
+  for (;;) {
+    const rows = await prisma.refreshToken.findMany({ where, select: { id: true }, take: REFRESH_TOKEN_PURGE_BATCH_SIZE })
+    if (rows.length === 0) break
+    const result = await prisma.refreshToken.deleteMany({ where: { id: { in: rows.map((row) => row.id) } } })
+    deleted += result.count
+    if (rows.length < REFRESH_TOKEN_PURGE_BATCH_SIZE) break
+  }
+  return { deleted }
 }
 
 /**
