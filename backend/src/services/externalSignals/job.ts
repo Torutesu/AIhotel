@@ -2,6 +2,7 @@ import { logger } from '../../utils/logger.js'
 import { listActiveHotelsForJobService } from '../hotelsService.js'
 import { loadStoredHolidays, refreshHolidays } from './holidays.js'
 import { runWeatherForHotels } from './jmaWeather.js'
+import { purgeOldExternalAgentRunsService } from './agent/step.js'
 
 // 外部要因の取得ジョブ（D-13）。入口は jobs/external-signals.ts（コンテナでは `job external-signals`）。
 // 1日1回、日次バッチ（job daily）の前に動かすと、その日の予測に新しい天気・イベントが入る。
@@ -23,6 +24,12 @@ export type HotelStepFactory = (hotels: HotelForSignals[]) => ExternalSignalStep
 
 export function defaultSteps(hotels: HotelForSignals[]): ExternalSignalStep[] {
   return [
+    {
+      key: 'agent-run-retention',
+      async run() {
+        return { ok: true, summary: await purgeOldExternalAgentRunsService() }
+      },
+    },
     {
       key: 'holidays',
       async run() {

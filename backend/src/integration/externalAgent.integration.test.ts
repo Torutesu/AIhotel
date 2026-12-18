@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
-import { PrismaClient } from '@prisma/client'
+import { PrismaClient, type Prisma } from '@prisma/client'
 import request from 'supertest'
 import type { Express } from 'express'
 import bcrypt from 'bcryptjs'
@@ -15,6 +15,7 @@ const describeIntegration = hasDatabase ? describe : describe.skip
 const PREFIX = 'eatest'
 const TENANT = `${PREFIX}-tenant`
 const HOTEL = `${PREFIX}-hotel`
+const HOTEL_RACE = `${PREFIX}-hotel-race`
 const OTHER_TENANT = `${PREFIX}-tenant-b`
 
 const today = todayJst()
@@ -140,6 +141,9 @@ describeIntegration('外部要因エージェント（D-13）', () => {
     await prisma.hotel.create({
       data: { id: HOTEL, tenantId: TENANT, name: 'テストホテル', address: '東京都文京区', prefectureCode: '13', totalRooms: 100 },
     })
+    await prisma.hotel.create({
+      data: { id: HOTEL_RACE, tenantId: TENANT, name: '同時保存テストホテル', address: '東京都文京区', prefectureCode: '13', totalRooms: 100 },
+    })
     await prisma.event.create({
       data: { tenantId: TENANT, hotelId: HOTEL, name: '花火大会', type: 'festival', startDate: manualDay, endDate: manualDay, expectedImpact: 'high' },
     })
@@ -160,6 +164,270 @@ describeIntegration('外部要因エージェント（D-13）', () => {
     if (!prisma) return
     await cleanup()
     await prisma.$disconnect()
+  })
+
+  it('同じ結果を同時に保存しても、一意制約の無いイベントを重複して作らない', async () => {
+    const { saveAgentFindings } = await import('../services/externalSignals/agent/save.js')
+    const raceFindings = {
+      events: [{
+        name: '同時保存テストコンサート',
+        type: 'concert' as const,
+        startDate: iso(addUtcDays(today, 60)),
+        endDate: iso(addUtcDays(today, 60)),
+        location: null,
+        expectedImpact: 'medium' as const,
+        description: '',
+        sourceUrl: null,
+        excludeFromHistory: false,
+      }],
+      newHotelOpenings: [],
+      marketSignals: [],
+    }
+    await expect(
+      Promise.all(Array.from({ length: 5 }, () => saveAgentFindings({ id: HOTEL_RACE, tenantId: TENANT }, raceFindings)))
+    ).resolves.toHaveLength(5)
+    expect(await prisma.event.count({ where: { hotelId: HOTEL_RACE, name: '同時保存テストコンサート' } })).toBe(1)
+  })
+
+  it('新規ホテルの保存はCSV取り込みと同じ鍵を待つ', async () => {
+    const { saveAgentFindings } = await import('../services/externalSignals/agent/save.js')
+    const name = 'ロック待ちするエージェント新ホテル'
+    const openingDate = iso(addUtcDays(today, 220))
+    let releaseLock!: () => void
+    let lockAcquired!: () => void
+    const acquired = new Promise<void>((resolve) => { lockAcquired = resolve })
+    const release = new Promise<void>((resolve) => { releaseLock = resolve })
+    const lockTx = prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('new-hotel-write'), hashtext(${HOTEL_RACE}))`
+      lockAcquired()
+      await release
+    })
+    await acquired
+
+    try {
+      let settled = false
+      const saving = saveAgentFindings({ id: HOTEL_RACE, tenantId: TENANT }, {
+        events: [],
+        newHotelOpenings: [{
+          name,
+          openingDate,
+          rooms: 160,
+          category: null,
+          location: null,
+          distanceKm: null,
+          expectedImpact: 'medium',
+          notes: '',
+          sourceUrl: null,
+        }],
+        marketSignals: [],
+      }).then((result) => {
+        settled = true
+        return result
+      })
+      await new Promise((resolve) => setTimeout(resolve, 200))
+      expect(settled).toBe(false)
+      releaseLock()
+      await saving
+      await lockTx
+      expect(await prisma.newHotelOpening.count({ where: { hotelId: HOTEL_RACE, name } })).toBe(1)
+    } finally {
+      releaseLock()
+    }
+  })
+
+  it('新規ホテルの人の登録が間に入っても、エージェント保存で上書きしない', async () => {
+    const { saveAgentFindings } = await import('../services/externalSignals/agent/save.js')
+    const servicePrisma = (await import('../lib/prisma.js')).prisma
+    const openingDate = addUtcDays(today, 210)
+    const name = '同時登録の新ホテル'
+    const raceFindings = {
+      events: [],
+      newHotelOpenings: [{
+        name,
+        openingDate: iso(openingDate),
+        rooms: 250,
+        category: 'ビジネス',
+        location: '駅前',
+        distanceKm: 0.8,
+        expectedImpact: 'medium' as const,
+        notes: 'エージェントの値',
+        sourceUrl: null,
+      }],
+      marketSignals: [],
+    }
+
+    type TxCallback = (tx: Prisma.TransactionClient) => Promise<unknown>
+    const mutablePrisma = servicePrisma as unknown as { $transaction: unknown }
+    const originalTransaction = mutablePrisma.$transaction
+    const callOriginalTransaction = originalTransaction as (fn: TxCallback) => Promise<unknown>
+    let insertedManual = false
+    const insertManual = async () => {
+      if (insertedManual) return
+      insertedManual = true
+      await prisma.newHotelOpening.create({
+        data: {
+          tenantId: TENANT,
+          hotelId: HOTEL_RACE,
+          name,
+          openingDate,
+          rooms: 100,
+          notes: '人の値',
+        },
+      })
+    }
+    mutablePrisma.$transaction = async (fn: TxCallback) => callOriginalTransaction.call(servicePrisma, async (tx) => {
+      const mutableNewHotel = tx.newHotelOpening as unknown as { create: unknown; upsert: unknown }
+      const originalCreate = mutableNewHotel.create
+      const originalUpsert = mutableNewHotel.upsert
+      const callOriginalCreate = originalCreate as (this: unknown, args: unknown) => Promise<unknown>
+      const callOriginalUpsert = originalUpsert as (this: unknown, args: unknown) => Promise<unknown>
+      mutableNewHotel.create = async (args: unknown) => {
+        await insertManual()
+        return callOriginalCreate.call(tx.newHotelOpening, args)
+      }
+      mutableNewHotel.upsert = async (args: unknown) => {
+        await insertManual()
+        return callOriginalUpsert.call(tx.newHotelOpening, args)
+      }
+      return fn(tx)
+    })
+
+    try {
+      const result = await saveAgentFindings({ id: HOTEL_RACE, tenantId: TENANT }, raceFindings)
+      expect(insertedManual).toBe(true)
+      expect(result).toMatchObject({ openings: 0, skippedManual: 1 })
+      const stored = await prisma.newHotelOpening.findFirstOrThrow({ where: { hotelId: HOTEL_RACE, name } })
+      expect(stored).toMatchObject({ rooms: 100, notes: '人の値', source: 'manual' })
+    } finally {
+      mutablePrisma.$transaction = originalTransaction
+    }
+  })
+
+  it('複数の新規ホテル保存は、入力が逆順でもCSV取り込みと同じ開業日・名前順で書く', async () => {
+    const { saveAgentFindings } = await import('../services/externalSignals/agent/save.js')
+    const servicePrisma = (await import('../lib/prisma.js')).prisma
+    type TxCallback = (tx: Prisma.TransactionClient) => Promise<unknown>
+    const mutablePrisma = servicePrisma as unknown as { $transaction: unknown }
+    const originalTransaction = mutablePrisma.$transaction
+    const callOriginalTransaction = originalTransaction as (fn: TxCallback) => Promise<unknown>
+    const written: string[] = []
+    mutablePrisma.$transaction = async (fn: TxCallback) => callOriginalTransaction.call(servicePrisma, async (tx) => {
+      const mutableNewHotel = tx.newHotelOpening as unknown as { updateMany: unknown }
+      const originalUpdateMany = mutableNewHotel.updateMany
+      const callOriginalUpdateMany = originalUpdateMany as (this: unknown, args: { where: { name: string } }) => Promise<unknown>
+      mutableNewHotel.updateMany = async (args: { where: { name: string } }) => {
+        written.push(args.where.name)
+        return callOriginalUpdateMany.call(tx.newHotelOpening, args)
+      }
+      return fn(tx)
+    })
+
+    const opening = (name: string, openingDate: string) => ({
+      name,
+      openingDate,
+      rooms: null,
+      category: null,
+      location: null,
+      distanceKm: null,
+      expectedImpact: 'low' as const,
+      notes: '',
+      sourceUrl: null,
+    })
+    try {
+      await saveAgentFindings({ id: HOTEL_RACE, tenantId: TENANT }, {
+        events: [],
+        newHotelOpenings: [opening('エージェント順序ホテルB', '2030-10-02'), opening('エージェント順序ホテルA', '2030-10-01')],
+        marketSignals: [],
+      })
+      expect(written).toEqual(['エージェント順序ホテルA', 'エージェント順序ホテルB'])
+    } finally {
+      mutablePrisma.$transaction = originalTransaction
+    }
+  })
+
+  it('同時に実行を開始しても Claude API への実行は1件だけにする', async () => {
+    await prisma.externalAgentRun.deleteMany({ where: { hotelId: HOTEL_RACE } })
+    const hotel = (await listActiveHotelsForJobService()).find((h) => h.id === HOTEL_RACE)!
+    const emptyFindings = { events: [], newHotelOpenings: [], marketSignals: [] }
+    const calls: unknown[] = []
+    const results = await Promise.all(
+      Array.from({ length: 5 }, () => runAgentForHotel(fakeClient(emptyFindings, calls), hotel))
+    )
+    expect(results.filter((r) => r === 'succeeded')).toHaveLength(1)
+    expect(results.filter((r) => r === 'skipped')).toHaveLength(4)
+    expect(calls).toHaveLength(2)
+    expect(await prisma.externalAgentRun.count({ where: { hotelId: HOTEL_RACE } })).toBe(1)
+  })
+
+  it('running のまま古い実行は失敗に戻して再実行できる', async () => {
+    await prisma.externalAgentRun.deleteMany({ where: { hotelId: HOTEL_RACE } })
+    const hotel = (await listActiveHotelsForJobService()).find((h) => h.id === HOTEL_RACE)!
+    const now = new Date()
+    const stale = await prisma.externalAgentRun.create({
+      data: {
+        tenantId: TENANT,
+        hotelId: HOTEL_RACE,
+        model: 'claude-opus-5-5',
+        status: 'running',
+        startedAt: new Date(now.getTime() - 3 * 3_600_000),
+      },
+    })
+    const emptyFindings = { events: [], newHotelOpenings: [], marketSignals: [] }
+    expect(await runAgentForHotel(fakeClient(emptyFindings), hotel, now)).toBe('succeeded')
+    const staleAfter = await prisma.externalAgentRun.findUniqueOrThrow({ where: { id: stale.id } })
+    expect(staleAfter.status).toBe('failed')
+    expect(staleAfter.errorMessage).toContain('中断')
+    expect(await prisma.externalAgentRun.count({ where: { hotelId: HOTEL_RACE } })).toBe(2)
+  })
+
+  it('中断扱いで再実行へ譲った古い実行は、後から終わっても結果を保存しない', async () => {
+    await prisma.externalAgentRun.deleteMany({ where: { hotelId: HOTEL_RACE } })
+    await prisma.event.deleteMany({ where: { hotelId: HOTEL_RACE, name: { in: ['古い実行のイベント', '再実行のイベント'] } } })
+    const hotel = (await listActiveHotelsForJobService()).find((h) => h.id === HOTEL_RACE)!
+    const day = iso(addUtcDays(today, 60))
+    const event = (name: string) => ({
+      name,
+      type: 'other',
+      startDate: day,
+      endDate: day,
+      location: null,
+      expectedImpact: 'low',
+      description: '',
+      sourceUrl: 'https://example.com/tour',
+      excludeFromHistory: false,
+    })
+    let releaseOriginal!: () => void
+    let secondCallStarted!: () => void
+    const originalGate = new Promise<void>((resolve) => { releaseOriginal = resolve })
+    const secondCall = new Promise<void>((resolve) => { secondCallStarted = resolve })
+    let calls = 0
+    const originalClient: MessagesClient = {
+      create: (async () => {
+        calls++
+        if (calls === 1) return { model: 'claude-opus-5-5', stop_reason: 'pause_turn', content: [{ type: 'text', text: '検索中' }, searchResult], usage }
+        secondCallStarted()
+        await originalGate
+        return {
+          model: 'claude-opus-5-5',
+          stop_reason: 'tool_use',
+          content: [{ type: 'tool_use', id: 'tu_old', name: 'submit_findings', input: { events: [event('古い実行のイベント')], newHotelOpenings: [], marketSignals: [] } }],
+          usage,
+        }
+      }) as unknown as MessagesClient['create'],
+    }
+
+    const staleStartedAt = new Date(Date.now() - 3 * 3_600_000)
+    const original = runAgentForHotel(originalClient, hotel, staleStartedAt)
+    await secondCall
+    const retryFindings = { events: [event('再実行のイベント')], newHotelOpenings: [], marketSignals: [] }
+    expect(await runAgentForHotel(fakeClient(retryFindings), hotel, new Date())).toBe('succeeded')
+    releaseOriginal()
+    expect(await original).toBe('skipped')
+
+    expect(await prisma.event.count({ where: { hotelId: HOTEL_RACE, name: '古い実行のイベント' } })).toBe(0)
+    expect(await prisma.event.count({ where: { hotelId: HOTEL_RACE, name: '再実行のイベント' } })).toBe(1)
+    const runs = await prisma.externalAgentRun.findMany({ where: { hotelId: HOTEL_RACE }, orderBy: { startedAt: 'asc' } })
+    expect(runs.map((r) => r.status)).toEqual(['failed', 'succeeded'])
   })
 
   it('検索の一時停止を続けさせ、提出された結果を保存する。人の登録は上書きせず、形の違う行は捨てる', async () => {
@@ -233,6 +501,39 @@ describeIntegration('外部要因エージェント（D-13）', () => {
     expect(status.status).toBe(200)
     expect(status.body.data.agent.recentRuns.length).toBeGreaterThan(0)
     expect(status.body.data.holidays.knownThrough).toBeGreaterThanOrEqual(2027)
+  })
+
+  it('保持期間を過ぎた実行記録だけを消し、新しい記録は残す', async () => {
+    const now = new Date('2026-12-08T00:00:00Z')
+    const oldRun = await prisma.externalAgentRun.create({
+      data: {
+        tenantId: TENANT,
+        hotelId: HOTEL,
+        status: 'succeeded',
+        model: 'purge-test',
+        startedAt: new Date(now.getTime() - 401 * 86_400_000),
+        finishedAt: new Date(now.getTime() - 401 * 86_400_000 + 1000),
+      },
+    })
+    const recentRun = await prisma.externalAgentRun.create({
+      data: {
+        tenantId: TENANT,
+        hotelId: HOTEL,
+        status: 'succeeded',
+        model: 'purge-test',
+        startedAt: new Date(now.getTime() - 86_400_000),
+        finishedAt: new Date(now.getTime() - 86_400_000 + 1000),
+      },
+    })
+
+    const { purgeOldExternalAgentRunsService } = await import('../services/externalSignals/agent/step.js')
+    const expiredBefore = await prisma.externalAgentRun.count({
+      where: { startedAt: { lt: new Date(now.getTime() - 400 * 86_400_000) } },
+    })
+    await expect(purgeOldExternalAgentRunsService(now)).resolves.toEqual({ deleted: expiredBefore })
+    expect(await prisma.externalAgentRun.findUnique({ where: { id: oldRun.id } })).toBeNull()
+    expect(await prisma.externalAgentRun.findUnique({ where: { id: recentRun.id } })).not.toBeNull()
+    await prisma.externalAgentRun.deleteMany({ where: { id: recentRun.id } })
   })
 
   it('要因カードに市場の動きを種類ごとに出し、週別の見通しを8週分返す', async () => {
