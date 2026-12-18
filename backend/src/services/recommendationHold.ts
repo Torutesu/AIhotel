@@ -6,9 +6,13 @@ type Capture = { capturedAt: Date; committedAt: Date | null; recomputeStatus: st
 // lookup bounded even after years of daily snapshots, using (hotelId, capturedAt).
 export async function loadRecommendationHold(hotelId: string, from: Date, to: Date, today: Date) {
   const first = from < today ? today : from
+  // timestamp without time zone には UTC の壁時計を入れる約束。JS の Date を raw SQL の date に直接 cast すると、
+  // DB のタイムゾーンが UTC 以外のとき前の日にずれるため、日付だけの文字列にしてから比較する
+  const firstDate = first.toISOString().slice(0, 10)
+  const toDate = to.toISOString().slice(0, 10)
   const rows = first > to ? [] : await prisma.$queryRaw<Array<Capture & { day: Date }>>`
     SELECT d.day::date AS day, latest.*
-    FROM generate_series(${first}::date::timestamp, ${to}::date::timestamp, interval '1 day') AS d(day)
+    FROM generate_series(${firstDate}::date::timestamp, ${toDate}::date::timestamp, interval '1 day') AS d(day)
     CROSS JOIN LATERAL (
       SELECT c."capturedAt", c."committedAt", c."recomputeStatus"
       FROM "ReservationCapture" c JOIN "Hotel" h ON h.id = c."hotelId" AND h."tenantId" = c."tenantId"

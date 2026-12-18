@@ -84,12 +84,16 @@ export async function loadSiteControllerDays(hotelId: string, from: Date, to: Da
   if (!hotel?.scRateGroupCode) return days
   // Only read the most recent observation for each requested date. Historic
   // payloads remain available for audit without fetching every past JSON array.
+  // JS の Date を raw SQL の date に直接 cast すると、DB のタイムゾーンが UTC 以外のとき前の日にずれる。
+  // 宿泊日は UTC の日付なので、日付だけの文字列にしてから期間を作る
+  const fromDate = from.toISOString().slice(0, 10)
+  const toDate = to.toISOString().slice(0, 10)
   const captures = await prisma.$queryRaw<Array<{
     id: string; createdAt: Date; capturedAt: Date; rateGroupCode: string
     day: Date; observed: { rankCode: string | null; price1P?: number | null }
   }>>`
     SELECT d.day::date AS day, latest.*
-    FROM generate_series(${from}::date::timestamp, ${to}::date::timestamp, interval '1 day') AS d(day)
+    FROM generate_series(${fromDate}::date::timestamp, ${toDate}::date::timestamp, interval '1 day') AS d(day)
     CROSS JOIN LATERAL (
       SELECT c.id, c."createdAt", c."capturedAt", c."rateGroupCode", (SELECT item FROM jsonb_array_elements(c.rows) item
           WHERE item->>'date' = to_char(d.day, 'YYYY-MM-DD') LIMIT 1) AS observed
