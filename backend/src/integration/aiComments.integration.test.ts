@@ -193,6 +193,8 @@ describeIntegration('AI 解説の生成（D-13）', () => {
 
   it('同じ日かは UTC の暦日ではなく JST の日の境界で見る', async () => {
     const businessDay = todayJst()
+    // 前のテストの実時刻が固定の15時を過ぎていても、新しい生成の保護に当たらないようにする。
+    await prisma.aiComment.deleteMany({ where: { tenantId: TENANT, hotelId: HOTEL } })
     // JST の同じ日の午前1時（UTC では前日16時）。UTC の暦日で見ると前日になる
     const earlySameDay = new Date(businessDay.getTime() - 8 * 3_600_000)
     await prisma.aiComment.create({
