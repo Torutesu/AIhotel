@@ -116,6 +116,14 @@ function metrics(parts: MonthPart[]): Metrics {
 
 const yoyPct = (current: number | null, lastYear: number | null) =>
   current == null || lastYear == null || lastYear === 0 ? null : round1((current / lastYear - 1) * 100)
+/** 前年同月比は同じ単位どうしで出す。両方に室料があるときだけ室料、片方でも欠ければ室泊数 */
+const yoyRevenueOrRooms = (
+  current: Pick<Metrics, 'revenue' | 'roomNights'>,
+  lastYear: Pick<Metrics, 'revenue' | 'roomNights'>
+) => {
+  const useRevenue = current.revenue != null && lastYear.revenue != null
+  return yoyPct(useRevenue ? current.revenue : current.roomNights, useRevenue ? lastYear.revenue : lastYear.roomNights)
+}
 const share = (part: number | null, total: number | null) => (part == null || !total ? null : round1((part / total) * 100))
 
 export interface AggregateInput {
@@ -188,7 +196,7 @@ export function aggregateBookingWindows({ rows, lastYearRows, start, end, totalR
       cancelRate: a.roomNights + c.roomNights > 0 ? round1((c.roomNights / (a.roomNights + c.roomNights)) * 100) : null,
       dor: a.dor,
       avgNights: a.avgNights,
-      yoy: yoyPct(a.revenue ?? a.roomNights, lyParts.length > 0 ? (ly.revenue ?? ly.roomNights) : null),
+      yoy: yoyRevenueOrRooms(a, ly),
     }
   })
   const cancels = LEAD_WINDOWS.map((w) => {
@@ -260,7 +268,7 @@ export function aggregateGuestCounts({ rows, lastYearRows, start, end, totalRoom
       roomsShare: share(m.roomNights, all.roomNights),
       dor: m.dor,
       avgNights: m.avgNights,
-      yoy: yoyPct(m.revenue ?? m.roomNights, lyParts.length > 0 ? (ly.revenue ?? ly.roomNights) : null),
+      yoy: yoyRevenueOrRooms(m, ly),
       curve: SEGMENT_CURVE_LEADS.map((lead) => ({
         lead,
         rooms: roomsAsOfLead(segParts, lead),
