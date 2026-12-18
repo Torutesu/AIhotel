@@ -64,6 +64,141 @@ test('設定: コメントを書け、足りない項目はまとめて知らせ
   )
 })
 
+test('設定: http の接続先は localhost だけにする', () => {
+  const datasets = [{ kind: 'daily-data', file: 'd.csv', columns: {} }]
+  for (const apiBaseUrl of ['http://localhost:3001', 'http://127.0.0.1:3001', 'http://[::1]:3001']) {
+    assert.equal(validateConfig({ apiBaseUrl, datasets }, '/tmp/config.json').apiBaseUrl, apiBaseUrl)
+  }
+  for (const apiBaseUrl of ['http://localhost.example.com', 'http://127.0.0.1.example.com', 'http://example.com', 'ftp://example.com']) {
+    assert.throws(() => validateConfig({ apiBaseUrl, datasets }, '/tmp/config.json'), /https/)
+  }
+})
+
+test('設定: afterSend の誤字では送った CSV を消さない', () => {
+  const datasets = [{ kind: 'daily-data', file: 'd.csv', columns: {} }]
+  assert.throws(
+    () => validateConfig({ apiBaseUrl: 'https://stg.example.com', datasets, afterSend: 'kep' }, '/tmp/config.json'),
+    /afterSend/
+  )
+  assert.equal(validateConfig({ apiBaseUrl: 'https://stg.example.com', datasets, afterSend: 'keep' }, '/tmp/config.json').afterSend, 'keep')
+})
+
+test('設定: 日数と時間は読める正の数だけにする', () => {
+  const datasets = [{ kind: 'daily-data', file: 'd.csv', columns: {} }]
+  for (const extra of [{ maxSourceAgeHours: 'abc' }, { outboxMaxDays: 0 }, { logRetentionDays: -1 }]) {
+    assert.throws(() => validateConfig({ apiBaseUrl: 'https://stg.example.com', datasets, ...extra }, '/tmp/config.json'), /0より大きい数/)
+  }
+  const ok = validateConfig({ apiBaseUrl: 'https://stg.example.com', datasets, outboxMaxDays: '14' }, '/tmp/config.json')
+  assert.equal(ok.outboxMaxDays, 14)
+})
+
+test('設定: フォルダ・業務日付・CSVの形の誤りを起動前に止める', () => {
+  const base = { apiBaseUrl: 'https://stg.example.com', datasets: [{ kind: 'daily-data', file: 'd.csv', columns: {} }] }
+  for (const extra of [
+    { workDir: 0 },
+    { stateDir: '' },
+    { businessDate: { type: 'file', path: 'business-date.txt', expected: 'tomorrow' } },
+  ]) {
+    assert.throws(() => validateConfig({ ...base, ...extra }, '/tmp/config.json'), /workDir|stateDir|businessDate\.expected/)
+  }
+  for (const dataset of [
+    { kind: 'daily-data', file: 'd.csv', columns: {}, required: 'false' },
+    { kind: 'daily-data', file: 'd.csv', columns: {}, headerRow: 1.5 },
+    { kind: 'daily-data', file: 'd.csv', columns: {}, delimiter: '||' },
+    { kind: 'reservations', file: 'r.csv', columns: {}, window: { pastDays: -1 } },
+    { kind: 'reservations', file: 'r.csv', columns: {}, window: { futureDays: '365' } },
+  ]) {
+    assert.throws(() => validateConfig({ apiBaseUrl: 'https://stg.example.com', datasets: [dataset] }, '/tmp/config.json'), /required|headerRow|delimiter|window/)
+  }
+  const ok = validateConfig(
+    {
+      ...base,
+      businessDate: { type: 'file', path: 'business-date.txt', expected: 'yesterday' },
+      datasets: [{ kind: 'reservations', file: 'r.csv', columns: {}, required: false, headerRow: 0, delimiter: '\t', window: { pastDays: 0, futureDays: 180 } }],
+    },
+    '/tmp/config.json'
+  )
+  assert.equal(ok.datasets[0].window?.futureDays, 180)
+})
+
+test('設定: 送らない条件の形の誤りを起動前に止める', () => {
+  const base = { kind: 'reservations', file: 'r.csv', columns: {} }
+  for (const skip of [
+    { column: '状態', equals: ['仮'] },
+    [{}],
+    [{ equals: ['仮'] }],
+    [{ column: '状態' }],
+    [{ column: '状態', equals: '仮' }],
+    [{ column: '状態', equals: [] }],
+    [{ column: '状態', equals: ['仮'], empty: 'false' }],
+  ]) {
+    assert.throws(
+      () => validateConfig({ apiBaseUrl: 'https://stg.example.com', datasets: [{ ...base, skip }] }, '/tmp/config.json'),
+      /skip/
+    )
+  }
+  const ok = validateConfig(
+    { apiBaseUrl: 'https://stg.example.com', datasets: [{ ...base, skip: [{ column: '状態', equals: ['仮'] }, { column: '枝番', empty: true }] }] },
+    '/tmp/config.json'
+  )
+  assert.equal(ok.datasets[0].skip?.length, 2)
+})
+
+test('設定: 列の対応表の形の誤りを起動前に止める', () => {
+  const base = { kind: 'reservations', file: 'r.csv' }
+  for (const columns of [
+    { bookedDate: 1 },
+    { bookedDate: {} },
+    { bookedDate: { column: '受付日', concat: ['受付日'] } },
+    { bookedDate: { column: '' } },
+    { bookedDate: { concat: '受付日' } },
+    { bookedDate: { concat: [] } },
+    { bookedDate: { concat: ['予約番号', 2] } },
+    { bookedDate: { sum: ['大人', ''] } },
+    { bookedDate: { column: '経路', map: 'RAKUTEN' } },
+    { bookedDate: { column: '経路', mapping: { 楽天: 'RAKUTEN' } } },
+  ]) {
+    assert.throws(
+      () => validateConfig({ apiBaseUrl: 'https://stg.example.com', datasets: [{ ...base, columns }] }, '/tmp/config.json'),
+      /columns/
+    )
+  }
+  const ok = validateConfig(
+    {
+      apiBaseUrl: 'https://stg.example.com',
+      datasets: [{
+        ...base,
+        columns: {
+          bookedDate: '受付日',
+          reservationCode: { concat: ['予約番号', '枝番'], separator: '-' },
+          guests: { sum: ['大人', '子供'] },
+          channel: { column: '経路', map: { 楽天: 'RAKUTEN' }, default: 'OTHER' },
+          rooms: { value: 1 },
+        },
+      }],
+    },
+    '/tmp/config.json'
+  )
+  assert.equal(Object.keys(ok.datasets[0].columns).length, 5)
+})
+
+test('設定: 使えない項目や項目名の誤字を黙って無視しない', () => {
+  const dataset = { kind: 'reservations', file: 'r.csv', columns: { bookedDate: '受付日' } }
+  const base = { apiBaseUrl: 'https://stg.example.com', datasets: [dataset] }
+  for (const raw of [
+    { ...base, outboxMaxDay: 14 },
+    { ...base, businesDate: { type: 'none' } },
+    { ...base, credential: { type: 'env', name: 'REVST_INTEGRATION_KEY', targetName: 'revst-integration' } },
+    { ...base, businessDate: { type: 'file', path: 'business-date.txt', fileName: 'business-date.txt' } },
+    { ...base, datasets: [{ ...dataset, headerrow: 2 }] },
+    { ...base, datasets: [{ ...dataset, window: { pastDays: 7, futureDay: 365 } }] },
+    { ...base, datasets: [{ ...dataset, skip: [{ column: '状態', equals: ['仮'], equal: ['仮'] }] }] },
+    { ...base, datasets: [{ ...dataset, columns: { ...dataset.columns, bookingDate: '受付日' } }] },
+  ]) {
+    assert.throws(() => validateConfig(raw, '/tmp/config.json'), /使えない|送る項目にありません/)
+  }
+})
+
 test('個人情報らしい見出しを見分ける', () => {
   for (const h of [
     '宿泊者氏名', 'カナ氏名', 'お客様名', '利用者名', 'ゲスト名', '住所1', '電話番号', 'TEL', 'メールアドレス',
