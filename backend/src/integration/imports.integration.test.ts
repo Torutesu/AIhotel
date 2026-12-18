@@ -189,6 +189,33 @@ describeIntegration('日次実績の取り込み（#82）', () => {
     expect(await rowsInDb()).toHaveLength(2)
   })
 
+  it('販売室数が販売可能室数を超える行は1行も書き込まず弾く', async () => {
+    await prisma.roomClosure.create({
+      data: {
+        tenantId: TENANT_A,
+        hotelId: HOTEL_A,
+        startDate: new Date('2026-08-21T00:00:00Z'),
+        endDate: new Date('2026-08-21T00:00:00Z'),
+        rooms: 60,
+      },
+    })
+    const res = await post(tokens.manager, {
+      hotelId: HOTEL_A,
+      rows: [
+        { date: '2026-08-20', soldRooms: 50, totalRevenue: 100_000, availableRooms: 40 },
+        { date: '2026-08-21', soldRooms: 50, totalRevenue: 100_000 },
+      ],
+    })
+    expect(res.status, JSON.stringify(res.body)).toBe(400)
+    expect(res.body.errors).toEqual([
+      { field: 'rows.0.soldRooms', message: '販売室数 50 が販売可能室数 40 を超えています' },
+      { field: 'rows.1.soldRooms', message: '販売室数 50 が販売可能室数 40 を超えています' },
+    ])
+    expect(await prisma.dailyData.count({
+      where: { hotelId: HOTEL_A, date: { in: [new Date('2026-08-20T00:00:00Z'), new Date('2026-08-21T00:00:00Z')] } },
+    })).toBe(0)
+  })
+
   it('形式の誤り（存在しない日付）はスキーマで弾く', async () => {
     const res = await post(tokens.manager, {
       hotelId: HOTEL_A,

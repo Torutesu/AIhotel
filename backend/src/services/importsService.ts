@@ -51,6 +51,18 @@ export function findImportRowErrors(rows: ImportDailyDataInput['rows'], totalRoo
   return errors.list
 }
 
+/** 実際に保存する販売可能室数で、販売室数が物理的に説明できない行を弾く */
+export function findImportAvailabilityErrors(rows: ImportDailyDataInput['rows'], availableRooms: number[]): RowError[] {
+  const errors = new RowErrors()
+  rows.forEach((row, index) => {
+    const available = availableRooms[index]
+    if (available !== undefined && row.soldRooms > available) {
+      errors.add(index, 'soldRooms', `販売室数 ${row.soldRooms} が販売可能室数 ${available} を超えています`)
+    }
+  })
+  return errors.list
+}
+
 export type ImportDailyDataResult = ImportSummary
 
 async function lockDailyDataImport(tx: Prisma.TransactionClient, hotelId: string): Promise<void> {
@@ -66,6 +78,8 @@ export async function importDailyDataService(input: ImportDailyDataInput): Promi
   // 販売可能室数を送らなかった日は、販売停止の登録から決める
   const sorted = [...dates].sort((a, b) => a.getTime() - b.getTime())
   const closures = await loadRoomClosures(hotel.id, sorted[0], sorted[sorted.length - 1])
+  const availableRoomsByRow = input.rows.map((row, index) => row.availableRooms ?? sellableRooms(hotel.totalRooms, closures, dates[index]))
+  rejectRows(findImportAvailabilityErrors(input.rows, availableRoomsByRow))
   return commitImport({
     hotel,
     dryRun: input.dryRun,
@@ -77,7 +91,7 @@ export async function importDailyDataService(input: ImportDailyDataInput): Promi
       await lockDailyDataImport(tx, hotel.id)
       const existing = await tx.dailyData.count({ where: { hotelId: hotel.id, date: { in: dates } } })
       for (const [index, row] of input.rows.entries()) {
-        const availableRooms = row.availableRooms ?? sellableRooms(hotel.totalRooms, closures, dates[index])
+        const availableRooms = availableRoomsByRow[index]
         const values = {
           soldRooms: row.soldRooms,
           totalRevenue: row.totalRevenue,
