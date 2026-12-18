@@ -11,6 +11,14 @@ import { evaluateAlertsService } from './alertRulesService.js'
 import { createAgentClient } from './externalSignals/agent/collect.js'
 import { generateAiCommentsForHotel } from './aiComments/generate.js'
 import { generateAnalysisInsightsForHotel } from './aiComments/analysis.js'
+import { logger } from '../utils/logger.js'
+
+/** DB には入力を含み得るエラー本文を残さず、原因はサーバーログへ同じ照会IDで残す */
+export function captureRecomputeFailureMessage(error: unknown, context: { captureId: string; hotelId: string }): string {
+  const reference = randomUUID()
+  logger.error({ err: error, captureId: context.captureId, hotelId: context.hotelId, reference }, '受信後の再計算に失敗しました')
+  return `再計算に失敗しました。照会ID: ${reference}`
+}
 
 // A durable queue on the committed capture. Crashed workers can be reclaimed after the lease.
 export async function processCaptureRecomputations() {
@@ -37,10 +45,11 @@ export async function processCaptureRecomputations() {
       await recordIntegrationRunService({ tenantId: capture.tenantId, hotelId: capture.hotelId, integrationKeyId: null, kind: 'recompute', status: 'SUCCEEDED', message: '受信後の予測・着地・集計の再計算が完了しました' })
       await prisma.reservationCapture.updateMany({ where: { id: capture.id, recomputeLease: lease }, data: { recomputeStatus: 'SUCCEEDED', recomputeError: null } })
       results.push({ captureId: capture.id, hotelId: capture.hotelId, ok: true })
-    } catch {
+    } catch (error) {
       await recordIntegrationRunService({ tenantId: capture.tenantId, hotelId: capture.hotelId, integrationKeyId: null, kind: 'recompute', status: 'FAILED', message: '受信後の再計算に失敗しました。次のジョブで再試行します' }).catch(() => undefined)
-      // Only an opaque reference is retained; provider/DB errors can contain sensitive inputs.
-      await prisma.reservationCapture.updateMany({ where: { id: capture.id, recomputeLease: lease }, data: { recomputeStatus: 'FAILED', recomputeError: `再計算に失敗しました。照会ID: ${randomUUID()}` } })
+      // 照会IDだけをDBへ残し、入力を含み得る本文は残さない。詳細は同じ照会IDのサーバーログで調べる
+      const recomputeError = captureRecomputeFailureMessage(error, { captureId: capture.id, hotelId: capture.hotelId })
+      await prisma.reservationCapture.updateMany({ where: { id: capture.id, recomputeLease: lease }, data: { recomputeStatus: 'FAILED', recomputeError } })
       results.push({ captureId: capture.id, hotelId: capture.hotelId, ok: false })
     }
   }
