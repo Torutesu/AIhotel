@@ -83,82 +83,129 @@ interface LogMeta {
   [key: string]: unknown
 }
 
-export const logger = {
-  /**
-   * 致命的なエラーをログ出力
-   */
-  fatal: (meta: LogMeta | string, message?: string) => {
-    if (typeof meta === 'string') {
-      pinoLogger.fatal(meta)
-    } else {
-      pinoLogger.fatal(meta, message)
-    }
-  },
+const REDACTED = '[REDACTED]'
+const EXACT_SENSITIVE_KEYS = new Set([
+  'password',
+  'token',
+  'secret',
+  'apikey',
+  'integrationkey',
+  'authorization',
+  'cookie',
+  'set-cookie',
+  'otpauthuri',
+  'recoverycode',
+  'recoverycodes',
+])
+const SENSITIVE_KEY_WORDS = new Set(['password', 'token', 'secret', 'authorization', 'cookie', 'otpauth'])
+// 値ではなく状態を表す項目までは隠さない（監査・障害調査に必要）
+const NON_SECRET_KEYS = new Set([
+  'passwordchangedat',
+  'passwordexpireson',
+  'passworddaysleft',
+  'integrationkeyid',
+  'apikeyid',
+])
 
-  /**
-   * エラーをログ出力
-   */
-  error: (meta: LogMeta | string | Error, message?: string) => {
-    if (typeof meta === 'string') {
-      pinoLogger.error(meta)
-    } else if (meta instanceof Error) {
-      pinoLogger.error({ err: meta }, message || meta.message)
-    } else {
-      pinoLogger.error(meta, message)
-    }
-  },
-
-  /**
-   * 警告をログ出力
-   */
-  warn: (meta: LogMeta | string, message?: string) => {
-    if (typeof meta === 'string') {
-      pinoLogger.warn(meta)
-    } else {
-      pinoLogger.warn(meta, message)
-    }
-  },
-
-  /**
-   * 情報をログ出力
-   */
-  info: (meta: LogMeta | string, message?: string) => {
-    if (typeof meta === 'string') {
-      pinoLogger.info(meta)
-    } else {
-      pinoLogger.info(meta, message)
-    }
-  },
-
-  /**
-   * デバッグ情報をログ出力
-   */
-  debug: (meta: LogMeta | string, message?: string) => {
-    if (typeof meta === 'string') {
-      pinoLogger.debug(meta)
-    } else {
-      pinoLogger.debug(meta, message)
-    }
-  },
-
-  /**
-   * トレース情報をログ出力
-   */
-  trace: (meta: LogMeta | string, message?: string) => {
-    if (typeof meta === 'string') {
-      pinoLogger.trace(meta)
-    } else {
-      pinoLogger.trace(meta, message)
-    }
-  },
-
-  /**
-   * 子ロガーを作成
-   */
-  child: (bindings: pino.Bindings) => {
-    return pinoLogger.child(bindings)
-  },
+/** パスワード・トークン・鍵を持ちそうな項目名か。camelCase と区切り文字の両方を見る */
+export function isSensitiveLogKey(key: string): boolean {
+  const normalized = key.toLowerCase()
+  if (NON_SECRET_KEYS.has(normalized)) return false
+  if (EXACT_SENSITIVE_KEYS.has(normalized)) return true
+  const words = key
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+  return words.some((word) => SENSITIVE_KEY_WORDS.has(word))
 }
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== 'object' || value === null) return false
+  const prototype = Object.getPrototypeOf(value)
+  return prototype === Object.prototype || prototype === null
+}
+
+/**
+ * ログへ渡すオブジェクトの機微な項目を再帰的に隠す。
+ * pino の redact は決まった深さのパス指定なので、配列の中や任意の深さに入った値まではカバーできない。
+ * Error・Date・Express の req/res のようなクラス由来のオブジェクトはシリアライザに任せ、そのまま返す。
+ */
+export function sanitizeLogValue(value: unknown, seen = new WeakSet<object>()): unknown {
+  if (Array.isArray(value)) {
+    if (seen.has(value)) return '[Circular]'
+    seen.add(value)
+    const result = value.map((item) => sanitizeLogValue(item, seen))
+    seen.delete(value)
+    return result
+  }
+  if (!isPlainObject(value)) return value
+  if (seen.has(value)) return '[Circular]'
+  seen.add(value)
+  const result = Object.fromEntries(
+    Object.entries(value).map(([key, item]) => [
+      key,
+      isSensitiveLogKey(key) ? REDACTED : sanitizeLogValue(item, seen),
+    ])
+  )
+  seen.delete(value)
+  return result
+}
+
+function sanitizeLogMeta(meta: LogMeta): LogMeta {
+  return sanitizeLogValue(meta) as LogMeta
+}
+
+interface SafeLogger {
+  fatal(meta: LogMeta | string, message?: string): void
+  error(meta: LogMeta | string | Error, message?: string): void
+  warn(meta: LogMeta | string, message?: string): void
+  info(meta: LogMeta | string, message?: string): void
+  debug(meta: LogMeta | string, message?: string): void
+  trace(meta: LogMeta | string, message?: string): void
+  child(bindings: pino.Bindings): SafeLogger
+}
+
+type LogLevel = 'fatal' | 'error' | 'warn' | 'info' | 'debug' | 'trace'
+
+function writeLog(instance: pino.Logger, level: LogLevel, meta: LogMeta | string | Error, message?: string): void {
+  if (typeof meta === 'string') {
+    if (level === 'fatal') instance.fatal(meta)
+    else if (level === 'error') instance.error(meta)
+    else if (level === 'warn') instance.warn(meta)
+    else if (level === 'info') instance.info(meta)
+    else if (level === 'debug') instance.debug(meta)
+    else instance.trace(meta)
+    return
+  }
+
+  if (level === 'error' && meta instanceof Error) {
+    instance.error({ err: meta }, message || meta.message)
+    return
+  }
+
+  const sanitized = sanitizeLogMeta(meta as LogMeta)
+  if (level === 'fatal') instance.fatal(sanitized, message)
+  else if (level === 'error') instance.error(sanitized, message)
+  else if (level === 'warn') instance.warn(sanitized, message)
+  else if (level === 'info') instance.info(sanitized, message)
+  else if (level === 'debug') instance.debug(sanitized, message)
+  else instance.trace(sanitized, message)
+}
+
+/** child 経由でも再帰マスクを外れないよう、pino の各レベルを同じルールで包む */
+function createSafeLogger(instance: pino.Logger): SafeLogger {
+  return {
+    fatal: (meta, message) => writeLog(instance, 'fatal', meta, message),
+    error: (meta, message) => writeLog(instance, 'error', meta, message),
+    warn: (meta, message) => writeLog(instance, 'warn', meta, message),
+    info: (meta, message) => writeLog(instance, 'info', meta, message),
+    debug: (meta, message) => writeLog(instance, 'debug', meta, message),
+    trace: (meta, message) => writeLog(instance, 'trace', meta, message),
+    child: (bindings) => createSafeLogger(instance.child(sanitizeLogValue(bindings) as pino.Bindings)),
+  }
+}
+
+export const logger = createSafeLogger(pinoLogger)
 
 // ミドルウェアが必要とする最小限の構造だけを型で表す（C-11）。
 // express の型に依存しないことで、ロガーを他の実行環境へ持ち出しやすくしている。
