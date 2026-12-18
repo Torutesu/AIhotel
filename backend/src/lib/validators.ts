@@ -1652,7 +1652,7 @@ export const reservationCaptureChunkSchema = z.object({
   stayTo: importDateSchema,
   expectedChunks: z.number().int().min(1).max(24),
   chunkIndex: z.number().int().min(0).max(23),
-  rows: z.array(importReservationsSchema.shape.rows.element.strict()).max(10000),
+  rows: z.array(reservationImportRowSchema).max(10000),
 }).refine((d) => d.chunkIndex < d.expectedChunks, { path: ['chunkIndex'], message: '分割番号が範囲外です' })
   .refine((d) => d.stayFrom <= d.stayTo && (Date.parse(d.stayTo) - Date.parse(d.stayFrom)) / 86_400_000 <= 400, { path: ['stayTo'], message: '対象期間は400日以内にしてください' })
 export type ReservationCaptureChunkInput = z.infer<typeof reservationCaptureChunkSchema>

@@ -60,6 +60,39 @@ describeIntegration('受信の記録と通知（#141・#144）', () => {
       where: { hotelId, ruleKey: { startsWith: ruleKeyPrefix }, status: { in: ['OPEN', 'ACKNOWLEDGED'] } },
     })
 
+  async function expectWaitsForIntegrationAlertLock<T>(hotelId: string, start: () => Promise<T>): Promise<T> {
+    let releaseLock!: () => void
+    const release = new Promise<void>((resolve) => {
+      releaseLock = resolve
+    })
+    let signalLocked!: () => void
+    const locked = new Promise<void>((resolve) => {
+      signalLocked = resolve
+    })
+    const lockTx = prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('integration-alert-write'), hashtext(${hotelId}))`
+      signalLocked()
+      await release
+    })
+    await locked
+
+    let completed = false
+    const running = start().then((result) => {
+      completed = true
+      return result
+    })
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 150))
+      expect(completed).toBe(false)
+    } finally {
+      releaseLock()
+      await lockTx
+    }
+    const result = await running
+    expect(completed).toBe(true)
+    return result
+  }
+
   beforeAll(async () => {
     app = (await import('../app.js')).app as unknown as Express
     prisma = new PrismaClient()
@@ -146,6 +179,42 @@ describeIntegration('受信の記録と通知（#141・#144）', () => {
       // ほかのテストの件数に響かないよう片付ける
       await prisma.integrationRun.deleteMany({ where: { id: runs[0].id } })
       await prisma.alert.deleteMany({ where: { hotelId: HOTEL_REPORT, ruleKey: { startsWith: 'INTEGRATION_FAILED:reservations' } } })
+    })
+
+    it('同じ ruleKey のアラートを同時に開いても1件だけになる', async () => {
+      const { openIntegrationAlert } = await import('../services/integrationRunService.js')
+      const ruleKey = `INTEGRATION_RACE_TEST:${Date.now()}`
+      const results = await Promise.all(
+        Array.from({ length: 12 }, () =>
+          openIntegrationAlert({ id: HOTEL_REPORT, tenantId: TENANT }, ruleKey, 'YELLOW', '同時の失敗', '同時に届いた失敗')
+        )
+      )
+      expect(results.filter(Boolean)).toHaveLength(1)
+      expect(
+        await prisma.alert.count({
+          where: { hotelId: HOTEL_REPORT, ruleKey, status: { in: ['OPEN', 'ACKNOWLEDGED'] } },
+        })
+      ).toBe(1)
+    })
+
+    it('受信の記録はアラート開閉と同じ鍵で直列化される', async () => {
+      const { recordIntegrationRunService } = await import('../services/integrationRunService.js')
+      const result = await expectWaitsForIntegrationAlertLock(HOTEL_REPORT, () =>
+        recordIntegrationRunService({
+          tenantId: TENANT,
+          hotelId: HOTEL_REPORT,
+          integrationKeyId: keys[HOTEL_REPORT].id,
+          kind: 'competitor-prices',
+          status: 'SUCCEEDED',
+        })
+      )
+      expect(result.failedResolved).toBe(0)
+      await prisma.integrationRun.deleteMany({ where: { id: result.id } })
+    })
+
+    it('届いていないかの監視は受信の記録と同じ鍵で直列化される', async () => {
+      const { checkStaleIntegrationsService } = await import('../services/integrationRunService.js')
+      await expectWaitsForIntegrationAlertLock(HOTEL_STALE, () => checkStaleIntegrationsService())
     })
 
     it('失敗のアラートは同じ種類が成功したら解決し、そのあとの失敗はまたアラートになる', async () => {

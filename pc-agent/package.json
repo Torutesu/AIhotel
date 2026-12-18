@@ -2,7 +2,7 @@
   "name": "@hotel-revenue-system/pc-agent",
   "version": "0.1.0",
   "private": true,
-  "description": "取得 PC の送信プログラム（TAP の CSV を当社形式に直し、連携キーの受け口へ送る — はいむるぶし導入計画 P0-6）",
+  "description": "DGAP（Data Gatherer APp）PMS・CMデータ自動取得アプリ（TAP の CSV を当社形式に直し、連携キーの受け口へ送る — はいむるぶし導入計画 P0-6）",
   "type": "module",
   "bin": { "revst-agent": "./revst-agent.mjs" },
   "engines": { "node": ">=20" },
