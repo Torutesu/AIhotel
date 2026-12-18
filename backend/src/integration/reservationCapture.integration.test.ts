@@ -132,6 +132,37 @@ suite('毎日の予約取得: 履歴・最新値・計算・UIの施設分離 (T
     expect(await db.aiPriceRecommendation.count({ where: { hotelId: A } })).toBeGreaterThan(0)
     expect(await db.aiPriceRecommendation.count({ where: { hotelId: C } })).toBe(0)
   })
+  it('同じ施設に滞留した受信後の再計算は1回に束ねる', async () => {
+    const hotelId = 'capture-recompute-batch-hotel'
+    await db.hotel.create({ data: { id: hotelId, tenantId: A, name: hotelId, totalRooms: 50 } })
+    await db.roomType.create({ data: { tenantId: A, hotelId, code: 'TWN', name: 'ツイン', capacity: 2, count: 50 } })
+    try {
+      const baseTime = Date.now() - 3_600_000
+      await db.reservationCapture.createMany({
+        data: [0, 1, 2].map((index) => ({
+          tenantId: A,
+          hotelId,
+          runId: `backlog-${index}`,
+          capturedAt: new Date(baseTime + index * 60_000),
+          stayFrom: today,
+          stayTo: stay,
+          expectedChunks: 1,
+          status: 'APPLIED',
+          committedAt: new Date(baseTime + index * 60_000),
+          recomputeStatus: 'PENDING',
+        })),
+      })
+
+      const jobs = await processCaptureRecomputations()
+      const mine = jobs.filter((job) => job.hotelId === hotelId)
+      expect(mine).toHaveLength(1)
+      expect(mine[0]).toMatchObject({ ok: true, captures: 3 })
+      expect(await db.reservationCapture.count({ where: { hotelId, recomputeStatus: 'SUCCEEDED' } })).toBe(3)
+      expect(await db.integrationRun.count({ where: { hotelId, kind: 'recompute', status: 'SUCCEEDED' } })).toBe(1)
+    } finally {
+      await db.hotel.deleteMany({ where: { id: hotelId } })
+    }
+  })
   it('不正な後半の行で確定全体が失敗し、最新値を一部だけ変えない', async () => {
     const bad = capture('bad', [r(5)])
     expect((await post(base, { ...bad, expectedChunks: 2 })).status).toBe(200)
