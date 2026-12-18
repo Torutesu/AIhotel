@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest'
+import bcrypt from 'bcryptjs'
 import jwt from 'jsonwebtoken'
 import {
   hashPassword,
@@ -36,6 +37,20 @@ describe('hashPassword / verifyPassword', () => {
   it('誤ったパスワードは検証に失敗する', async () => {
     const hashed = await hashPassword('SuperSecret1')
     await expect(verifyPassword('WrongPassword', hashed)).resolves.toBe(false)
+  })
+
+  it('72バイトを超えるパスワードも末尾まで区別する', async () => {
+    const prefix = `${'a'.repeat(69)}A1!`
+    expect(Buffer.byteLength(prefix, 'utf8')).toBe(72)
+    const hashed = await hashPassword(`${prefix}x`)
+    await expect(verifyPassword(`${prefix}x`, hashed)).resolves.toBe(true)
+    await expect(verifyPassword(`${prefix}y`, hashed)).resolves.toBe(false)
+  })
+
+  it('既存の素のbcryptハッシュは従来どおり検証する', async () => {
+    const legacy = await bcrypt.hash('SuperSecret1', 4)
+    await expect(verifyPassword('SuperSecret1', legacy)).resolves.toBe(true)
+    await expect(verifyPassword('WrongPassword1', legacy)).resolves.toBe(false)
   })
 })
 
