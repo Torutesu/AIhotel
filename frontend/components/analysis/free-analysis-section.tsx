@@ -2,7 +2,7 @@
 
 // フリー分析（U-15 で analysis-tab.tsx から分割。D-13 で予約明細の実データに — GET /analysis/free）。
 // 分析軸（1〜2つ）と集計項目を選ぶと、対象月の泊を集計して、単一軸はグラフ＋表、クロスは表で出す。
-// 軸はチャネル・予約期間・利用人数・曜日・日付（日付は軸1だけ）。部屋タイプと顧客セグメントは予約明細に無いので出さない。
+// 軸はチャネル・予約期間・利用人数・部屋タイプ・個人/団体・曜日・日付（日付は軸1だけ）。
 
 import { KPI_EMPTY } from "@shared/pricing"
 import { useState } from "react"
@@ -25,6 +25,8 @@ export const FREE_AXIS_LABELS: Record<FreeAnalysisAxis, string> = {
   channel: "チャネル",
   booking: "予約期間",
   guests: "利用人数",
+  roomType: "部屋タイプ",
+  segment: "個人・団体",
   dayofweek: "曜日",
   date: "日付",
 }
@@ -83,7 +85,7 @@ export function FreeAnalysisSection(props: AnalysisSectionProps = {}) {
       <CardHeader className="pb-3">
         <CardTitle className="text-base font-medium">フリー分析（{monthLabel(year, month)}）</CardTitle>
         <p className="mt-1 text-xs text-muted-foreground">
-          分析軸と集計項目を選んで、対象月の泊を自由に集計します（予約明細から。取消は数えません）。部屋タイプ・顧客セグメントの軸は予約明細にその列が入ってから使えます。
+          分析軸と集計項目を選んで、対象月の泊を自由に集計します（予約明細から。取消は数えません）。
         </p>
       </CardHeader>
       <CardContent className="space-y-4 pt-0">

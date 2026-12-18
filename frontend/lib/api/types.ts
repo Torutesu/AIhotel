@@ -1173,7 +1173,7 @@ export interface MonthCurve {
 }
 
 /** フリー分析（GET /analysis/free — 予約明細から。D-13） */
-export type FreeAnalysisAxis = "channel" | "booking" | "guests" | "dayofweek" | "date"
+export type FreeAnalysisAxis = "channel" | "booking" | "guests" | "roomType" | "segment" | "dayofweek" | "date"
 export type FreeAnalysisMetric = "rooms" | "occupancy" | "adr" | "revpar" | "revenue" | "bookings"
 export interface FreeAnalysis {
   year: number

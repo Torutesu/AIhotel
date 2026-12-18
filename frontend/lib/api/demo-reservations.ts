@@ -68,6 +68,8 @@ const DEMO_AXIS_VALUES: Record<FreeAnalysisAxis, string[]> = {
   channel: ["公式サイト", "楽天トラベル", "じゃらん", "一休.com", "その他"],
   booking: ["当日", "1-3日前", "4-7日前", "8-14日前", "15-30日前", "31-60日前", "61-90日前"],
   guests: ["1名", "2名", "3名", "4名以上"],
+  roomType: ["スタンダードツイン", "モデレートダブル", "デラックスツイン", "部屋タイプ不明"],
+  segment: ["個人", "団体"],
   dayofweek: ["月", "火", "水", "木", "金", "土", "日"],
   date: Array.from({ length: 14 }, (_, i) => `2026-12-${String(i + 1).padStart(2, "0")}`),
 }

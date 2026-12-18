@@ -1205,14 +1205,14 @@ export const monthQuerySchema = z.object({
 })
 
 // フリー分析（GET /analysis/free — 予約明細から。D-13）。日付は軸1だけ（クロスすると表が大きくなりすぎる）
-export const FREE_ANALYSIS_AXES = ['channel', 'booking', 'guests', 'dayofweek', 'date'] as const
+export const FREE_ANALYSIS_AXES = ['channel', 'booking', 'guests', 'roomType', 'segment', 'dayofweek', 'date'] as const
 export const FREE_ANALYSIS_METRICS = ['rooms', 'occupancy', 'adr', 'revpar', 'revenue', 'bookings'] as const
 export const segmentCurvesQuerySchema = monthQuerySchema.extend({ by: z.enum(['channel', 'roomType']) })
 export type SegmentCurvesQuery = z.infer<typeof segmentCurvesQuerySchema>
 export const freeAnalysisQuerySchema = monthQuerySchema
   .extend({
     axis1: z.enum(FREE_ANALYSIS_AXES),
-    axis2: z.enum(FREE_ANALYSIS_AXES.filter((a) => a !== 'date') as ['channel', 'booking', 'guests', 'dayofweek']).optional(),
+    axis2: z.enum(FREE_ANALYSIS_AXES.filter((a) => a !== 'date') as ['channel', 'booking', 'guests', 'roomType', 'segment', 'dayofweek']).optional(),
     metric: z.enum(FREE_ANALYSIS_METRICS),
   })
   .refine((q) => q.axis1 !== q.axis2, { message: '分析軸1と分析軸2は別のものを選んでください', path: ['axis2'] })

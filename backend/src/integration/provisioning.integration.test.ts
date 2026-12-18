@@ -272,7 +272,16 @@ describeIntegration('新しいテナントの立ち上げと、開業直後の�
 
     // 明細も保存し、同じ範囲を取り込み直すと入れ替わる（二重にならない）
     expect(await prisma.reservation.count({ where: { hotelId } })).toBe(2)
-    expect((await post({ stayFrom: iso(stay), stayTo: iso(addUtcDays(stay, 1)), rows: [{ ...rows[0], guests: 6, revenue: 120_000 }] })).status).toBe(200)
+    const { tenantId } = await hotelTenant()
+    const standardType = await prisma.roomType.create({ data: { tenantId, hotelId, name: 'スタンダード', code: 'STD', capacity: 2, count: 10, sortOrder: 1 } })
+    const largeType = await prisma.roomType.create({ data: { tenantId, hotelId, name: 'ラージ', code: 'LRG', capacity: 2, count: 110, sortOrder: 2 } })
+    const retiredType = await prisma.roomType.create({ data: { tenantId, hotelId, name: '退役タイプ', code: 'RET', capacity: 2, count: 50, sortOrder: 3, isActive: false } })
+    const reimport = await post({
+      stayFrom: iso(stay),
+      stayTo: iso(addUtcDays(stay, 1)),
+      rows: [{ ...rows[0], guests: 6, revenue: 120_000, roomTypeCode: 'std', segment: 'GROUP' }],
+    })
+    expect(reimport.status, JSON.stringify(reimport.body)).toBe(200)
     expect(await prisma.reservation.count({ where: { hotelId } })).toBe(1)
 
     // 予約動向・利用人数別の集計
@@ -305,6 +314,63 @@ describeIntegration('新しいテナントの立ち上げと、開業直後の�
       .set('Authorization', `Bearer ${tokens.newAdmin}`)
     expect(free.status, JSON.stringify(free.body)).toBe(200)
     expect(free.body.data.rows).toContainEqual({ axis1: '2名', axis2: null, value: expect.any(Number) })
+    const freeRoomType = await request(app)
+      .get(`/api/v1/analysis/free?hotelId=${hotelId}&year=${y}&month=${m}&axis1=roomType&metric=rooms`)
+      .set('Authorization', `Bearer ${tokens.newAdmin}`)
+    expect(freeRoomType.status, JSON.stringify(freeRoomType.body)).toBe(200)
+    expect(freeRoomType.body.data.rows).toContainEqual({ axis1: 'スタンダード（STD）', axis2: null, value: expect.any(Number) })
+    const freeRoomTypeOccupancy = await request(app)
+      .get(`/api/v1/analysis/free?hotelId=${hotelId}&year=${y}&month=${m}&axis1=roomType&metric=occupancy`)
+      .set('Authorization', `Bearer ${tokens.newAdmin}`)
+    expect(freeRoomTypeOccupancy.status, JSON.stringify(freeRoomTypeOccupancy.body)).toBe(200)
+    const monthStart = new Date(Date.UTC(y, m - 1, 1))
+    const monthEnd = new Date(Date.UTC(y, m, 1))
+    const monthDays = (monthEnd.getTime() - monthStart.getTime()) / 86_400_000
+    let roomNights = 0
+    for (let n = 0; n < 2; n++) {
+      const day = addUtcDays(stay, n)
+      if (day >= monthStart && day < monthEnd) roomNights += 3
+    }
+    const expectedOccupancy = Math.round((roomNights / (10 * monthDays)) * 1000) / 10
+    expect(freeRoomTypeOccupancy.body.data.rows).toContainEqual({ axis1: 'スタンダード（STD）', axis2: null, value: expectedOccupancy })
+
+    // 実績の販売可能室数がホテル全体の値しか無くても、タイプ別の停止はそのタイプだけの分母にする
+    await prisma.roomClosure.create({
+      data: { tenantId, hotelId, roomTypeId: standardType.id, kind: 'OUT_OF_ORDER', startDate: stay, endDate: stay, rooms: 5 },
+    })
+    await prisma.dailyData.create({ data: { tenantId, hotelId, date: stay, soldRooms: 0, totalRevenue: 0, availableRooms: 115 } })
+    await prisma.reservation.create({
+      data: { tenantId, hotelId, bookedDate: addUtcDays(stay, -60), checkInDate: stay, nights: 1, rooms: 55, roomTypeCode: 'LRG', roomTypeId: largeType.id },
+    })
+    await prisma.reservation.create({
+      data: { tenantId, hotelId, bookedDate: addUtcDays(stay, -60), checkInDate: stay, nights: 1, rooms: 25, roomTypeCode: 'RET', roomTypeId: retiredType.id },
+    })
+    const freeRoomTypeByDate = await request(app)
+      .get(`/api/v1/analysis/free?hotelId=${hotelId}&year=${y}&month=${m}&axis1=date&axis2=roomType&metric=occupancy`)
+      .set('Authorization', `Bearer ${tokens.newAdmin}`)
+    expect(freeRoomTypeByDate.status, JSON.stringify(freeRoomTypeByDate.body)).toBe(200)
+    expect(freeRoomTypeByDate.body.data.rows).toContainEqual({ axis1: iso(stay), axis2: 'スタンダード（STD）', value: 60 })
+    // 停止込みの実績115室なら、STD 5室・LRG 110室がそのまま分母になる（55 / 110 = 50%）
+    expect(freeRoomTypeByDate.body.data.rows).toContainEqual({ axis1: iso(stay), axis2: 'ラージ（LRG）', value: 50 })
+    // 退役したタイプの在籍時の室数は分からないので、分母を推測して稼働率を出さない
+    expect(freeRoomTypeByDate.body.data.rows).toContainEqual({ axis1: iso(stay), axis2: '退役タイプ（RET）', value: null })
+
+    // 退役したタイプの停止が絡む日は、残ったタイプへその停止を波及させず分母不明にする
+    await prisma.roomClosure.create({
+      data: { tenantId, hotelId, roomTypeId: retiredType.id, kind: 'OUT_OF_ORDER', startDate: stay, endDate: stay, rooms: 5 },
+    })
+    const freeWithRetiredClosure = await request(app)
+      .get(`/api/v1/analysis/free?hotelId=${hotelId}&year=${y}&month=${m}&axis1=date&axis2=roomType&metric=occupancy`)
+      .set('Authorization', `Bearer ${tokens.newAdmin}`)
+    expect(freeWithRetiredClosure.status, JSON.stringify(freeWithRetiredClosure.body)).toBe(200)
+    expect(freeWithRetiredClosure.body.data.rows).toContainEqual({ axis1: iso(stay), axis2: 'スタンダード（STD）', value: null })
+    expect(freeWithRetiredClosure.body.data.rows).toContainEqual({ axis1: iso(stay), axis2: 'ラージ（LRG）', value: null })
+
+    const freeSegment = await request(app)
+      .get(`/api/v1/analysis/free?hotelId=${hotelId}&year=${y}&month=${m}&axis1=segment&metric=rooms`)
+      .set('Authorization', `Bearer ${tokens.newAdmin}`)
+    expect(freeSegment.status, JSON.stringify(freeSegment.body)).toBe(200)
+    expect(freeSegment.body.data.rows).toContainEqual({ axis1: '団体', axis2: null, value: expect.any(Number) })
     const sameAxis = await request(app)
       .get(`/api/v1/analysis/free?hotelId=${hotelId}&year=${y}&month=${m}&axis1=guests&axis2=guests&metric=rooms`)
       .set('Authorization', `Bearer ${tokens.newAdmin}`)
