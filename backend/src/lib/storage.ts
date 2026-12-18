@@ -34,6 +34,24 @@ export interface StorageAdapter {
 class LocalDiskStorage implements StorageAdapter {
   constructor(private readonly baseDir: string) {}
 
+  // レポート程度の書き込みはすぐ終わる。進行中のものを消さないよう、1日止まっているものだけを掃除する
+  private static readonly temporaryRetentionMs = 24 * 3600_000
+
+  private async pruneTemporaryFiles(temporaryDir: string): Promise<void> {
+    const entries = await fs.readdir(temporaryDir, { withFileTypes: true }).catch(() => [])
+    const cutoff = Date.now() - LocalDiskStorage.temporaryRetentionMs
+    await Promise.all(entries.map(async (entry) => {
+      if (!entry.isFile()) return
+      const filePath = path.join(temporaryDir, entry.name)
+      try {
+        const info = await fs.stat(filePath)
+        if (info.mtimeMs < cutoff) await fs.rm(filePath, { force: true })
+      } catch {
+        // 掃除は保存本体を止めない
+      }
+    }))
+  }
+
   private resolveKeyPath(key: string): string {
     // パストラバーサル対策: 論理キーが baseDir の外に出ないことを保証する
     const resolved = path.resolve(this.baseDir, key)
@@ -52,6 +70,7 @@ class LocalDiskStorage implements StorageAdapter {
     // 同じファイルシステムの中で rename する
     const temporaryDir = path.join(path.resolve(this.baseDir), '.tmp')
     await fs.mkdir(temporaryDir, { recursive: true })
+    await this.pruneTemporaryFiles(temporaryDir)
     const temporaryPath = path.join(temporaryDir, `${process.pid}.${randomUUID()}`)
     try {
       await fs.writeFile(temporaryPath, data)
