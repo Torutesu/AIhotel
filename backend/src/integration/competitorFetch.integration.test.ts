@@ -189,6 +189,138 @@ describeIntegration('競合価格の定期取得（#9 段階B）', () => {
     expect(await prisma.competitorRateObservation.count({ where: { competitorId: competitorA } })).toBe(before)
   })
 
+  it('同じ取得元の取得が動いている間は2件目を始めない', async () => {
+    await prisma.competitor.updateMany({ where: { id: competitorA }, data: { otaUrls: { rakuten: 'https://example.com/a-race' } } })
+    await prisma.competitorFetchRun.deleteMany({ where: { hotelId: HOTEL, source: 'rakuten' } })
+    let startFetching!: () => void
+    let finishFetching!: () => void
+    const started = new Promise<void>((resolve) => { startFetching = resolve })
+    const finish = new Promise<void>((resolve) => { finishFetching = resolve })
+    let calls = 0
+    const slow: CompetitorRateSource = {
+      key: 'rakuten',
+      fetch: async (_target, dates) => {
+        calls++
+        startFetching()
+        await finish
+        return [{ stayDate: dates[0], price1P: 15000, price2P: null, price3P: null, soldOut: false }]
+      },
+    }
+
+    const firstPromise = fetchCompetitorRatesForHotel(HOTEL, [slow])
+    await started
+    const second = await fetchCompetitorRatesForHotel(HOTEL, [slow])
+    expect(second[0]).toMatchObject({ status: 'skipped', observations: 0 })
+    expect(second[0].errorMessage).toContain('既に動いています')
+    expect(calls).toBe(1)
+    finishFetching()
+    const first = await firstPromise
+    expect(first[0]).toMatchObject({ status: 'succeeded', observations: 1 })
+    expect(await prisma.competitorFetchRun.count({ where: { hotelId: HOTEL, source: 'rakuten' } })).toBe(1)
+  })
+
+  it('running のまま古い取得は失敗に戻して再取得できる', async () => {
+    const now = new Date()
+    const stale = await prisma.competitorFetchRun.create({
+      data: {
+        tenantId: TENANT,
+        hotelId: HOTEL,
+        source: 'rakuten',
+        status: 'running',
+        startedAt: new Date(now.getTime() - 3 * 3_600_000),
+      },
+    })
+    const fast: CompetitorRateSource = {
+      key: 'rakuten',
+      fetch: async (_target, dates) => [{ stayDate: dates[0], price1P: 15000, price2P: null, price3P: null, soldOut: false }],
+    }
+    const [result] = await fetchCompetitorRatesForHotel(HOTEL, [fast], now)
+    expect(result).toMatchObject({ status: 'succeeded' })
+    const staleAfter = await prisma.competitorFetchRun.findUniqueOrThrow({ where: { id: stale.id } })
+    expect(staleAfter.status).toBe('failed')
+    expect(staleAfter.errorMessage).toContain('中断')
+    await prisma.competitorFetchRun.deleteMany({ where: { hotelId: HOTEL, source: 'rakuten' } })
+  })
+
+  it('保持期間を過ぎた実行記録だけを消し、観測値は runId を外して残す', async () => {
+    const now = new Date('2026-12-08T00:00:00Z')
+    const oldRun = await prisma.competitorFetchRun.create({
+      data: {
+        tenantId: TENANT,
+        hotelId: HOTEL,
+        source: 'purge-test',
+        status: 'succeeded',
+        startedAt: new Date(now.getTime() - 401 * 86_400_000),
+        finishedAt: new Date(now.getTime() - 401 * 86_400_000 + 1000),
+      },
+    })
+    const recentRun = await prisma.competitorFetchRun.create({
+      data: {
+        tenantId: TENANT,
+        hotelId: HOTEL,
+        source: 'purge-test',
+        status: 'succeeded',
+        startedAt: new Date(now.getTime() - 86_400_000),
+        finishedAt: new Date(now.getTime() - 86_400_000 + 1000),
+      },
+    })
+    const observation = await prisma.competitorRateObservation.create({
+      data: {
+        tenantId: TENANT,
+        competitorId: competitorA,
+        stayDate: today,
+        source: 'purge-test',
+        price1P: 12000,
+        observedAt: oldRun.startedAt,
+        runId: oldRun.id,
+      },
+    })
+
+    const { purgeOldCompetitorFetchRunsService } = await import('../services/competitorRates/fetchService.js')
+    const expiredBefore = await prisma.competitorFetchRun.count({
+      where: { startedAt: { lt: new Date(now.getTime() - 400 * 86_400_000) } },
+    })
+    await expect(purgeOldCompetitorFetchRunsService(now)).resolves.toEqual({ deleted: expiredBefore })
+    expect(await prisma.competitorFetchRun.findUnique({ where: { id: oldRun.id } })).toBeNull()
+    expect(await prisma.competitorFetchRun.findUnique({ where: { id: recentRun.id } })).not.toBeNull()
+    expect(await prisma.competitorRateObservation.findUniqueOrThrow({ where: { id: observation.id } })).toMatchObject({ runId: null })
+    await prisma.competitorRateObservation.deleteMany({ where: { id: observation.id } })
+    await prisma.competitorFetchRun.deleteMany({ where: { id: recentRun.id } })
+  })
+
+  it('保持期間を過ぎた観測値だけを消し、新しい観測値は残す', async () => {
+    const now = new Date('2026-12-08T00:00:00Z')
+    const oldObservation = await prisma.competitorRateObservation.create({
+      data: {
+        tenantId: TENANT,
+        competitorId: competitorA,
+        stayDate: today,
+        source: 'purge-test',
+        price1P: 12000,
+        observedAt: new Date(now.getTime() - 31 * 86_400_000),
+      },
+    })
+    const recentObservation = await prisma.competitorRateObservation.create({
+      data: {
+        tenantId: TENANT,
+        competitorId: competitorA,
+        stayDate: today,
+        source: 'purge-test',
+        price1P: 13000,
+        observedAt: new Date(now.getTime() - 86_400_000),
+      },
+    })
+
+    const { purgeOldCompetitorRateObservationsService } = await import('../services/competitorRates/fetchService.js')
+    const expiredBefore = await prisma.competitorRateObservation.count({
+      where: { observedAt: { lt: new Date(now.getTime() - 30 * 86_400_000) } },
+    })
+    await expect(purgeOldCompetitorRateObservationsService(now)).resolves.toEqual({ deleted: expiredBefore })
+    expect(await prisma.competitorRateObservation.findUnique({ where: { id: oldObservation.id } })).toBeNull()
+    expect(await prisma.competitorRateObservation.findUnique({ where: { id: recentObservation.id } })).not.toBeNull()
+    await prisma.competitorRateObservation.deleteMany({ where: { id: recentObservation.id } })
+  })
+
   // ジョブ全体（全ホテルが対象）は、他のテナントのデータに実行記録を作らないよう、取得元が空の場合だけを確かめる
   it('取得元が登録されていなければ何もしない', async () => {
     expect(await runCompetitorPricesJob([])).toEqual({ succeeded: 0, failed: 0 })

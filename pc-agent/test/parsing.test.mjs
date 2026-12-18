@@ -165,6 +165,7 @@ test('設定: 列の対応表の形の誤りを起動前に止める', () => {
   }
   const ok = validateConfig(
     {
+      expectedHotelId: 'test-hotel',
       apiBaseUrl: 'https://stg.example.com',
       datasets: [{
         ...base,

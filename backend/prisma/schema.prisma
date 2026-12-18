@@ -1117,7 +1117,8 @@ model CompetitorPriceData {
 }
 
 // 競合価格の観測値（#9 段階B）。取得元（OTA・公式サイト・CSV）ごとの生の値で、上書きせずに残す。
-// CompetitorPriceData（競合×宿泊日の代表値）はここから作り直す（最新の取得のうち48時間以内の値の、人数ごとの最安値）
+// CompetitorPriceData（競合×宿泊日の代表値）はここから作り直す（最新の取得のうち48時間以内の値の、人数ごとの最安値）。
+// 生の観測値は直近の代表値再構築と取得順の確認にだけ使うため、保持期間を過ぎたものは日次バッチで消す
 model CompetitorRateObservation {
   id           String              @id @default(cuid())
   tenantId     String
@@ -1139,6 +1140,10 @@ model CompetitorRateObservation {
 
   @@index([tenantId])
   @@index([competitorId, stayDate, source, observedAt])
+  // 実行記録の保持削除で runId を外すときに使う
+  @@index([runId])
+  // 観測値の保持削除で使う
+  @@index([observedAt])
 }
 
 // 競合価格の取得ジョブの実行記録（#9 段階B）。取得元ごとに1行。監視（連続失敗の検知）に使う
@@ -1160,6 +1165,8 @@ model CompetitorFetchRun {
 
   @@index([tenantId])
   @@index([hotelId, source, startedAt])
+  // 保持期間を過ぎた実行記録の削除で使う
+  @@index([startedAt])
 }
 
 // ======================================
