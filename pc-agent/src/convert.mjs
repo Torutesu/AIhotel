@@ -1,5 +1,5 @@
 // @ts-check
-import { parseDate } from './dates.mjs'
+import { parseDate, parseDateTime } from './dates.mjs'
 import { isPiiHeader } from './pii.mjs'
 
 /**
@@ -115,9 +115,9 @@ function coerce(value, def) {
       return d
     }
     case 'dateTime': {
-      const t = Date.parse(text.replace(/\//g, '-').replace(' ', 'T'))
-      if (Number.isNaN(t)) throw new Error('日時として読めません')
-      return new Date(t).toISOString()
+      const t = parseDateTime(text)
+      if (!t) throw new Error('日時として読めません')
+      return t
     }
     case 'int':
     case 'number': {
