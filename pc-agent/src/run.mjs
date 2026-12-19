@@ -269,6 +269,8 @@ export async function runAgent(config, deps) {
         failures.push(`ためたデータを読めないため暗号化したまま残しました（連携キーを変えた可能性 — ${file}）`)
         continue
       }
+      // 施設IDを書く前の版でためたデータには hotelId が無い。接続確認で鍵の施設を照合済みなので、再送時に付ける
+      if (entry.body.hotelId == null) entry.body.hotelId = config.expectedHotelId
       if (entry.body.hotelId !== config.expectedHotelId) {
         return { code: EXIT.FAILED, message: '未送信データの施設IDを照合できません。再送を停止しました' }
       }

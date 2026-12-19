@@ -174,6 +174,20 @@ test('分割取り込みの途中で切れたら送り終わった chunk もた�
   await rm(root, { recursive: true, force: true })
 })
 
+test('旧版の施設IDなし未送信データは、確認した施設IDを付けて再送する', async () => {
+  const { root, config } = await setup()
+  const outbox = createOutbox(join(config.stateDir, 'outbox'), 'rsk_test')
+  await outbox.put({ kind: 'daily-data', path: '/api/v1/integrations/imports/daily-data', body: { rows: [{ date: '2026-12-09' }] }, rowCount: 1, note: '', createdAt: '2026-12-09T00:00:00.000Z' })
+  const online = fakeServer()
+  const result = await runAgent({ ...config, datasets: [], businessDate: { type: 'none' } }, { api: online.api, outbox, logger: createLogger(join(root, 'logs'), { quiet: true }), now: NOW })
+  assert.equal(result.code, EXIT.OK, result.message)
+  const replay = online.calls.find((c) => c.path.endsWith('/imports/daily-data'))
+  assert.ok(replay)
+  assert.equal(replay.body.hotelId, config.expectedHotelId)
+  assert.equal((await outbox.list()).length, 0)
+  await rm(root, { recursive: true, force: true })
+})
+
 test('回線が切れたままでも、期限を過ぎた未送信データは消す', async () => {
   const { root, config } = await setup()
   const outbox = createOutbox(join(config.stateDir, 'outbox'), 'rsk_test')
