@@ -34,7 +34,7 @@ async function ensureCodeFree(db: SalesChannelDb, hotelId: string, code: string,
   }
 }
 
-async function lockSalesChannels(tx: Prisma.TransactionClient, hotelId: string): Promise<void> {
+export async function lockSalesChannels(tx: Prisma.TransactionClient, hotelId: string): Promise<void> {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('sales-channel-write'), hashtext(${hotelId}))`
 }
 
@@ -62,11 +62,24 @@ async function find(db: SalesChannelDb, id: string, hotelId: string) {
   return found
 }
 
+// 過去の実績と予約は文字列で紐づくため、利用中のキーの変更は移行手順が必要。
+async function requireUnusedKeys(tx: Prisma.TransactionClient, hotelId: string, keys: string[]) {
+  if (!keys.length) return
+  const channel = { in: keys, mode: 'insensitive' as const }
+  const used = await tx.otaChannelData.findFirst({ where: { hotelId, channel }, select: { id: true } })
+    ?? await tx.reservation.findFirst({ where: { hotelId, channel }, select: { id: true } })
+  if (used) throw new BadRequestError('実績または予約で使用中のチャネル識別子は変更できません')
+}
+
 export async function updateSalesChannelService(id: string, input: SalesChannelInput) {
   return prisma.$transaction(async (tx) => {
     // 作成・削除とも同じ鍵に載せ、確認した行やコードが書き込みまでに変わらないようにする
     await lockSalesChannels(tx, input.hotelId)
     const before = await find(tx, id, input.hotelId)
+    await requireUnusedKeys(tx, input.hotelId, [
+      ...(input.code !== before.code ? [before.code, before.name] : []),
+      ...(input.name !== before.name && before.name !== before.code ? [before.name] : []),
+    ])
     await ensureCodeFree(tx, input.hotelId, input.code, id)
     const after = await tx.salesChannel.update({ where: { id }, data: data(input), select: SELECT })
     return { before, after }

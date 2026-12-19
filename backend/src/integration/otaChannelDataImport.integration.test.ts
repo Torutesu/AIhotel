@@ -368,4 +368,22 @@ describeIntegration('チャネル別の日次実績の取り込み（R-4-4）', 
     const audit = await prisma.auditLog.findFirst({ where: { tenantId: TENANT_A, entity: 'OtaChannelData', entityId: HOTEL_A }, orderBy: { createdAt: 'desc' } })
     expect(audit?.newValue).toMatchObject({ import: 'ota-channel-data', via: 'integration-key' })
   })
+  it('既存実績の表示名とコードを二重に保存せず、使用中の識別子変更を止める', async () => {
+    const { updateSalesChannelService } = await import('../services/salesChannelService.js')
+    const date = '2026-07-15'
+    const hotelId = HOTEL_A
+    const existing = await prisma.otaChannelData.create({ data: { hotelId, tenantId: TENANT_A, channel: '楽天トラベル', date: new Date(date), roomsSold: 3 } })
+    try {
+      for (const dryRun of [true, false]) {
+        const res = await post(tokens.manager, {hotelId, dryRun, rows: [{date, channel: 'RAKUTEN', roomsSold: 4}]})
+        expect(res.status).toBe(400)
+      }
+      expect(await prisma.otaChannelData.count({where: {hotelId, date: new Date(date)}})).toBe(1)
+      const channel = await prisma.salesChannel.findFirstOrThrow({where: {hotelId, code: 'RAKUTEN'}})
+      await expect(updateSalesChannelService(channel.id, { hotelId, code: 'NEW', name: channel.name })).rejects.toThrow(/使用中/)
+    } finally {
+      await prisma.otaChannelData.delete({where: {id: existing.id}})
+    }
+  })
+
 })

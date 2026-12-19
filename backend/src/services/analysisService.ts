@@ -483,11 +483,11 @@ export async function getRoomTypeBreakdownService(hotelId: string, year: number,
       select: { id: true, name: true, code: true, count: true },
     }),
     prisma.dailyRoomData.findMany({
-      where: { dailyData: { hotelId, date: { gte: start, lt: end } } },
+      where: { roomType: { hotelId, isActive: true }, dailyData: { hotelId, date: { gte: start, lt: end } } },
       select: { dailyDataId: true, roomTypeId: true, soldRooms: true, revenue: true, dailyData: { select: { date: true } } },
     }),
     prisma.dailyRoomData.findMany({
-      where: { dailyData: { hotelId, date: { gte: lastYearRange.start, lt: lastYearRange.end } } },
+      where: { roomType: { hotelId, isActive: true }, dailyData: { hotelId, date: { gte: lastYearRange.start, lt: lastYearRange.end } } },
       select: { roomTypeId: true, soldRooms: true, revenue: true },
     }),
   ])

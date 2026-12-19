@@ -4,7 +4,7 @@ import { todayJst } from '../lib/date.js'
 import { commitImport, loadImportHotel, rejectRows, RowErrors, toDate, type ImportSummary, type RowError } from './imports/importKit.js'
 import type { ImportDailyDataInput, ImportDailyRoomDataInput, ImportOtaChannelDataInput } from '../lib/validators.js'
 import { loadRoomClosures, sellableRooms, type ClosureSpan } from './capacity.js'
-import { channelLookup } from './salesChannelService.js'
+import { channelLookup, lockSalesChannels } from './salesChannelService.js'
 import { NotFoundError } from '../middlewares/errorHandler.js'
 
 // 日次実績の取り込み（#82）。PMS 連携（Phase 4、#6 / #18）ができるまでのつなぎ。
@@ -472,6 +472,11 @@ function planOtaChannelImport(params: {
   }
 
   const lookup = channelLookup(masters)
+  const aliases = new Set<string>()
+  for (const existing of existingRows) {
+    const master = lookup(existing.channel)
+    if (master && master.code !== existing.channel) aliases.add(otaChannelKeyOf(existing.date, master.code))
+  }
   const errors = new RowErrors()
   inputRows.forEach((row, index) => {
     if (row.date > today) errors.add(index, 'date', `日付 ${row.date} は今日 ${today} より後です（実績は今日まで）`)
@@ -481,6 +486,10 @@ function planOtaChannelImport(params: {
       return
     }
     const date = toDate(row.date)
+    if (aliases.has(otaChannelKeyOf(date, master.code))) {
+      errors.add(index, 'channel', '同日・同チャネルの実績が別表記で登録されています。二重計上を防ぐため、既存データの照合が必要です')
+      return
+    }
     errors.duplicate(index, 'channel', `${row.date}:${master.code}`, `日付 ${row.date}・チャネル「${master.code}」`, 'date-channel')
     rows.push({ row, index, date, channel: master.code })
   })
@@ -600,6 +609,7 @@ export async function importOtaChannelDataService(input: ImportOtaChannelDataInp
     write: async (tx) => {
       // 検証で読んだマスタ・既存実績が書き込みまでに変わらないように、同じホテルの取り込みを直列化する
       await lockOtaChannelImport(tx, hotel.id)
+      await lockSalesChannels(tx, hotel.id)
       const lockedTotalRooms = await lockHotelCapacityRow(tx, hotel.id)
       const lockedPlan = await loadOtaChannelImportPlan(tx, { ...hotel, totalRooms: lockedTotalRooms }, input, today)
       rejectRows(lockedPlan.errors)

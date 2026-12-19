@@ -145,6 +145,8 @@ TAP に団体のブロックの画面が無ければ、画面（団体の一覧�
 | `washRate` | Wash 率の想定 | 任意 | 0〜1 | |
 | `status` | 仮・確定・取消 | 任意 | `tentative` / `confirmed` / `cancelled` | |
 
+`stayEndDate` は出発日なので宿泊日に含めない。1泊は到着日の翌日を送り、到着日と同じ日は0泊として拒否する。
+
 ## 7. 実行の報告 — `POST /api/v1/integrations/runs`（毎回）
 
 CSV ではなく PC のプログラムが作る。`status`（`SUCCEEDED` / `FAILED` / `ABORTED`）・`startedAt`・`finishedAt`・`message`（500文字まで。予約の中身や個人情報は入れない）。

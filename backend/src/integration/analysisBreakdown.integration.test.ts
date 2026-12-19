@@ -202,4 +202,19 @@ describeIntegration('分析の内訳 API（#88）', () => {
       expect((await get(path, tokens.b)).status).toBe(403)
     }
   })
+  it('廃止客室のみの実績では現役客室の予約を隠さない', async () => {
+    const scope = { tenantId: TENANT_A, hotelId: HOTEL_A }
+    const active = await prisma.roomType.findFirstOrThrow({where: {...scope, code: 'TWN'}})
+    const retired = await prisma.roomType.create({data: {...scope, code: 'OLD', name: '過去客室', isActive: false, count: 1, capacity: 1}})
+    const date = new Date('2026-06-02')
+    const day = await prisma.dailyData.create({data: {...scope, date, soldRooms: 1}})
+    await prisma.dailyRoomData.create({data: {tenantId: TENANT_A, roomTypeId: retired.id, dailyDataId: day.id, soldRooms: 1}})
+    await prisma.reservation.create({data: {...scope, checkInDate: date, bookedDate: date, nights: 1, rooms: 3, roomTypeId: active.id, roomTypeCode: active.code}})
+    const res = await request(app).get('/api/v1/analysis/room-types')
+      .query({hotelId: HOTEL_A, year: 2026, month: 6}).set('Authorization', `Bearer ${tokens.op}`)
+    expect(res.status).toBe(200)
+    expect(res.body.data.source).toBe('reservations')
+    expect(res.body.data.roomTypes).toContainEqual(expect.objectContaining({code: 'TWN', soldRooms: 3}))
+  })
+
 })

@@ -93,7 +93,7 @@ describeIntegration('AI チャット（D-13）', () => {
     await prisma.aiPriceRecommendation.create({
       data: { ...base, date: stay, predictedOccupancy: 0.9, predictedAdr: 21000.4, recommendedRank: 12, recommendedPrice: 24000, demandLevel: 'B', confidence: 0.7 },
     })
-    await prisma.groupBooking.create({ data: { ...base, name: '修学旅行A', groupType: '修学旅行', stayStartDate: stay, stayEndDate: stay, rooms: 8 } })
+    await prisma.groupBooking.create({ data: { ...base, name: '修学旅行A', groupType: '修学旅行', stayStartDate: stay, stayEndDate: new Date(stay.getTime() + 86_400_000), rooms: 8 } })
     await prisma.roomClosure.create({ data: { ...base, startDate: stay, endDate: stay, rooms: 2 } })
 
     const calls: Array<{ system: Array<{ text: string; cache_control?: unknown }> }> = []
@@ -119,6 +119,7 @@ describeIntegration('AI チャット（D-13）', () => {
       ai: { predictedOccupancyPct: 90, predictedAdr: 21000, recommendedRank: 12, recommendedPrice: 24000, demandLevel: 'B', confidencePct: 70 },
       groups: [{ name: '修学旅行A', rooms: 8 }],
     })
+    expect(json.days.find((d: { date: string }) => d.date === '2026-12-21')?.groups).toEqual([])
     expect(focusBlock.text).toContain('利用者がいま開いている画面: プライシング（2027年1月）')
     expect(json.dataAsOf.forecastComputedAt).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/)
   })

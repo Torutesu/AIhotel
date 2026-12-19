@@ -516,6 +516,36 @@ describeIntegration('初期設定（#13）', () => {
       }
     })
 
+    it('論理削除済みの部屋タイプ・料金ランクを物理削除せず履歴への参照を残す', async () => {
+      const hotelId = `${PREFIX}-hotel-copy-inactive`
+      await prisma.hotel.create({ data: { id: hotelId, tenantId: TENANT, name: '複製先の旧ホテル', totalRooms: 10 } })
+      const inactiveRoom = await prisma.roomType.create({
+        data: { tenantId: TENANT, hotelId, name: '旧シングル', code: 'S', capacity: 1, count: 5, isActive: false },
+      })
+      const unrelatedRoom = await prisma.roomType.create({
+        data: { tenantId: TENANT, hotelId, name: '旧和室', code: 'W', capacity: 4, count: 1, isActive: false },
+      })
+      const inactiveRank = await prisma.priceRank.create({
+        data: { tenantId: TENANT, hotelId, rank: 1, label: '旧R1', price1P: 1000, price2P: 2000, isActive: false },
+      })
+      const daily = await prisma.dailyData.create({
+        data: { tenantId: TENANT, hotelId, date: addUtcDays(today, -1), soldRooms: 1, totalRevenue: 1000 },
+      })
+      const roomDaily = await prisma.dailyRoomData.create({
+        data: { tenantId: TENANT, dailyDataId: daily.id, roomTypeId: inactiveRoom.id, soldRooms: 1, revenue: 1000 },
+      })
+
+      const res = await request(app)
+        .post('/api/v1/settings/copy-from')
+        .set(auth('admin'))
+        .send({ hotelId, sourceHotelId: HOTEL, items: ['roomTypes', 'priceRanks'] })
+      expect(res.status, JSON.stringify(res.body)).toBe(200)
+      expect(await prisma.roomType.findUnique({ where: { id: inactiveRoom.id } })).toMatchObject({ code: 'S', isActive: true })
+      expect(await prisma.roomType.findUnique({ where: { id: unrelatedRoom.id } })).toMatchObject({ code: 'W', isActive: false })
+      expect(await prisma.priceRank.findUnique({ where: { id: inactiveRank.id } })).toMatchObject({ rank: 1, isActive: true })
+      expect(await prisma.dailyRoomData.findUnique({ where: { id: roomDaily.id } })).toMatchObject({ roomTypeId: inactiveRoom.id })
+    })
+
     it('他テナントのホテルからは複製できない', async () => {
       const res = await request(app)
         .post('/api/v1/settings/copy-from')
@@ -631,6 +661,32 @@ describeIntegration('初期設定（#13）', () => {
         .send({ dryrun: true, fileBase64: Buffer.from(await wb.xlsx.writeBuffer()).toString('base64') })
       expect(res.status).toBe(400)
       expect(await prisma.priceRank.count({ where: { hotelId: NEW_HOTEL, rank: 88 } })).toBe(0)
+    })
+
+    it('停止済みの部屋タイプ・料金ランクを通常取込で復活させない', async () => {
+      const hotelId = `${PREFIX}-hotel-inactive-import`
+      await prisma.hotel.create({ data: { id: hotelId, tenantId: TENANT, name: '停止行の取込確認', totalRooms: 10 } })
+      await prisma.roomType.create({
+        data: { tenantId: TENANT, hotelId, name: '旧シングル', code: 'S', capacity: 1, count: 5, isActive: false },
+      })
+      await prisma.priceRank.create({
+        data: { tenantId: TENANT, hotelId, rank: 1, label: '旧R1', price1P: 1000, price2P: 2000, isActive: false },
+      })
+      const wb = new ExcelJS.Workbook()
+      wb.addWorksheet('説明').getCell('B1').value = JSON.stringify([TENANT, hotelId])
+      const roomTypes = wb.addWorksheet('部屋タイプ')
+      roomTypes.addRow(['コード', '名称', '定員', '室数'])
+      roomTypes.addRow(['S', '新シングル', 1, 6])
+      const priceRanks = wb.addWorksheet('料金ランク')
+      priceRanks.addRow(['ランク', 'ラベル', '1名料金', '2名料金'])
+      priceRanks.addRow([1, 'R1', 3000, 5000])
+      const { importSetupWorkbookService } = await import('../services/setupWorkbookService.js')
+
+      await expect(
+        importSetupWorkbookService({ hotelId, fileBase64: Buffer.from(await wb.xlsx.writeBuffer()).toString('base64') })
+      ).rejects.toMatchObject({ statusCode: 400 })
+      expect(await prisma.roomType.findFirstOrThrow({ where: { hotelId, code: 'S' } })).toMatchObject({ name: '旧シングル', count: 5, isActive: false })
+      expect(await prisma.priceRank.findFirstOrThrow({ where: { hotelId, rank: 1 } })).toMatchObject({ label: '旧R1', price1P: 1000, isActive: false })
     })
 
     it('販売チャネル・価格戦略・売上の定義などの施設ごとの定義もシートで入れられる（はいむるぶし導入計画）', async () => {

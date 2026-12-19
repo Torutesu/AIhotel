@@ -85,7 +85,7 @@ export function pickupByGroupCode(
 }
 
 function toView(g: GroupRow, pickup: GroupPickup | undefined, historicalRate: number | undefined) {
-  const nights = Math.max(1, Math.round((g.stayEndDate.getTime() - g.stayStartDate.getTime()) / DAY_MS))
+  const nights = Math.max(0, Math.round((g.stayEndDate.getTime() - g.stayStartDate.getTime()) / DAY_MS))
   const effectiveWashRate = g.washRate ?? historicalRate ?? 0
   const picked = pickup?.pickedUpRooms ?? 0
   return {
@@ -136,7 +136,7 @@ async function historicalRates(hotelId: string) {
 export async function listGroupBookingsService(q: GroupBookingsQuery) {
   const from = q.from ? toDate(q.from) : new Date(todayJst().getTime() - 30 * DAY_MS)
   const groups = await prisma.groupBooking.findMany({
-    where: { hotelId: q.hotelId, stayEndDate: { gte: from }, ...(q.to ? { stayStartDate: { lte: toDate(q.to) } } : {}) },
+    where: { hotelId: q.hotelId, stayEndDate: { gt: from }, ...(q.to ? { stayStartDate: { lte: toDate(q.to) } } : {}) },
     orderBy: [{ stayStartDate: 'asc' }, { createdAt: 'asc' }],
     select: GROUP_SELECT,
   })
