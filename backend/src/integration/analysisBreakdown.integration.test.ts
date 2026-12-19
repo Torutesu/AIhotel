@@ -98,6 +98,28 @@ describeIntegration('分析の内訳 API（#88）', () => {
   const get = (path: string, token: string) =>
     request(app).get(path).query({ hotelId: HOTEL_A, year: 2026, month: 8 }).set('Authorization', `Bearer ${token}`)
 
+  it('曜日別で室数不明の室料は売上に入れ、ADRの分子には入れない', async () => {
+    // 2026-09-07（月）: 30室60万円、2026-09-14（月）: 室数不明・室料30万円
+    const dates = ['2026-09-07', '2026-09-14']
+    try {
+      await prisma.dailyData.create({
+        data: { tenantId: TENANT_A, hotelId: HOTEL_A, date: new Date('2026-09-07T00:00:00Z'), soldRooms: 30, totalRevenue: 600_000 },
+      })
+      await prisma.dailyData.create({
+        data: { tenantId: TENANT_A, hotelId: HOTEL_A, date: new Date('2026-09-14T00:00:00Z'), soldRooms: null, totalRevenue: 300_000 },
+      })
+      const res = await request(app)
+        .get('/api/v1/analysis/day-of-week')
+        .query({ hotelId: HOTEL_A, year: 2026, month: 9 })
+        .set('Authorization', `Bearer ${tokens.op}`)
+      expect(res.status, JSON.stringify(res.body)).toBe(200)
+      // 月曜: 2日とも実績日。売上90万・販売室数30。ADRは室数の分かる日だけで 600,000÷30=20,000。REV-Perは室料の分かる2日の販売可能室数で 900,000÷200
+      expect(res.body.data.days[1]).toMatchObject({ days: 2, actualDays: 2, soldRooms: 30, revenue: 900_000, occupancy: 0.3, adr: 20_000, revPar: 4_500 })
+    } finally {
+      await prisma.dailyData.deleteMany({ where: { hotelId: HOTEL_A, date: { in: dates.map((x) => new Date(`${x}T00:00:00Z`)) } } })
+    }
+  })
+
   it('チャネル別', async () => {
     const res = await get('/api/v1/analysis/channels', tokens.op)
     expect(res.status, JSON.stringify(res.body)).toBe(200)

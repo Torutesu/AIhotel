@@ -66,21 +66,27 @@ export function aggregatePerformance(
   lastYear: Map<number, PerformanceLastYear>,
   totalRooms: number
 ): PerformanceRow {
-  const counted = days.filter((d) => d.soldRooms != null || d.onHandRooms != null)
-  const actual = counted.filter((d) => d.soldRooms != null)
+  // 室数は不明でも室料の分かる日は結果の出た日。実績のある日に予約を足すと二重計上になるので、予約は実績の無い日だけから取る
+  const isActual = (d: PerformanceDay) => d.soldRooms != null || d.revenue != null
+  const counted = days.filter((d) => isActual(d) || d.onHandRooms != null)
+  const actual = counted.filter(isActual)
+  const onHandDays = counted.filter((d) => !isActual(d))
   const actualRooms = actual.reduce((a, d) => a + (d.soldRooms ?? 0), 0)
-  const onHandRooms = counted.filter((d) => d.soldRooms == null).reduce((a, d) => a + (d.onHandRooms ?? 0), 0)
+  const onHandRooms = onHandDays.reduce((a, d) => a + (d.onHandRooms ?? 0), 0)
   // 売上は結果の出た日の実績と、先の日の予約明細の室料（P2-6）
-  const reserved = counted.filter((d) => d.soldRooms == null && d.onHandRevenue != null && d.onHandRevenue.rooms > 0)
+  const reserved = onHandDays.filter((d) => d.onHandRevenue != null && d.onHandRevenue.rooms > 0)
   // 予約0室の先の日は売上0と分かる。室料が未取り込みの実績日まで ADR・REV-Per の分母に入れると、分かっている室料を無関係の室数・日数で割って低く見せる
-  const zeroReserved = counted.filter((d) => d.soldRooms == null && d.onHandRooms === 0)
+  const zeroReserved = onHandDays.filter((d) => d.onHandRooms === 0)
   const actualWithRevenue = actual.filter((d) => d.revenue != null)
+  // 室数の分からない日の室料をADRの分子に入れると、分母の室数なしに売上だけが膨らんで単価が高く出る
+  const actualWithRevenueAndRooms = actualWithRevenue.filter((d) => d.soldRooms != null)
   const revenue = actualWithRevenue.reduce((a, d) => a + (d.revenue ?? 0), 0) + reserved.reduce((a, d) => a + (d.onHandRevenue?.revenue ?? 0), 0)
-  const revenueRooms = actualWithRevenue.reduce((a, d) => a + (d.soldRooms ?? 0), 0) + reserved.reduce((a, d) => a + (d.onHandRevenue?.rooms ?? 0), 0)
+  const revenueForAdr = actualWithRevenueAndRooms.reduce((a, d) => a + (d.revenue ?? 0), 0) + reserved.reduce((a, d) => a + (d.onHandRevenue?.revenue ?? 0), 0)
+  const revenueRooms = actualWithRevenueAndRooms.reduce((a, d) => a + (d.soldRooms ?? 0), 0) + reserved.reduce((a, d) => a + (d.onHandRevenue?.rooms ?? 0), 0)
   const soldRooms = actualRooms + onHandRooms
-  // 分母は販売可能室数の合計（A-03）
+  // 分母は販売可能室数の合計（A-03）。稼働率は室数の分かる日だけで出す（室数不明の日を分母に入れると低く出る）
   const capacityOf = (list: PerformanceDay[]) => list.reduce((a, d) => a + (d.availableRooms ?? totalRooms), 0)
-  const capacity = capacityOf(counted)
+  const capacity = capacityOf(counted.filter((d) => d.soldRooms != null || (!isActual(d) && d.onHandRooms != null)))
   const revenueCapacity = capacityOf([...actualWithRevenue, ...reserved, ...zeroReserved])
 
   const ly = counted.map((d) => lastYear.get(lastYearSameWeekday(d.date).getTime())).filter((v): v is PerformanceLastYear => v != null && v.soldRooms != null)
@@ -96,7 +102,7 @@ export function aggregatePerformance(
     onHandRooms,
     revenue: Math.round(revenue),
     occupancy: capacity > 0 ? round3(soldRooms / capacity) : null,
-    adr: revenueRooms > 0 ? Math.round(revenue / revenueRooms) : null,
+    adr: revenueRooms > 0 ? Math.round(revenueForAdr / revenueRooms) : null,
     revPar: revenueCapacity > 0 ? Math.round(revenue / revenueCapacity) : null,
     lastYear:
       ly.length > 0
