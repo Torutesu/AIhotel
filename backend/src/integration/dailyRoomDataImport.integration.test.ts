@@ -482,6 +482,63 @@ describeIntegration('部屋タイプ別の日次実績の取り込み（R-4-4）
     }
   })
 
+  it('部屋タイプ室数の更新と取り込みを直列化する', async () => {
+    const date = '2026-08-23'
+    const roomType = await prisma.roomType.findFirstOrThrow({ where: { hotelId: HOTEL_A, code: 'STD' } })
+
+    // 室数60→15の変更がコミットされる前に取り込みが入る。更新側のロックを見ないと、
+    // 古い60室で検証した20室が保存され、コミット後はタイプ室数15室を超える
+    let releaseLock!: () => void
+    let lockAcquired!: () => void
+    const acquired = new Promise<void>((resolve) => { lockAcquired = resolve })
+    const release = new Promise<void>((resolve) => { releaseLock = resolve })
+    const lockTx = prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('room-type-create'), hashtext(${HOTEL_A}))`
+      await tx.roomType.update({ where: { id: roomType.id }, data: { count: 15 } })
+      lockAcquired()
+      await release
+    })
+    await Promise.race([acquired, lockTx])
+
+    try {
+      const importing = post(tokens.manager, {
+        hotelId: HOTEL_A,
+        rows: [{ date, roomTypeCode: 'STD', soldRooms: 20, revenue: 400_000 }],
+      }).then((res) => res)
+      for (let attempt = 0; attempt < 100; attempt += 1) {
+        const waiting = await prisma.$queryRaw<Array<{ granted: boolean }>>`
+          SELECT granted
+          FROM pg_locks
+          WHERE locktype = 'advisory'
+            AND classid = hashtext('room-type-create')
+            AND objid = hashtext(${HOTEL_A})
+            AND NOT granted
+        `
+        if (waiting.length > 0) break
+        if (attempt === 99) throw new Error('取り込みが部屋タイプのロックを待ちませんでした')
+        await new Promise((resolve) => setTimeout(resolve, 20))
+      }
+      releaseLock()
+      const res = await importing
+      await lockTx
+      expect(res.status, JSON.stringify(res.body)).toBe(400)
+      expect(res.body.errors).toEqual(
+        expect.arrayContaining([
+          { field: 'rows.0.soldRooms', message: '販売室数 20 が部屋タイプ STD の室数 15 を超えています' },
+        ])
+      )
+      expect(
+        await prisma.dailyRoomData.count({
+          where: { tenantId: TENANT_A, roomTypeId: roomType.id, dailyData: { hotelId: HOTEL_A, date: new Date(`${date}T00:00:00Z`) } },
+        })
+      ).toBe(0)
+    } finally {
+      releaseLock()
+      await lockTx.catch(() => undefined)
+      await prisma.roomType.update({ where: { id: roomType.id }, data: { count: 60 } })
+    }
+  })
+
   it('現在は無効な部屋タイプでも、登録済みなら過去の実績を取り込める', async () => {
     const res = await post(tokens.manager, {
       hotelId: HOTEL_A,

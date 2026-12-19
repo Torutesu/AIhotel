@@ -216,6 +216,113 @@ describeIntegration('日次実績の取り込み（#82）', () => {
     })).toBe(0)
   })
 
+  it('販売停止の登録と取り込みを直列化する', async () => {
+    const date = '2026-08-22'
+    let releaseLock!: () => void
+    let lockAcquired!: () => void
+    const acquired = new Promise<void>((resolve) => { lockAcquired = resolve })
+    const release = new Promise<void>((resolve) => { releaseLock = resolve })
+    const lockTx = prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('room-closure-write'), hashtext(${HOTEL_A}))`
+      await tx.roomClosure.create({
+        data: {
+          tenantId: TENANT_A,
+          hotelId: HOTEL_A,
+          startDate: new Date(`${date}T00:00:00Z`),
+          endDate: new Date(`${date}T00:00:00Z`),
+          rooms: 60,
+        },
+      })
+      lockAcquired()
+      await release
+    })
+    await Promise.race([acquired, lockTx])
+
+    try {
+      const importing = post(tokens.manager, {
+        hotelId: HOTEL_A,
+        rows: [{ date, soldRooms: 50, totalRevenue: 100_000 }],
+      }).then((res) => res)
+      for (let attempt = 0; attempt < 100; attempt += 1) {
+        const waiting = await prisma.$queryRaw<Array<{ granted: boolean }>>`
+          SELECT granted
+          FROM pg_locks
+          WHERE locktype = 'advisory'
+            AND classid = hashtext('room-closure-write')
+            AND objid = hashtext(${HOTEL_A})
+            AND NOT granted
+        `
+        if (waiting.length > 0) break
+        if (attempt === 99) throw new Error('取り込みが販売停止のロックを待ちませんでした')
+        await new Promise((resolve) => setTimeout(resolve, 20))
+      }
+      releaseLock()
+      const res = await importing
+      await lockTx
+      expect(res.status, JSON.stringify(res.body)).toBe(400)
+      expect(res.body.errors).toEqual([
+        { field: 'rows.0.soldRooms', message: '販売室数 50 が販売可能室数 40 を超えています' },
+      ])
+      expect(await prisma.dailyData.count({ where: { hotelId: HOTEL_A, date: new Date(`${date}T00:00:00Z`) } })).toBe(0)
+    } finally {
+      releaseLock()
+      await lockTx.catch(() => undefined)
+      await prisma.roomClosure.deleteMany({ where: { hotelId: HOTEL_A, startDate: new Date(`${date}T00:00:00Z`) } })
+    }
+  })
+
+  it('客室数の更新と取り込みを直列化する', async () => {
+    const date = '2026-08-24'
+    const before = await prisma.hotel.findUniqueOrThrow({ where: { id: HOTEL_A }, select: { totalRooms: true } })
+    let releaseLock!: () => void
+    let lockAcquired!: () => void
+    const acquired = new Promise<void>((resolve) => { lockAcquired = resolve })
+    const release = new Promise<void>((resolve) => { releaseLock = resolve })
+    const lockTx = prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT "id" FROM "Hotel" WHERE "id" = ${HOTEL_A} FOR UPDATE`
+      await tx.hotel.update({ where: { id: HOTEL_A }, data: { totalRooms: 40 } })
+      lockAcquired()
+      await release
+    })
+    await Promise.race([acquired, lockTx])
+
+    try {
+      let settled = false
+      const importing = post(tokens.manager, {
+        hotelId: HOTEL_A,
+        rows: [{ date, soldRooms: 50, totalRevenue: 100_000 }],
+      }).then((res) => {
+        settled = true
+        return res
+      })
+      for (let attempt = 0; attempt < 100; attempt += 1) {
+        const waiting = await prisma.$queryRaw<Array<{ pid: number }>>`
+          SELECT pid
+          FROM pg_stat_activity
+          WHERE datname = current_database()
+            AND pid <> pg_backend_pid()
+            AND wait_event_type = 'Lock'
+            AND query LIKE '%"totalRooms"%'
+        `
+        if (waiting.length > 0) break
+        if (settled || attempt === 99) throw new Error('取り込みがホテル行のロックを待ちませんでした')
+        await new Promise((resolve) => setTimeout(resolve, 20))
+      }
+      releaseLock()
+      const res = await importing
+      await lockTx
+      expect(res.status, JSON.stringify(res.body)).toBe(400)
+      expect(res.body.errors).toEqual([
+        { field: 'rows.0.soldRooms', message: '販売室数 50 がホテルの客室数 40 を超えています' },
+      ])
+      expect(await prisma.dailyData.count({ where: { hotelId: HOTEL_A, date: new Date(`${date}T00:00:00Z`) } })).toBe(0)
+    } finally {
+      releaseLock()
+      await lockTx.catch(() => undefined)
+      await prisma.hotel.update({ where: { id: HOTEL_A }, data: { totalRooms: before.totalRooms } })
+    }
+  })
+
   it('形式の誤り（存在しない日付）はスキーマで弾く', async () => {
     const res = await post(tokens.manager, {
       hotelId: HOTEL_A,

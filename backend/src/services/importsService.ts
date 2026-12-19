@@ -5,6 +5,7 @@ import { commitImport, loadImportHotel, rejectRows, RowErrors, toDate, type Impo
 import type { ImportDailyDataInput, ImportDailyRoomDataInput, ImportOtaChannelDataInput } from '../lib/validators.js'
 import { loadRoomClosures, sellableRooms, type ClosureSpan } from './capacity.js'
 import { channelLookup } from './salesChannelService.js'
+import { NotFoundError } from '../middlewares/errorHandler.js'
 
 // 日次実績の取り込み（#82）。PMS 連携（Phase 4、#6 / #18）ができるまでのつなぎ。
 //
@@ -69,6 +70,16 @@ async function lockDailyDataImport(tx: Prisma.TransactionClient, hotelId: string
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('daily-data-import'), hashtext(${hotelId}))`
 }
 
+/** 客室数の変更と同じホテル行ロックを取り、書き込み時点の客室数を返す */
+async function lockHotelCapacityRow(tx: Prisma.TransactionClient, hotelId: string): Promise<number> {
+  const rows = await tx.$queryRaw<Array<{ totalRooms: number }>>`
+    SELECT "totalRooms" FROM "Hotel" WHERE "id" = ${hotelId} AND "isActive" = true FOR UPDATE
+  `
+  const hotel = rows[0]
+  if (!hotel) throw new NotFoundError('ホテル')
+  return hotel.totalRooms
+}
+
 export async function importDailyDataService(input: ImportDailyDataInput): Promise<ImportDailyDataResult> {
   const hotel = await loadImportHotel(input.hotelId)
   const today = todayJst().toISOString().slice(0, 10)
@@ -86,12 +97,20 @@ export async function importDailyDataService(input: ImportDailyDataInput): Promi
     dates: input.rows.map((row) => row.date),
     existing: await prisma.dailyData.count({ where: { hotelId: hotel.id, date: { in: dates } } }),
     write: async (tx) => {
+      // 販売停止の登録と同じ鍵を先に取り、その変更がコミットされてから上限を読み直す。
+      // 取り込み開始前に読んだ販売停止のまま書くと、並行して増えた停止を見ずに100%超の実績を保存できる
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('room-closure-write'), hashtext(${hotel.id}))`
       // 同じホテルの日次実績取り込みを直列化し、件数の確認もロックの内側でやり直す。
       // ロック待ちの間に同じ日付が作られると、待つ前に読んだ件数では作成・更新の内訳が実際の upsert とずれる
       await lockDailyDataImport(tx, hotel.id)
+      const lockedTotalRooms = await lockHotelCapacityRow(tx, hotel.id)
+      rejectRows(findImportRowErrors(input.rows, lockedTotalRooms, today))
+      const lockedClosures = await loadRoomClosures(hotel.id, sorted[0], sorted[sorted.length - 1], tx)
+      const lockedAvailableRoomsByRow = input.rows.map((row, index) => row.availableRooms ?? sellableRooms(lockedTotalRooms, lockedClosures, dates[index]))
+      rejectRows(findImportAvailabilityErrors(input.rows, lockedAvailableRoomsByRow))
       const existing = await tx.dailyData.count({ where: { hotelId: hotel.id, date: { in: dates } } })
       for (const [index, row] of input.rows.entries()) {
-        const availableRooms = availableRoomsByRow[index]
+        const availableRooms = lockedAvailableRoomsByRow[index]
         const values = {
           soldRooms: row.soldRooms,
           totalRevenue: row.totalRevenue,
@@ -339,6 +358,11 @@ async function loadDailyRoomImportPlan(
 
 /** 同じホテルの部屋タイプ別実績取り込みを直列化する鍵 */
 async function lockDailyRoomImport(tx: Prisma.TransactionClient, hotelId: string): Promise<void> {
+  // 上限の入力（部屋タイプ室数・販売停止・親実績の販売可能室数）を書く処理と同じ鍵を、
+  // 常にこの順で取る。個別の鍵だけだと、マスタ更新と並行した取り込みが古い上限で検証する
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('room-type-create'), hashtext(${hotelId}))`
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('room-closure-write'), hashtext(${hotelId}))`
+  await lockDailyDataImport(tx, hotelId)
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('daily-room-data-write'), hashtext(${hotelId}))`
 }
 
@@ -362,7 +386,8 @@ export async function importDailyRoomDataService(input: ImportDailyRoomDataInput
     write: async (tx) => {
       // 検証で読んだ部屋タイプ・既存実績が書き込みまでに変わらないように、同じホテルの取り込みを直列化する
       await lockDailyRoomImport(tx, hotel.id)
-      const lockedPlan = await loadDailyRoomImportPlan(tx, hotel, input, today)
+      const lockedTotalRooms = await lockHotelCapacityRow(tx, hotel.id)
+      const lockedPlan = await loadDailyRoomImportPlan(tx, { ...hotel, totalRooms: lockedTotalRooms }, input, today)
       rejectRows(lockedPlan.errors)
       for (const { row, date, roomTypeId } of lockedPlan.rows) {
         const dailyData = await tx.dailyData.upsert({
@@ -547,6 +572,10 @@ async function loadOtaChannelImportPlan(
 
 /** 同じホテルのチャネル別実績取り込みを直列化する鍵 */
 async function lockOtaChannelImport(tx: Prisma.TransactionClient, hotelId: string): Promise<void> {
+  // 日付ごとの上限は親実績の販売可能室数と販売停止から決まるため、
+  // その書き込み側と同じ鍵を取り込み側の鍵より先に取る
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('room-closure-write'), hashtext(${hotelId}))`
+  await lockDailyDataImport(tx, hotelId)
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('ota-channel-data-write'), hashtext(${hotelId}))`
 }
 
@@ -571,7 +600,8 @@ export async function importOtaChannelDataService(input: ImportOtaChannelDataInp
     write: async (tx) => {
       // 検証で読んだマスタ・既存実績が書き込みまでに変わらないように、同じホテルの取り込みを直列化する
       await lockOtaChannelImport(tx, hotel.id)
-      const lockedPlan = await loadOtaChannelImportPlan(tx, hotel, input, today)
+      const lockedTotalRooms = await lockHotelCapacityRow(tx, hotel.id)
+      const lockedPlan = await loadOtaChannelImportPlan(tx, { ...hotel, totalRooms: lockedTotalRooms }, input, today)
       rejectRows(lockedPlan.errors)
       for (const { row, date, channel } of lockedPlan.rows) {
         const values = otaChannelImportValues(row, lockedPlan.existingByKey.get(otaChannelKeyOf(date, channel)))
