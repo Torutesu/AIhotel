@@ -8,18 +8,18 @@ const PII_PATTERNS = [
   // Room Type Name・Plan Name・Company Name は個人情報ではないので、name 単独では止めない
   /\b(?:guest|customer|client|occupant|passenger|traveler|visitor|booker|representative|contact)\b.*\bname\b|\bname\b.*\b(?:guest|customer|client|occupant|passenger|traveler|visitor|booker|representative|contact)\b|\bfull\s+name\b/i,
   /\b(?:first|last|given|family)\s+name\b|\bsurname\b|\bkana\b/i,
-  /住所|郵便|〒|所在地|\baddress\d*\b|\bpostal\b|\bzip\s+code\b/i,
+  /住所|郵便|〒|所在地|\baddress\d*\b|\bpostal\b|\bzip(?:\s+code)?\b/i,
   /電話|TEL|携帯|FAX|\bphone\b|\bmobile\b/i,
   /メール|e-?mail|mail/i,
   /カード|クレジット|card/i,
-  /会員番号|会員ID|会員ＩＤ|会員No|会員Ｎｏ|会員ナンバー|\bmember\s+(?:id|no|number)\b/i,
+  /会員番号|会員ID|会員ＩＤ|会員No|会員Ｎｏ|会員ナンバー|会員コード|\b(?:members?|membership)\s+(?:id|no\.?|number|code)\b/i,
   /OTA.*(予約)?番号|サイト.*予約番号|予約サイト番号|外部予約番号/i,
   // 日本語でも OTA 名つきの番号だけを止め、PMS 内部の「予約番号」は送れるようにする
   /(?:楽天(?:トラベル)?|じゃらん|一休|るるぶ(?:トラベル)?|アゴダ|エクスペディア|yahoo!?トラベル|booking\.com|expedia|agoda|trip\.com|rakuten(?:\s+travel)?|jalan(?:\.net)?).*(?:予約|確認).*(?:番号|ID|ＩＤ|No|Ｎｏ|ナンバー)|(?:予約|確認).*(?:番号|ID|ＩＤ|No|Ｎｏ|ナンバー).*(?:楽天(?:トラベル)?|じゃらん|一休|るるぶ(?:トラベル)?|アゴダ|エクスペディア|yahoo!?トラベル|booking\.com|expedia|agoda|trip\.com|rakuten(?:\s+travel)?|jalan(?:\.net)?)/i,
   // 英語では PMS 内部番号（Reservation Number / Booking Number）まで止めないよう、OTA・外部・サイトの文脈があるものだけを止める
   /\b(?:ota|external|site|booking\s+site|travel\s+agency|booking\.com|expedia|agoda|rakuten|jalan(?:\.net)?|(?:ikyu|ikkyu)(?:\.com)?|trip\.com|tripcom)\b.*\b(?:reservation|booking|confirmation)\s*(?:no\.?|number|id)?\b|\b(?:reservation|booking|confirmation)\s*(?:no\.?|number|id)?\b.*\b(?:ota|external|site|booking\s+site|travel\s+agency|booking\.com|expedia|agoda|rakuten|jalan(?:\.net)?|(?:ikyu|ikkyu)(?:\.com)?|trip\.com|tripcom)\b/i,
   /備考|メモ|コメント|要望|\bmemos?\b|\bcomments?\b|\bnotes?\b|\bremarks?\b|\brequests?\b/i,
-  /生年月日|誕生日|性別|国籍|旅券|パスポート|\bdate\s+of\s+birth\b|\bbirth\s*date\b|\bbirthday\b|\bgender\b|\bsex\b|\bnationality\b|\bpassport\b/i,
+  /生年月日|誕生日|性別|国籍|旅券|パスポート|\bdate\s+of\s+birth\b|\bbirth\s*date\b|\bbirthday\b|\bdob\b|\bgender\b|\bsex\b|\bnationality\b|\bpassport\b/i,
 ]
 
 /** @param {string} header */
