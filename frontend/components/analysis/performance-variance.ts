@@ -254,8 +254,8 @@ export function buildDayPaceRows(curve: BookingCurve): DayPaceRow[] {
 export function buildMonthPaceRows(pace: MonthPace): DayPaceRow[] {
   return pace.points.map((p) => ({
     daysBefore: p.daysBefore,
-    budget: pace.budgetOccupancy != null ? p.occupancy - pace.budgetOccupancy : null,
-    ai: pace.aiOccupancy != null ? p.occupancy - pace.aiOccupancy : null,
+    budget: p.occupancy != null && pace.budgetOccupancy != null ? p.occupancy - pace.budgetOccupancy : null,
+    ai: p.occupancy != null && pace.aiOccupancy != null ? p.occupancy - pace.aiOccupancy : null,
     yoy: p.comparableRooms != null && p.lastYearRooms != null && p.lastYearRooms >= 3 ? p.comparableRooms / p.lastYearRooms - 1 : null,
   }))
 }

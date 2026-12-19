@@ -18,6 +18,8 @@ export interface MonthPaceDay {
   points: BookingCurvePoint[]
   /** 結果（販売室数） */
   actualSoldRooms: number | null
+  /** その日の販売可能室数。省略時は客室数 */
+  sellableRooms?: number
   /** 前年同曜日の予約積上と販売室数。前年同曜日が特殊日・記録なしなら null */
   lastYear: { points: BookingCurvePoint[]; finalRooms: number | null } | null
 }
@@ -26,8 +28,8 @@ export interface MonthPacePoint {
   daysBefore: number
   /** 月の予約室数の合計（その時点） */
   rooms: number
-  /** rooms ÷ (客室数 × 月の日数) */
-  occupancy: number
+  /** rooms ÷ 月の販売可能室数の合計。販売可能室数が0なら null */
+  occupancy: number | null
   /** 前年同曜日の記録がある日だけの、今年と前年の予約室数の合計 */
   comparableRooms: number | null
   lastYearRooms: number | null
@@ -52,7 +54,7 @@ export function buildMonthPace(params: {
 }): MonthPacePoint[] {
   const { days, totalRooms, today, maxLead = MONTH_PACE_MAX_LEAD } = params
   if (days.length === 0 || totalRooms <= 0) return []
-  const capacity = totalRooms * days.length
+  const capacity = days.reduce((sum, day) => sum + (day.sellableRooms ?? totalRooms), 0)
   // 月のすべての宿泊日が N 日前を過ぎている N だけを出す（N ≥ 月末 − 今日）
   const lastDay = days[days.length - 1].stayDate
   const minLead = Math.max(0, Math.round((lastDay.getTime() - today.getTime()) / 86_400_000))
@@ -84,7 +86,7 @@ export function buildMonthPace(params: {
     result.push({
       daysBefore: lead,
       rooms,
-      occupancy: Math.round((rooms / capacity) * 1000) / 1000,
+      occupancy: capacity > 0 ? Math.round((rooms / capacity) * 1000) / 1000 : null,
       comparableRooms: comparableDays > 0 ? comparable : null,
       lastYearRooms: comparableDays > 0 ? lastYear : null,
     })
