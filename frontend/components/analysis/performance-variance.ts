@@ -93,17 +93,20 @@ export function summarizeVariance(days: DailyPerformanceDay[], totalRooms: numbe
   const done = days.filter((d) => d.actual != null)
   const caps = (list: DailyPerformanceDay[]) => list.map((d) => capacityOf(d, totalRooms))
   const actual = totalOf(done.map((d) => d.actual), caps(done))
-  const pick = (f: (d: DailyPerformanceDay) => DayMetrics | null) => {
+  const pick = (f: (d: DailyPerformanceDay) => DayMetrics | null, targetCapacityOf?: (d: DailyPerformanceDay) => number) => {
     // 比べる相手の値がある日だけ（予算が未登録なら日割り予算の項目はすべて null）
     const pairs = done.filter((d) => {
       const target = f(d)
       return target != null && (target.soldRooms != null || target.revenue != null)
     })
-    return { actual: totalOf(pairs.map((d) => d.actual), caps(pairs)), target: totalOf(pairs.map(f), caps(pairs)) }
+    const targetCaps = (list: DailyPerformanceDay[]) => list.map((d) => targetCapacityOf?.(d) ?? capacityOf(d, totalRooms))
+    return { actual: totalOf(pairs.map((d) => d.actual), caps(pairs)), target: totalOf(pairs.map(f), targetCaps(pairs)) }
   }
-  const budget = pick((d) => d.budget)
-  const ai = pick((d) => d.ai)
-  const lastYear = pick((d) => d.lastYear)
+  // 予算・AI の稼働率は販売停止を引かない客室数ベース（P1-10）。実績側だけ販売可能室数で割る
+  const budget = pick((d) => d.budget, () => totalRooms)
+  const ai = pick((d) => d.ai, () => totalRooms)
+  // 前年の稼働率は今年ではなく前年の販売可能室数で割る。取り込んだ値の無い古い実績は客室数に戻す
+  const lastYear = pick((d) => d.lastYear, (d) => d.lastYear?.availableRooms ?? totalRooms)
   return {
     days: done.length,
     actual,
@@ -195,9 +198,14 @@ export function summarizeFigures(days: DailyPerformanceDay[], totalRooms: number
     revPar: revenue != null && revenueCapacity > 0 ? revenue / revenueCapacity : null,
     revenue,
   }
-  const landing = totalOf(days.map((d) => d.actual ?? d.ai), caps(days))
-  const budget = totalOf(days.map((d) => d.budget), caps(days))
-  const ai = totalOf(days.map((d) => d.ai), caps(days))
+  // 着地は実績の日だけ販売可能室数、AI の予測の日は客室数で割る（P1-10）
+  const landing = totalOf(
+    days.map((d) => d.actual ?? d.ai),
+    days.map((d) => (d.actual != null ? capacityOf(d, totalRooms) : totalRooms)),
+  )
+  const physicalCaps = days.map(() => totalRooms)
+  const budget = totalOf(days.map((d) => d.budget), physicalCaps)
+  const ai = totalOf(days.map((d) => d.ai), physicalCaps)
   const lastYear = done.filter((d) => d.lastYear != null)
   return {
     actualDays: done.length,
@@ -205,7 +213,10 @@ export function summarizeFigures(days: DailyPerformanceDay[], totalRooms: number
     /** ADR・REV-Per・売上に先の日の予約の売上を含めたか */
     includesOnHandRevenue: withRevenue,
     cells: figureCells(value, ai, budget, landing),
-    yoy: yearOverYearOf(totalOf(lastYear.map((d) => d.actual), caps(lastYear)), totalOf(lastYear.map((d) => d.lastYear), caps(lastYear))),
+    yoy: yearOverYearOf(
+      totalOf(lastYear.map((d) => d.actual), caps(lastYear)),
+      totalOf(lastYear.map((d) => d.lastYear), lastYear.map((d) => d.lastYear?.availableRooms ?? totalRooms)),
+    ),
   }
 }
 

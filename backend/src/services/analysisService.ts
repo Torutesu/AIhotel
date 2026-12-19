@@ -617,6 +617,8 @@ export async function getDailyPerformanceService(hotelId: string, year: number, 
             adr: lastYear.adr == null ? null : Math.round(lastYear.adr),
             revPar: lastYear.revPar == null ? null : Math.round(lastYear.revPar),
             revenue: lastYear.totalRevenue == null ? null : Math.round(lastYear.totalRevenue),
+            // 月計の前年稼働率を、今年ではなく前年の販売可能室数で割り直すために返す
+            availableRooms: lastYear.availableRooms ?? null,
           }
         : null,
     }
