@@ -87,6 +87,63 @@ describe("buildVarianceRows / summarizeVariance", () => {
     // 実数は 結果2日＋予約1日: (140 + 30) ÷ (100 + 60 + 100)
     expect(summarizeFigures(closed, 100).cells.occupancy.value).toBeCloseTo(170 / 260)
   })
+
+  it("予算・AIの月計稼働率は販売停止を引かず客室数で割る", () => {
+    const day: DailyPerformanceDay = {
+      ...days[0],
+      availableRooms: 60,
+      actual: m(30, 12_000),
+      budget: m(40, 10_000),
+      ai: m(35, 11_000),
+    }
+    // 実績は 30/60 = 50%。予算 40%・AI 35% は客室数ベースのままなので差は +10pt / +15pt
+    const s = summarizeVariance([day], 100)
+    expect(s.budget.occupancy).toBeCloseTo(0.1)
+    expect(s.ai.occupancy).toBeCloseTo(0.15)
+    const figures = summarizeFigures([day], 100)
+    expect(figures.cells.occupancy.budget).toBeCloseTo(0.4)
+    expect(figures.cells.occupancy.ai).toBeCloseTo(0.35)
+  })
+
+  it("着地の稼働率は実績日だけ販売可能室数、AI予測日は客室数で割る", () => {
+    const actualDay: DailyPerformanceDay = {
+      ...days[0],
+      availableRooms: 60,
+      actual: m(30, 12_000),
+      onHand: null,
+      budget: m(30, 10_000),
+      ai: m(20, 11_000),
+      lastYear: null,
+    }
+    const futureDay: DailyPerformanceDay = {
+      ...days[1],
+      availableRooms: 40,
+      actual: null,
+      onHand: null,
+      budget: m(30, 10_000),
+      ai: m(40, 11_000),
+      lastYear: null,
+    }
+    // 着地 70室 /（実績日60 + AI日100）= 43.75%。予算 60室 / 200 = 30%
+    expect(summarizeFigures([actualDay, futureDay], 100).cells.occupancy.budgetDiff).toBeCloseTo(0.1375)
+  })
+
+  it("前年の月計稼働率は今年ではなく前年の販売可能室数で割る", () => {
+    const lastYear = { ...m(60, 10_000), occupancy: 1, revPar: 10_000, availableRooms: 60 }
+    const day: DailyPerformanceDay = {
+      date: "2026-10-01",
+      availableRooms: 100,
+      actual: m(80, 12_000),
+      onHand: null,
+      budget: m(70, 10_000),
+      ai: null,
+      lastYearDate: "2025-10-02",
+      lastYear,
+    }
+    // 今年 80/100 = 80%、前年 60/60 = 100%。今年の100室を前年にも使うと符号が逆転する
+    expect(summarizeVariance([day], 100).yoy.occupancy).toBeCloseTo(-0.2)
+    expect(summarizeFigures([day], 100).yoy.occupancy).toBeCloseTo(-0.2)
+  })
 })
 
 describe("buildFigureRows / summarizeFigures（実数と想定値で見る）", () => {
@@ -137,6 +194,31 @@ describe("buildFigureRows / summarizeFigures（実数と想定値で見る）", 
     const s = summarizeFigures(empty, 100)
     expect(s.includesOnHandRevenue).toBe(true)
     expect(s.cells.revenue.value).toBe(960000)
+  })
+
+  it("実績の室料が不明な日は月計ADR・REV-Perの分母に入れず、販売室数には入れる", () => {
+    const missingRevenue: DailyPerformanceDay = {
+      date: "2026-10-02",
+      actual: { soldRooms: 40, occupancy: 0.4, adr: null, revPar: null, revenue: null },
+      onHand: null,
+      budget: m(70, 10000),
+      ai: null,
+      lastYearDate: "2025-10-03",
+      lastYear: null,
+    }
+    const input = [days[0], missingRevenue]
+    const s = summarizeFigures(input, 100)
+    expect(s.cells.soldRooms.value).toBe(120)
+    expect(s.cells.occupancy.value).toBeCloseTo(0.6)
+    expect(s.cells.revenue.value).toBe(960000)
+    expect(s.cells.adr.value).toBe(12000)
+    expect(s.cells.revPar.value).toBe(9600)
+    const variance = summarizeVariance(input, 100)
+    expect(variance.actual?.soldRooms).toBe(120)
+    expect(variance.actual?.occupancy).toBeCloseTo(0.6)
+    expect(variance.actual?.revenue).toBe(960000)
+    expect(variance.actual?.adr).toBe(12000)
+    expect(variance.actual?.revPar).toBe(9600)
   })
 })
 

@@ -576,9 +576,9 @@ export interface DailyPerformanceDay {
   budget: DayMetrics
   /** AI の予測（推奨を作った日だけ） */
   ai: DayMetrics | null
-  /** 前年同曜日（364日前） */
+  /** 前年同曜日（364日前）。availableRooms は前年のその日の販売可能室数（無ければ null） */
   lastYearDate: string
-  lastYear: DayMetrics | null
+  lastYear: (DayMetrics & { availableRooms?: number | null }) | null
 }
 
 export interface DailyPerformance {

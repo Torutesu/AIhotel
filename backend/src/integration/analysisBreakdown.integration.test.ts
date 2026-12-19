@@ -121,6 +121,30 @@ describeIntegration('分析の内訳 API（#88）', () => {
     expect(res.body.data.days[1]).toMatchObject({ isWeekend: false, days: 1, occupancy: 0.5 })
   })
 
+  it('日別パフォーマンスの前年実績に前年の販売可能室数を返す', async () => {
+    await prisma.dailyData.create({
+      data: {
+        tenantId: TENANT_A,
+        hotelId: HOTEL_A,
+        date: new Date('2025-10-02T00:00:00Z'),
+        soldRooms: 60,
+        totalRevenue: 600_000,
+        occupancy: 1,
+        adr: 10_000,
+        revPar: 10_000,
+        availableRooms: 60,
+      },
+    })
+
+    const res = await request(app)
+      .get('/api/v1/analysis/daily-performance')
+      .query({ hotelId: HOTEL_A, year: 2026, month: 10 })
+      .set('Authorization', `Bearer ${tokens.op}`)
+    expect(res.status, JSON.stringify(res.body)).toBe(200)
+    const day = res.body.data.days.find((d: { date: string }) => d.date === '2026-10-01')
+    expect(day?.lastYear).toMatchObject({ soldRooms: 60, occupancy: 1, availableRooms: 60 })
+  })
+
   it('他テナントは 403', async () => {
     for (const path of ['/api/v1/analysis/channels', '/api/v1/analysis/room-types', '/api/v1/analysis/day-of-week']) {
       expect((await get(path, tokens.b)).status).toBe(403)
