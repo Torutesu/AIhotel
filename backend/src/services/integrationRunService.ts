@@ -80,11 +80,22 @@ export interface RunServiceDeps {
 
 type AlertDb = Prisma.TransactionClient | typeof prisma
 
-async function lockIntegrationAlertWrite(tx: Prisma.TransactionClient, hotelId: string): Promise<void> {
+export async function lockIntegrationAlertWrite(tx: Prisma.TransactionClient, hotelId: string): Promise<void> {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('integration-alert-write'), hashtext(${hotelId}))`
 }
 
-async function openIntegrationAlertTx(
+/** ホテル単位で、受信・監視の判定・アラート開閉を1つのトランザクションに入れて直列化する */
+export async function withIntegrationAlertWrite<T>(
+  hotelId: string,
+  fn: (tx: Prisma.TransactionClient) => Promise<T>
+): Promise<T> {
+  return prisma.$transaction(async (tx) => {
+    await lockIntegrationAlertWrite(tx, hotelId)
+    return fn(tx)
+  })
+}
+
+export async function openIntegrationAlertTx(
   tx: Prisma.TransactionClient,
   hotel: { id: string; tenantId: string },
   ruleKey: string,
@@ -132,7 +143,7 @@ export async function openIntegrationAlert(
   })
 }
 
-async function resolveIntegrationAlertsTx(
+export async function resolveIntegrationAlertsTx(
   tx: Prisma.TransactionClient,
   hotelId: string,
   ruleKey: string | { startsWith: string }
@@ -154,14 +165,14 @@ export async function resolveIntegrationAlerts(
   })
 }
 
-async function sendNotice(hotelId: string, title: string, message: string, deps: RunServiceDeps) {
+async function sendNotice(hotelId: string, title: string, message: string, deps: RunServiceDeps, useDgapDelivery = false) {
   const hotel = await prisma.hotel.findUnique({
     where: { id: hotelId },
     select: { tenantId: true, name: true, tenant: { select: { name: true } } },
   })
   if (!hotel) return
   const dgap = config.DGAP_SETTINGS.find(x => x.hotelId === hotelId && x.tenantId === hotel.tenantId)
-  const delivery = title.startsWith('DGAP') ? {
+  const delivery = useDgapDelivery ? {
     ...deps.notifier, mailer: deps.notifier?.mailer ?? dgapMailer, emails: deps.notifier?.emails ?? [...new Set(dgap?.emails ?? [])], webhookUrl: '',
   } : deps.notifier
   const task = notifyIntegrationIssue({ hotelName: hotel.name, tenantName: hotel.tenant.name, title, message }, delivery)
@@ -212,7 +223,7 @@ export async function recordIntegrationRunService(
       // 分割取り込みの 202 は本文を預かっただけで、予約・推移はまだ確定していない。
       // 「届いた」・「失敗が直った」に数えるのは最後の chunk が確定したとき（200）だけにする
       const completed = input.httpStatus !== 202
-      const staleResolved = completed && (INGEST_KINDS as readonly string[]).includes(input.kind)
+      const staleResolved = !watchStart(input.tenantId, input.hotelId) && completed && (INGEST_KINDS as readonly string[]).includes(input.kind)
         ? await resolveIntegrationAlertsTx(tx, input.hotelId, RULE_INTEGRATION_STALE)
         : 0
       const failedResolved = completed
@@ -240,10 +251,10 @@ export async function recordIntegrationRunService(
       alertCreated,
       staleResolved: 0,
       failedResolved: 0,
-      notice: alertCreated ? { title, message: alertMessage } : null,
+      notice: alertCreated ? { title, message: alertMessage, useDgapDelivery: input.kind === 'agent-report' || input.kind === 'dgap-logon' } : null,
     }
   })
-  if (outcome.notice) await sendNotice(input.hotelId, outcome.notice.title, outcome.notice.message, deps)
+  if (outcome.notice) await sendNotice(input.hotelId, outcome.notice.title, outcome.notice.message, deps, outcome.notice.useDgapDelivery)
   const { notice: _notice, ...result } = outcome
   return result
 }
@@ -298,6 +309,21 @@ function staleSince(lastReceivedAt: Date | null, firstKeyCreatedAt: Date | null)
 const isStale = (since: Date | null, now: Date, hours: number) =>
   since !== null && now.getTime() - since.getTime() > hours * 3_600_000
 
+function watchStart(tenantId: string, hotelId: string) {
+  const value = config.DGAP_SETTINGS.find(s => s.tenantId === tenantId && s.hotelId === hotelId)?.reservationWatchFrom
+  return value ? new Date(value) : null
+}
+
+// 確定済みの当該施設の観測だけを採用し、再送・別経路の成功で復旧扱いにしない。
+async function lastObservation(db: AlertDb, tenantId: string, hotelId: string, start: Date, now: Date) {
+  const row = await db.reservationCapture.findFirst({
+    where: { tenantId, hotelId, format: 'DGAP_V12', status: 'APPLIED', committedAt: { lte: now },
+      capturedAt: { gte: start, lte: now } },
+    select: { capturedAt: true }, orderBy: { capturedAt: 'desc' },
+  })
+  return row?.capturedAt ?? null
+}
+
 /** 受信の記録（設定タブ）。新しい順に limit 件と、最後に届いた日時 */
 export async function getIntegrationRunsService(
   hotelId: string,
@@ -305,6 +331,8 @@ export async function getIntegrationRunsService(
   now: Date = new Date()
 ): Promise<IntegrationRunsView> {
   const hotel = await prisma.hotel.findUniqueOrThrow({ where: { id: hotelId }, select: { tenantId: true, scRateGroupCode: true } })
+  const start = watchStart(hotel.tenantId, hotelId)
+  const tlScope = tlObservationScope(hotel.tenantId, hotelId, hotel.scRateGroupCode)
   const [runs, lastReceivedAt, byKind, lastReport, firstKey, tl] = await Promise.all([
     prisma.integrationRun.findMany({
       where: { hotelId },
@@ -325,7 +353,7 @@ export async function getIntegrationRunsService(
         integrationKey: { select: { name: true } },
       },
     }),
-    lastSuccessAt(hotelId, INGEST_KINDS),
+    start ? lastObservation(prisma, hotel.tenantId, hotelId, start, now) : lastSuccessAt(hotelId, INGEST_KINDS),
     Promise.all(INGEST_KINDS.map((kind) => lastSuccessAt(hotelId, [kind]))),
     prisma.integrationRun.findFirst({
       where: { hotelId, kind: 'agent-report', dryRun: false },
@@ -337,9 +365,9 @@ export async function getIntegrationRunsService(
       orderBy: { createdAt: 'asc' },
       select: { createdAt: true },
     }),
-    // Use the same group and aggregate room scope as the ALL calendar. A retry is not a new observation.
-    hotel.scRateGroupCode ? prisma.siteControllerCapture.findFirst({
-      where: { tenantId: hotel.tenantId, hotelId, source: 'TL_LINCOLN', roomTypeCode: '', rateGroupCode: hotel.scRateGroupCode },
+
+    tlScope.rateGroupCode ? prisma.siteControllerCapture.findFirst({
+      where: { tenantId: hotel.tenantId, hotelId, source: 'TL_LINCOLN', roomTypeCode: tlScope.roomTypeCode, rateGroupCode: tlScope.rateGroupCode, capturedAt: { lte: now } },
       orderBy: [{ capturedAt: 'desc' }, { id: 'desc' }],
       select: { id: true, createdAt: true, capturedAt: true, rateGroupCode: true, stayFrom: true, stayTo: true },
     }) : null,
@@ -353,7 +381,7 @@ export async function getIntegrationRunsService(
     lastReceivedByKind: Object.fromEntries(INGEST_KINDS.map((kind, i) => [kind, byKind[i]])) as Record<IngestKind, Date | null>,
     lastReport: lastReport ? { status: lastReport.status, at: lastReport.createdAt, message: lastReport.message } : null,
     staleHours,
-    stale: !config.TL_OBSERVATION_BINDINGS.some(b => b.hotelId === hotelId) && firstKey !== null && isStale(staleSince(lastReceivedAt, firstKey.createdAt), now, staleHours),
+    stale: start ? isStale(lastReceivedAt ?? start, now, staleHours) : !config.TL_OBSERVATION_BINDINGS.some(b => b.hotelId === hotelId) && firstKey !== null && isStale(staleSince(lastReceivedAt, firstKey.createdAt), now, staleHours),
     hasActiveKey: firstKey !== null,
     runs: runs.map(({ integrationKey, ...run }) => ({ ...run, integrationKeyName: integrationKey?.name ?? null })),
   }
@@ -365,7 +393,7 @@ export async function getIntegrationRunsService(
  */
 export async function checkStaleIntegrationsService(
   deps: RunServiceDeps = {}
-): Promise<{ checked: number; stale: number; notified: number; resolved: number }> {
+): Promise<{ checked: number; stale: number; notified: number; resolved: number; failed: number }> {
   const now = deps.now ?? new Date()
   const hours = config.INTEGRATION_STALE_HOURS
   const keys = await prisma.integrationKey.findMany({
@@ -381,15 +409,32 @@ export async function checkStaleIntegrationsService(
     if (!hotels.has(key.hotelId)) hotels.set(key.hotelId, { tenantId: key.tenantId, firstKeyCreatedAt: key.createdAt })
   }
 
+  // 明示した開始日以降は未発行・失効した鍵による初回未着も検知する。
+  for (const setting of config.DGAP_SETTINGS) {
+    const start = watchStart(setting.tenantId, setting.hotelId)
+    if (!start) continue
+    const { hotelId, tenantId } = setting
+    hotels.delete(hotelId)
+    if (start > now) continue
+    const active = await prisma.hotel.findFirst({
+      where: { id: hotelId, tenantId, isActive: true, tenant: { isActive: true,
+        OR: [{ trialExpiresAt: null }, { trialExpiresAt: { gt: now } }] } },
+      select: { id: true },
+    })
+    if (active) hotels.set(hotelId, { tenantId, firstKeyCreatedAt: start })
+  }
+
   let stale = 0
   let notified = 0
   let resolved = 0
+  let failed = 0
   for (const [hotelId, { tenantId, firstKeyCreatedAt }] of hotels) {
     try {
+      const start = watchStart(tenantId, hotelId)
       const outcome = await prisma.$transaction(async (tx) => {
         // 最後の成功を読んでからアラートを開閉するまでを、受信の記録と同じ鍵で直列化する
         await lockIntegrationAlertWrite(tx, hotelId)
-        const lastReceivedAt = await lastSuccessAt(hotelId, INGEST_KINDS, tx)
+        const lastReceivedAt = start ? await lastObservation(tx, tenantId, hotelId, start, now) : await lastSuccessAt(hotelId, INGEST_KINDS, tx)
         const since = staleSince(lastReceivedAt, firstKeyCreatedAt)
         if (!isStale(since, now, hours)) {
           return {
@@ -404,6 +449,7 @@ export async function checkStaleIntegrationsService(
         const title = 'PMS のデータが届いていません'
         const message = lastReceivedAt
           ? `最後に届いたのは ${formatJst(lastReceivedAt)}（${elapsedHours}時間前）です。取得 PC・回線・PMS の状態を確認してください。表示している数字は、最後に届いた時点のものです。`
+          : start ? `DGAP予約の監視開始（${formatJst(start)}）以降の確定済みデータがありません。連携キーと取得PCを確認してください。`
           : `連携キーを発行してから（${formatJst(firstKeyCreatedAt)}）、まだデータが一度も届いていません。取得 PC の設定を確認してください。`
         return {
           isStale: true,
@@ -418,13 +464,14 @@ export async function checkStaleIntegrationsService(
       stale += 1
       if (outcome.created && outcome.title && outcome.message) {
         notified += 1
-        await sendNotice(hotelId, outcome.title, outcome.message, { ...deps, awaitNotify: true })
+        await sendNotice(hotelId, outcome.title, outcome.message, { ...deps, awaitNotify: true }, Boolean(start))
       }
     } catch (error) {
+      failed += 1
       logger.error({ err: error, hotelId }, '受信の監視に失敗しました')
     }
   }
-  return { checked: hotels.size, stale, notified, resolved }
+  return { checked: hotels.size, stale, notified, resolved, failed }
 }
 
 /** 保持期間の削除を1クエリに閉じ込める件数。導入後の最初の削除でも長時間ロックしないようにする */
@@ -478,4 +525,13 @@ export async function purgeOldIntegrationAlertsService(
     if (rows.length < INTEGRATION_ALERT_PURGE_BATCH_SIZE) break
   }
   return { deleted }
+}
+
+
+// 監視と受信履歴は、取込時と同じ施設・料金グループ・客室に限定する。
+export function tlObservationScope(tenantId: string, hotelId: string, fallback: string | null) {
+  const binding = config.TL_OBSERVATION_BINDINGS.find(b => b.hotelId === hotelId)
+  if (!binding) return { rateGroupCode: fallback, roomTypeCode: '' }
+  if (binding.tenantId !== tenantId) return { rateGroupCode: null, roomTypeCode: '' }
+  return { rateGroupCode: binding.rateGroupCode, roomTypeCode: binding.roomTypeCode }
 }

@@ -4,6 +4,7 @@ import { config } from '../lib/config.js'
 import { prisma } from '../lib/prisma.js'
 import { ApiError, ConflictError, NotFoundError } from '../middlewares/errorHandler.js'
 import type { SiteControllerCaptureInput } from '../lib/validators.js'
+import { lockIntegrationAlertWrite } from './integrationRunService.js'
 
 export async function importSiteControllerCapture(input: SiteControllerCaptureInput) {
   if (Date.parse(input.capturedAt) > Date.now() + 300000) throw new ApiError(400, '取得日時が未来です')
@@ -31,6 +32,8 @@ export async function importSiteControllerCapture(input: SiteControllerCaptureIn
   const hash = createHash('sha256').update(JSON.stringify({ ...canonical, rows: [...input.rows].sort((a, b) => a.date.localeCompare(b.date)) })).digest('hex')
   return prisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT id FROM "Hotel" WHERE id = ${input.hotelId} FOR UPDATE`
+    // 監視が古い鮮度でアラートを開かないよう、確定と判定を同じ鍵で直列化する
+    await lockIntegrationAlertWrite(tx, input.hotelId)
     const hotel = await tx.hotel.findFirst({ where: { id: input.hotelId, isActive: true }, select: { tenantId: true, scRateGroupCode: true, name: true } })
     if (!hotel) throw new NotFoundError('ホテル')
     if (binding && (hotel.tenantId !== binding.tenantId || hotel.name !== binding.facilityName || hotel.scRateGroupCode !== binding.rateGroupCode)) {
@@ -84,12 +87,16 @@ export async function loadSiteControllerDays(hotelId: string, from: Date, to: Da
   if (!hotel?.scRateGroupCode) return days
   // Only read the most recent observation for each requested date. Historic
   // payloads remain available for audit without fetching every past JSON array.
+  // JS の Date を raw SQL の date に直接 cast すると、DB のタイムゾーンが UTC 以外のとき前の日にずれる。
+  // 宿泊日は UTC の日付なので、日付だけの文字列にしてから期間を作る
+  const fromDate = from.toISOString().slice(0, 10)
+  const toDate = to.toISOString().slice(0, 10)
   const captures = await prisma.$queryRaw<Array<{
     id: string; createdAt: Date; capturedAt: Date; rateGroupCode: string
     day: Date; observed: { rankCode: string | null; price1P?: number | null }
   }>>`
     SELECT d.day::date AS day, latest.*
-    FROM generate_series(${from}::date::timestamp, ${to}::date::timestamp, interval '1 day') AS d(day)
+    FROM generate_series(${fromDate}::date::timestamp, ${toDate}::date::timestamp, interval '1 day') AS d(day)
     CROSS JOIN LATERAL (
       SELECT c.id, c."createdAt", c."capturedAt", c."rateGroupCode", (SELECT item FROM jsonb_array_elements(c.rows) item
           WHERE item->>'date' = to_char(d.day, 'YYYY-MM-DD') LIMIT 1) AS observed

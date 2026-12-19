@@ -810,12 +810,14 @@ seed を流し直すと、seed のアカウントの期限は数え直す。
   登録済みの取得元は**楽天トラベル（公式の空室検索 API。`RAKUTEN_APPLICATION_ID` を設定したときだけ）**。ほかのサイトは CSV で取り込む。
   監視のため1日4回（JST 3:00・9:00・15:00・21:00 目安）実行する。取得元が1つでも失敗すると終了コード 1、同じ取得元の2回連続の失敗は「連続失敗」とログに出す。
   取得状況は設定タブの「競合価格の取得状況」で見られる
+- `pnpm --filter backend job:integration-recompute`（本番コンテナは `job integration-recompute`）— 確定した予約スナップショットを使って、予測・着地・KPI・アラートを再計算する。
+  `ANTHROPIC_API_KEY` があるときはAIコメントも作り直す。予約スナップショット連携を使う環境では1〜5分間隔で実行する。1施設でも失敗すると終了コード 1 で、次回に再試行する
 - `pnpm --filter backend job:integration-watch`（本番コンテナは `job integration-watch`）— 連携キーの受け口（`/api/v1/integrations/*` — #141）の監視。
   連携キーのあるホテルに `INTEGRATION_STALE_HOURS`（既定30）時間データが届いていなければ、ダッシュボードのアラート（Level 5）と
   運用担当への通知（`INTEGRATION_ALERT_EMAILS`・`INTEGRATION_ALERT_WEBHOOK_URL`）を出す。止まっている間の通知は最初の1回だけ。1時間ごとに実行する。
   受信の記録は設定タブの「受信の記録」で見られ、日次バッチが `INTEGRATION_RUN_RETENTION_DAYS`（既定400）日より古いものを消す
 
-1日1回（JST の早朝を推奨）実行する。本番（AWS）は EventBridge Scheduler から起動する。どのスケジューラでも同じイメージで動く。設定例:
+各ジョブを決めた頻度で実行する。本番（AWS）は EventBridge Scheduler から起動する。どのスケジューラでも同じイメージで動く。設定例:
 
 ```yaml
 # Kubernetes CronJob（JST 5:00 = UTC 20:00）
@@ -840,8 +842,10 @@ spec:
 
 ```sh
 # 本番（AWS）: ECS のタスク定義の command に ["job", "daily"] を指定し、EventBridge Scheduler で起動する（#136）
+# integration-recompute は別のスケジュールで rate(5 minutes) など1〜5分間隔にする
 # 単一サーバーの cron:
 0 5 * * * docker run --rm --env-file /etc/hotel-revenue/backend.env <backend-image> job daily
+*/5 * * * * docker run --rm --env-file /etc/hotel-revenue/backend.env <backend-image> job integration-recompute
 ```
 
 ### Health check（認証不要・`/api/v1`配下ではない）
