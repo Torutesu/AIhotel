@@ -6,6 +6,7 @@ import { PrismaClient } from '@prisma/client'
 import { addUtcDays, todayJst } from '../lib/date.js'
 import { ruleBasedForecaster } from '../services/forecast/ruleBasedForecaster.js'
 import { resolvePriceBounds } from '../services/forecast/strategyWeighting.js'
+import { loadDayTypeModel } from '../services/dayTypeService.js'
 
 // 需要予測・推奨価格の統合テスト（#76 / #77 / #90）。
 // DATABASE_URL が無ければスキップし、専用テナント（プレフィクス ftest）で検証する。
@@ -179,6 +180,18 @@ describeIntegration('需要予測と推奨価格（#76 / #77 / #90）', () => {
     } finally {
       config.DGAP_SETTINGS.pop()
       await prisma.reservation.deleteMany({ where: { hotelId: HOTEL, checkInDate: today } })
+    }
+  })
+
+  it('日のタイプの実績稼働率は販売可能室数ではなく客室数で出す', async () => {
+    await prisma.dailyData.updateMany({ where: { hotelId: HOTEL }, data: { occupancy: 1, availableRooms: 50 } })
+    try {
+      const model = await loadDayTypeModel(HOTEL, today, prisma)
+      const weekday = model.types.find((t) => t.category === 'weekday')
+      expect(weekday?.avgOccupancy).toBe(0.5)
+      expect(weekday?.model).toBe('occupancy')
+    } finally {
+      await prisma.dailyData.updateMany({ where: { hotelId: HOTEL }, data: { occupancy: 0.5, availableRooms: null } })
     }
   })
 
