@@ -64,7 +64,8 @@ export async function measureDataFreshnessService(hotelId: string, today: Date):
     prisma.bookingCurveData.findFirst({ where: { hotelId }, orderBy: { capturedAt: 'desc' }, select: { capturedAt: true } }),
     prisma.reservation.findFirst({ where: { hotelId }, orderBy: { updatedAt: 'desc' }, select: { updatedAt: true } }),
     prisma.dailyData.findFirst({
-      where: { hotelId, totalRevenue: { not: null }, date: { lt: today } },
+      // 室料不明でも販売室数のある日は実績日。内訳取り込みが作る実績値の無い親行は数えない
+      where: { hotelId, OR: [{ totalRevenue: { not: null } }, { soldRooms: { not: null } }], date: { lt: today } },
       orderBy: { date: 'desc' },
       select: { date: true },
     }),
