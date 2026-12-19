@@ -8,6 +8,7 @@ vi.mock('../lib/prisma.js', () => ({
     },
   },
 }))
+vi.mock('./reportsService.js', () => ({ deleteHotelReportCache: vi.fn().mockResolvedValue(0) }))
 
 import { prisma } from '../lib/prisma.js'
 import { purgeExpiredTrialsService } from './trialsService.js'
@@ -39,6 +40,7 @@ describe('purgeExpiredTrialsService', () => {
           return { count: 1 }
         }),
       },
+      hotel: { findMany: vi.fn().mockResolvedValue([{ id: 'hotel' }]) },
       refreshToken: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
       auditLog: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
       tenant: { delete: vi.fn().mockResolvedValue({ id: 'good' }) },
