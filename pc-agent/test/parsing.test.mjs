@@ -213,7 +213,8 @@ test('個人情報らしい見出しを見分ける', () => {
     'Jalan.net Reservation Number', 'Trip.com Booking ID',
     '楽天予約番号', '楽天トラベル予約番号', 'じゃらん予約番号', '一休確認番号', 'アゴダ予約ID', '予約番号（るるぶトラベル）',
     '旅行会社予約番号', '旅行会社確認番号', '代理店予約番号',
-    'Memo', 'Comment', 'Special Requests', 'Guest Request',
+    'Memo', 'Comment', 'Special Requests', 'Guest Request', 'Special Instructions', 'Guest Message', 'Customer Message', 'メッセージ',
+    'Contact Number', 'Contact No', 'Loyalty Number', 'Rewards Number', 'Mileage Number', 'マイレージ番号',
     '特記事項', '注意事項', '連絡事項', '申し送り', '自由記述', 'フリー記述', 'Free Text',
   ]) assert.ok(isPiiHeader(h), h)
   for (const h of ['予約番号', '受付日', '室数', '部屋タイプ', '経路', 'Guest Count', 'Room Type Name', 'Plan Name', 'Company Name', 'Reservation Number', 'Booking Number']) assert.ok(!isPiiHeader(h), h)
