@@ -281,6 +281,31 @@ describeIntegration('初期設定（#13）', () => {
     expect(item(s, 'budget').done).toBe(false)
   })
 
+  it('室料不明でも販売室数のある実績日を過去実績に数える', async () => {
+    // 開業10日前のホテルは 8 日分（開業からの日数の8割）の実績で足りる
+    const hotelId = `${PREFIX}-rooms-only-hotel`
+    await prisma.hotel.create({
+      data: { id: hotelId, tenantId: TENANT, name: '室料不明ホテル', totalRooms: 10, openedOn: addUtcDays(today, -10) },
+    })
+    try {
+      await prisma.dailyData.createMany({
+        data: Array.from({ length: 8 }, (_, i) => ({
+          tenantId: TENANT,
+          hotelId,
+          date: addUtcDays(today, -(i + 1)),
+          soldRooms: 5,
+          totalRevenue: null,
+        })),
+      })
+      const res = await request(app).get(`/api/v1/hotels/${hotelId}/setup-status`).set(auth('admin'))
+      expect(res.status, JSON.stringify(res.body)).toBe(200)
+      const actuals = (res.body.data.items as Array<{ key: string; done: boolean }>).find((i) => i.key === 'actuals')
+      expect(actuals?.done).toBe(true)
+    } finally {
+      await prisma.hotel.deleteMany({ where: { id: hotelId } })
+    }
+  })
+
   it('ホテルの同時更新では、監査ログへ渡す更新前が実際の直前の値になる', async () => {
     const hotelId = `${PREFIX}-hotel-update-race`
     await prisma.hotel.create({ data: { id: hotelId, tenantId: TENANT, name: '更新前のホテル', totalRooms: 10 } })
