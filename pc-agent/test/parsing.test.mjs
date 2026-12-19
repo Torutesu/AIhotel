@@ -29,6 +29,13 @@ test('見出しの行を指定でき、見出し無しは #1 #2 で指す', () =
   assert.deepEqual(toTable(rows, 0).headers, ['#1', '#2'])
 })
 
+test('見出しの行は空行を含むファイルの行番号で指定する', () => {
+  const rows = parseCsv('\n帳票名\n受付日,室数\n2026/12/1,2\n')
+  // 3行目が見出し。空行を数えないと3番目は最初のデータ行になる
+  assert.deepEqual(toTable(rows, 3).headers, ['受付日', '室数'])
+  assert.deepEqual(toTable(rows, 3).records.map((r) => r.cells), [['2026/12/1', '2']])
+})
+
 test('日付: 帳票の書き方を読み、存在しない日は null', () => {
   assert.equal(parseDate('2026/12/9'), '2026-12-09')
   assert.equal(parseDate('2026-12-09'), '2026-12-09')
