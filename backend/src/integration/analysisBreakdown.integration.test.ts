@@ -98,22 +98,6 @@ describeIntegration('分析の内訳 API（#88）', () => {
   const get = (path: string, token: string) =>
     request(app).get(path).query({ hotelId: HOTEL_A, year: 2026, month: 8 }).set('Authorization', `Bearer ${token}`)
 
-  it('チャネル別', async () => {
-    const res = await get('/api/v1/analysis/channels', tokens.op)
-    expect(res.status, JSON.stringify(res.body)).toBe(200)
-    expect(res.body.data.channels).toHaveLength(2)
-    // 実績のある日 2日 × 100室 に対する稼働率。前年同月の実績は無い
-    expect(res.body.data).toMatchObject({ totalRooms: 100, days: 2 })
-    expect(res.body.data.channels[0]).toMatchObject({ roomsSold: 70, revenue: 1_575_000, revenueShare: 50, roomsShare: 50, occupancy: 0.35, revenueYoy: null })
-  })
-
-  it('部屋タイプ別（実績日数2日 × 室数で稼働率を出す）', async () => {
-    const res = await get('/api/v1/analysis/room-types', tokens.op)
-    expect(res.status).toBe(200)
-    expect(res.body.data.actualDays).toBe(2)
-    expect(res.body.data.roomTypes[0]).toMatchObject({ code: 'TWN', soldRooms: 90, occupancy: 0.75, roomsShare: 64.3, revenueShare: 70 })
-  })
-
   it('曜日別で室数不明の室料は売上に入れ、ADRの分子には入れない', async () => {
     // 2026-09-07（月）: 30室60万円、2026-09-14（月）: 室数不明・室料30万円
     const dates = ['2026-09-07', '2026-09-14']
@@ -134,6 +118,22 @@ describeIntegration('分析の内訳 API（#88）', () => {
     } finally {
       await prisma.dailyData.deleteMany({ where: { hotelId: HOTEL_A, date: { in: dates.map((x) => new Date(`${x}T00:00:00Z`)) } } })
     }
+  })
+
+  it('チャネル別', async () => {
+    const res = await get('/api/v1/analysis/channels', tokens.op)
+    expect(res.status, JSON.stringify(res.body)).toBe(200)
+    expect(res.body.data.channels).toHaveLength(2)
+    // 実績のある日 2日 × 100室 に対する稼働率。前年同月の実績は無い
+    expect(res.body.data).toMatchObject({ totalRooms: 100, days: 2 })
+    expect(res.body.data.channels[0]).toMatchObject({ roomsSold: 70, revenue: 1_575_000, revenueShare: 50, roomsShare: 50, occupancy: 0.35, revenueYoy: null })
+  })
+
+  it('部屋タイプ別（実績日数2日 × 室数で稼働率を出す）', async () => {
+    const res = await get('/api/v1/analysis/room-types', tokens.op)
+    expect(res.status).toBe(200)
+    expect(res.body.data.actualDays).toBe(2)
+    expect(res.body.data.roomTypes[0]).toMatchObject({ code: 'TWN', soldRooms: 90, occupancy: 0.75, roomsShare: 64.3, revenueShare: 70 })
   })
 
   it('曜日別（金曜は週末）', async () => {
