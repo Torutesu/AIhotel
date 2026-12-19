@@ -69,6 +69,26 @@ describeIntegration('データの古さのアラート', () => {
     expect(result.bookingAgeDays).toBe(7)
   })
 
+  it('室料不明でも販売室数のある日は実績の取り込みがある日として扱う', async () => {
+    const hotelId = await hotelWithOldBookings(`${PREFIX}-sold-only`, null)
+    await prisma.bookingCurveData.updateMany({
+      where: { hotelId },
+      data: { capturedAt: new Date('2026-12-08T00:00:00Z') },
+    })
+    await prisma.dailyData.create({
+      data: {
+        tenantId: `${PREFIX}-sold-only`,
+        hotelId,
+        date: new Date('2026-12-07T00:00:00Z'),
+        soldRooms: 10,
+      },
+    })
+
+    const result = await check(hotelId, TODAY)
+    expect(result.latestActualDate).toEqual(new Date('2026-12-07T00:00:00Z'))
+    expect(result.staleActuals).toBe(false)
+  })
+
   it('トライアル（デモデータ）のホテルには出さない', async () => {
     const hotelId = await hotelWithOldBookings(`${PREFIX}-trial`, new Date('2027-01-31T00:00:00Z'))
     const result = await check(hotelId, TODAY)

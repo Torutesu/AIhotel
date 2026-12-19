@@ -26,7 +26,8 @@ describe("toGroupInput", () => {
 
   it("入力の誤りはメッセージを返す", () => {
     expect(toGroupInput(group({ name: " " })).error).toBe("団体名を入力してください")
-    expect(toGroupInput(group({ stayEndDate: "2027-05-01" })).error).toBe("チェックアウト日は到着日以降にしてください")
+    expect(toGroupInput(group({ stayEndDate: "2027-05-01" })).error).toBe("チェックアウト日は到着日より後にしてください")
+    expect(toGroupInput(group({ stayEndDate: "2027-05-10" })).error).toBe("チェックアウト日は到着日より後にしてください")
     expect(toGroupInput(group({ rooms: "1.5" })).error).toBe("室数は0以上の整数で入力してください")
     expect(toGroupInput(group({ washRate: "120" })).error).toBe("wash 率は0〜100%で入力してください")
   })

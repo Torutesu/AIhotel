@@ -6,7 +6,7 @@ import { monthRange } from '../../lib/date.js'
 import { NotFoundError } from '../../middlewares/errorHandler.js'
 import type { MessagesClient } from '../externalSignals/agent/collect.js'
 import { getChannelBreakdownService, getRoomTypeBreakdownService } from '../analysisService.js'
-import { currentDatabaseTime, replaceSameDayAiComments } from './replace.js'
+import { currentDatabaseTime, deleteExpiredAiComments, replaceSameDayAiComments } from './replace.js'
 import { getBookingWindowsService, getGuestCountsService } from '../reservationAnalysis.js'
 import { measureDataFreshnessService } from '../dataFreshnessService.js'
 import { staleDataFacts, type StaleDataFacts } from './staleData.js'
@@ -209,6 +209,7 @@ export async function generateAnalysisInsightsForHotel(client: MessagesClient, h
       ],
       now: startedAt,
     })
+    await deleteExpiredAiComments(tx, hotelId, startedAt)
   })
   return true
 }

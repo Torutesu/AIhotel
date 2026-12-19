@@ -2,7 +2,7 @@ import { rateStatus } from './competitorRates/freshness.js'
 import { prisma } from '../lib/prisma.js'
 import { channelLookup, listSalesChannelsService } from './salesChannelService.js'
 import { getSegmentCurvesService } from './reservationAnalysis.js'
-import { loadSellableRooms, sellableRoomNights } from './capacity.js'
+import { loadRoomClosures, loadSellableRooms, sellableRoomNights, type ClosureSpan } from './capacity.js'
 import { loadOnHandRevenue } from './onHandRevenue.js'
 import { NotFoundError } from '../middlewares/errorHandler.js'
 import {maxOf, median, minOf} from '../lib/stats.js'
@@ -43,6 +43,8 @@ export async function getMonthlyTrendService(hotelId: string, year: number) {
     const rowsWithSoldRooms = rows.filter((d) => d.soldRooms != null)
     const revenue = rowsWithRevenue.reduce((sum, d) => sum + (d.totalRevenue ?? 0), 0)
     const revenueSoldRooms = rowsWithRevenue.reduce((sum, d) => sum + (d.soldRooms ?? 0), 0)
+    // 室数の分からない日の室料をADRの分子に入れると、分母の室数なしに売上だけが膨らんで単価が高く出る
+    const revenueForAdr = rowsWithRevenue.filter((d) => (d.soldRooms ?? 0) > 0).reduce((sum, d) => sum + (d.totalRevenue ?? 0), 0)
     const revenueRoomNights = rowsWithRevenue.reduce((sum, d) => sum + sellableOf(d.date), 0)
     const soldRooms = rowsWithSoldRooms.reduce((sum, d) => sum + (d.soldRooms ?? 0), 0)
     const guests = rows.reduce((sum, d) => sum + (d.guests ?? 0), 0)
@@ -54,7 +56,7 @@ export async function getMonthlyTrendService(hotelId: string, year: number) {
       revenue: Math.round(revenue),
       soldRooms,
       guests,
-      adr: revenueSoldRooms > 0 ? Math.round(revenue / revenueSoldRooms) : null,
+      adr: revenueSoldRooms > 0 ? Math.round(revenueForAdr / revenueSoldRooms) : null,
       occupancy: roomNights > 0 ? Math.round((soldRooms / roomNights) * 1000) / 1000 : null,
       revPar: revenueRoomNights > 0 ? Math.round(revenue / revenueRoomNights) : null,
       budgetRevenue: budget?.budgetRevenue ?? null,
@@ -400,7 +402,8 @@ export function aggregateRoomTypes(
   roomTypes: Array<{ id: string; name: string; code: string; count: number }>,
   rows: Array<{ roomTypeId: string; soldRooms: number | null; revenue: number | null; revenueRoomsSold?: number | null }>,
   actualDays: number,
-  lastYearRows: Array<{ roomTypeId: string; soldRooms: number | null; revenue: number | null; revenueRoomsSold?: number | null }> = []
+  lastYearRows: Array<{ roomTypeId: string; soldRooms: number | null; revenue: number | null; revenueRoomsSold?: number | null }> = [],
+  capacityByType?: ReadonlyMap<string, number>
 ): RoomTypeRow[] {
   const sumOf = (list: typeof rows, id: string) => {
     const mine = list.filter((r) => r.roomTypeId === id)
@@ -429,7 +432,7 @@ export function aggregateRoomTypes(
   return roomTypes.map((t) => {
     const { soldRooms, revenue, revenueRoomsSold, revenueForAdr } = sumOf(rows, t.id)
     const ly = sumOf(lastYearRows, t.id)
-    const capacity = t.count * actualDays
+    const capacity = capacityByType?.get(t.id) ?? t.count * actualDays
     return {
       roomTypeId: t.id,
       name: t.name,
@@ -449,6 +452,24 @@ export function aggregateRoomTypes(
   })
 }
 
+/** タイプ別の販売可能室数の合計。ホテル全体の停止はどのタイプか分からないため、タイプに明示された停止だけを引く */
+function roomTypeCapacities(
+  roomTypes: Array<{ id: string; count: number }>,
+  dates: Date[],
+  closures: ClosureSpan[]
+): Map<string, number> {
+  return new Map(roomTypes.map((type) => [
+    type.id,
+    dates.reduce((total, date) => {
+      const t = date.getTime()
+      const closed = closures
+        .filter((closure) => closure.roomTypeId === type.id && closure.startDate.getTime() <= t && t <= closure.endDate.getTime())
+        .reduce((sum, closure) => sum + closure.rooms, 0)
+      return total + Math.max(0, type.count - closed)
+    }, 0),
+  ]))
+}
+
 export async function getRoomTypeBreakdownService(hotelId: string, year: number, month: number) {
   const hotel = await prisma.hotel.findFirst({ where: { id: hotelId, isActive: true } })
   if (!hotel) throw new NotFoundError('ホテル')
@@ -462,17 +483,27 @@ export async function getRoomTypeBreakdownService(hotelId: string, year: number,
       select: { id: true, name: true, code: true, count: true },
     }),
     prisma.dailyRoomData.findMany({
-      where: { dailyData: { hotelId, date: { gte: start, lt: end } } },
-      select: { dailyDataId: true, roomTypeId: true, soldRooms: true, revenue: true },
+      where: { roomType: { hotelId, isActive: true }, dailyData: { hotelId, date: { gte: start, lt: end } } },
+      select: { dailyDataId: true, roomTypeId: true, soldRooms: true, revenue: true, dailyData: { select: { date: true } } },
     }),
     prisma.dailyRoomData.findMany({
-      where: { dailyData: { hotelId, date: { gte: lastYearRange.start, lt: lastYearRange.end } } },
+      where: { roomType: { hotelId, isActive: true }, dailyData: { hotelId, date: { gte: lastYearRange.start, lt: lastYearRange.end } } },
       select: { roomTypeId: true, soldRooms: true, revenue: true },
     }),
   ])
   const actualDays = new Set(rows.map((r) => r.dailyDataId)).size
   if (rows.length > 0) {
-    return { hotelId, year, month, actualDays, source: 'daily' as const, roomTypes: aggregateRoomTypes(roomTypes, rows, actualDays, lastYearRows) }
+    const dates = [...new Map(rows.map((row) => [row.dailyData.date.getTime(), row.dailyData.date])).values()]
+    const closures = await loadRoomClosures(hotelId, start, new Date(end.getTime() - 86_400_000))
+    const dailyRows = rows.map(({ dailyData: _dailyData, ...row }) => row)
+    return {
+      hotelId,
+      year,
+      month,
+      actualDays,
+      source: 'daily' as const,
+      roomTypes: aggregateRoomTypes(roomTypes, dailyRows, actualDays, lastYearRows, roomTypeCapacities(roomTypes, dates, closures)),
+    }
   }
   // 部屋タイプ別の日次実績が無い月は、予約明細（部屋タイプつき）から作る。先の日は予約済みの室数（オンハンド）。
   // 前年は実績が残っていればそちらを優先し、無いときだけ予約明細に倒す（チャネル別と同じ）
@@ -481,13 +512,15 @@ export async function getRoomTypeBreakdownService(hotelId: string, year: number,
   const toRows = (segments: typeof fromReservations.segments) =>
     segments.map((seg) => ({ roomTypeId: seg.key, soldRooms: seg.roomNights, revenue: seg.revenue, revenueRoomsSold: seg.revenueRoomNights }))
   const days = Math.round((end.getTime() - start.getTime()) / 86_400_000)
+  const closures = await loadRoomClosures(hotelId, start, new Date(end.getTime() - 86_400_000))
+  const capacity = roomTypeCapacities(roomTypes, eachUtcDay(start, end), closures)
   return {
     hotelId,
     year,
     month,
     actualDays: fromReservations.reservations > 0 ? days : 0,
     source: fromReservations.reservations > 0 ? ('reservations' as const) : ('daily' as const),
-    roomTypes: aggregateRoomTypes(roomTypes, toRows(fromReservations.segments), days, lastYear ? toRows(lastYear.segments) : lastYearRows),
+    roomTypes: aggregateRoomTypes(roomTypes, toRows(fromReservations.segments), days, lastYear ? toRows(lastYear.segments) : lastYearRows, capacity),
   }
 }
 
@@ -617,6 +650,8 @@ export async function getDailyPerformanceService(hotelId: string, year: number, 
             adr: lastYear.adr == null ? null : Math.round(lastYear.adr),
             revPar: lastYear.revPar == null ? null : Math.round(lastYear.revPar),
             revenue: lastYear.totalRevenue == null ? null : Math.round(lastYear.totalRevenue),
+            // 月計の前年稼働率を、今年ではなく前年の販売可能室数で割り直すために返す
+            availableRooms: lastYear.availableRooms ?? null,
           }
         : null,
     }
@@ -635,13 +670,14 @@ export async function getMonthPaceService(hotelId: string, year: number, month: 
   const totalRooms = hotel.totalRooms
   const { start, end } = monthRange(year, month)
 
-  const [context, actuals, recommendations] = await Promise.all([
+  const [context, actuals, recommendations, sellableOf] = await Promise.all([
     loadMonthContext(hotelId, totalRooms, year, month),
     prisma.dailyData.findMany({ where: { hotelId, date: { gte: start, lt: end } }, select: { date: true, soldRooms: true } }),
     prisma.aiPriceRecommendation.findMany({
       where: { hotelId, date: { gte: start, lt: end }, roomTypeId: null },
       select: { date: true, predictedOccupancy: true },
     }),
+    loadSellableRooms(hotelId, totalRooms, start, end),
   ])
   const actualByDate = new Map(actuals.map((a) => [a.date.getTime(), a.soldRooms]))
 
@@ -657,6 +693,7 @@ export async function getMonthPaceService(hotelId: string, year: number, month: 
         stayDate: day,
         points: context.curves.get(day.getTime()) ?? [],
         actualSoldRooms: actualByDate.get(day.getTime()) ?? null,
+        sellableRooms: sellableOf(day),
         lastYear:
           lastYearPoints || lastYearDaily
             ? { points: lastYearPoints ?? [], finalRooms: lastYearDaily?.soldRooms ?? null }

@@ -119,6 +119,15 @@ export async function collectExternalFactors(
   }
 
   for (let turn = 0; turn < MAX_TURNS; turn++) {
+    // max_uses は API リクエストごとの上限。pause_turn の続きで新しいリクエストを送っても、
+    // 1回の収集で使える検索数が増えないよう、使った分を引いた残りだけ渡す
+    const remainingSearches = maxSearches - webSearches
+    const searchTool = remainingSearches > 0 ? [{
+      type: 'web_search_20260209' as const,
+      name: 'web_search' as const,
+      max_uses: remainingSearches,
+      user_location: { type: 'approximate' as const, country: 'JP' as const },
+    }] : []
     const response = await client.create({
       model,
       max_tokens: 16000,
@@ -128,7 +137,7 @@ export async function collectExternalFactors(
       output_config: { effort: 'medium' },
       system: SYSTEM_PROMPT,
       tools: [
-        { type: 'web_search_20260209', name: 'web_search', max_uses: maxSearches, user_location: { type: 'approximate', country: 'JP' } },
+        ...searchTool,
         {
           name: 'submit_findings',
           description: '調べた外部要因を提出する。調べ終わったら1回だけ呼ぶ。',

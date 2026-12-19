@@ -32,6 +32,12 @@ describe('buildMonthPace', () => {
     expect(pace.at(-1)).toMatchObject({ daysBefore: 0, rooms: 150, occupancy: 0.75 })
   })
 
+  it('販売停止がある月は、予約の稼働率を販売可能室数の合計で割る', () => {
+    const closed = days.map((day) => ({ ...day, sellableRooms: 80 }))
+    const pace = buildMonthPace({ days: closed, totalRooms: 100, today: d('2026-11-01'), maxLead: 120 })
+    expect(pace.at(-1)).toMatchObject({ daysBefore: 0, rooms: 150, occupancy: 0.938 })
+  })
+
   it('前年比は前年同曜日の記録がある日どうしだけで比べる', () => {
     const pace = buildMonthPace({ days, totalRooms: 100, today: d('2026-11-01'), maxLead: 120 })
     expect(pace.find((p) => p.daysBefore === 30)).toMatchObject({ comparableRooms: 40, lastYearRooms: 30 })

@@ -466,6 +466,21 @@ test('review-scores: 必須のconcatは末尾の枝番が無くても基礎の�
   assert.deepEqual(rows, [{ capturedDate: '2026-12-01', source: 'rakuten', score: 4.2 }])
 })
 
+test('競合価格の取得日時はPCのタイムゾーンではなく日本時間で読む', () => {
+  const table = {
+    headers: ['施設', '日付', '取得日時'],
+    records: [
+      { cells: ['競合A', '2026/12/20', '2026/12/08 10:00'], line: 2 },
+      { cells: ['競合A', '2026/12/21', '2026-12-08T10:00:00Z'], line: 3 },
+    ],
+  }
+  const columns = { competitorName: '施設', date: '日付', observedAt: '取得日時' }
+  const { rows, errors } = convertRows(table, columns, DATASETS['competitor-prices'].fields)
+  assert.deepEqual(errors, [])
+  assert.equal(rows[0].observedAt, '2026-12-08T01:00:00.000Z')
+  assert.equal(rows[1].observedAt, '2026-12-08T10:00:00.000Z')
+})
+
 test('競合価格は取得日時が無ければ実行時刻を入れ、入っているものは残す', () => {
   const now = new Date('2026-12-09T01:02:03.456Z')
   const rows = /** @type {Record<string, unknown>[]} */ (buildPayloads([
@@ -474,4 +489,21 @@ test('競合価格は取得日時が無ければ実行時刻を入れ、入っ�
   ], { kind: 'competitor-prices' }, now).payloads[0].body.rows)
   assert.equal(rows[0].observedAt, now.toISOString())
   assert.equal(rows[1].observedAt, '2026-12-08T10:00:00.000Z')
+})
+
+test('予約明細: 単日でもupsertは件数・バイト数で分割し空になった旧範囲も同じbatchに含める', () => {
+  for (const [n, length] of [[10001, 1], [6000, 560]]) {
+    const rows = Array.from({length: n}, (_, i) => ({ ...r('2026-12-10'), reservationCode: 'R' + i, field: 'あ'.repeat(length) }))
+    const {payloads} = buildPayloads(rows, {kind: 'reservations', mode: 'upsert', window: { pastDays: 10, futureDays: 0 }}, new Date('2026-12-10T00:00:00Z'))
+    assert.ok(payloads.length > 1)
+    assert.equal(new Set(payloads.flatMap(p => /** @type {typeof rows} */ (p.body.rows).map(row => row.reservationCode))).size, n)
+    const first = /** @type {Record<string, unknown>} */ (payloads[0].body.batch)
+    for (const p of payloads) {
+      const batch = /** @type {Record<string, unknown>} */ (p.body.batch)
+      assert.equal(batch.id, first.id)
+      assert.equal(batch.stayFrom, '2026-11-30')
+      assert.equal(batch.stayTo, '2026-12-10')
+      assert.ok(Buffer.byteLength(JSON.stringify(p.body)) <= MAX_PAYLOAD_BYTES)
+    }
+  }
 })

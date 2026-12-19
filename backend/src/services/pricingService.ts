@@ -8,7 +8,7 @@ import { ApiError, ConflictError, NotFoundError } from '../middlewares/errorHand
 import { addUtcDays, monthRange, todayJst } from '../lib/date.js'
 import {maxOf, median, minOf} from '../lib/stats.js'
 import { loadMonthContext } from './dayContextService.js'
-import { loadRoomClosures, loadSellableRooms, sellableRoomNights } from './capacity.js'
+import { loadRoomClosures, loadSellableRooms, sellableRoomNights, sellableRoomTypeRooms } from './capacity.js'
 import { loadOnHandRevenue } from './onHandRevenue.js'
 import { buildDayTypeTimeline } from './forecast/dayType.js'
 import { leadDaysBetween, otbAtLead } from './forecast/pace.js'
@@ -96,15 +96,8 @@ export async function getPricingCalendarService(hotelId: string, year: number, m
     getStrategyService(hotelId),
   ])
   const totalRooms = hotel.totalRooms
-  const typeSellableRooms = (typeId: string, total: number, dateKey: string) => {
-    // ホテル全体の販売停止はどのタイプの部屋か決められないので、タイプ別の分母には入れない
-    // （在庫表のタイプ別の故障部屋と同じ扱い。全体の分はホテル全体の販売可能室数にだけ入る）
-    const t = new Date(`${dateKey}T00:00:00Z`).getTime()
-    const closed = roomClosures
-      .filter((c) => c.roomTypeId === typeId && c.startDate.getTime() <= t && t <= c.endDate.getTime())
-      .reduce((sum, c) => sum + c.rooms, 0)
-    return Math.max(0, total - closed)
-  }
+  const typeSellableRooms = (typeId: string, total: number, dateKey: string) =>
+    sellableRoomTypeRooms(total, roomClosures, new Date(`${dateKey}T00:00:00Z`), typeId)
   const rankByNumber = new Map(priceRanks.map((r) => [r.rank, r]))
   // 部屋タイプ明細の外部キー用に作る実績値の無い親行は、結果が出た日として扱わない
   const hasActualValues = (d: (typeof dailyData)[number]) =>
@@ -201,6 +194,8 @@ export async function getPricingCalendarService(hotelId: string, year: number, m
       price3P: rank?.price3P ?? null,
       predictedOccupancy: rec?.predictedOccupancy ?? null,
       predictedAdr: rec?.predictedAdr ?? null,
+      // 結果の出た日か（室数不明で室料だけ分かる日を含む）。画面の月次集計が実績日を見分ける唯一の目印
+      hasActual: actual != null,
       actualOccupancy: actual?.occupancy ?? null,
       actualAdr: actual?.adr ?? null,
       // 競合料金の代表値。1社の極端な価格に引きずられない中央値を使う（C-9）
@@ -252,7 +247,7 @@ export async function getPricingCalendarService(hotelId: string, year: number, m
       calendar: calendar.map(day => ({
         ...day,
         demandLevel: highestDemandAlert(mixes.map(ctx =>
-          toRoomTypeDay(day, { ...ctx, count: typeSellableRooms(ctx.id, ctx.count, day.date) }).demandLevel
+          toRoomTypeDay(day, { ...ctx, count: typeSellableRooms(ctx.id, ctx.count, day.date), totalCount: ctx.count }).demandLevel
         )),
       })) }
   }
@@ -286,6 +281,7 @@ export async function getPricingCalendarService(hotelId: string, year: number, m
       const sellable = typeSellableRooms(roomType.id, roomType.count, day.date)
       return toRoomTypeDay({ ...day, availableRooms: sellable }, {
         count: sellable,
+        totalCount: roomType.count,
         hotelRooms: totalRooms,
         mix,
         actual: typeActualByDate.get(day.date) ?? null,
@@ -513,8 +509,8 @@ export interface ProjectionPredictedDay {
 }
 
 export interface LandingProjection {
-  projectedRevenue: number
-  projectedRooms: number
+  projectedRevenue: number | null
+  projectedRooms: number | null
   projectedAdr: number | null
   /** 分母（販売可能室数）が 0 のときは null（表示ルール A-10） */
   projectedOccupancy: number | null
@@ -572,13 +568,16 @@ export function computeLandingProjection(
   }
 
   const roomNights = sellableRoomNights ?? totalRooms * daysInMonth
+  // 欠損した実績をゼロで月計に含めない。ADR は両方が判明した日だけで計算する。
+  const revenueKnown = actuals.every(day => day.totalRevenue != null)
+  const roomsKnown = actuals.every(day => day.soldRooms != null)
 
   return {
-    projectedRevenue: Math.round(revenue),
-    projectedRooms: rooms,
+    projectedRevenue: revenueKnown ? Math.round(revenue) : null,
+    projectedRooms: roomsKnown ? rooms : null,
     projectedAdr: revenueRooms > 0 ? Math.round(revenueForAdr / revenueRooms) : null,
-    projectedOccupancy: roundRate(kpiRatio(rooms, roomNights)),
-    projectedRevPar: roundYen(kpiRatio(revenue, roomNights)),
+    projectedOccupancy: roomsKnown ? roundRate(kpiRatio(rooms, roomNights)) : null,
+    projectedRevPar: revenueKnown ? roundYen(kpiRatio(revenue, roomNights)) : null,
     actualDays: actuals.length,
     predictedDays,
   }
@@ -612,8 +611,9 @@ export async function recomputeSimulationService(hotelId: string, year: number, 
       }),
     ])
 
-    // 実績がある日は実績を優先し、AI 予測は「実績がまだ無い日」にだけ使う
-    const actuals = dailyData.filter((d) => d.totalRevenue != null)
+    // 実績がある日は実績を優先し、AI 予測は「実績がまだ無い日」にだけ使う。
+    // 室料が未取り込みでも販売室数は実績なので、その日の室数を予測で置き換えない
+    const actuals = dailyData.filter((d) => d.totalRevenue != null || d.soldRooms != null)
     const actualDates = new Set(actuals.map((d) => d.date.toISOString().slice(0, 10)))
     const predictions = recommendations.filter(
       (r) => !actualDates.has(r.date.toISOString().slice(0, 10))

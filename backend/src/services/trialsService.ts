@@ -9,6 +9,7 @@ import { generateTemporaryPassword } from './usersService.js'
 import { replacePassword } from './passwordHistory.js'
 import { lockTenantUsersForSessionRevocation } from './sessionRevocation.js'
 import { populateDemoHotelData } from './demoDataService.js'
+import { deleteHotelReportCache } from './reportsService.js'
 import { logger } from '../utils/logger.js'
 
 // トライアル（デモ）アカウントの管理。運営（PLATFORM_ADMIN）専用 API から呼ぶ。
@@ -308,16 +309,35 @@ export async function resetTrialPasswordService(id: string): Promise<{ trial: Tr
  * リフレッシュトークンはユーザーの削除に連動する。先にユーザーを消し、回転と同じ User → RefreshToken の
  * ロック順にしておかないと、トークンを持った削除がユーザーを待ち、ユーザーを持った回転がトークンを待って行き詰まる
  */
-async function deleteLockedTenantCompletely(tx: Prisma.TransactionClient, tenantId: string): Promise<void> {
+async function deleteLockedTenantCompletely(tx: Prisma.TransactionClient, tenantId: string): Promise<string[]> {
+  // 生成済みレポートのキャッシュは DB の cascade では消えない。失敗したときはテナント削除ごと
+  // ロールバックして再実行できるよう、DB の行を消す前に消す（キャッシュなら必要時に作り直せる）
+  const hotels = await tx.hotel.findMany({ where: { tenantId }, select: { id: true } })
+  for (const hotel of hotels) await deleteHotelReportCache(hotel.id)
+
   await tx.user.deleteMany({ where: { tenantId } })
   // ユーザーの削除で消えるのが正筋だが、tenantId だけが残る不整合データがあっても確実に消す
   await tx.refreshToken.deleteMany({ where: { tenantId } })
   await tx.auditLog.deleteMany({ where: { tenantId } })
   await tx.tenant.delete({ where: { id: tenantId } })
+  return hotels.map((h) => h.id)
+}
+
+async function deleteReportCachesAfterTenantDelete(hotelIds: string[]): Promise<void> {
+  for (const hotelId of hotelIds) {
+    try {
+      // 削除と並行して生成中だったレポートは、こちらの一覧を撮ったあとに書き終わることがある。
+      // テナント削除の確定後にもう一度見て、その書き込みも残さない
+      await deleteHotelReportCache(hotelId)
+    } catch (error) {
+      logger.warn({ err: error, hotelId }, 'テナント削除後のレポートキャッシュ掃除に失敗しました')
+    }
+  }
 }
 
 async function deleteTenantCompletely(tenantId: string, options: { onlyIfExpiredBefore?: Date } = {}): Promise<boolean> {
-  return prisma.$transaction(async (tx) => {
+  let reportHotelIds: string[] = []
+  const deleted = await prisma.$transaction(async (tx) => {
     // 停止処理は Tenant → User の順でロックする。削除も最初に Tenant を押さえ、互いに待ち合わないようにする
     const rows = await tx.$queryRaw<Array<{ trialKind: TrialKind | null; trialExpiresAt: Date | null }>>`
       SELECT "trialKind", "trialExpiresAt" FROM "Tenant" WHERE "id" = ${tenantId} FOR UPDATE
@@ -335,19 +355,24 @@ async function deleteTenantCompletely(tenantId: string, options: { onlyIfExpired
     ) {
       return false
     }
-    await deleteLockedTenantCompletely(tx, tenantId)
+    reportHotelIds = await deleteLockedTenantCompletely(tx, tenantId)
     return true
   })
+  if (deleted) await deleteReportCachesAfterTenantDelete(reportHotelIds)
+  return deleted
 }
 
 export async function deleteTrialService(id: string): Promise<TrialSummary> {
-  return prisma.$transaction(async (tx) => {
+  let reportHotelIds: string[] = []
+  const before = await prisma.$transaction(async (tx) => {
     // 更新・再発行・日次の掃除と同じ鍵を取ってから、監査ログへ返す削除前の値を読む
     const lockedTrial = await lockTrial(tx, id)
-    const before = toTrialSummary(lockedTrial)
-    await deleteLockedTenantCompletely(tx, id)
-    return before
+    const summary = toTrialSummary(lockedTrial)
+    reportHotelIds = await deleteLockedTenantCompletely(tx, id)
+    return summary
   })
+  await deleteReportCachesAfterTenantDelete(reportHotelIds)
+  return before
 }
 
 /** 期限から TRIAL_RETENTION_DAYS 日たったトライアルを削除する（日次バッチ） */

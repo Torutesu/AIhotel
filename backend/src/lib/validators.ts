@@ -586,10 +586,10 @@ const groupFields = {
   notes: z.string().trim().max(1000).nullable().optional(),
   status: z.enum(['tentative', 'confirmed', 'cancelled']).optional(),
 }
-const groupOrder = (d: { stayStartDate: string; stayEndDate: string }) => d.stayStartDate <= d.stayEndDate
+const groupOrder = (d: { stayStartDate: string; stayEndDate: string }) => d.stayStartDate < d.stayEndDate
 export const groupBookingSchema = z
   .object({ hotelId: entityIdSchema, ...groupFields })
-  .refine(groupOrder, { ...ifFieldsValid, path: ['stayEndDate'], message: 'チェックアウト日は到着日以降にしてください' })
+  .refine(groupOrder, { ...ifFieldsValid, path: ['stayEndDate'], message: 'チェックアウト日は到着日より後にしてください' })
 export const groupBookingsQuerySchema = z
   .object({
     hotelId: entityIdSchema,
@@ -606,7 +606,7 @@ export const importGroupBookingsSchema = z.object({
       z
         .object({ ...groupFields, code: z.string().trim().min(1).max(100) })
         .strict()
-        .refine(groupOrder, { ...ifFieldsValid, path: ['stayEndDate'], message: 'チェックアウト日は到着日以降にしてください' })
+        .refine(groupOrder, { ...ifFieldsValid, path: ['stayEndDate'], message: 'チェックアウト日は到着日より後にしてください' })
     )
     .max(2000, '1回に取り込めるのは2000行までです'),
 }).strict()

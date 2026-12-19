@@ -157,4 +157,25 @@ describeIntegration('アラートの自動生成（#83）', () => {
     expect((await prisma.alert.findUniqueOrThrow({where:{id:scoped[0].id}})).status).toBe('RESOLVED')
   })
 
+  it('タイプ別の需要アラートはカレンダーと同じく販売停止後の室数で頭打ちにする', async () => {
+    // r1 は50室・構成比80%なので、ホテル全体の予測70%では56室の配分になる。
+    // 10室停止なら販売可能な40室で頭打ちになり、稼働率は80%（需要Aではない）
+    const target = addUtcDays(today, 3)
+    await prisma.roomClosure.create({
+      data: { tenantId: TENANT, hotelId: HOTEL, roomTypeId: `${HOTEL}-r1`, startDate: target, endDate: target, rooms: 10 },
+    })
+    await prisma.aiPriceRecommendation.updateMany({ where: { hotelId: HOTEL }, data: { predictedOccupancy: 0.7, predictedAdr: 10_000 } })
+
+    await evaluateAlertsService(HOTEL, months, today)
+    const activeScoped = await prisma.alert.findMany({
+      where: { hotelId: HOTEL, roomTypeId: `${HOTEL}-r1`, status: { not: 'RESOLVED' } },
+    })
+    expect(activeScoped).toHaveLength(0)
+
+    const { getPricingCalendarService } = await import('../services/pricingService.js')
+    const calendar = await getPricingCalendarService(HOTEL, target.getUTCFullYear(), target.getUTCMonth() + 1, `${HOTEL}-r1`)
+    const day = calendar.calendar.find((d) => d.date === target.toISOString().slice(0, 10))
+    expect(day).toMatchObject({ predictedOccupancy: 0.8, demandLevel: 'C' })
+  })
+
 })

@@ -2,6 +2,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { PrismaClient } from '@prisma/client'
 import bcrypt from 'bcryptjs'
 import { addUtcDays, todayJst } from '../lib/date.js'
+import { verifyPassword } from '../lib/auth.js'
 
 // 環境の立ち上げ用（job create-platform-admin / job seed-demo）の統合テスト。
 // DATABASE_URL が無ければスキップし、専用のメールアドレス（プレフィクス bstest）で検証する。
@@ -41,14 +42,14 @@ describeIntegration('環境の立ち上げ（運営アカウント・デモデ�
     expect(first.created).toBe(true)
     const user = await prisma.user.findUniqueOrThrow({ where: { email: EMAIL } })
     expect(user).toMatchObject({ role: 'PLATFORM_ADMIN', tenantId: null, mustChangePassword: true })
-    expect(await bcrypt.compare(first.password, user.password)).toBe(true)
+    expect(await verifyPassword(first.password, user.password)).toBe(true)
     expect(first.password).not.toBe('Admin1234')
 
     const second = await service.createOrResetPlatformAdminService(EMAIL)
     expect(second.created).toBe(false)
     const updated = await prisma.user.findUniqueOrThrow({ where: { email: EMAIL } })
-    expect(await bcrypt.compare(first.password, updated.password)).toBe(false)
-    expect(await bcrypt.compare(second.password, updated.password)).toBe(true)
+    expect(await verifyPassword(first.password, updated.password)).toBe(false)
+    expect(await verifyPassword(second.password, updated.password)).toBe(true)
   })
 
   it('再発行すると今のパスワードを履歴に残し、一時パスワードから元のパスワードに戻させない', async () => {

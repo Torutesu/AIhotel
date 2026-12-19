@@ -170,7 +170,7 @@ export function LandingForecastSummary({
           {simulation ? (
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t pt-2 text-xs text-muted-foreground">
               <span>
-                着地予測室料売上: <span className="font-medium text-foreground">{yen(simulation.projectedRevenue)}</span>
+                着地予測室料売上: <span className="font-medium text-foreground">{simulation.projectedRevenue == null ? "未確定" : yen(simulation.projectedRevenue)}</span>
               </span>
               {budget?.budgetRevenue != null && (
                 <span>

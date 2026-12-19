@@ -128,36 +128,50 @@ export async function copyHotelSettingsService(
 
       if (items.includes('roomTypes')) {
         const rows = await tx.roomType.findMany({ where: { hotelId: sourceHotelId, isActive: true } })
-        // 論理削除済みの同じコードが残っていると一意制約に当たるので、先に消しておく
-        await tx.roomType.deleteMany({ where: { hotelId: targetHotelId, isActive: false } })
-        await tx.roomType.createMany({
-          data: rows.map((r) => ({
-            tenantId,
-            hotelId: targetHotelId,
-            name: r.name,
-            code: r.code,
-            capacity: r.capacity,
-            count: r.count,
-            sortOrder: r.sortOrder,
-          })),
+        // 論理削除済みの行は実績・予約の履歴から参照されていることがあるため物理削除しない。
+        // 同じコードはその行を複製内容で復活させ、関係ない削除済み行は残す
+        const inactive = await tx.roomType.findMany({
+          where: { hotelId: targetHotelId, isActive: false, code: { in: rows.map((r) => r.code) } },
+          select: { id: true, code: true },
         })
+        const inactiveByCode = new Map(inactive.map((r) => [r.code, r.id]))
+        for (const r of rows) {
+          const values = { tenantId, hotelId: targetHotelId, name: r.name, code: r.code, capacity: r.capacity, count: r.count, sortOrder: r.sortOrder }
+          const inactiveId = inactiveByCode.get(r.code)
+          if (!inactiveId) {
+            await tx.roomType.create({ data: values })
+            continue
+          }
+          const revived = await tx.roomType.updateMany({ where: { id: inactiveId, hotelId: targetHotelId, isActive: false }, data: { ...values, isActive: true } })
+          if (revived.count !== 1) {
+            throw new BadRequestError('複製先に既に設定があるため複製できません', [
+              { field: 'items', message: '同時に登録された部屋タイプがあります。内容を確認してからやり直してください' },
+            ])
+          }
+        }
         copied.roomTypes = rows.length
       }
       if (items.includes('priceRanks')) {
         const rows = await tx.priceRank.findMany({ where: { hotelId: sourceHotelId, isActive: true } })
-        await tx.priceRank.deleteMany({ where: { hotelId: targetHotelId, isActive: false } })
-        await tx.priceRank.createMany({
-          data: rows.map((r) => ({
-            tenantId,
-            hotelId: targetHotelId,
-            rank: r.rank,
-            label: r.label,
-            price1P: r.price1P,
-            price2P: r.price2P,
-            price3P: r.price3P,
-            price4P: r.price4P,
-          })),
+        const inactive = await tx.priceRank.findMany({
+          where: { hotelId: targetHotelId, isActive: false, rank: { in: rows.map((r) => r.rank) } },
+          select: { id: true, rank: true },
         })
+        const inactiveByRank = new Map(inactive.map((r) => [r.rank, r.id]))
+        for (const r of rows) {
+          const values = { tenantId, hotelId: targetHotelId, rank: r.rank, label: r.label, price1P: r.price1P, price2P: r.price2P, price3P: r.price3P, price4P: r.price4P }
+          const inactiveId = inactiveByRank.get(r.rank)
+          if (!inactiveId) {
+            await tx.priceRank.create({ data: values })
+            continue
+          }
+          const revived = await tx.priceRank.updateMany({ where: { id: inactiveId, hotelId: targetHotelId, isActive: false }, data: { ...values, isActive: true } })
+          if (revived.count !== 1) {
+            throw new BadRequestError('複製先に既に設定があるため複製できません', [
+              { field: 'items', message: '同時に登録された料金ランクがあります。内容を確認してからやり直してください' },
+            ])
+          }
+        }
         copied.priceRanks = rows.length
       }
       if (items.includes('strategy')) {

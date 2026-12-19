@@ -265,6 +265,119 @@ describeIntegration('販売可能室数・年度の起算月・先の日の予�
     expect(run).not.toBeNull()
   })
 
+  it('部屋タイプ室数の更新と販売停止取り込みを直列化する', async () => {
+    const key = (
+      await request(app).post('/api/v1/settings/integration-keys').set('Authorization', `Bearer ${tokens.admin}`).send({ hotelId: HOTEL, name: '取得PC-室数更新' })
+    ).body.data.key as string
+    const roomType = await prisma.roomType.findFirstOrThrow({ where: { hotelId: HOTEL, code: 'TWN' } })
+
+    // 室数20→5の変更がコミットされる前に取り込みが入る。更新側のロックを見ないと、
+    // 古い20室で検査した10室の停止が保存され、コミット後はタイプ室数5室を超える
+    let releaseLock!: () => void
+    let lockAcquired!: () => void
+    const acquired = new Promise<void>((resolve) => { lockAcquired = resolve })
+    const release = new Promise<void>((resolve) => { releaseLock = resolve })
+    const lockTx = prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('room-type-create'), hashtext(${HOTEL}))`
+      await tx.roomType.update({ where: { id: roomType.id }, data: { count: 5 } })
+      lockAcquired()
+      await release
+    })
+    await Promise.race([acquired, lockTx])
+
+    try {
+      const importing = request(app)
+        .post('/api/v1/integrations/imports/room-closures')
+        .set('Authorization', `Bearer ${key}`)
+        .send({
+          replaceFrom: '2028-01-10',
+          replaceTo: '2028-01-10',
+          rows: [{ externalCode: 'type-count-race', roomTypeCode: 'TWN', startDate: '2028-01-10', endDate: '2028-01-10', rooms: 10 }],
+        })
+        .then((res) => res)
+      for (let attempt = 0; attempt < 100; attempt += 1) {
+        const waiting = await prisma.$queryRaw<Array<{ granted: boolean }>>`
+          SELECT granted
+          FROM pg_locks
+          WHERE locktype = 'advisory'
+            AND classid = hashtext('room-type-create')
+            AND objid = hashtext(${HOTEL})
+            AND NOT granted
+        `
+        if (waiting.length > 0) break
+        if (attempt === 99) throw new Error('販売停止取り込みが部屋タイプのロックを待ちませんでした')
+        await new Promise((resolve) => setTimeout(resolve, 20))
+      }
+      releaseLock()
+      const res = await importing
+      await lockTx
+      expect(res.status, JSON.stringify(res.body)).toBe(400)
+      expect(await prisma.roomClosure.count({ where: { hotelId: HOTEL, externalCode: 'type-count-race' } })).toBe(0)
+    } finally {
+      releaseLock()
+      await lockTx.catch(() => undefined)
+      await prisma.roomType.update({ where: { id: roomType.id }, data: { count: 20 } })
+      await prisma.roomClosure.deleteMany({ where: { hotelId: HOTEL, externalCode: 'type-count-race' } })
+    }
+  })
+
+  it('客室数の更新と販売停止取り込みを直列化する', async () => {
+    const key = (
+      await request(app).post('/api/v1/settings/integration-keys').set('Authorization', `Bearer ${tokens.admin}`).send({ hotelId: HOTEL, name: '取得PC-客室数更新' })
+    ).body.data.key as string
+    const before = await prisma.hotel.findUniqueOrThrow({ where: { id: HOTEL }, select: { totalRooms: true } })
+    let releaseLock!: () => void
+    let lockAcquired!: () => void
+    const acquired = new Promise<void>((resolve) => { lockAcquired = resolve })
+    const release = new Promise<void>((resolve) => { releaseLock = resolve })
+    const lockTx = prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT "id" FROM "Hotel" WHERE "id" = ${HOTEL} FOR UPDATE`
+      await tx.hotel.update({ where: { id: HOTEL }, data: { totalRooms: 40 } })
+      lockAcquired()
+      await release
+    })
+    await Promise.race([acquired, lockTx])
+
+    try {
+      let settled = false
+      const importing = request(app)
+        .post('/api/v1/integrations/imports/room-closures')
+        .set('Authorization', `Bearer ${key}`)
+        .send({
+          replaceFrom: '2028-02-10',
+          replaceTo: '2028-02-10',
+          rows: [{ externalCode: 'total-count-race', startDate: '2028-02-10', endDate: '2028-02-10', rooms: 50 }],
+        })
+        .then((res) => {
+          settled = true
+          return res
+        })
+      for (let attempt = 0; attempt < 100; attempt += 1) {
+        const waiting = await prisma.$queryRaw<Array<{ pid: number }>>`
+          SELECT pid
+          FROM pg_stat_activity
+          WHERE datname = current_database()
+            AND pid <> pg_backend_pid()
+            AND wait_event_type = 'Lock'
+            AND query LIKE '%"totalRooms"%'
+        `
+        if (waiting.length > 0) break
+        if (settled || attempt === 99) throw new Error('販売停止取り込みがホテル行のロックを待ちませんでした')
+        await new Promise((resolve) => setTimeout(resolve, 20))
+      }
+      releaseLock()
+      const res = await importing
+      await lockTx
+      expect(res.status, JSON.stringify(res.body)).toBe(400)
+      expect(await prisma.roomClosure.count({ where: { hotelId: HOTEL, externalCode: 'total-count-race' } })).toBe(0)
+    } finally {
+      releaseLock()
+      await lockTx.catch(() => undefined)
+      await prisma.hotel.update({ where: { id: HOTEL }, data: { totalRooms: before.totalRooms } })
+      await prisma.roomClosure.deleteMany({ where: { hotelId: HOTEL, externalCode: 'total-count-race' } })
+    }
+  })
+
   it('価格カレンダーの先の日は販売可能室数で割り、予約の ADR・売上を予約明細から出す', async () => {
     const today = jstToday()
     const stay = new Date(today.getTime() + 20 * DAY_MS)
@@ -305,6 +418,35 @@ describeIntegration('販売可能室数・年度の起算月・先の日の予�
     expect(res.status, JSON.stringify(res.body)).toBe(200)
     const day = res.body.data.calendar.find((d: { date: string }) => d.date === iso(stay))
     expect(day).toMatchObject({ onHandRooms: 0, currentRevenue: 0, currentRevenueRooms: 0 })
+  })
+
+  it('タイプ別のAI予測稼働率は、販売停止があってもタイプの客室数で割る', async () => {
+    const today = jstToday()
+    const stay = new Date(today.getTime() + 75 * DAY_MS)
+    const otherType = await prisma.roomType.create({ data: { tenantId: TENANT, hotelId: HOTEL, name: 'ダブル', code: 'DBL', capacity: 2, count: 80 } })
+    let rankId: string | null = null
+    try {
+      // 20室のツインを10室停止。販売構成の実績が無いときの構成比は 20/100。
+      // ホテル全体の予測30%なら配分は 100室×30%×20% = 6室で、客室数20室に対して30%。
+      await prisma.roomClosure.create({
+        data: { tenantId: TENANT, hotelId: HOTEL, roomTypeId, startDate: stay, endDate: stay, rooms: 10, kind: 'OUT_OF_ORDER' },
+      })
+      const rank = await prisma.priceRank.create({ data: { tenantId: TENANT, hotelId: HOTEL, rank: 1, label: 'R01', price1P: 10_000, price2P: 15_000 } })
+      rankId = rank.id
+      await prisma.aiPriceRecommendation.create({
+        data: { tenantId: TENANT, hotelId: HOTEL, date: stay, predictedOccupancy: 0.3, predictedAdr: 11_000, recommendedRank: 1, recommendedPrice: 10_000 },
+      })
+      const res = await request(app)
+        .get('/api/v1/pricing/calendar')
+        .query({ hotelId: HOTEL, year: stay.getUTCFullYear(), month: stay.getUTCMonth() + 1, roomTypeId })
+        .set('Authorization', `Bearer ${tokens.manager}`)
+      expect(res.status, JSON.stringify(res.body)).toBe(200)
+      const day = res.body.data.calendar.find((d: { date: string }) => d.date === iso(stay))
+      expect(day).toMatchObject({ availableRooms: 10, predictedOccupancy: 0.3, expectedRevenue: 66_000 })
+    } finally {
+      if (rankId) await prisma.priceRank.deleteMany({ where: { id: rankId } })
+      await prisma.roomType.deleteMany({ where: { id: otherType.id } })
+    }
   })
 
   it('年度累計はホテルの起算月から数える', async () => {

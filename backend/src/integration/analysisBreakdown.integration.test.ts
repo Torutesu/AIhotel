@@ -98,6 +98,28 @@ describeIntegration('分析の内訳 API（#88）', () => {
   const get = (path: string, token: string) =>
     request(app).get(path).query({ hotelId: HOTEL_A, year: 2026, month: 8 }).set('Authorization', `Bearer ${token}`)
 
+  it('曜日別で室数不明の室料は売上に入れ、ADRの分子には入れない', async () => {
+    // 2026-09-07（月）: 30室60万円、2026-09-14（月）: 室数不明・室料30万円
+    const dates = ['2026-09-07', '2026-09-14']
+    try {
+      await prisma.dailyData.create({
+        data: { tenantId: TENANT_A, hotelId: HOTEL_A, date: new Date('2026-09-07T00:00:00Z'), soldRooms: 30, totalRevenue: 600_000 },
+      })
+      await prisma.dailyData.create({
+        data: { tenantId: TENANT_A, hotelId: HOTEL_A, date: new Date('2026-09-14T00:00:00Z'), soldRooms: null, totalRevenue: 300_000 },
+      })
+      const res = await request(app)
+        .get('/api/v1/analysis/day-of-week')
+        .query({ hotelId: HOTEL_A, year: 2026, month: 9 })
+        .set('Authorization', `Bearer ${tokens.op}`)
+      expect(res.status, JSON.stringify(res.body)).toBe(200)
+      // 月曜: 2日とも実績日。売上90万・販売室数30。ADRは室数の分かる日だけで 600,000÷30=20,000。REV-Perは室料の分かる2日の販売可能室数で 900,000÷200
+      expect(res.body.data.days[1]).toMatchObject({ days: 2, actualDays: 2, soldRooms: 30, revenue: 900_000, occupancy: 0.3, adr: 20_000, revPar: 4_500 })
+    } finally {
+      await prisma.dailyData.deleteMany({ where: { hotelId: HOTEL_A, date: { in: dates.map((x) => new Date(`${x}T00:00:00Z`)) } } })
+    }
+  })
+
   it('チャネル別', async () => {
     const res = await get('/api/v1/analysis/channels', tokens.op)
     expect(res.status, JSON.stringify(res.body)).toBe(200)
@@ -114,6 +136,36 @@ describeIntegration('分析の内訳 API（#88）', () => {
     expect(res.body.data.roomTypes[0]).toMatchObject({ code: 'TWN', soldRooms: 90, occupancy: 0.75, roomsShare: 64.3, revenueShare: 70 })
   })
 
+  it('部屋タイプ別の稼働率はタイプの販売停止を引いた販売可能室数で出す', async () => {
+    const twin = await prisma.roomType.findFirstOrThrow({ where: { hotelId: HOTEL_A, code: 'TWN' } })
+    await prisma.roomClosure.create({
+      data: {
+        tenantId: TENANT_A,
+        hotelId: HOTEL_A,
+        roomTypeId: twin.id,
+        startDate: new Date('2026-09-01T00:00:00Z'),
+        endDate: new Date('2026-09-02T00:00:00Z'),
+        rooms: 30,
+      },
+    })
+    for (const date of ['2026-09-01', '2026-09-02']) {
+      const day = await prisma.dailyData.create({
+        data: { tenantId: TENANT_A, hotelId: HOTEL_A, date: new Date(`${date}T00:00:00Z`), soldRooms: 30, totalRevenue: 600_000 },
+      })
+      await prisma.dailyRoomData.create({
+        data: { tenantId: TENANT_A, dailyDataId: day.id, roomTypeId: twin.id, soldRooms: 30, revenue: 600_000 },
+      })
+    }
+
+    const res = await request(app)
+      .get('/api/v1/analysis/room-types')
+      .query({ hotelId: HOTEL_A, year: 2026, month: 9 })
+      .set('Authorization', `Bearer ${tokens.op}`)
+    expect(res.status, JSON.stringify(res.body)).toBe(200)
+    const row = res.body.data.roomTypes.find((type: { code: string }) => type.code === 'TWN')
+    expect(row).toMatchObject({ soldRooms: 60, occupancy: 1 })
+  })
+
   it('曜日別（金曜は週末）', async () => {
     const res = await get('/api/v1/analysis/day-of-week', tokens.op)
     expect(res.status).toBe(200)
@@ -121,9 +173,48 @@ describeIntegration('分析の内訳 API（#88）', () => {
     expect(res.body.data.days[1]).toMatchObject({ isWeekend: false, days: 1, occupancy: 0.5 })
   })
 
+  it('日別パフォーマンスの前年実績に前年の販売可能室数を返す', async () => {
+    await prisma.dailyData.create({
+      data: {
+        tenantId: TENANT_A,
+        hotelId: HOTEL_A,
+        date: new Date('2025-10-02T00:00:00Z'),
+        soldRooms: 60,
+        totalRevenue: 600_000,
+        occupancy: 1,
+        adr: 10_000,
+        revPar: 10_000,
+        availableRooms: 60,
+      },
+    })
+
+    const res = await request(app)
+      .get('/api/v1/analysis/daily-performance')
+      .query({ hotelId: HOTEL_A, year: 2026, month: 10 })
+      .set('Authorization', `Bearer ${tokens.op}`)
+    expect(res.status, JSON.stringify(res.body)).toBe(200)
+    const day = res.body.data.days.find((d: { date: string }) => d.date === '2026-10-01')
+    expect(day?.lastYear).toMatchObject({ soldRooms: 60, occupancy: 1, availableRooms: 60 })
+  })
+
   it('他テナントは 403', async () => {
     for (const path of ['/api/v1/analysis/channels', '/api/v1/analysis/room-types', '/api/v1/analysis/day-of-week']) {
       expect((await get(path, tokens.b)).status).toBe(403)
     }
   })
+  it('廃止客室のみの実績では現役客室の予約を隠さない', async () => {
+    const scope = { tenantId: TENANT_A, hotelId: HOTEL_A }
+    const active = await prisma.roomType.findFirstOrThrow({where: {...scope, code: 'TWN'}})
+    const retired = await prisma.roomType.create({data: {...scope, code: 'OLD', name: '過去客室', isActive: false, count: 1, capacity: 1}})
+    const date = new Date('2026-06-02')
+    const day = await prisma.dailyData.create({data: {...scope, date, soldRooms: 1}})
+    await prisma.dailyRoomData.create({data: {tenantId: TENANT_A, roomTypeId: retired.id, dailyDataId: day.id, soldRooms: 1}})
+    await prisma.reservation.create({data: {...scope, checkInDate: date, bookedDate: date, nights: 1, rooms: 3, roomTypeId: active.id, roomTypeCode: active.code}})
+    const res = await request(app).get('/api/v1/analysis/room-types')
+      .query({hotelId: HOTEL_A, year: 2026, month: 6}).set('Authorization', `Bearer ${tokens.op}`)
+    expect(res.status).toBe(200)
+    expect(res.body.data.source).toBe('reservations')
+    expect(res.body.data.roomTypes).toContainEqual(expect.objectContaining({code: 'TWN', soldRooms: 3}))
+  })
+
 })

@@ -93,7 +93,7 @@ describeIntegration('AI チャット（D-13）', () => {
     await prisma.aiPriceRecommendation.create({
       data: { ...base, date: stay, predictedOccupancy: 0.9, predictedAdr: 21000.4, recommendedRank: 12, recommendedPrice: 24000, demandLevel: 'B', confidence: 0.7 },
     })
-    await prisma.groupBooking.create({ data: { ...base, name: '修学旅行A', groupType: '修学旅行', stayStartDate: stay, stayEndDate: stay, rooms: 8 } })
+    await prisma.groupBooking.create({ data: { ...base, name: '修学旅行A', groupType: '修学旅行', stayStartDate: stay, stayEndDate: new Date(stay.getTime() + 86_400_000), rooms: 8 } })
     await prisma.roomClosure.create({ data: { ...base, startDate: stay, endDate: stay, rooms: 2 } })
 
     const calls: Array<{ system: Array<{ text: string; cache_control?: unknown }> }> = []
@@ -119,6 +119,7 @@ describeIntegration('AI チャット（D-13）', () => {
       ai: { predictedOccupancyPct: 90, predictedAdr: 21000, recommendedRank: 12, recommendedPrice: 24000, demandLevel: 'B', confidencePct: 70 },
       groups: [{ name: '修学旅行A', rooms: 8 }],
     })
+    expect(json.days.find((d: { date: string }) => d.date === '2026-12-21')?.groups).toEqual([])
     expect(focusBlock.text).toContain('利用者がいま開いている画面: プライシング（2027年1月）')
     expect(json.dataAsOf.forecastComputedAt).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/)
   })
@@ -131,6 +132,24 @@ describeIntegration('AI チャット（D-13）', () => {
     const facts = await buildChatFocusFacts(HOTEL_A, 50, { from: day, to: day, reason: 'テスト' }, new Date('2026-12-10T00:00:00Z'))
     expect(facts.days.find((d) => d.date === '2026-12-01')?.actual).toBeNull()
     expect(facts.previousMonth).toBeNull()
+  })
+
+  it('前月の稼働率は実績のある日の販売可能室数だけで出す', async () => {
+    const today = new Date('2026-12-10T00:00:00Z')
+    const focusDay = new Date('2026-12-01T00:00:00Z')
+    await prisma.dailyData.create({
+      data: {
+        tenantId: TENANT_A,
+        hotelId: HOTEL_A,
+        date: new Date('2026-11-16T00:00:00Z'),
+        soldRooms: 20,
+        totalRevenue: 200_000,
+        availableRooms: 40,
+      },
+    })
+
+    const facts = await buildChatFocusFacts(HOTEL_A, 50, { from: focusDay, to: focusDay, reason: 'テスト' }, today)
+    expect(facts.previousMonth).toMatchObject({ soldRooms: 20, occupancyPct: 50, adr: 10_000, revenue: 200_000 })
   })
 
   it('画面の月（context）を検証する', async () => {

@@ -248,7 +248,7 @@ export const BLOCKED_PREFIX = 'BLOCKED: '
 export async function isCoolingDown(source: string, now: Date = new Date()): Promise<boolean> {
   const since = new Date(now.getTime() - config.CRAWL_BLOCK_COOLDOWN_HOURS * 3600_000)
   const blocked = await prisma.competitorFetchRun.findFirst({
-    where: { source, status: 'failed', errorMessage: { startsWith: BLOCKED_PREFIX }, startedAt: { gte: since } },
+    where: { source, status: 'failed', errorMessage: { startsWith: BLOCKED_PREFIX }, finishedAt: { gte: since } },
     select: { id: true },
   })
   return blocked != null

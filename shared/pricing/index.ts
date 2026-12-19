@@ -108,6 +108,8 @@ export function toRoomTypeDay<
   ctx: {
     /** その日に販売できるこのタイプの室数（販売停止を引いた数。停止が無いときはタイプの室数） */
     count: number
+    /** 販売停止を引く前のタイプの室数。AI の予測稼働率は客室数を分母にする。省略時は count */
+    totalCount?: number
     /** ホテルの客室数（AI の予測稼働率から室数を出す） */
     hotelRooms: number
     mix: RoomTypeMix
@@ -124,10 +126,12 @@ export function toRoomTypeDay<
   const actualOccupancy = sold != null && count > 0 ? round3(sold / count) : null
   const actualAdr = sold != null && sold > 0 && actualWithValues?.revenue != null ? Math.round(actualWithValues.revenue / sold) : null
 
-  // 配った室数はこのタイプの室数を超えない（稼働率と想定売上で同じ室数を使う）
+  // 配った室数は販売できる室数を超えない。稼働率は予測の定義どおりタイプの客室数で割り、
+  // 想定売上には販売できる室数で頭打ちにした同じ室数を使う
   const predictedRooms =
     day.predictedOccupancy != null ? Math.min(count, Math.round(day.predictedOccupancy * hotelRooms * mix.roomShare)) : null
-  const predictedOccupancy = predictedRooms != null && count > 0 ? round3(predictedRooms / count) : null
+  const predictionRoomsTotal = ctx.totalCount ?? count
+  const predictedOccupancy = predictedRooms != null && predictionRoomsTotal > 0 ? round3(predictedRooms / predictionRoomsTotal) : null
   const predictedAdr = day.predictedAdr != null ? Math.round(day.predictedAdr * mix.adrRatio) : null
   const expectedAdrBase = day.predictedAdr ?? day.recommendedPrice
   const expectedRevenue =

@@ -837,6 +837,14 @@ export async function importSetupWorkbookService(input: {
     })
   }
   // 取込で停止・削除を解除しない。通常取込は該当行を明示して中止する。
+  const inactiveRoomCodes = new Set(roomTypes.filter((r) => !r.isActive).map((r) => r.code))
+  for (const r of content.roomTypes) {
+    if (inactiveRoomCodes.has(r.code)) errors.push({ field: SHEETS.roomTypes, message: r.code + ' は停止中または削除済みです。部屋タイプ設定を確認してください' })
+  }
+  const inactiveRanks = new Set(priceRanks.filter((r) => !r.isActive).map((r) => r.rank))
+  for (const r of content.priceRanks) {
+    if (inactiveRanks.has(r.rank)) errors.push({ field: SHEETS.priceRanks, message: `ランク${r.rank} は停止中または削除済みです。料金ランク設定を確認してください` })
+  }
   const inactiveNames = new Set(competitors.filter(c => !c.isActive && !competitors.some(active => active.isActive && active.name === c.name)).map(c => c.name))
   for (const c of content.competitors) {
     if (inactiveNames.has(c.name)) errors.push({ field: SHEETS.competitors, message: c.name + ' は収集停止中または削除済みです。競合設定を確認してください' })
@@ -930,8 +938,8 @@ export async function importSetupWorkbookService(input: {
       }
 
       const [lockedRoomTypes, lockedPriceRanks, lockedCompetitors, lockedSalesChannels, lockedBudgets] = await Promise.all([
-        content.roomTypes.length > 0 ? tx.roomType.findMany({ where: { hotelId }, select: { code: true } }) : [],
-        content.priceRanks.length > 0 ? tx.priceRank.findMany({ where: { hotelId }, select: { rank: true } }) : [],
+        content.roomTypes.length > 0 ? tx.roomType.findMany({ where: { hotelId }, select: { code: true, isActive: true } }) : [],
+        content.priceRanks.length > 0 ? tx.priceRank.findMany({ where: { hotelId }, select: { rank: true, isActive: true } }) : [],
         content.competitors.length > 0
           ? tx.competitor.findMany({ where: { hotelId }, select: { id: true, name: true, isActive: true, otaUrls: true } })
           : [],
@@ -959,6 +967,12 @@ export async function importSetupWorkbookService(input: {
       const lockedCompetitorByName = competitorByNamePreferringActive(lockedCompetitors)
       const lockedChannelByCode = new Map(lockedSalesChannels.map((c) => [c.code.toLowerCase(), c]))
       const lockedBudgetKeys = new Set(lockedBudgets.map((b) => `${b.year}-${b.month}`))
+      if (content.roomTypes.some((r) => lockedRoomTypes.some((locked) => locked.code === r.code && !locked.isActive))) {
+        throw new ConflictError('部屋タイプの停止状態が変わりました。設定を再確認してください')
+      }
+      if (content.priceRanks.some((r) => lockedPriceRanks.some((locked) => locked.rank === r.rank && !locked.isActive))) {
+        throw new ConflictError('料金ランクの停止状態が変わりました。設定を再確認してください')
+      }
       // 取り込み前には無かった行が直列化後に現れたときは、手動登録をシートの値で上書きせず競合として止める
       if (content.roomTypes.some((r) => !roomCodes.has(r.code) && lockedRoomCodes.has(r.code))) {
         throw new ConflictError('ほかの操作で同じ部屋タイプが登録されました。画面を読み込み直してからやり直してください')

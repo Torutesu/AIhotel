@@ -322,7 +322,7 @@ async function loadForecastContext(input: Pick<ForecastInput, 'hotelId' | 'start
         hotelId,
         date: { gte: historyWindowStart, lt: startDate },
       },
-      select: { date: true, occupancy: true, adr: true },
+      select: { date: true, adr: true, soldRooms: true },
       orderBy: { date: 'asc' },
     }),
     // 対象期間のイベント（影響度の加算）と、過去の特殊日（基準から外す期間 — D-11）
@@ -398,9 +398,12 @@ async function loadForecastContext(input: Pick<ForecastInput, 'hotelId' | 'start
   )
 
   const usualDays = dailyData.filter((d) => !isInRanges(d.date, specialDays))
+  // AI の予測稼働率は客室数を分母にする（はいむるぶし導入計画 P1-10）。
+  // DailyData.occupancy は販売可能室数を分母にする表示用の実績なので、販売停止のあった日を
+  // そのまま予測へ入れると室数の単位がずれる。予測の入力は販売室数から客室数ベースへ戻す
   const history: OccupancyRecord[] = usualDays
-    .filter((d): d is typeof d & { occupancy: number } => d.occupancy != null)
-    .map((d) => ({ date: d.date, occupancy: d.occupancy }))
+    .filter((d): d is typeof d & { soldRooms: number } => d.soldRooms != null)
+    .map((d) => ({ date: d.date, occupancy: Math.min(1, d.soldRooms / hotel.totalRooms) }))
 
   const adrHistory: AdrRecord[] = usualDays
     .filter((d): d is typeof d & { adr: number } => d.adr != null)
