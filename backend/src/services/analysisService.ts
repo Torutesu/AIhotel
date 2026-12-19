@@ -43,6 +43,8 @@ export async function getMonthlyTrendService(hotelId: string, year: number) {
     const rowsWithSoldRooms = rows.filter((d) => d.soldRooms != null)
     const revenue = rowsWithRevenue.reduce((sum, d) => sum + (d.totalRevenue ?? 0), 0)
     const revenueSoldRooms = rowsWithRevenue.reduce((sum, d) => sum + (d.soldRooms ?? 0), 0)
+    // 室数の分からない日の室料をADRの分子に入れると、分母の室数なしに売上だけが膨らんで単価が高く出る
+    const revenueForAdr = rowsWithRevenue.filter((d) => (d.soldRooms ?? 0) > 0).reduce((sum, d) => sum + (d.totalRevenue ?? 0), 0)
     const revenueRoomNights = rowsWithRevenue.reduce((sum, d) => sum + sellableOf(d.date), 0)
     const soldRooms = rowsWithSoldRooms.reduce((sum, d) => sum + (d.soldRooms ?? 0), 0)
     const guests = rows.reduce((sum, d) => sum + (d.guests ?? 0), 0)
@@ -54,7 +56,7 @@ export async function getMonthlyTrendService(hotelId: string, year: number) {
       revenue: Math.round(revenue),
       soldRooms,
       guests,
-      adr: revenueSoldRooms > 0 ? Math.round(revenue / revenueSoldRooms) : null,
+      adr: revenueSoldRooms > 0 ? Math.round(revenueForAdr / revenueSoldRooms) : null,
       occupancy: roomNights > 0 ? Math.round((soldRooms / roomNights) * 1000) / 1000 : null,
       revPar: revenueRoomNights > 0 ? Math.round(revenue / revenueRoomNights) : null,
       budgetRevenue: budget?.budgetRevenue ?? null,

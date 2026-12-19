@@ -88,7 +88,7 @@ describe('dataVersionKey (C-2)', () => {
 describe('reportStorageKey', () => {
   it('生成版をキーに入れ、計算変更前に作ったキャッシュと同じキーにしない', () => {
     const key = reportStorageKey('hotel-1', 2026, 6, 'pdf', reportCacheDataVersion('v123-c0'))
-    expect(key).toBe('reports/v2/hotel-1/2026-6-gen1-v123-c0.pdf')
+    expect(key).toBe('reports/v2/hotel-1/2026-6-gen2-v123-c0.pdf')
     expect(key).not.toBe('reports/v2/hotel-1/2026-6-v123-c0.pdf')
   })
 })
@@ -110,6 +110,7 @@ describe('期間レポート', () => {
       soldRooms,
       roomNights,
       revenueSoldRooms: soldRooms,
+      revenueForAdr: roomRevenue,
       revenueRoomNights: roomNights,
       adr: 0,
       occupancyRate: 0,
@@ -136,6 +137,7 @@ describe('期間レポート', () => {
       soldRooms: 100,
       roomNights: 200,
       revenueSoldRooms: 50,
+      revenueForAdr: 1_000_000,
       revenueRoomNights: 100,
       adr: 0,
       occupancyRate: 0,
@@ -148,6 +150,29 @@ describe('期間レポート', () => {
       lastYearRatio: null,
     }
     expect(totalPeriod([row])).toMatchObject({ adr: 20_000, occupancyRate: 0.5, revPar: 10_000 })
+  })
+
+  it('期間合計でも室数の分からない室料はADRの分子に入れない', () => {
+    const row = {
+      year: 2026,
+      month: 1,
+      roomRevenue: 900_000,
+      soldRooms: 30,
+      roomNights: 60,
+      revenueSoldRooms: 30,
+      revenueForAdr: 600_000,
+      revenueRoomNights: 120,
+      adr: 0,
+      occupancyRate: 0,
+      revPar: 0,
+      guests: 30,
+      daysWithActuals: 2,
+      budgetRevenue: null,
+      budgetRatio: null,
+      lastYearRevenue: null,
+      lastYearRatio: null,
+    }
+    expect(totalPeriod([row]).adr).toBe(20_000)
   })
 })
 
