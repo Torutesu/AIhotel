@@ -86,7 +86,7 @@ export function parseCsv(text, delimiter = ',') {
 }
 
 /**
- * 見出し行で表にする。headerRow は見出しの行（データの何行目か。1始まり）、0 なら見出し無し（列は #1, #2 … で指す）
+ * 見出し行で表にする。headerRow は空行も数えたファイルの行番号（1始まり）、0 なら見出し無し（列は #1, #2 … で指す）
  * @param {{ cells: string[], line: number }[]} rows
  * @param {number} headerRow
  */
@@ -95,7 +95,7 @@ export function toTable(rows, headerRow = 1) {
     const width = Math.max(0, ...rows.map((r) => r.cells.length))
     return { headers: Array.from({ length: width }, (_, i) => `#${i + 1}`), records: rows }
   }
-  const header = rows[headerRow - 1]
+  const header = rows.find((r) => r.line === headerRow)
   if (!header) throw new Error(`見出しの行（${headerRow} 行目）がありません`)
-  return { headers: header.cells.map((h) => h.trim()), records: rows.slice(headerRow) }
+  return { headers: header.cells.map((h) => h.trim()), records: rows.filter((r) => r.line > headerRow) }
 }
