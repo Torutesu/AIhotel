@@ -3,22 +3,22 @@
 // 対応表に書いていない列は、そもそも読み出さない（変換後のデータに入らない）
 
 const PII_PATTERNS = [
-  /氏名|名前|姓名|お名前|宿泊者名|お客様名|利用者名|ゲスト名|代表者|予約者|ﾌﾘｶﾞﾅ|フリガナ|カナ|ｶﾅ|ローマ字/,
+  /氏名|名前|姓名|お名前|宿泊者名|お客様名|利用者名|ゲスト名|顧客名|代表者|予約者|ﾌﾘｶﾞﾅ|フリガナ|ふりがな|カナ|ｶﾅ|かな|ローマ字/,
   // 英語の見出しは「客・利用者などを示す語 ＋ name」だけを止める。
   // Room Type Name・Plan Name・Company Name は個人情報ではないので、name 単独では止めない
   /\b(?:guest|customer|client|occupant|passenger|traveler|visitor|booker|representative|contact)\b.*\bname\b|\bname\b.*\b(?:guest|customer|client|occupant|passenger|traveler|visitor|booker|representative|contact)\b|\bfull\s+name\b/i,
   /\b(?:first|last|given|family)\s+name\b|\bsurname\b|\bkana\b/i,
-  /住所|郵便|〒|所在地|\baddress\d*\b|\bpostal\b|\bzip(?:\s+code)?\b/i,
-  /電話|TEL|携帯|FAX|\bphone\b|\bmobile\b/i,
+  /住所|郵便|〒|所在地|\baddress\d*\b|\bpostal\b|\bpost\s*code\b|\bzip(?:\s+code)?\b/i,
+  /電話|TEL|携帯|FAX|連絡先|\bphone\b|\bmobile\b/i,
   /メール|e-?mail|mail/i,
-  /カード|クレジット|card/i,
+  /カード|クレジット|クレカ|card/i,
   /会員番号|会員ID|会員ＩＤ|会員No|会員Ｎｏ|会員ナンバー|会員コード|\b(?:members?|membership)\s+(?:id|no\.?|number|code)\b/i,
   /OTA.*(予約)?番号|サイト.*予約番号|予約サイト番号|外部予約番号/i,
   // 日本語でも OTA 名つきの番号だけを止め、PMS 内部の「予約番号」は送れるようにする
   /(?:楽天(?:トラベル)?|じゃらん|一休|るるぶ(?:トラベル)?|アゴダ|エクスペディア|yahoo!?トラベル|booking\.com|expedia|agoda|trip\.com|rakuten(?:\s+travel)?|jalan(?:\.net)?|旅行会社|代理店).*(?:予約|確認).*(?:番号|ID|ＩＤ|No|Ｎｏ|ナンバー)|(?:予約|確認).*(?:番号|ID|ＩＤ|No|Ｎｏ|ナンバー).*(?:楽天(?:トラベル)?|じゃらん|一休|るるぶ(?:トラベル)?|アゴダ|エクスペディア|yahoo!?トラベル|booking\.com|expedia|agoda|trip\.com|rakuten(?:\s+travel)?|jalan(?:\.net)?|旅行会社|代理店)/i,
   // 英語では PMS 内部番号（Reservation Number / Booking Number）まで止めないよう、OTA・外部・サイトの文脈があるものだけを止める
   /\b(?:ota|external|site|booking\s+site|travel\s+agency|booking\.com|expedia|agoda|rakuten|jalan(?:\.net)?|(?:ikyu|ikkyu)(?:\.com)?|trip\.com|tripcom)\b.*\b(?:reservation|booking|confirmation)\s*(?:no\.?|number|id)?\b|\b(?:reservation|booking|confirmation)\s*(?:no\.?|number|id)?\b.*\b(?:ota|external|site|booking\s+site|travel\s+agency|booking\.com|expedia|agoda|rakuten|jalan(?:\.net)?|(?:ikyu|ikkyu)(?:\.com)?|trip\.com|tripcom)\b/i,
-  /備考|メモ|コメント|要望|特記|注意事項|連絡事項|申し送り|申送り|\bmemos?\b|\bcomments?\b|\bnotes?\b|\bremarks?\b|\brequests?\b/i,
+  /備考|メモ|コメント|要望|特記|注意事項|連絡事項|申し送り|申送り|自由記述|自由記入|フリー記述|\bmemos?\b|\bcomments?\b|\bnotes?\b|\bremarks?\b|\brequests?\b|\bfree\s*(?:text|form|description|entry)\b/i,
   /生年月日|誕生日|性別|国籍|旅券|パスポート|\bdate\s+of\s+birth\b|\bbirth\s*date\b|\bbirthday\b|\bdob\b|\bgender\b|\bsex\b|\bnationality\b|\bpassport\b/i,
 ]
 
