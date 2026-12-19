@@ -215,6 +215,34 @@ export function aggregateBudgets(
   }
 }
 
+/**
+ * 年度累計のうち表示中の月の予算・前年実績を、経過日数の割合に按分する。
+ * 月の途中で月1か月分の室数を経過日数の分母に当てると、予算稼働率が100%を大きく超える。
+ * ADR・稼働率の率そのものは按分せず、売上・室数の量だけを按分する。
+ */
+export function prorateCurrentFiscalMonthBudgets<T extends BudgetRecord & { year: number; month: number }>(
+  budgets: T[],
+  year: number,
+  month: number,
+  elapsedRatio: number
+): T[] {
+  const ratio = Math.min(1, Math.max(0, elapsedRatio))
+  if (ratio >= 1) return budgets
+  const money = (value: number | null) => (value == null ? null : Math.round(value * ratio))
+  const quantity = (value: number | null) => (value == null ? null : value * ratio)
+  return budgets.map((budget) =>
+    budget.year === year && budget.month === month
+      ? {
+          ...budget,
+          budgetRevenue: money(budget.budgetRevenue),
+          budgetRooms: quantity(budget.budgetRooms),
+          lastYearRevenue: money(budget.lastYearRevenue),
+          lastYearRooms: quantity(budget.lastYearRooms),
+        }
+      : budget
+  )
+}
+
 /** KPI進捗表に出す実績サマリー（F-DASH-01 の8指標＋集計日数） */
 export interface ActualSummary {
   roomRevenue: number
@@ -399,7 +427,11 @@ export async function getDashboardKpiService(hotelId: string, year: number, mont
       ...computeSummary(fiscalActualDays, hotel.totalRooms),
       missingDays: Math.max(0, fiscalElapsedDays - fiscalActualDays.length),
     }
-    const fiscalTargets = aggregateBudgets(fiscalBudgets, hotel.totalRooms, fiscalElapsedDays)
+    const fiscalTargets = aggregateBudgets(
+      prorateCurrentFiscalMonthBudgets(fiscalBudgets, year, month, elapsedRatio),
+      hotel.totalRooms,
+      fiscalElapsedDays
+    )
     const fiscalYear = buildComparisonAxis(
       {
         revenue: fiscalSummary.roomRevenue,
