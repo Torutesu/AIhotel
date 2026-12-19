@@ -75,7 +75,7 @@ export async function commitReservationCapture(input: ReservationCaptureCommitIn
     const hotel = await tx.hotel.findUniqueOrThrow({ where: { id: input.hotelId }, select: { totalRooms: true } })
     const capturedDate = new Date(capture.capturedAt.getTime() + 9 * 3600_000).toISOString().slice(0, 10)
     rejectRows([...findReservationRowErrors(rows, hotel.totalRooms, capturedDate), ...findUpsertRowErrors(rows)])
-    const roomTypes = await tx.roomType.findMany({ where: { hotelId: input.hotelId, tenantId: capture.tenantId, isActive: true }, select: { code: true } })
+    const roomTypes = await tx.roomType.findMany({ where: { hotelId: input.hotelId, tenantId: capture.tenantId }, select: { code: true } })
     const knownCodes = new Set(roomTypes.map((r) => r.code.toUpperCase()))
     if (rows.some((r) => r.roomTypeCode && !knownCodes.has(r.roomTypeCode.toUpperCase()))) throw new ApiError(400, '施設の部屋タイプマスタに無いコードです。対応表を確認してください')
     const codes = rows.map((r) => r.reservationCode)

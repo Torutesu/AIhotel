@@ -139,6 +139,25 @@ suite('毎日の予約取得: 履歴・最新値・計算・UIの施設分離 (T
     expect((await commit('bad', 2)).status).toBe(400)
     expect((await db.reservation.findFirstOrThrow({ where: { hotelId: A } })).rooms).toBe(4)
   })
+  it('停止した部屋タイプに残る予約を確定でき、タイプに結んだまま保存する', async () => {
+    const type = await db.roomType.findFirstOrThrow({ where: { hotelId: A, code: 'TWN' } })
+    const inactiveStay = addUtcDays(today, 150)
+    await db.roomType.update({ where: { id: type.id }, data: { isActive: false } })
+    try {
+      const row = { ...r(), reservationCode: 'INACTIVE-TYPE', checkInDate: iso(inactiveStay) }
+      const body = capture('inactive-type', [row], { stayFrom: iso(inactiveStay), stayTo: iso(inactiveStay) })
+      expect((await post(base, body)).status).toBe(200)
+      const res = await commit('inactive-type')
+      expect(res.status, JSON.stringify(res.body)).toBe(200)
+      expect((await db.reservation.findFirstOrThrow({ where: { hotelId: A, reservationCode: 'INACTIVE-TYPE' } })).roomTypeId).toBe(type.id)
+    } finally {
+      await db.roomType.update({ where: { id: type.id }, data: { isActive: true } })
+      await db.reservation.deleteMany({ where: { hotelId: A, reservationCode: 'INACTIVE-TYPE' } })
+      await db.bookingCurveData.deleteMany({ where: { hotelId: A, stayDate: inactiveStay } })
+      await db.reservationCapture.deleteMany({ where: { hotelId: A, runId: 'inactive-type' } })
+    }
+  })
+
   it('TL料金変更画面: 施設・料金グループ・部屋タイプを混ぜずに現在ランクを返す', async () => {
     await db.hotel.update({ where: { id: A }, data: { scRateGroupCode: 'BASE' } })
     await db.hotel.update({ where: { id: B }, data: { scRateGroupCode: 'BASE' } })
@@ -310,6 +329,7 @@ suite('毎日の予約取得: 履歴・最新値・計算・UIの施設分離 (T
     const h = { ...scope, hotelId }
     await db.hotel.create({ data: { id, tenantId: A, name: id, totalRooms: 80 } })
     for (const code of ['TWN', 'DLX']) await db.roomType.create({ data: { ...h, code, name: code, count: 40, capacity: 2 } })
+    const retiredType = await db.roomType.create({ data: { ...h, code: 'RET', name: 'RET', count: 10, capacity: 2, isActive: false } })
     const key = 'rsk_' + randomBytes(32).toString('base64url')
     await db.integrationKey.create({ data: { ...h, name: 'dgap', keyPrefix: key.slice(0,12), keyHash: createHash('sha256').update(key).digest('hex') } })
     const format = 'DGAP_V12'
@@ -378,6 +398,12 @@ suite('毎日の予約取得: 履歴・最新値・計算・UIの施設分離 (T
       expect(rm.status,JSON.stringify(rm.body)).toBe(200)
       expect(rm.body.data.movements).toMatchObject([{roomRevenueNet:'-28000',mealRevenueNet:'-6000',rooms:-1,segment:'INDIVIDUAL'}])
       expect(rm.body.data.cancellations).toMatchObject([{roomRevenueNet:'28000',mealRevenueNet:'6000',rooms:1}])
+      const retired = { ...first, reservationCode: 'RET-1', roomTypeCode: 'RET', recordedOn: date(0) }
+      const retiredStage = await stage('retired',[retired],0)
+      expect(retiredStage.status, JSON.stringify(retiredStage.body)).toBe(200)
+      const retiredCommit = await finish('retired')
+      expect(retiredCommit.status, JSON.stringify(retiredCommit.body)).toBe(200)
+      expect((await db.reservation.findFirstOrThrow({ where: { ...h, roomTypeId: retiredType.id, checkInDate: new Date(retired.stayDate) } })).roomTypeId).toBe(retiredType.id)
       config.DGAP_SETTINGS.pop()
       expect((await post(base,{...body('full',[],0),format:'FULL'},key)).status).toBe(200)
       expect((await post(base+'/commit',{hotelId,runId:'full',expectedRows:0,complete:true},key)).status).toBe(409)
