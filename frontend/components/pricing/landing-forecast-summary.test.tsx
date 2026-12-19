@@ -77,6 +77,12 @@ describe("LandingForecastSummary（AI予測値へリセット — #77）", () =>
     mocks.recomputeSimulation.mockResolvedValue({ simulation: GENERATED.simulation, actualDays: 0, predictedDays: 31 })
   })
 
+  it("室料不明の月計を0円で表示しない", async () => {
+    mocks.pricingSimulation.mockResolvedValue({ budget: null, simulation: { ...GENERATED.simulation, projectedRevenue: null } })
+    renderSummary()
+    expect(await screen.findByText("未確定")).toBeInTheDocument()
+  })
+
   it("リセットすると需要予測に続けて表示中の月の着地予測も再計算し、結果を表示する", async () => {
     mocks.pricingSimulation.mockResolvedValueOnce(EMPTY).mockResolvedValueOnce(GENERATED)
     renderSummary()

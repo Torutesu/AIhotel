@@ -55,4 +55,26 @@ describeIntegration('年間の月次分析', () => {
       revPar: 10_000,
     })
   })
+
+  it('室数の分からない室料はADRの分子に入れない', async () => {
+    for (const [day, soldRooms, totalRevenue] of [
+      ['2026-09-01', 30, 600_000],
+      ['2026-09-02', null, 300_000],
+    ] as const) {
+      await prisma.dailyData.create({
+        data: { tenantId: TENANT, hotelId: HOTEL, date: new Date(`${day}T00:00:00Z`), soldRooms, totalRevenue },
+      })
+    }
+
+    const result = await getMonthlyTrendService(HOTEL, 2026)
+    expect(result.months[8]).toMatchObject({
+      month: 9,
+      soldRooms: 30,
+      revenue: 900_000,
+      occupancy: 0.5,
+      // 室数の分からない9/2の室料をADRの分子に入れると30,000円に膨らむ。分かる日だけなら20,000円
+      adr: 20_000,
+      revPar: 7_500,
+    })
+  })
 })

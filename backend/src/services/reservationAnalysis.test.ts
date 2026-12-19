@@ -50,6 +50,23 @@ describe('aggregateBookingWindows', () => {
     })
     expect(withLastYear.bookings.find((b) => b.window === '当日')!.yoy).toBe(100)
   })
+
+  it('前年同月比は、片方に室料が無いとき売上と室泊数を比べず室泊数どうしで出す', () => {
+    const currentRows = [r({ bookedDate: d('2026-12-10'), revenue: 20000 })]
+    const unpricedLastYear = aggregateBookingWindows({
+      rows: currentRows,
+      lastYearRows: [r({ bookedDate: d('2025-12-10'), checkInDate: d('2025-12-10'), revenue: null })],
+      ...month,
+    })
+    expect(unpricedLastYear.bookings.find((b) => b.window === '当日')!.yoy).toBe(0)
+
+    const unpricedCurrent = aggregateBookingWindows({
+      rows: currentRows.map((row) => ({ ...row, revenue: null })),
+      lastYearRows: [r({ bookedDate: d('2025-12-10'), checkInDate: d('2025-12-10'), revenue: 10000 })],
+      ...month,
+    })
+    expect(unpricedCurrent.bookings.find((b) => b.window === '当日')!.yoy).toBe(0)
+  })
 })
 
 describe('aggregateGuestCounts', () => {
@@ -70,6 +87,15 @@ describe('aggregateGuestCounts', () => {
     // 11/1 に予約 → 12/10 の30日前（11/10）にはもう入っている。当日予約の 2名 は 30日前には無い
     expect(one.curve.find((c) => c.lead === 30)?.rooms).toBe(1)
     expect(result.segments.find((s) => s.name === '2名')!.curve.find((c) => c.lead === 30)?.rooms).toBe(0)
+  })
+
+  it('利用人数別の前年同月比も、片方に室料が無ければ室泊数どうしで出す', () => {
+    const result = aggregateGuestCounts({
+      rows: [r({ guests: 2, revenue: 20000 })],
+      lastYearRows: [r({ bookedDate: d('2025-12-01'), checkInDate: d('2025-12-10'), guests: 2, revenue: null })],
+      ...month,
+    })
+    expect(result.segments.find((s) => s.name === '2名')!.yoy).toBe(0)
   })
 })
 

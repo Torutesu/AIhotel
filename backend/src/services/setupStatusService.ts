@@ -61,7 +61,10 @@ export async function getSetupStatusService(hotelId: string): Promise<SetupStatu
     prisma.roomType.findMany({ where: { hotelId, isActive: true }, select: { count: true } }),
     prisma.priceRank.count({ where: { hotelId, isActive: true } }),
     prisma.competitor.count({ where: { hotelId, isActive: true } }),
-    prisma.dailyData.count({ where: { hotelId, date: { gte: yearAgo, lt: today }, totalRevenue: { not: null } } }),
+    // 室料不明でも販売室数のある日は実績日。内訳取り込みが作る実績値の無い親行はどちらも無いので数えない
+    prisma.dailyData.count({
+      where: { hotelId, date: { gte: yearAgo, lt: today }, OR: [{ totalRevenue: { not: null } }, { soldRooms: { not: null } }] },
+    }),
     prisma.user.count({ where: { hotelId, isActive: true } }),
     prisma.monthlyBudget.count({
       where: { hotelId, budgetRevenue: { not: null }, OR: months.map((m) => ({ year: m.year, month: m.month })) },

@@ -38,8 +38,16 @@ describe('computeLandingProjection', () => {
       totalRooms,
       2
     )
+    expect(result.projectedRevenue).toBeNull()
     expect(result.projectedRooms).toBe(100)
     expect(result.projectedAdr).toBe(10_000)
+  })
+
+  it('室料0円と室数不明を区別する', () => {
+    const free = computeLandingProjection([{soldRooms: 10, totalRevenue: 0}], [], 100, 1)
+    expect(free).toMatchObject({projectedRevenue: 0, projectedAdr: 0, projectedRooms: 10})
+    const unknown = computeLandingProjection([{soldRooms: null, totalRevenue: 12000}], [], 100, 1)
+    expect(unknown).toMatchObject({projectedRevenue: 12000, projectedRooms: null, projectedAdr: null, projectedOccupancy: null})
   })
 
   it('予測ADRが無い日は推奨価格で代用する', () => {
@@ -217,5 +225,16 @@ describe('toRoomTypeDay', () => {
     expect(result.predictedOccupancy).toBe(1)
     // 配ると 50 室になるが、このタイプは 10 室しかない
     expect(result.expectedRevenue).toBe(10 * 11_000)
+  })
+
+  it('販売停止で販売可能室数が減っても、AI の予測稼働率はタイプの客室数で割る', () => {
+    // 30室のタイプで15室停止。ホテル全体の予測30%・構成比40%なら配分は12室。
+    // 稼働率の分母を販売可能な15室にすると80%になり、客室数ベースの予測とずれる
+    const result = toRoomTypeDay(
+      { ...day, predictedOccupancy: 0.3 },
+      { count: 15, totalCount: 30, hotelRooms: 100, mix: { roomShare: 0.4, adrRatio: 1 }, actual: null },
+    )
+    expect(result.predictedOccupancy).toBe(0.4)
+    expect(result.expectedRevenue).toBe(12 * 11_000)
   })
 })

@@ -86,7 +86,6 @@ describe("summarizeCalendar", () => {
       day("2026-12-02", { onHandRooms: 60, availableRooms: 100 }),
     ]
     expect(summarizeCalendar(days, 100).currentOccupancy).toBeCloseTo(100 / 150)
-    expect(summarizeCalendar(days, 100, { useAvailableRooms: false }).currentOccupancy).toBeCloseTo(0.5)
   })
 
   it("予算が未登録なら予算の月計は出さない", () => {
@@ -211,6 +210,15 @@ describe("PriceCalendarSection", () => {
     // 先の日のタイプ別の予約は、部屋タイプの入った予約明細が無いと出ない
     expect(screen.getByText(/タイプ別の先の日の予約（現在稼働率・現在ADR・現在売上）は、部屋タイプの入った予約明細を取り込むと表示します/)).toBeTruthy()
     expect(screen.getByText("オンハンド状況")).toBeTruthy()
+  })
+
+  it("タイプ別の現在稼働率の月計は販売可能室数で出す", () => {
+    const closedTypeDays = TYPE_DAYS.map((d, index) => index === 2 ? { ...d, availableRooms: 25 } : d)
+    renderWith({ value: "rt-2", data: { roomTypeId: "rt-2", year: 2026, month: 12, totalRooms: 50, calendar: closedTypeDays } })
+    const footerRow = screen.getByText("月集計").closest("tr") as HTMLElement
+    const cells = within(footerRow).getAllByRole("cell").map((c) => c.textContent)
+    // 結果の出た日は20室。50室全部ではなく販売可能な25室で割る
+    expect(cells[5]).toBe("80.0%")
   })
 
   it("手元のタイプのデータが前の月・前のタイプのものなら使わず、読み込み中にする（切り替えた直後の一瞬）", () => {

@@ -188,6 +188,8 @@ export interface PricingCalendarDay {
   price3P: number | null
   predictedOccupancy: number | null
   predictedAdr: number | null
+  /** 結果の出た日か（室数不明で室料だけ分かる日を含む）。この列を返さない古いAPI・デモでは undefined */
+  hasActual?: boolean | null
   actualOccupancy: number | null
   actualAdr: number | null
   /** 競合価格水準の代表値。1社の極端な価格に引きずられない中央値を使う（C-9） */
@@ -576,9 +578,9 @@ export interface DailyPerformanceDay {
   budget: DayMetrics
   /** AI の予測（推奨を作った日だけ） */
   ai: DayMetrics | null
-  /** 前年同曜日（364日前） */
+  /** 前年同曜日（364日前）。availableRooms は前年のその日の販売可能室数（無ければ null） */
   lastYearDate: string
-  lastYear: DayMetrics | null
+  lastYear: (DayMetrics & { availableRooms?: number | null }) | null
 }
 
 export interface DailyPerformance {
@@ -594,7 +596,8 @@ export interface MonthPacePoint {
   daysBefore: number
   /** 月の予約室数の合計（その時点） */
   rooms: number
-  occupancy: number
+  /** 月の販売可能室数の合計に対する割合。販売可能室数が0なら null */
+  occupancy: number | null
   /** 前年同曜日の記録がある日だけの、今年と前年の予約室数の合計 */
   comparableRooms: number | null
   lastYearRooms: number | null
