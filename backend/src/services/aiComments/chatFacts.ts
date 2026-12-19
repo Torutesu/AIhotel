@@ -320,7 +320,8 @@ export async function buildChatFocusFacts(hotelId: string, totalRooms: number, f
   if (prevActuals.length > 0) {
     const sold = prevActuals.reduce((s, x) => s + (x.soldRooms ?? 0), 0)
     const revenueTotals = summarizeRevenueForAdr(prevActuals)
-    const available = prevActuals.reduce((s, x) => s + (x.availableRooms ?? totalRooms), 0) + (prevRange.daysInMonth - prevActuals.length) * totalRooms
+    // 実績の無い日は0室ではなく不明。ダッシュボード・レポートと同じく、分母は実績のある日だけにする
+    const available = prevActuals.reduce((s, x) => s + (x.availableRooms ?? totalRooms), 0)
     previousMonth = {
       month: `${prevMonthYear}年${prevMonth}月`,
       soldRooms: sold,

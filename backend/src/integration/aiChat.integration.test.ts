@@ -133,6 +133,24 @@ describeIntegration('AI チャット（D-13）', () => {
     expect(facts.previousMonth).toBeNull()
   })
 
+  it('前月の稼働率は実績のある日の販売可能室数だけで出す', async () => {
+    const today = new Date('2026-12-10T00:00:00Z')
+    const focusDay = new Date('2026-12-01T00:00:00Z')
+    await prisma.dailyData.create({
+      data: {
+        tenantId: TENANT_A,
+        hotelId: HOTEL_A,
+        date: new Date('2026-11-16T00:00:00Z'),
+        soldRooms: 20,
+        totalRevenue: 200_000,
+        availableRooms: 40,
+      },
+    })
+
+    const facts = await buildChatFocusFacts(HOTEL_A, 50, { from: focusDay, to: focusDay, reason: 'テスト' }, today)
+    expect(facts.previousMonth).toMatchObject({ soldRooms: 20, occupancyPct: 50, adr: 10_000, revenue: 200_000 })
+  })
+
   it('画面の月（context）を検証する', async () => {
     expect((await post({ hotelId: HOTEL_A, messages: [{ role: 'user', content: 'x' }], context: { month: 13 } })).status).toBe(400)
     expect((await post({ hotelId: HOTEL_A, messages: [{ role: 'user', content: 'x' }], context: { other: 1 } })).status).toBe(400)
