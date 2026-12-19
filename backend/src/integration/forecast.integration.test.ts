@@ -665,11 +665,33 @@ describeIntegration('需要予測と推奨価格（#76 / #77 / #90）', () => {
       }
     })
 
+    it('販売停止で縮んだ実績は、販売可能室数ベースの稼働率を予測に使わない', async () => {
+      await setWeights(100, 0, 0)
+      const dates = [7, 14, 21, 28].map((days) => addUtcDays(today, -days))
+      const range = { hotelId: HOTEL, startDate: today, endDate: today }
+      const before = (await ruleBasedForecaster.forecast(range))[0].predictedOccupancy
+      // 100室中50室だけ売れた実績。販売可能室数は50室なので表示上の稼働率は100%だが、
+      // 客室数を分母にするAI予測へ入れる実績は50%のまま変わらない
+      await prisma.dailyData.updateMany({
+        where: { hotelId: HOTEL, date: { in: dates } },
+        data: { occupancy: 1, availableRooms: 50, soldRooms: 50 },
+      })
+      try {
+        const after = (await ruleBasedForecaster.forecast(range))[0].predictedOccupancy
+        expect(after).toBe(before)
+      } finally {
+        await prisma.dailyData.updateMany({
+          where: { hotelId: HOTEL, date: { in: dates } },
+          data: { occupancy: 0.5, availableRooms: null, soldRooms: 50 },
+        })
+      }
+    })
+
     it('特殊日に登録した期間の実績は、同曜日平均の基準に使わない', async () => {
       await setWeights(100, 0, 0)
       const lastWeek = { gte: addUtcDays(today, -14), lte: addUtcDays(today, -1) }
       // 直近2週間だけ満室（台風明けの特需などを想定）。同曜日は中央値なので、1週だけの外れ値では動かない
-      await prisma.dailyData.updateMany({ where: { hotelId: HOTEL, date: lastWeek }, data: { occupancy: 1 } })
+      await prisma.dailyData.updateMany({ where: { hotelId: HOTEL, date: lastWeek }, data: { occupancy: 1, soldRooms: 100 } })
       try {
         await recomputeAndReadRanks()
         const withSpike = await readPredictedOccupancy()
@@ -691,7 +713,7 @@ describeIntegration('需要予測と推奨価格（#76 / #77 / #90）', () => {
         // v6 は近傍の着地を強く混ぜるので、ランクの丸めでは差が消える日があるため予測稼働率で比べる
         excluded.forEach((occ, i) => expect(occ).toBeLessThan(withSpike[i]))
       } finally {
-        await prisma.dailyData.updateMany({ where: { hotelId: HOTEL, date: lastWeek }, data: { occupancy: 0.5 } })
+        await prisma.dailyData.updateMany({ where: { hotelId: HOTEL, date: lastWeek }, data: { occupancy: 0.5, soldRooms: 50 } })
         await prisma.event.deleteMany({ where: { hotelId: HOTEL } })
       }
     })
