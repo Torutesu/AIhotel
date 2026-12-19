@@ -78,15 +78,28 @@ async function lockRoomClosures(tx: Prisma.TransactionClient, hotelId: string): 
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('room-closure-write'), hashtext(${hotelId}))`
 }
 
+async function lockRoomTypes(tx: Prisma.TransactionClient, hotelId: string): Promise<void> {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('room-type-create'), hashtext(${hotelId}))`
+}
+
+/** 客室数の変更と同じホテル行ロックを取り、書き込み時点の客室数を返す */
+async function lockHotelCapacityRow(tx: Prisma.TransactionClient, hotelId: string): Promise<{ tenantId: string; totalRooms: number }> {
+  const rows = await tx.$queryRaw<Array<{ tenantId: string; totalRooms: number }>>`
+    SELECT "tenantId", "totalRooms" FROM "Hotel" WHERE "id" = ${hotelId} AND "isActive" = true FOR UPDATE
+  `
+  const hotel = rows[0]
+  if (!hotel) throw new NotFoundError('ホテル')
+  return hotel
+}
+
 /** 部屋タイプはそのホテルのものか。止める室数は、重なる日の登録と合わせて客室数（タイプなら室数）を超えないか */
 async function checkClosure(
-  db: ClosureDb,
+  db: Prisma.TransactionClient,
   hotelId: string,
   input: { roomTypeId?: string | null; startDate: string; endDate: string; rooms: number },
   excludeId?: string
 ) {
-  const hotel = await db.hotel.findFirst({ where: { id: hotelId, isActive: true }, select: { tenantId: true, totalRooms: true } })
-  if (!hotel) throw new NotFoundError('ホテル')
+  const hotel = await lockHotelCapacityRow(db, hotelId)
   let limit = hotel.totalRooms
   if (input.roomTypeId) {
     const roomType = await db.roomType.findFirst({ where: { id: input.roomTypeId, hotelId }, select: { count: true } })
@@ -114,6 +127,9 @@ async function checkClosure(
 
 export async function createRoomClosureService(input: CreateRoomClosureInput) {
   return prisma.$transaction(async (tx) => {
+    // タイプ別の上限は室数マスタに依存する。マスタ更新・重なる登録の両方と同じ鍵を
+    // この順で取り、古い室数で検査した停止を書かない
+    if (input.roomTypeId) await lockRoomTypes(tx, input.hotelId)
     // 重なる登録を読んでから書くまでを直列化する。同時登録だと、どちらも相手を見ずに
     // 客室数を超える停止を作れる
     await lockRoomClosures(tx, input.hotelId)
@@ -146,6 +162,7 @@ async function findOwn(id: string, hotelId: string, db: ClosureDb = prisma) {
 
 export async function updateRoomClosureService(id: string, input: UpdateRoomClosureInput) {
   return prisma.$transaction(async (tx) => {
+    if (input.roomTypeId) await lockRoomTypes(tx, input.hotelId)
     await lockRoomClosures(tx, input.hotelId)
     const before = await findOwn(id, input.hotelId, tx)
     await checkClosure(tx, input.hotelId, input, id)
@@ -291,21 +308,33 @@ async function assertImportCapacity(
  * 取得 PC からの取り込み。externalCode で更新・追加し、replaceFrom〜replaceTo にかかる PMS 由来の登録のうち
  * 送らなかったものは消す（PMS で解除された故障部屋）。画面で登録したもの（externalCode なし）は触らない
  */
-export async function importRoomClosuresService(input: ImportRoomClosuresInput) {
-  const hotel = await loadImportHotel(input.hotelId)
-  const roomTypes = await prisma.roomType.findMany({ where: { hotelId: hotel.id }, select: { id: true, code: true, count: true } })
+type RoomClosureImportRow = ImportRoomClosuresInput['rows'][number]
+
+function findRoomClosureImportRowErrors(rows: RoomClosureImportRow[], roomTypes: CapacityRoomType[], totalRooms: number): RowError[] {
   const typeOf = new Map(roomTypes.map((t) => [t.code.toUpperCase(), t]))
   const errors = new RowErrors()
-  input.rows.forEach((row, index) => {
+  rows.forEach((row, index) => {
     errors.duplicate(index, 'externalCode', row.externalCode, `番号 ${row.externalCode}`)
     if (row.roomTypeCode && !typeOf.has(row.roomTypeCode.toUpperCase())) {
       errors.add(index, 'roomTypeCode', `部屋タイプ ${row.roomTypeCode} が登録されていません`)
     }
-    const limit = row.roomTypeCode ? (typeOf.get(row.roomTypeCode.toUpperCase())?.count ?? hotel.totalRooms) : hotel.totalRooms
+    const limit = row.roomTypeCode ? (typeOf.get(row.roomTypeCode.toUpperCase())?.count ?? totalRooms) : totalRooms
     if (row.rooms > limit) errors.add(index, 'rooms', `室数 ${row.rooms} が${row.roomTypeCode ? '部屋タイプの室数' : '客室数'}を超えています`)
   })
-  const rowErrors: RowError[] = errors.list
-  rejectRows(rowErrors)
+  return errors.list
+}
+
+async function loadImportRoomTypes(db: ClosureDb, hotelId: string): Promise<CapacityRoomType[]> {
+  return db.roomType.findMany({ where: { hotelId }, select: { id: true, code: true, count: true } })
+}
+
+const importTypeOf = (roomTypes: CapacityRoomType[]) => new Map(roomTypes.map((t) => [t.code.toUpperCase(), t]))
+
+export async function importRoomClosuresService(input: ImportRoomClosuresInput) {
+  const hotel = await loadImportHotel(input.hotelId)
+  const roomTypes = await loadImportRoomTypes(prisma, hotel.id)
+  const typeOf = importTypeOf(roomTypes)
+  rejectRows(findRoomClosureImportRowErrors(input.rows, roomTypes, hotel.totalRooms))
 
   const from = toDate(input.replaceFrom)
   const to = toDate(input.replaceTo)
@@ -335,14 +364,20 @@ export async function importRoomClosuresService(input: ImportRoomClosuresInput) 
     return summary
   }
   return prisma.$transaction(async (tx) => {
-    // 画面からの登録・更新と同じ鍵で直列化し、消す対象を読んでから書き込むまでに別の PMS 取り込みが入らないようにする
+    // 上限に使う室数マスタ・客室数の更新と、画面からの登録・更新の両方と同じ鍵をこの順で取り、
+    // 消す対象と上限を書き込み時点の値で確認し直す
+    await lockRoomTypes(tx, hotel.id)
     await lockRoomClosures(tx, hotel.id)
+    const lockedHotel = await lockHotelCapacityRow(tx, hotel.id)
+    const lockedRoomTypes = await loadImportRoomTypes(tx, hotel.id)
+    const lockedTypeOf = importTypeOf(lockedRoomTypes)
+    rejectRows(findRoomClosureImportRowErrors(input.rows, lockedRoomTypes, lockedHotel.totalRooms))
     const { removed, summary } = await replacementState(tx)
-    await assertImportCapacity(tx, hotel, input, roomTypes, typeOf, removed)
+    await assertImportCapacity(tx, { ...hotel, totalRooms: lockedHotel.totalRooms }, input, lockedRoomTypes, lockedTypeOf, removed)
     if (removed.length > 0) await tx.roomClosure.deleteMany({ where: { id: { in: removed.map((r) => r.id) } } })
     for (const row of input.rows) {
       const data = {
-        roomTypeId: row.roomTypeCode ? (typeOf.get(row.roomTypeCode.toUpperCase())?.id ?? null) : null,
+        roomTypeId: row.roomTypeCode ? (lockedTypeOf.get(row.roomTypeCode.toUpperCase())?.id ?? null) : null,
         kind: row.kind ?? 'OUT_OF_ORDER',
         startDate: toDate(row.startDate),
         endDate: toDate(row.endDate),
