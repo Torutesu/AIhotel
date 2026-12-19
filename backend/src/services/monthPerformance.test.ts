@@ -86,6 +86,39 @@ describe('aggregatePerformance', () => {
     expect(row.lastYear).toMatchObject({ soldRooms: 130, revenue: 1_000_000, adr: 20_000 })
   })
 
+  it('販売室数が不明で室料だけ分かる実績日も売上に入れ、ADRの分子には入れない', () => {
+    const row = aggregatePerformance(
+      [
+        { date: d(2026, 10, 2), soldRooms: 30, revenue: 600_000, onHandRooms: null, availableRooms: 100 },
+        // 販売室数は未取り込みだが室料30万円は分かる日。売上・REV-Per には入れるが、室数の分からない室料をADRの分子に入れると単価が高く出る
+        { date: d(2026, 10, 9), soldRooms: null, revenue: 300_000, onHandRooms: null, availableRooms: 100 },
+      ],
+      new Map(),
+      100
+    )
+    expect(row).toMatchObject({
+      days: 2,
+      actualDays: 2,
+      soldRooms: 30,
+      revenue: 900_000,
+      occupancy: 0.3,
+      adr: 20_000,
+      revPar: 4_500,
+    })
+  })
+
+  it('室料の分かる実績日には予約を二重に足さない', () => {
+    const row = aggregatePerformance(
+      [
+        // 実績の室料が既に入っている日に、その日の予約室数・予約室料まで足すと二重計上になる
+        { date: d(2026, 10, 2), soldRooms: null, revenue: 300_000, onHandRooms: 20, availableRooms: 100, onHandRevenue: { revenue: 200_000, rooms: 10 } },
+      ],
+      new Map(),
+      100
+    )
+    expect(row).toMatchObject({ days: 1, actualDays: 1, soldRooms: 0, onHandRooms: 0, revenue: 300_000, revPar: 3_000 })
+  })
+
   it('記録が1日も無ければ稼働・ADR は null', () => {
     expect(aggregatePerformance([], new Map(), 100)).toMatchObject({ days: 0, occupancy: null, adr: null, revPar: null, lastYear: null })
   })
