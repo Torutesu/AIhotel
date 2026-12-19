@@ -8,7 +8,7 @@ import { ApiError, ConflictError, NotFoundError } from '../middlewares/errorHand
 import { addUtcDays, monthRange, todayJst } from '../lib/date.js'
 import {maxOf, median, minOf} from '../lib/stats.js'
 import { loadMonthContext } from './dayContextService.js'
-import { loadRoomClosures, loadSellableRooms, sellableRoomNights } from './capacity.js'
+import { loadRoomClosures, loadSellableRooms, sellableRoomNights, sellableRoomTypeRooms } from './capacity.js'
 import { loadOnHandRevenue } from './onHandRevenue.js'
 import { buildDayTypeTimeline } from './forecast/dayType.js'
 import { leadDaysBetween, otbAtLead } from './forecast/pace.js'
@@ -96,15 +96,8 @@ export async function getPricingCalendarService(hotelId: string, year: number, m
     getStrategyService(hotelId),
   ])
   const totalRooms = hotel.totalRooms
-  const typeSellableRooms = (typeId: string, total: number, dateKey: string) => {
-    // ホテル全体の販売停止はどのタイプの部屋か決められないので、タイプ別の分母には入れない
-    // （在庫表のタイプ別の故障部屋と同じ扱い。全体の分はホテル全体の販売可能室数にだけ入る）
-    const t = new Date(`${dateKey}T00:00:00Z`).getTime()
-    const closed = roomClosures
-      .filter((c) => c.roomTypeId === typeId && c.startDate.getTime() <= t && t <= c.endDate.getTime())
-      .reduce((sum, c) => sum + c.rooms, 0)
-    return Math.max(0, total - closed)
-  }
+  const typeSellableRooms = (typeId: string, total: number, dateKey: string) =>
+    sellableRoomTypeRooms(total, roomClosures, new Date(`${dateKey}T00:00:00Z`), typeId)
   const rankByNumber = new Map(priceRanks.map((r) => [r.rank, r]))
   // 部屋タイプ明細の外部キー用に作る実績値の無い親行は、結果が出た日として扱わない
   const hasActualValues = (d: (typeof dailyData)[number]) =>
