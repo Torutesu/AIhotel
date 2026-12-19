@@ -201,6 +201,8 @@ export async function getPricingCalendarService(hotelId: string, year: number, m
       price3P: rank?.price3P ?? null,
       predictedOccupancy: rec?.predictedOccupancy ?? null,
       predictedAdr: rec?.predictedAdr ?? null,
+      // 結果の出た日か（室数不明で室料だけ分かる日を含む）。画面の月次集計が実績日を見分ける唯一の目印
+      hasActual: actual != null,
       actualOccupancy: actual?.occupancy ?? null,
       actualAdr: actual?.adr ?? null,
       // 競合料金の代表値。1社の極端な価格に引きずられない中央値を使う（C-9）
