@@ -195,6 +195,31 @@ describe("buildFigureRows / summarizeFigures（実数と想定値で見る）", 
     expect(s.includesOnHandRevenue).toBe(true)
     expect(s.cells.revenue.value).toBe(960000)
   })
+
+  it("実績の室料が不明な日は月計ADR・REV-Perの分母に入れず、販売室数には入れる", () => {
+    const missingRevenue: DailyPerformanceDay = {
+      date: "2026-10-02",
+      actual: { soldRooms: 40, occupancy: 0.4, adr: null, revPar: null, revenue: null },
+      onHand: null,
+      budget: m(70, 10000),
+      ai: null,
+      lastYearDate: "2025-10-03",
+      lastYear: null,
+    }
+    const input = [days[0], missingRevenue]
+    const s = summarizeFigures(input, 100)
+    expect(s.cells.soldRooms.value).toBe(120)
+    expect(s.cells.occupancy.value).toBeCloseTo(0.6)
+    expect(s.cells.revenue.value).toBe(960000)
+    expect(s.cells.adr.value).toBe(12000)
+    expect(s.cells.revPar.value).toBe(9600)
+    const variance = summarizeVariance(input, 100)
+    expect(variance.actual?.soldRooms).toBe(120)
+    expect(variance.actual?.occupancy).toBeCloseTo(0.6)
+    expect(variance.actual?.revenue).toBe(960000)
+    expect(variance.actual?.adr).toBe(12000)
+    expect(variance.actual?.revPar).toBe(9600)
+  })
 })
 
 describe("buildDayPaceRows（日のグラフ）", () => {

@@ -88,11 +88,38 @@ function totalOf(list: Array<DayMetrics | null>, capacities: number[]): DayMetri
   }
 }
 
+/**
+ * 実績の月計。室料の無い日も販売室数・稼働率には入れるが、ADR・REV-Per の分母には入れない。
+ * 差異の計算には使わず、分からない日を 0 と数えた比較は出さない
+ */
+function totalActualOf(list: Array<DayMetrics | null>, capacities: number[]): DayMetrics | null {
+  const rows = list
+    .map((metrics, i) => ({ metrics, capacity: capacities[i] ?? 0 }))
+    .filter((r): r is { metrics: DayMetrics; capacity: number } => r.metrics != null)
+  if (rows.length === 0) return null
+  const hasRooms = rows.some((r) => r.metrics.soldRooms != null)
+  const soldRooms = hasRooms ? rows.reduce((a, r) => a + (r.metrics.soldRooms ?? 0), 0) : null
+  const capacity = rows.reduce((a, r) => a + r.capacity, 0)
+  const revenueRows = rows.filter((r) => r.metrics.revenue != null)
+  const revenue = revenueRows.length > 0 ? revenueRows.reduce((a, r) => a + (r.metrics.revenue ?? 0), 0) : null
+  const revenueForAdrRows = revenueRows.filter((r) => r.metrics.soldRooms != null)
+  const revenueForAdr = revenueForAdrRows.reduce((a, r) => a + (r.metrics.revenue ?? 0), 0)
+  const revenueRooms = revenueForAdrRows.reduce((a, r) => a + (r.metrics.soldRooms ?? 0), 0)
+  const revenueCapacity = revenueRows.reduce((a, r) => a + r.capacity, 0)
+  return {
+    soldRooms,
+    occupancy: soldRooms != null && capacity > 0 ? soldRooms / capacity : null,
+    adr: revenueRooms > 0 ? revenueForAdr / revenueRooms : null,
+    revPar: revenue != null && revenueCapacity > 0 ? revenue / revenueCapacity : null,
+    revenue,
+  }
+}
+
 /** 月計: 結果の出た日だけで、実績と比べる相手を同じ日の集合で足し上げてから差を取る */
 export function summarizeVariance(days: DailyPerformanceDay[], totalRooms: number) {
   const done = days.filter((d) => d.actual != null)
   const caps = (list: DailyPerformanceDay[]) => list.map((d) => capacityOf(d, totalRooms))
-  const actual = totalOf(done.map((d) => d.actual), caps(done))
+  const actual = totalActualOf(done.map((d) => d.actual), caps(done))
   const pick = (f: (d: DailyPerformanceDay) => DayMetrics | null, targetCapacityOf?: (d: DailyPerformanceDay) => number) => {
     // 比べる相手の値がある日だけ（予算が未登録なら日割り予算の項目はすべて null）
     const pairs = done.filter((d) => {
@@ -177,20 +204,23 @@ export function summarizeFigures(days: DailyPerformanceDay[], totalRooms: number
   const pending = days.filter((d) => d.actual == null && d.onHand?.soldRooms != null)
   const caps = (list: DailyPerformanceDay[]) => list.map((d) => capacityOf(d, totalRooms))
   const sumCaps = (list: DailyPerformanceDay[]) => caps(list).reduce((a, b) => a + b, 0)
-  const actualTotal = totalOf(done.map((d) => d.actual), caps(done))
-  const rooms = (actualTotal?.soldRooms ?? 0) + pending.reduce((a, d) => a + (d.onHand?.soldRooms ?? 0), 0)
+  const actualRooms = done.reduce((a, d) => a + (d.actual?.soldRooms ?? 0), 0)
+  const rooms = actualRooms + pending.reduce((a, d) => a + (d.onHand?.soldRooms ?? 0), 0)
   const countedDays = done.length + pending.length
   // 先の日の予約の売上（予約明細から — P2-6）が全部の日にあれば、実績＋予約で ADR・REV-Per・売上を出す。無ければ結果の出た日だけ。
-  // 0室の日は売上0と分かる。ADRの分母は売上に入っている室数だけ（室料不明の予約室数を入れない）
+  // 0室の日は売上0と分かる。ADRの分母は売上に入っている室数だけ（室料不明の予約・実績の室数を入れない）
   const withRevenue = pending.length > 0 && pending.every((d) => d.onHand?.revenue != null || d.onHand?.soldRooms === 0)
+  const actualWithRevenue = done.filter((d) => d.actual?.revenue != null)
+  const actualRevenue = actualWithRevenue.reduce((a, d) => a + (d.actual?.revenue ?? 0), 0)
+  const actualRevenueRooms = actualWithRevenue.reduce((a, d) => a + (d.actual?.soldRooms ?? 0), 0)
   const onHandRevenue = withRevenue ? pending.reduce((a, d) => a + (d.onHand?.revenue ?? 0), 0) : 0
   const onHandRevenueRooms = withRevenue
     ? pending.reduce((a, d) => a + (d.onHand?.revenueRooms ?? (d.onHand?.revenue != null ? (d.onHand?.soldRooms ?? 0) : 0)), 0)
     : 0
-  const revenue = withRevenue && (done.length === 0 || actualTotal?.revenue != null) ? (actualTotal?.revenue ?? 0) + onHandRevenue : (actualTotal?.revenue ?? null)
-  const revenueRooms = withRevenue ? (actualTotal?.soldRooms ?? 0) + onHandRevenueRooms : (actualTotal?.soldRooms ?? 0)
+  const revenue = actualWithRevenue.length > 0 || withRevenue ? actualRevenue + onHandRevenue : null
+  const revenueRooms = actualRevenueRooms + onHandRevenueRooms
   const countedCapacity = sumCaps(done) + sumCaps(pending)
-  const revenueCapacity = withRevenue ? countedCapacity : sumCaps(done)
+  const revenueCapacity = sumCaps(actualWithRevenue) + (withRevenue ? sumCaps(pending) : 0)
   const value: DayMetrics = {
     soldRooms: countedDays > 0 ? rooms : null,
     occupancy: countedDays > 0 && countedCapacity > 0 ? rooms / countedCapacity : null,
