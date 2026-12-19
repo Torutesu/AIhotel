@@ -52,6 +52,8 @@ interface MonthlyReportData {
   budgetBridge: ReturnType<typeof computeBudgetBridge>
   /** 室料の分かる日の販売室数（ADR の分母。期間合計用の内部情報） */
   revenueSoldRooms: number
+  /** 販売室数の分かる行の室料（ADR の分子。室数の分からない室料は入れない。期間合計用の内部情報） */
+  revenueForAdr: number
   /** 室料の分かる日の販売可能室数の合計（RevPAR の分母。期間合計用の内部情報） */
   revenueRoomNights: number
   summary: {
@@ -121,6 +123,8 @@ export async function buildMonthlyReportData(hotelId: string, year: number, mont
   const roomDays = dailyData.filter((d) => d.soldRooms != null)
   const totalRevenue = revenueDays.reduce((sum, d) => sum + (d.totalRevenue ?? 0), 0)
   const revenueSoldRooms = revenueDays.reduce((sum, d) => sum + (d.soldRooms ?? 0), 0)
+  // 室数の分からない日の室料をADRの分子に入れると、分母の室数なしに売上だけが膨らんで単価が高く出る
+  const revenueForAdr = revenueDays.filter((d) => (d.soldRooms ?? 0) > 0).reduce((sum, d) => sum + (d.totalRevenue ?? 0), 0)
   const soldRooms = roomDays.reduce((sum, d) => sum + (d.soldRooms ?? 0), 0)
   const guests = dailyData.reduce((sum, d) => sum + (d.guests ?? 0), 0)
   // 分母は実績のある日の販売可能室数（故障・休館を除く — P1-3）
@@ -138,11 +142,12 @@ export async function buildMonthlyReportData(hotelId: string, year: number, mont
     roomNights,
     budgetBridge: computeBudgetBridge(actualDays, budget, daysInMonth),
     revenueSoldRooms,
+    revenueForAdr,
     revenueRoomNights,
     summary: {
       roomRevenue: Math.round(totalRevenue),
       soldRooms,
-      adr: roundYen(kpiRatio(totalRevenue, revenueSoldRooms)),
+      adr: roundYen(kpiRatio(revenueForAdr, revenueSoldRooms)),
       occupancyRate: roundRate(kpiRatio(soldRooms, roomNights)),
       revPar: roundYen(kpiRatio(totalRevenue, revenueRoomNights)),
       guests,
@@ -379,7 +384,7 @@ export function dataVersionKey(...updatedAts: Array<Date | null | undefined>): s
  * レポートの計算・帳票の作り方を変えたときに繰り上げるキャッシュの生成版。
  * データの版だけでは、デプロイ前の計算で作られた PDF/Excel/CSV を返し続けてしまう
  */
-const REPORT_CACHE_GENERATION = 'gen1'
+const REPORT_CACHE_GENERATION = 'gen2'
 
 /** キャッシュのデータ版に、レポートの計算・帳票の生成版を載せる */
 export function reportCacheDataVersion(dataVersion: string): string {
@@ -524,14 +529,15 @@ export interface PeriodSummaryRow {
 
 /** 月ごとの数字を期間の合計にする（純関数）。ADR・稼働率・RevPAR は合計から出し直す（月の値の平均にしない） */
 export function totalPeriod(
-  rows: Array<PeriodSummaryRow & { roomNights: number; revenueSoldRooms: number; revenueRoomNights: number }>
+  rows: Array<PeriodSummaryRow & { roomNights: number; revenueSoldRooms: number; revenueForAdr: number; revenueRoomNights: number }>
 ): Omit<PeriodSummaryRow, 'year' | 'month'> {
-  type TotalInput = PeriodSummaryRow & { roomNights: number; revenueSoldRooms: number; revenueRoomNights: number }
+  type TotalInput = PeriodSummaryRow & { roomNights: number; revenueSoldRooms: number; revenueForAdr: number; revenueRoomNights: number }
   const sum = (pick: (r: TotalInput) => number) => rows.reduce((acc, r) => acc + pick(r), 0)
   const revenue = sum((r) => r.roomRevenue)
   const sold = sum((r) => r.soldRooms)
   const nights = sum((r) => r.roomNights)
   const revenueSold = sum((r) => r.revenueSoldRooms)
+  const revenueForAdr = sum((r) => r.revenueForAdr)
   const revenueNights = sum((r) => r.revenueRoomNights)
   // 予算・前年は全部の月にあるときだけ比べる（欠けた月があると比が大きく出る）
   const budgets = rows.map((r) => r.budgetRevenue)
@@ -542,7 +548,7 @@ export function totalPeriod(
   return {
     roomRevenue: revenue,
     soldRooms: sold,
-    adr: roundYen(kpiRatio(revenue, revenueSold)),
+    adr: roundYen(kpiRatio(revenueForAdr, revenueSold)),
     occupancyRate: roundRate(kpiRatio(sold, nights)),
     revPar: roundYen(kpiRatio(revenue, revenueNights)),
     guests: sum((r) => r.guests),
@@ -580,6 +586,7 @@ async function buildPeriodReportData(hotelId: string, fromYear: number, fromMont
     month: m.month,
     roomNights: m.roomNights,
     revenueSoldRooms: m.revenueSoldRooms,
+    revenueForAdr: m.revenueForAdr,
     revenueRoomNights: m.revenueRoomNights,
     ...m.summary,
   }))
@@ -587,7 +594,7 @@ async function buildPeriodReportData(hotelId: string, fromYear: number, fromMont
   return {
     hotelName: monthly[0].hotelName,
     label: `${fromYear}年${fromMonth}月〜${last.year}年${last.month}月`,
-    rows: rows.map(({ roomNights: _roomNights, revenueSoldRooms: _revenueSoldRooms, revenueRoomNights: _revenueRoomNights, ...r }) => r),
+    rows: rows.map(({ roomNights: _roomNights, revenueSoldRooms: _revenueSoldRooms, revenueForAdr: _revenueForAdr, revenueRoomNights: _revenueRoomNights, ...r }) => r),
     total: totalPeriod(rows),
     dailyRows: monthly.flatMap((m) => m.dailyRows),
   }
