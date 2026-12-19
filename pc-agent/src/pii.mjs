@@ -18,7 +18,7 @@ const PII_PATTERNS = [
   /(?:楽天(?:トラベル)?|じゃらん|一休|るるぶ(?:トラベル)?|アゴダ|エクスペディア|yahoo!?トラベル|booking\.com|expedia|agoda|trip\.com|rakuten(?:\s+travel)?|jalan(?:\.net)?).*(?:予約|確認).*(?:番号|ID|ＩＤ|No|Ｎｏ|ナンバー)|(?:予約|確認).*(?:番号|ID|ＩＤ|No|Ｎｏ|ナンバー).*(?:楽天(?:トラベル)?|じゃらん|一休|るるぶ(?:トラベル)?|アゴダ|エクスペディア|yahoo!?トラベル|booking\.com|expedia|agoda|trip\.com|rakuten(?:\s+travel)?|jalan(?:\.net)?)/i,
   // 英語では PMS 内部番号（Reservation Number / Booking Number）まで止めないよう、OTA・外部・サイトの文脈があるものだけを止める
   /\b(?:ota|external|site|booking\s+site|travel\s+agency|booking\.com|expedia|agoda|rakuten|jalan(?:\.net)?|(?:ikyu|ikkyu)(?:\.com)?|trip\.com|tripcom)\b.*\b(?:reservation|booking|confirmation)\s*(?:no\.?|number|id)?\b|\b(?:reservation|booking|confirmation)\s*(?:no\.?|number|id)?\b.*\b(?:ota|external|site|booking\s+site|travel\s+agency|booking\.com|expedia|agoda|rakuten|jalan(?:\.net)?|(?:ikyu|ikkyu)(?:\.com)?|trip\.com|tripcom)\b/i,
-  /備考|メモ|コメント|要望|\bmemos?\b|\bcomments?\b|\bnotes?\b|\bremarks?\b|\brequests?\b/i,
+  /備考|メモ|コメント|要望|特記|注意事項|連絡事項|申し送り|申送り|\bmemos?\b|\bcomments?\b|\bnotes?\b|\bremarks?\b|\brequests?\b/i,
   /生年月日|誕生日|性別|国籍|旅券|パスポート|\bdate\s+of\s+birth\b|\bbirth\s*date\b|\bbirthday\b|\bdob\b|\bgender\b|\bsex\b|\bnationality\b|\bpassport\b/i,
 ]
 
