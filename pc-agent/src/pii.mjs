@@ -15,7 +15,7 @@ const PII_PATTERNS = [
   /会員番号|会員ID|会員ＩＤ|会員No|会員Ｎｏ|会員ナンバー|会員コード|\b(?:members?|membership)\s+(?:id|no\.?|number|code)\b/i,
   /OTA.*(予約)?番号|サイト.*予約番号|予約サイト番号|外部予約番号/i,
   // 日本語でも OTA 名つきの番号だけを止め、PMS 内部の「予約番号」は送れるようにする
-  /(?:楽天(?:トラベル)?|じゃらん|一休|るるぶ(?:トラベル)?|アゴダ|エクスペディア|yahoo!?トラベル|booking\.com|expedia|agoda|trip\.com|rakuten(?:\s+travel)?|jalan(?:\.net)?).*(?:予約|確認).*(?:番号|ID|ＩＤ|No|Ｎｏ|ナンバー)|(?:予約|確認).*(?:番号|ID|ＩＤ|No|Ｎｏ|ナンバー).*(?:楽天(?:トラベル)?|じゃらん|一休|るるぶ(?:トラベル)?|アゴダ|エクスペディア|yahoo!?トラベル|booking\.com|expedia|agoda|trip\.com|rakuten(?:\s+travel)?|jalan(?:\.net)?)/i,
+  /(?:楽天(?:トラベル)?|じゃらん|一休|るるぶ(?:トラベル)?|アゴダ|エクスペディア|yahoo!?トラベル|booking\.com|expedia|agoda|trip\.com|rakuten(?:\s+travel)?|jalan(?:\.net)?|旅行会社|代理店).*(?:予約|確認).*(?:番号|ID|ＩＤ|No|Ｎｏ|ナンバー)|(?:予約|確認).*(?:番号|ID|ＩＤ|No|Ｎｏ|ナンバー).*(?:楽天(?:トラベル)?|じゃらん|一休|るるぶ(?:トラベル)?|アゴダ|エクスペディア|yahoo!?トラベル|booking\.com|expedia|agoda|trip\.com|rakuten(?:\s+travel)?|jalan(?:\.net)?|旅行会社|代理店)/i,
   // 英語では PMS 内部番号（Reservation Number / Booking Number）まで止めないよう、OTA・外部・サイトの文脈があるものだけを止める
   /\b(?:ota|external|site|booking\s+site|travel\s+agency|booking\.com|expedia|agoda|rakuten|jalan(?:\.net)?|(?:ikyu|ikkyu)(?:\.com)?|trip\.com|tripcom)\b.*\b(?:reservation|booking|confirmation)\s*(?:no\.?|number|id)?\b|\b(?:reservation|booking|confirmation)\s*(?:no\.?|number|id)?\b.*\b(?:ota|external|site|booking\s+site|travel\s+agency|booking\.com|expedia|agoda|rakuten|jalan(?:\.net)?|(?:ikyu|ikkyu)(?:\.com)?|trip\.com|tripcom)\b/i,
   /備考|メモ|コメント|要望|特記|注意事項|連絡事項|申し送り|申送り|\bmemos?\b|\bcomments?\b|\bnotes?\b|\bremarks?\b|\brequests?\b/i,
