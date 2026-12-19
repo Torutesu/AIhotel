@@ -55,7 +55,7 @@ export async function applyDgapNights(tx: Prisma.TransactionClient, capture: Res
   if (!routes) throw new ConflictError('施設のDGAP日別連携が未設定です')
   const day = iso(new Date(+capturedAt + 9 * 3600000))
   const stayFrom = iso(capture.stayFrom), stayTo = iso(capture.stayTo)
-  const types = new Set((await tx.roomType.findMany({ where: { ...scope, isActive: true }, select: { code: true } })).map(t => t.code))
+  const types = new Set((await tx.roomType.findMany({ where: scope, select: { code: true } })).map(t => t.code))
   const grouped = new Map<string,DgapNight[]>()
   const newCodes = new Set<string>()
   const cancelledCodes = new Set<string>()
