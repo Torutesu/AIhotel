@@ -6,6 +6,7 @@ import {
   buildComparisonAxis,
   fiscalYearStart,
   aggregateBudgets,
+  prorateCurrentFiscalMonthBudgets,
   buildFiscalBudgetWhere,
   elapsedDaysInMonth,
   elapsedDaysInFiscalPeriod,
@@ -211,6 +212,58 @@ describe('aggregateBudgets', () => {
     const { budget } = aggregateBudgets(budgets, 100, 0)
     expect(budget.occupancy).toBeNull()
     expect(budget.revenue).toBe(24_000_000)
+  })
+})
+
+describe('prorateCurrentFiscalMonthBudgets', () => {
+  const rows = [
+    {
+      year: 2026,
+      month: 11,
+      budgetRevenue: 8_000_000,
+      budgetRooms: 400,
+      budgetAdr: 20_000,
+      budgetOccupancy: 0.8,
+      lastYearRevenue: 6_000_000,
+      lastYearRooms: 300,
+      lastYearAdr: 20_000,
+      lastYearOccupancy: 0.6,
+    },
+    {
+      year: 2026,
+      month: 12,
+      budgetRevenue: 20_000_000,
+      budgetRooms: 1_000,
+      budgetAdr: 20_000,
+      budgetOccupancy: 0.8,
+      lastYearRevenue: 10_000_000,
+      lastYearRooms: 500,
+      lastYearAdr: 20_000,
+      lastYearOccupancy: 0.6,
+    },
+  ]
+
+  it('表示中の月だけ売上・室数を経過割合に按分し、率は変えない', () => {
+    const prorated = prorateCurrentFiscalMonthBudgets(rows, 2026, 12, 0.5)
+    expect(prorated[0]).toBe(rows[0])
+    expect(prorated[1]).toMatchObject({
+      budgetRevenue: 10_000_000,
+      budgetRooms: 500,
+      budgetAdr: 20_000,
+      budgetOccupancy: 0.8,
+      lastYearRevenue: 5_000_000,
+      lastYearRooms: 250,
+      lastYearAdr: 20_000,
+      lastYearOccupancy: 0.6,
+    })
+  })
+
+  it('経過割合が1以上なら元の行をそのまま返し、0なら当月分を0にする', () => {
+    expect(prorateCurrentFiscalMonthBudgets(rows, 2026, 12, 1)).toBe(rows)
+    const future = prorateCurrentFiscalMonthBudgets(rows, 2026, 12, 0)
+    expect(future[1].budgetRevenue).toBe(0)
+    expect(future[1].budgetRooms).toBe(0)
+    expect(future[0].budgetRevenue).toBe(8_000_000)
   })
 })
 
