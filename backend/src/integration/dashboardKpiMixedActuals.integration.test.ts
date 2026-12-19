@@ -52,6 +52,9 @@ describeIntegration('ダッシュボードKPIの室料不明日', () => {
         data: { tenantId: TENANT, hotelId: HOTEL, date: new Date(`${day}T00:00:00Z`), soldRooms, totalRevenue, availableRooms: 100 },
       })
     }
+    await prisma.monthlyBudget.create({
+      data: { tenantId: TENANT, hotelId: HOTEL, year: 2026, month: 8, budgetRevenue: 3_100_000, budgetRooms: 310 },
+    })
 
     const res = await request(app)
       .get('/api/v1/dashboard/kpi')
@@ -77,5 +80,7 @@ describeIntegration('ダッシュボードKPIの室料不明日', () => {
       actualDays: 2,
     })
     expect(res.body.data.dailyTrend.find((d: { date: string }) => d.date === '2026-08-02')).toMatchObject({ isActual: true })
+    // 室料の分からない実績日があるのに、分かっている日だけを全実績のように日割予算と比較してはいけない
+    expect(res.body.data.budgetBridge).toBeNull()
   })
 })

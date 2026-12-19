@@ -477,7 +477,7 @@ export async function getDashboardKpiService(hotelId: string, year: number, mont
     })
   }
 
-  return { hotelId, year, month, summary, segmentAdr, comparison, dailyTrend, simulation, budgetBridge: computeBudgetBridge(actualDays.filter((d) => d.totalRevenue != null), budget, daysInMonth) }
+  return { hotelId, year, month, summary, segmentAdr, comparison, dailyTrend, simulation, budgetBridge: computeBudgetBridge(actualDays, budget, daysInMonth) }
 }
 
 /**
