@@ -6,6 +6,7 @@ import { ApiError, ConflictError, NotFoundError, BadRequestError } from '../midd
 import { applyRankApproval, keepRankError, rankChangesError, withPreviousDayRanks } from '@hotel-revenue-system/shared/pricing'
 import type { ApproveRanksRequest, RankApprovalState, ApprovedRank } from '@hotel-revenue-system/shared/types'
 import { writeAuditLog } from './auditService.js'
+import { ACCOUNT_LOCKED_MESSAGE, isLocked, registerFailedAttempt, type RequestContext } from './accountLockout.js'
 
 export async function getRankApprovals(hotelId: string, year: number, month: number): Promise<RankApprovalState> {
   const hotel = await prisma.hotel.findFirst({ where: { id: hotelId, isActive: true } })
@@ -30,10 +31,16 @@ async function rankHistory(state: RankApprovalState, tenantId: string, db: Prism
   }] : []), now)
 }
 
-export async function approveRanks(input: ApproveRanksRequest, userId: string): Promise<RankApprovalState> {
+export async function approveRanks(input: ApproveRanksRequest, userId: string, ctx?: RequestContext): Promise<RankApprovalState> {
   const user = await prisma.user.findFirst({ where: { id: userId, isActive: true } })
   if (!user || !['ADMIN','MANAGER','PLATFORM_ADMIN'].includes(user.role)) throw new ApiError(403, '料金ランクの承認権限がありません')
-  if (!await verifyPassword(input.password, user.password)) throw new ApiError(400, '確認用パスワードが正しくありません')
+  // 高い影響のある料金承認をセッションだけで通さないための再確認。誤りは
+  // ログイン・多要素認証の確認と同じ失敗として数え、ロック中は正しいパスワードでも通さない
+  if (isLocked(user)) throw new ApiError(429, ACCOUNT_LOCKED_MESSAGE)
+  if (!await verifyPassword(input.password, user.password)) {
+    await registerFailedAttempt(user, ctx)
+    throw new ApiError(400, '確認用パスワードが正しくありません')
+  }
   try {
     return await prisma.$transaction(async tx => {
       const { hotelId, year, month, changes, expectedVersion } = input

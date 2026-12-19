@@ -13,7 +13,7 @@ import {
 import { ApiError, BadRequestError } from '../middlewares/errorHandler.js'
 import { writeAuditLog } from './auditService.js'
 import { checkLoginFailureSpike } from './loginFailureWatch.js'
-import { ACCOUNT_LOCK_MINUTES, MAX_FAILED_LOGIN_ATTEMPTS, isLocked, registerFailedAttempt, type RequestContext } from './accountLockout.js'
+import { ACCOUNT_LOCK_MINUTES, ACCOUNT_LOCKED_MESSAGE, MAX_FAILED_LOGIN_ATTEMPTS, isLocked, registerFailedAttempt, type RequestContext } from './accountLockout.js'
 import { consumeMfaCode, MFA_CODE_INVALID_MESSAGE, MFA_CODE_REQUIRED_MESSAGE } from './mfaService.js'
 import { generateTemporaryPassword } from './usersService.js'
 import { logger } from '../utils/logger.js'
@@ -878,7 +878,11 @@ export async function changePasswordService(
   const user = await prisma.user.findUnique({ where: { id: userId } })
   if (!user || !user.isActive) throw new ApiError(401, 'このアカウントは現在利用できません')
 
+  // セッションだけを盗んだ人が、ここで現在のパスワードを総当たりして本人を締め出せないようにする。
+  // 誤りはログイン・多要素認証の確認と同じ失敗として数え、ロック中は正しいパスワードでも通さない
+  if (isLocked(user)) throw new ApiError(429, ACCOUNT_LOCKED_MESSAGE)
   if (!(await verifyPassword(input.currentPassword, user.password))) {
+    await registerFailedAttempt(user, ctx)
     throw new BadRequestError('現在のパスワードが正しくありません', [
       { field: 'currentPassword', message: '現在のパスワードが正しくありません' },
     ])
