@@ -188,6 +188,8 @@ export interface PricingCalendarDay {
   price3P: number | null
   predictedOccupancy: number | null
   predictedAdr: number | null
+  /** 結果の出た日か（室数不明で室料だけ分かる日を含む）。この列を返さない古いAPI・デモでは undefined */
+  hasActual?: boolean | null
   actualOccupancy: number | null
   actualAdr: number | null
   /** 競合価格水準の代表値。1社の極端な価格に引きずられない中央値を使う（C-9） */
