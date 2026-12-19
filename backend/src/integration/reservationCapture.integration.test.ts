@@ -74,6 +74,60 @@ suite('毎日の予約取得: 履歴・最新値・計算・UIの施設分離 (T
     expect(await db.reservation.findFirstOrThrow({ where: { hotelId: A } })).toMatchObject({ rooms: 2, segment: 'GROUP', groupType: '一般団体' })
     expect(await db.reservation.count({ where: { hotelId: C } })).toBe(0)
   })
+  it('予約明細の取り込みと確定がホテル行ロックでデッドロックしない', async () => {
+    const runId = 'lock-order'
+    expect((await post(base, capture(runId, [r()]))).status).toBe(200)
+
+    let lockAcquired!: () => void
+    let startInsert!: () => void
+    const acquired = new Promise<void>((resolve) => { lockAcquired = resolve })
+    const insert = new Promise<void>((resolve) => { startInsert = resolve })
+    // 予約明細の取り込み側が先に reservation-import を持ち、確定側が先にホテル行を持つと、
+    // 外部キー確認の行ロックと advisory lock が互いに待ち合う
+    const directImport = db.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('reservation-import'), hashtext(${A}))`
+      lockAcquired()
+      await insert
+      await tx.reservation.create({
+        data: {
+          tenantId: A,
+          hotelId: A,
+          reservationCode: 'LOCK-ORDER-DIRECT',
+          bookedDate: today,
+          checkInDate: addUtcDays(stay, 40),
+          nights: 1,
+          rooms: 1,
+        },
+      })
+    }, { timeout: 10_000 }).then(() => 'ok', () => 'error')
+    await Promise.race([acquired, directImport])
+
+    try {
+      const committing = commit(runId).then((res) => res)
+      for (let attempt = 0; attempt < 100; attempt += 1) {
+        const waiting = await db.$queryRaw<Array<{ granted: boolean }>>`
+          SELECT granted
+          FROM pg_locks
+          WHERE locktype = 'advisory'
+            AND classid = hashtext('reservation-import')
+            AND objid = hashtext(${A})
+            AND NOT granted
+        `
+        if (waiting.length > 0) break
+        if (attempt === 99) throw new Error('確定が予約取り込みのロックを待ちませんでした')
+        await new Promise((resolve) => setTimeout(resolve, 20))
+      }
+      startInsert()
+      const [directResult, res] = await Promise.all([directImport, committing])
+      expect(directResult).toBe('ok')
+      expect(res.status, JSON.stringify(res.body)).toBe(200)
+    } finally {
+      startInsert()
+      await directImport.catch(() => undefined)
+      await db.reservation.deleteMany({ where: { tenantId: A, reservationCode: 'LOCK-ORDER-DIRECT' } })
+    }
+  })
+
   it('新しい取得を反映しても前の取得内容は残り、古い取得の遅着は最新値を巻き戻さない', async () => {
     expect((await post(base, { ...capture('new'), rows: [{ ...r(4, 20000), segment: 'INDIVIDUAL' }] })).status).toBe(200)
     expect((await commit('new')).body.data.status).toBe('APPLIED')
@@ -320,7 +374,8 @@ suite('毎日の予約取得: 履歴・最新値・計算・UIの施設分離 (T
     const change = { ...first, operation: 'CHANGE', recordedOn: date(-6), roomTypeCode: 'DLX', roomRevenueNet: 28000 }
     const meal = { ...change, recordedOn: date(-3), mealRevenueNet: 6000 }
     const cancel = { ...meal, recordedOn: date(-1), operation: 'CANCEL', rooms: -1, guests: -2, roomRevenueNet: -28000, mealRevenueNet: -6000 }
-    const body = (runId: string, rows: object[], offset: number) => ({ hotelId, format, runId, capturedAt: date(offset)+'T02:00:00Z',
+    // 当日分は JST の日付が変わった直後でも未来時刻にならないよう、実際の送信時刻を使う
+    const body = (runId: string, rows: object[], offset: number) => ({ hotelId, format, runId, capturedAt: offset === 0 ? new Date().toISOString() : date(offset)+'T02:00:00Z',
       stayFrom: date(1), stayTo: date(40), chunkIndex: 0, expectedChunks: 1, rows })
     const finish = (runId: string, expectedRows = 1) => post(base+'/commit', { hotelId, format, runId, expectedRows, complete: true },key)
     const stage = (runId: string, rows: object[], offset: number) => post(base, body(runId,rows,offset),key)
@@ -365,7 +420,8 @@ suite('毎日の予約取得: 履歴・最新値・計算・UIの施設分離 (T
       const inverse = { ...fresh, operation:'CANCEL', rooms:-1, guests:-2, roomRevenueNet:-20000, mealRevenueNet:-4000 }
       const transfer = { ...meal, recordedOn:date(0), stayDate:second.stayDate, reservationRoute:'団体', groupType:'一般' }
       const reversal = { ...cancel, recordedOn:date(0), stayDate:second.stayDate, reservationRoute:'団体' }
-      expect((await stage('same',[fresh,inverse,transfer,reversal],0)).status).toBe(200)
+      const sameStage = await stage('same',[fresh,inverse,transfer,reversal],0)
+      expect(sameStage.status, JSON.stringify(sameStage.body)).toBe(200)
       expect((await finish('same',4)).body.data).toMatchObject({changedNights:1,movements:3,cancellations:1})
       expect(await db.dgapRevision.count({ where: { ...h,reservationCode:'SAME-DAY' } })).toBe(0)
       expect(await db.dgapCancellation.findFirst({where:{...h,stayDate:new Date(second.stayDate)}})).toMatchObject({segment:'GROUP',roomRevenueNet:28000n})
