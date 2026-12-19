@@ -114,13 +114,6 @@ describeIntegration('分析の内訳 API（#88）', () => {
     expect(res.body.data.roomTypes[0]).toMatchObject({ code: 'TWN', soldRooms: 90, occupancy: 0.75, roomsShare: 64.3, revenueShare: 70 })
   })
 
-  it('曜日別（金曜は週末）', async () => {
-    const res = await get('/api/v1/analysis/day-of-week', tokens.op)
-    expect(res.status).toBe(200)
-    expect(res.body.data.days[5]).toMatchObject({ isWeekend: true, days: 1, soldRooms: 90, occupancy: 0.9, adr: 25_000 })
-    expect(res.body.data.days[1]).toMatchObject({ isWeekend: false, days: 1, occupancy: 0.5 })
-  })
-
   it('曜日別で室数不明の室料は売上に入れ、ADRの分子には入れない', async () => {
     // 2026-09-07（月）: 30室60万円、2026-09-14（月）: 室数不明・室料30万円
     const dates = ['2026-09-07', '2026-09-14']
@@ -141,6 +134,13 @@ describeIntegration('分析の内訳 API（#88）', () => {
     } finally {
       await prisma.dailyData.deleteMany({ where: { hotelId: HOTEL_A, date: { in: dates.map((x) => new Date(`${x}T00:00:00Z`)) } } })
     }
+  })
+
+  it('曜日別（金曜は週末）', async () => {
+    const res = await get('/api/v1/analysis/day-of-week', tokens.op)
+    expect(res.status).toBe(200)
+    expect(res.body.data.days[5]).toMatchObject({ isWeekend: true, days: 1, soldRooms: 90, occupancy: 0.9, adr: 25_000 })
+    expect(res.body.data.days[1]).toMatchObject({ isWeekend: false, days: 1, occupancy: 0.5 })
   })
 
   it('他テナントは 403', async () => {
