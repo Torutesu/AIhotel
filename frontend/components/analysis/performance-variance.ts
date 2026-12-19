@@ -228,23 +228,21 @@ export const DAY_PACE_MAX_LEAD = 180
  * 予約の記録がある残日数だけ値が入る。結果の出た日は残日数0を結果（販売室数）にする
  */
 export function buildDayPaceRows(curve: BookingCurve): DayPaceRow[] {
-  const total = curve.totalRooms
-  const own = new Map(curve.points.map((p) => [p.daysBefore, p.roomsBooked]))
-  if (curve.actual?.soldRooms != null) own.set(0, curve.actual.soldRooms)
+  const own = new Map(curve.points.map((p) => [p.daysBefore, { rooms: p.roomsBooked, occupancy: p.occupancy }]))
+  if (curve.actual?.soldRooms != null) own.set(0, { rooms: curve.actual.soldRooms, occupancy: curve.actual.occupancy })
   const reference = new Map((curve.reference?.points ?? []).map((p) => [p.daysBefore, p.roomsBooked]))
   if (curve.reference?.finalRooms != null && !reference.has(0)) reference.set(0, curve.reference.finalRooms)
   const budgetOcc = curve.budget?.occupancy ?? null
   const aiOcc = curve.prediction?.occupancy ?? null
   const leads = [...own.keys()].filter((l) => l <= DAY_PACE_MAX_LEAD).sort((a, b) => b - a)
   return leads.map((lead) => {
-    const rooms = own.get(lead) as number
-    const occ = total > 0 ? rooms / total : null
+    const point = own.get(lead) as { rooms: number; occupancy: number | null }
     const ly = reference.get(lead)
     return {
       daysBefore: lead,
-      budget: occ != null && budgetOcc != null ? occ - budgetOcc : null,
-      ai: occ != null && aiOcc != null ? occ - aiOcc : null,
-      yoy: ly != null && ly >= 3 ? rooms / ly - 1 : null,
+      budget: point.occupancy != null && budgetOcc != null ? point.occupancy - budgetOcc : null,
+      ai: point.occupancy != null && aiOcc != null ? point.occupancy - aiOcc : null,
+      yoy: ly != null && ly >= 3 ? point.rooms / ly - 1 : null,
     }
   })
 }
@@ -256,8 +254,8 @@ export function buildDayPaceRows(curve: BookingCurve): DayPaceRow[] {
 export function buildMonthPaceRows(pace: MonthPace): DayPaceRow[] {
   return pace.points.map((p) => ({
     daysBefore: p.daysBefore,
-    budget: pace.budgetOccupancy != null ? p.occupancy - pace.budgetOccupancy : null,
-    ai: pace.aiOccupancy != null ? p.occupancy - pace.aiOccupancy : null,
+    budget: p.occupancy != null && pace.budgetOccupancy != null ? p.occupancy - pace.budgetOccupancy : null,
+    ai: p.occupancy != null && pace.aiOccupancy != null ? p.occupancy - pace.aiOccupancy : null,
     yoy: p.comparableRooms != null && p.lastYearRooms != null && p.lastYearRooms >= 3 ? p.comparableRooms / p.lastYearRooms - 1 : null,
   }))
 }

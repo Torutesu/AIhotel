@@ -594,7 +594,8 @@ export interface MonthPacePoint {
   daysBefore: number
   /** 月の予約室数の合計（その時点） */
   rooms: number
-  occupancy: number
+  /** 月の販売可能室数の合計に対する割合。販売可能室数が0なら null */
+  occupancy: number | null
   /** 前年同曜日の記録がある日だけの、今年と前年の予約室数の合計 */
   comparableRooms: number | null
   lastYearRooms: number | null

@@ -635,13 +635,14 @@ export async function getMonthPaceService(hotelId: string, year: number, month: 
   const totalRooms = hotel.totalRooms
   const { start, end } = monthRange(year, month)
 
-  const [context, actuals, recommendations] = await Promise.all([
+  const [context, actuals, recommendations, sellableOf] = await Promise.all([
     loadMonthContext(hotelId, totalRooms, year, month),
     prisma.dailyData.findMany({ where: { hotelId, date: { gte: start, lt: end } }, select: { date: true, soldRooms: true } }),
     prisma.aiPriceRecommendation.findMany({
       where: { hotelId, date: { gte: start, lt: end }, roomTypeId: null },
       select: { date: true, predictedOccupancy: true },
     }),
+    loadSellableRooms(hotelId, totalRooms, start, end),
   ])
   const actualByDate = new Map(actuals.map((a) => [a.date.getTime(), a.soldRooms]))
 
@@ -657,6 +658,7 @@ export async function getMonthPaceService(hotelId: string, year: number, month: 
         stayDate: day,
         points: context.curves.get(day.getTime()) ?? [],
         actualSoldRooms: actualByDate.get(day.getTime()) ?? null,
+        sellableRooms: sellableOf(day),
         lastYear:
           lastYearPoints || lastYearDaily
             ? { points: lastYearPoints ?? [], finalRooms: lastYearDaily?.soldRooms ?? null }

@@ -379,6 +379,19 @@ describeIntegration('デモ画面の修正で足した API（2026-10）', () => 
       expect((await get('/api/v1/analysis/month-pace', tokens.otherManager, { hotelId: HOTEL_A, year: prev.getUTCFullYear(), month: prev.getUTCMonth() + 1 })).status).toBe(403)
     })
 
+    it('月のグラフ: 販売停止がある月は予約の稼働率を販売可能室数で割る', async () => {
+      const closure = await prisma.roomClosure.create({
+        data: { tenantId: TENANT_A, hotelId: HOTEL_A, startDate: prev, endDate: addUtcDays(next, -1), rooms: 20, reason: 'test' },
+      })
+      const res = await get('/api/v1/analysis/month-pace', tokens.operator, { hotelId: HOTEL_A, year: prev.getUTCFullYear(), month: prev.getUTCMonth() + 1 })
+      await prisma.roomClosure.delete({ where: { id: closure.id } })
+      expect(res.status, JSON.stringify(res.body)).toBe(200)
+      const n = daysIn(prev)
+      expect(res.body.data.points).toEqual([
+        { daysBefore: 0, rooms: 60 * n, occupancy: 0.75, comparableRooms: 60 * n, lastYearRooms: 40 * (n - 1) + 80 },
+      ])
+    })
+
     it('先の日は予約実数（今の予約室数）を返す（PDF c分析01実績推移2 — 未来は予約実数と AI 想定値を分けて表示）', async () => {
       const res = await get('/api/v1/analysis/daily-performance', tokens.operator, { hotelId: HOTEL_A, year: next.getUTCFullYear(), month: next.getUTCMonth() + 1 })
       const day15 = res.body.data.days[14]
