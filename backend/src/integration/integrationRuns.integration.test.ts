@@ -645,7 +645,7 @@ describeIntegration('受信の記録と通知（#141・#144）', () => {
       expect(await prisma.integrationRun.count({ where: { hotelId: HOTEL_INGEST } })).toBeGreaterThan(0)
     })
 
-    it('保持期間を過ぎた失敗アラートは消え、新しいものと届いていないアラートは残る', async () => {
+    it('保持期間を過ぎた失敗・競合変動アラートは消え、新しいものと届いていないアラートは残る', async () => {
       const { purgeOldIntegrationAlertsService } = await import('../services/integrationRunService.js')
       const oldAt = new Date(Date.now() - 401 * 86_400_000)
       const data = (ruleKey: string, detectedAt: Date, status: 'OPEN' | 'RESOLVED' = 'OPEN') => ({
@@ -661,16 +661,20 @@ describeIntegration('受信の記録と通知（#141・#144）', () => {
       })
       const oldOpen = await prisma.alert.create({ data: data('INTEGRATION_FAILED:otb:2025-11-01', oldAt) })
       const oldResolved = await prisma.alert.create({ data: data('INTEGRATION_FAILED:otb:2025-11-02', oldAt, 'RESOLVED') })
+      const oldCompetitorMove = await prisma.alert.create({ data: data('COMPETITOR_PRICE_MOVE:competitor-1:2025-11-01T00:00:00.000Z', oldAt) })
       const recent = await prisma.alert.create({ data: data('INTEGRATION_FAILED:otb:2026-12-01', new Date()) })
+      const recentCompetitorMove = await prisma.alert.create({ data: data('COMPETITOR_PRICE_MOVE:competitor-1:2026-12-01T00:00:00.000Z', new Date()) })
       const stale = await prisma.alert.create({ data: data('INTEGRATION_STALE', oldAt) })
 
       await purgeOldIntegrationAlertsService(400)
 
       expect(await prisma.alert.findUnique({ where: { id: oldOpen.id } })).toBeNull()
       expect(await prisma.alert.findUnique({ where: { id: oldResolved.id } })).toBeNull()
+      expect(await prisma.alert.findUnique({ where: { id: oldCompetitorMove.id } })).toBeNull()
       expect(await prisma.alert.findUnique({ where: { id: recent.id } })).not.toBeNull()
+      expect(await prisma.alert.findUnique({ where: { id: recentCompetitorMove.id } })).not.toBeNull()
       expect(await prisma.alert.findUnique({ where: { id: stale.id } })).not.toBeNull()
-      await prisma.alert.deleteMany({ where: { id: { in: [recent.id, stale.id] } } })
+      await prisma.alert.deleteMany({ where: { id: { in: [recent.id, recentCompetitorMove.id, stale.id] } } })
     })
   })
   it('DGAP実行の失敗も施設別のDGAP宛先へ通知する', async () => {

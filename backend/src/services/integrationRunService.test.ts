@@ -78,7 +78,7 @@ describe('purgeOldIntegrationAlertsService', () => {
     vi.clearAllMocks()
   })
 
-  it('保持期間を過ぎた失敗アラートを1000件ずつ消す', async () => {
+  it('保持期間を過ぎた失敗・競合変動アラートを1000件ずつ消す', async () => {
     const now = new Date('2026-12-08T00:00:00Z')
     const cutoff = new Date(now.getTime() - 400 * 86_400_000)
     const rows = Array.from({ length: 2001 }, (_, i) => ({
@@ -86,12 +86,22 @@ describe('purgeOldIntegrationAlertsService', () => {
       ruleKey: `INTEGRATION_FAILED:otb:2025-11-${String((i % 28) + 1).padStart(2, '0')}`,
       detectedAt: new Date(cutoff.getTime() - 1000),
     }))
+    rows.push({ id: 'competitor-move', ruleKey: 'COMPETITOR_PRICE_MOVE:c1:2025-11-01T00:00:00.000Z', detectedAt: new Date(cutoff.getTime() - 1000) })
     rows.push({ id: 'stale', ruleKey: 'INTEGRATION_STALE', detectedAt: new Date(cutoff.getTime() - 1000) })
     rows.push({ id: 'recent', ruleKey: 'INTEGRATION_FAILED:otb:2026-12-08', detectedAt: now })
 
-    alert.findMany.mockImplementation(async (args: { where: { ruleKey: { startsWith: string }; detectedAt: { lt: Date } }; take: number }) =>
+    type AlertWhere = {
+      detectedAt: { lt: Date }
+      ruleKey?: { startsWith: string }
+      OR?: Array<{ ruleKey: { startsWith: string } }>
+    }
+    const matches = (row: { ruleKey: string; detectedAt: Date }, where: AlertWhere) => {
+      const prefixes = where.OR ? where.OR.map((w) => w.ruleKey.startsWith) : [where.ruleKey?.startsWith ?? '']
+      return prefixes.some((prefix) => row.ruleKey.startsWith(prefix)) && row.detectedAt < where.detectedAt.lt
+    }
+    alert.findMany.mockImplementation(async (args: { where: AlertWhere; take: number }) =>
       rows
-        .filter((row) => row.ruleKey.startsWith(args.where.ruleKey.startsWith) && row.detectedAt < args.where.detectedAt.lt)
+        .filter((row) => matches(row, args.where))
         .slice(0, args.take)
         .map(({ id }) => ({ id }))
     )
@@ -108,7 +118,7 @@ describe('purgeOldIntegrationAlertsService', () => {
       return { count }
     })
 
-    await expect(purgeOldIntegrationAlertsService(400, now)).resolves.toEqual({ deleted: 2001 })
+    await expect(purgeOldIntegrationAlertsService(400, now)).resolves.toEqual({ deleted: 2002 })
     expect(alert.deleteMany).toHaveBeenCalledTimes(3)
     expect(rows.map((row) => row.id)).toEqual(['stale', 'recent'])
   })

@@ -349,6 +349,35 @@ describeIntegration('トライアル（デモ）アカウント', () => {
     expect(await prisma.tenant.findUnique({ where: { id: c.id } })).not.toBeNull()
   })
 
+  it('削除すると生成済みレポートのキャッシュも消える', async () => {
+    const created = (await createTrial({ name: `${PREFIX} レポート削除`, kind: 'DEALER' })).body.data
+    const trial = created.trial
+    const hotel = await prisma.hotel.findFirstOrThrow({ where: { tenantId: trial.id } })
+    const key = `reports/v2/${hotel.id}/2026-1-test.pdf`
+    const { storage } = await import('../lib/storage.js')
+    const keys = [key]
+    await storage.put(key, Buffer.from('monthly report'), 'application/pdf')
+    expect(await storage.exists(key)).toBe(true)
+
+    try {
+      const del = await request(app).delete(`/api/v1/platform/trials/${trial.id}`).set(auth(tokens.platform))
+      expect(del.status, JSON.stringify(del.body)).toBe(200)
+      expect(await storage.exists(key)).toBe(false)
+
+      const expired = (await createTrial({ name: `${PREFIX} レポート掃除`, kind: 'DEALER' })).body.data.trial
+      const expiredHotel = await prisma.hotel.findFirstOrThrow({ where: { tenantId: expired.id } })
+      const expiredKey = `reports/v2/${expiredHotel.id}/2026-1-test.xlsx`
+      keys.push(expiredKey)
+      await storage.put(expiredKey, Buffer.from('monthly report'), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+      await prisma.tenant.update({ where: { id: expired.id }, data: { trialExpiresAt: new Date(Date.now() - 31 * DAY_MS) } })
+      const { purgeExpiredTrialsService } = await import('../services/trialsService.js')
+      await purgeExpiredTrialsService()
+      expect(await storage.exists(expiredKey)).toBe(false)
+    } finally {
+      for (const k of keys) await storage.delete(k).catch(() => undefined)
+    }
+  })
+
   it('掃除と延長が重なっても、延長済みのトライアルを消さない', async () => {
     const { trial } = (await createTrial({ name: `${PREFIX} 掃除競合`, kind: 'DEALER' })).body.data
     await prisma.tenant.update({ where: { id: trial.id }, data: { trialExpiresAt: new Date(Date.now() - 31 * DAY_MS) } })

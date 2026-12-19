@@ -6,6 +6,7 @@ import { logger } from '../utils/logger.js'
 import { isTrialExpired } from './authService.js'
 import { dgapMailer } from '../lib/mailer.js'
 import { notifyIntegrationIssue, type NotifierDeps } from './integrationNotifier.js'
+import { RULE_COMPETITOR_MOVE } from './competitorRates/monitoring.js'
 
 /**
  * 受信の記録と通知（#141・#144 — P0-2）。
@@ -502,9 +503,9 @@ export async function purgeOldIntegrationRunsService(
 export const INTEGRATION_ALERT_PURGE_BATCH_SIZE = 1000
 
 /**
- * 保持期間を過ぎた取り込み失敗のアラートを消す（日次バッチ）。
- * 失敗のアラートは日付入りの ruleKey で増える。未解決のまま古くなったものも消すが、
- * 失敗が続いている間は当日分が別に開くため、現場に必要な案内は残る。
+ * 保持期間を過ぎた取り込み失敗・競合価格変動のアラートを消す（日次バッチ）。
+ * どちらも日付・時刻入りの ruleKey で増える。未解決のまま古くなったものも消すが、
+ * 失敗・変動が続いている間は当日分が別に開くため、現場に必要な案内は残る。
  * 「届いていない」アラート（INTEGRATION_STALE）は同じ状態を更新し続ける1件なので消さない。
  */
 export async function purgeOldIntegrationAlertsService(
@@ -515,7 +516,10 @@ export async function purgeOldIntegrationAlertsService(
   let deleted = 0
   for (;;) {
     const rows = await prisma.alert.findMany({
-      where: { ruleKey: { startsWith: RULE_INTEGRATION_FAILED_PREFIX }, detectedAt: { lt: cutoff } },
+      where: {
+        OR: [{ ruleKey: { startsWith: RULE_INTEGRATION_FAILED_PREFIX } }, { ruleKey: { startsWith: `${RULE_COMPETITOR_MOVE}:` } }],
+        detectedAt: { lt: cutoff },
+      },
       select: { id: true },
       take: INTEGRATION_ALERT_PURGE_BATCH_SIZE,
     })

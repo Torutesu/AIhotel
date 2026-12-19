@@ -406,6 +406,13 @@ function reportStoragePrefix(hotelId: string, year: number, month: number): stri
   return `reports/v2/${hotelId}/${year}-${month}-`
 }
 
+/** テナント・ホテルを消すときに、そのホテルの生成済みレポートのキャッシュをすべて消す */
+export async function deleteHotelReportCache(hotelId: string): Promise<number> {
+  const keys = await storage.list(`reports/v2/${hotelId}/`)
+  for (const key of keys) await storage.delete(key)
+  return keys.length
+}
+
 async function pruneOldReportCache(
   hotelId: string,
   year: number,
