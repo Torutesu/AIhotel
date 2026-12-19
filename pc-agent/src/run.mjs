@@ -75,9 +75,11 @@ const describe = (p) => `${DATASETS[p.kind]?.label ?? p.kind}${p.note ? `（${p.
 /** @param {Record<string, unknown>} body */
 const batchIdOfBody = (body) => {
   const batch = body.batch
-  return batch && typeof batch === 'object' && typeof /** @type {Record<string, unknown>} */ (batch).id === 'string'
-    ? /** @type {string} */ (/** @type {Record<string, unknown>} */ (batch).id)
-    : null
+  if (batch && typeof batch === 'object' && typeof /** @type {Record<string, unknown>} */ (batch).id === 'string') {
+    return /** @type {string} */ (/** @type {Record<string, unknown>} */ (batch).id)
+  }
+  // 履歴送信（reservation-snapshots）は batch ではなく runId で分割と確定を結ぶ
+  return typeof body.runId === 'string' ? body.runId : null
 }
 
 /**
@@ -102,13 +104,6 @@ export async function runAgent(config, deps) {
   if (deps.serverDryRun && config.reservationSnapshots) return { code: EXIT.CONFIG, message: '履歴送信は server-dry-run に対応していません。検証用施設で試してください' }
   const now = deps.now ?? new Date()
   const startedAt = now.toISOString()
-  const authWait = await readFile(join(config.stateDir, 'auth-required.json')).then(() => true, () => false)
-  if (authWait) {
-    const message = 'TL_LINCOLN AUTH_REQUIRED: 二段階認証待ちです。取得・最新値の更新を中断しました。認証後に再取得してください'
-    if (!deps.serverDryRun) await sendReport({ ...deps, api, expectedHotelId: config.expectedHotelId }, { status: 'ABORTED', startedAt, finishedAt: new Date().toISOString(), message })
-    return { code: EXIT.ABORTED, message }
-  }
-
   /** @type {string[]} */
   const failures = []
   /** @type {string[]} */
@@ -116,24 +111,16 @@ export async function runAgent(config, deps) {
   let queued = 0
   let offline = false
 
-  // 1. 古い一時ファイルを消す（端末に残さない — 連携規約 第9条。当日中に消す）
-  const maxAgeMs = config.maxSourceAgeHours * 3600_000
-  for (const ds of config.datasets) {
-    for (const file of await findFiles(config.workDir, ds.file)) {
-      const info = await stat(file).catch(() => null)
-      if (!deps.serverDryRun && !deps.keepSource && info && now.getTime() - info.mtimeMs > maxAgeMs) {
-        await rm(file, { force: true })
-        logger.warn(`古い CSV を消しました（${config.maxSourceAgeHours}時間を過ぎたもの）`, { file })
-      }
-    }
-  }
-
-  // 期限切れの未送信データは、業務日付の確認や回線の確認で中断する前に消す。
+  // 期限切れの未送信データは、認証待ち・業務日付の確認・回線の確認で中断する前に消す。
   // 中断が続いても、端末にデータを残さない約束（最大 outboxMaxDays 日）を守るため
   /** @type {string[]} */
   const pendingOutbox = []
   if (!deps.serverDryRun) {
+    // agent.lock を取った起動時なら .bin.tmp は書込中ではない。復号できるものは再送へ戻し、読めない期限切れだけ消す
     const expiry = now.getTime() - config.outboxMaxDays * 86_400_000
+    const temporary = await outbox.cleanTemporary(expiry)
+    for (const file of temporary.recovered) logger.info(`書き終わった未送信データを復旧しました（${file}）`)
+    for (const file of temporary.removed) logger.warn(`書きかけの未送信データを消しました（${file}）`)
     for (const file of await outbox.list()) {
       const created = createdAtOf(file)
       if (!created || created.getTime() < expiry) {
@@ -145,6 +132,26 @@ export async function runAgent(config, deps) {
         logger.warn(message)
       } else {
         pendingOutbox.push(file)
+      }
+    }
+  }
+
+  const authWait = await readFile(join(config.stateDir, 'auth-required.json')).then(() => true, () => false)
+  if (authWait) {
+    const authMessage = 'TL_LINCOLN AUTH_REQUIRED: 二段階認証待ちです。取得・最新値の更新を中断しました。認証後に再取得してください'
+    const message = failures.length > 0 ? `${authMessage} / ${failures.join('、')}` : authMessage
+    if (!deps.serverDryRun) await sendReport({ ...deps, api, expectedHotelId: config.expectedHotelId }, { status: 'ABORTED', startedAt, finishedAt: new Date().toISOString(), message })
+    return { code: EXIT.ABORTED, message }
+  }
+
+  // 1. 古い一時ファイルを消す（端末に残さない — 連携規約 第9条。当日中に消す）
+  const maxAgeMs = config.maxSourceAgeHours * 3600_000
+  for (const ds of config.datasets) {
+    for (const file of await findFiles(config.workDir, ds.file)) {
+      const info = await stat(file).catch(() => null)
+      if (!deps.serverDryRun && !deps.keepSource && info && now.getTime() - info.mtimeMs > maxAgeMs) {
+        await rm(file, { force: true })
+        logger.warn(`古い CSV を消しました（${config.maxSourceAgeHours}時間を過ぎたもの）`, { file })
       }
     }
   }
@@ -262,6 +269,8 @@ export async function runAgent(config, deps) {
         failures.push(`ためたデータを読めないため暗号化したまま残しました（連携キーを変えた可能性 — ${file}）`)
         continue
       }
+      // 施設IDを書く前の版でためたデータには hotelId が無い。接続確認で鍵の施設を照合済みなので、再送時に付ける
+      if (entry.body.hotelId == null) entry.body.hotelId = config.expectedHotelId
       if (entry.body.hotelId !== config.expectedHotelId) {
         return { code: EXIT.FAILED, message: '未送信データの施設IDを照合できません。再送を停止しました' }
       }
@@ -274,9 +283,10 @@ export async function runAgent(config, deps) {
       try {
         const result = await api.post(entry.path, entry.body)
         logger.info('再送の受領確認', { result: summarizeResult(result) })
-        // 202（分割の途中）は受け付けられていても、batch が確定するまで手元に残す。
+        // 202（分割の途中）・履歴送信の STAGING は受け付けられていても、確定するまで手元に残す。
         // 先に消すと、サーバー側の一時保存が消えたときに同じ論理取り込みを再構成できない
-        if (batchId && result && typeof result === 'object' && typeof result.receivedChunks === 'number') continue
+        if (batchId && result && typeof result === 'object' &&
+          (typeof result.receivedChunks === 'number' || result.status === 'STAGING')) continue
         if (batchId) completedBatches.add(batchId)
         await outbox.remove(file)
         sent.push(`再送 ${entry.kind === 'runs' ? '実行の報告' : describe(entry)}`)
