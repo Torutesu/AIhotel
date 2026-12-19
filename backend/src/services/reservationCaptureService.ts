@@ -12,8 +12,9 @@ const TIMEOUT = 120_000
 const iso = (d: Date) => d.toISOString().slice(0, 10)
 
 // Serialize captures for this facility, including retries across multiple API replicas.
+// The row is only a mutex, so use NO KEY UPDATE and do not block foreign-key checks.
 async function lockHotel(tx: Prisma.TransactionClient, hotelId: string) {
-  const rows = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM "Hotel" WHERE id = ${hotelId} AND "isActive" = true FOR UPDATE`
+  const rows = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM "Hotel" WHERE id = ${hotelId} AND "isActive" = true FOR NO KEY UPDATE`
   if (!rows.length) throw new NotFoundError('ホテル')
 }
 

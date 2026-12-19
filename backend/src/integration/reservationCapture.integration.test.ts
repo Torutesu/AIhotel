@@ -74,6 +74,60 @@ suite('毎日の予約取得: 履歴・最新値・計算・UIの施設分離 (T
     expect(await db.reservation.findFirstOrThrow({ where: { hotelId: A } })).toMatchObject({ rooms: 2, segment: 'GROUP', groupType: '一般団体' })
     expect(await db.reservation.count({ where: { hotelId: C } })).toBe(0)
   })
+  it('予約明細の取り込みと確定がホテル行ロックでデッドロックしない', async () => {
+    const runId = 'lock-order'
+    expect((await post(base, capture(runId, [r()]))).status).toBe(200)
+
+    let lockAcquired!: () => void
+    let startInsert!: () => void
+    const acquired = new Promise<void>((resolve) => { lockAcquired = resolve })
+    const insert = new Promise<void>((resolve) => { startInsert = resolve })
+    // 予約明細の取り込み側が先に reservation-import を持ち、確定側が先にホテル行を持つと、
+    // 外部キー確認の行ロックと advisory lock が互いに待ち合う
+    const directImport = db.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('reservation-import'), hashtext(${A}))`
+      lockAcquired()
+      await insert
+      await tx.reservation.create({
+        data: {
+          tenantId: A,
+          hotelId: A,
+          reservationCode: 'LOCK-ORDER-DIRECT',
+          bookedDate: today,
+          checkInDate: addUtcDays(stay, 40),
+          nights: 1,
+          rooms: 1,
+        },
+      })
+    }, { timeout: 10_000 }).then(() => 'ok', () => 'error')
+    await Promise.race([acquired, directImport])
+
+    try {
+      const committing = commit(runId).then((res) => res)
+      for (let attempt = 0; attempt < 100; attempt += 1) {
+        const waiting = await db.$queryRaw<Array<{ granted: boolean }>>`
+          SELECT granted
+          FROM pg_locks
+          WHERE locktype = 'advisory'
+            AND classid = hashtext('reservation-import')
+            AND objid = hashtext(${A})
+            AND NOT granted
+        `
+        if (waiting.length > 0) break
+        if (attempt === 99) throw new Error('確定が予約取り込みのロックを待ちませんでした')
+        await new Promise((resolve) => setTimeout(resolve, 20))
+      }
+      startInsert()
+      const [directResult, res] = await Promise.all([directImport, committing])
+      expect(directResult).toBe('ok')
+      expect(res.status, JSON.stringify(res.body)).toBe(200)
+    } finally {
+      startInsert()
+      await directImport.catch(() => undefined)
+      await db.reservation.deleteMany({ where: { tenantId: A, reservationCode: 'LOCK-ORDER-DIRECT' } })
+    }
+  })
+
   it('新しい取得を反映しても前の取得内容は残り、古い取得の遅着は最新値を巻き戻さない', async () => {
     expect((await post(base, { ...capture('new'), rows: [{ ...r(4, 20000), segment: 'INDIVIDUAL' }] })).status).toBe(200)
     expect((await commit('new')).body.data.status).toBe('APPLIED')
