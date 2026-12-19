@@ -92,6 +92,21 @@ describe('computeSummary', () => {
     expect(summary.dor).toBe(2) // 12 / 6
     expect(summary.guestUnitPrice).toBe(7500) // 90,000 / 12
   })
+
+  it('室料不明の日も販売室数と稼働率に入れ、ADRとREV-Perの分母には入れない', () => {
+    const days: ActualDayRecord[] = [
+      { totalRevenue: 800_000, soldRooms: 80, guests: null, availableRooms: 100 },
+      { totalRevenue: null, soldRooms: 20, guests: null, availableRooms: 100 },
+    ]
+    expect(computeSummary(days, 100)).toMatchObject({
+      roomRevenue: 800_000,
+      soldRooms: 100,
+      occupancyRate: 0.5,
+      adr: 10_000,
+      revPar: 8_000,
+      actualDays: 2,
+    })
+  })
 })
 
 describe('ratio', () => {

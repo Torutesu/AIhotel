@@ -274,13 +274,22 @@ export function computeSummary(
   const dorDays = actualDays.filter((d) => d.guests != null && d.soldRooms != null)
   const arpgDays = actualDays.filter((d) => d.guests != null && d.totalRevenue != null)
   const total = (days: ActualDayRecord[], pick: (d: ActualDayRecord) => number | null) => days.reduce((sum, d) => sum + (pick(d) ?? 0), 0)
+  // 室料不明の日も販売室数・稼働率には入れるが、ADR・REV-Per の分母には入れない。
+  // 分かっている室料を無関係の室数・日数で割ると単価が低く出る（表示ルール A-01）
+  const revenueDays = actualDays.filter((d) => d.totalRevenue != null)
+  const revenueForAdrDays = revenueDays.filter((d) => d.soldRooms != null)
+  const revenueForAdr = total(revenueForAdrDays, (d) => d.totalRevenue)
+  const revenueRooms = total(revenueForAdrDays, (d) => d.soldRooms)
+  const revenueRoomNights = revenueDays.length === actualDays.length
+    ? roomNights
+    : revenueDays.reduce((sum, d) => sum + (d.availableRooms ?? totalRooms), 0)
 
   return {
     roomRevenue: Math.round(totalRevenue),
     soldRooms,
-    adr: roundYen(kpiRatio(totalRevenue, soldRooms)),
+    adr: roundYen(kpiRatio(revenueForAdr, revenueRooms)),
     occupancyRate: roundRate(kpiRatio(soldRooms, roomNights)),
-    revPar: roundYen(kpiRatio(totalRevenue, roomNights)),
+    revPar: roundYen(kpiRatio(totalRevenue, revenueRoomNights)),
     guests,
     dor: roundDor(kpiRatio(total(dorDays, (d) => d.guests), total(dorDays, (d) => d.soldRooms))),
     guestUnitPrice: roundYen(kpiRatio(total(arpgDays, (d) => d.totalRevenue), total(arpgDays, (d) => d.guests))),
@@ -345,8 +354,9 @@ export async function getDashboardKpiService(hotelId: string, year: number, mont
       loadSegmentAdr(hotel, start, end),
     ])
 
-  // 実績集計（データが存在する日 = 本日までの実績）
-  const actualDays = dailyData.filter((d) => d.totalRevenue != null)
+  // 室料または販売室数の分かる日を実績日にする。室料不明でも販売室数のある日を落とすと、
+  // 月間の販売室数が過小になり、稼働率の分母・分子も実績とずれる
+  const actualDays = dailyData.filter((d) => d.totalRevenue != null || d.soldRooms != null)
   const summary = computeSummary(actualDays, hotel.totalRooms)
 
   // 按分の分母・分子は暦日ベースにする（C-1）。
@@ -389,7 +399,7 @@ export async function getDashboardKpiService(hotelId: string, year: number, mont
     const cumulative = buildComparisonAxis(monthActual, monthBudget, monthLastYear)
 
     // 年度累計: 年度開始月から当月実績までの累計どうしを比較
-    const fiscalActualDays = fiscalDailyData.filter((d) => d.totalRevenue != null)
+    const fiscalActualDays = fiscalDailyData.filter((d) => d.totalRevenue != null || d.soldRooms != null)
     // 予算は暦日ベースの経過日数で按分する（C-1 / #54）。実績の稼働率・REV-Per は実績のある日で割る（P2-2）
     const fiscalElapsedDays = elapsedDaysInFiscalPeriod(fiscalStart, year, month)
     // 稼働率・REV-Per の分母は実績のある日の販売可能室数（P2-2）。暦日で割ると、データの無い日の分だけ低く出る。
@@ -463,11 +473,11 @@ export async function getDashboardKpiService(hotelId: string, year: number, mont
       predictedAdr: rec?.predictedAdr ?? null,
       lastYearOccupancy: lastYear?.occupancy ?? null,
       lastYearAdr: lastYear?.adr ?? null,
-      isActual: actual?.totalRevenue != null,
+      isActual: actual?.totalRevenue != null || actual?.soldRooms != null,
     })
   }
 
-  return { hotelId, year, month, summary, segmentAdr, comparison, dailyTrend, simulation, budgetBridge: computeBudgetBridge(actualDays, budget, daysInMonth) }
+  return { hotelId, year, month, summary, segmentAdr, comparison, dailyTrend, simulation, budgetBridge: computeBudgetBridge(actualDays.filter((d) => d.totalRevenue != null), budget, daysInMonth) }
 }
 
 /**
