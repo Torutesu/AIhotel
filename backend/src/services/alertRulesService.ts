@@ -4,6 +4,7 @@ import { prisma } from '../lib/prisma.js'
 import { NotFoundError } from '../middlewares/errorHandler.js'
 import { addUtcDays, todayJst } from '../lib/date.js'
 import { isInRanges, lastYearSameWeekday } from './forecast/pace.js'
+import { loadRoomClosures, sellableRoomTypeRooms } from './capacity.js'
 
 // アラートの自動生成（F-DASH-05 / #83）。日次バッチから呼ぶ。
 //
@@ -277,17 +278,27 @@ export async function evaluateAlertsService(
   if (anomaly) desired.set(anomaly.ruleKey, anomaly)
 
   // タイプ別の需要注意。カレンダーと同じ販売構成・予測稼働率で評価する。
-  const [types, totals] = await Promise.all([
+  const [types, totals, roomClosures] = await Promise.all([
     prisma.roomType.findMany({ where: { hotelId, tenantId: hotel.tenantId, isActive: true, count: { gt: 0 } } }),
     prisma.dailyRoomData.findMany({
       where: { roomType: { hotelId, tenantId: hotel.tenantId, isActive: true }, dailyData: { hotelId, date: { gte: addUtcDays(today, -90), lt: today } } },
       select: { roomTypeId: true, soldRooms: true, revenue: true },
     }).then(roomTypeTotalsFrom),
+    loadRoomClosures(hotelId, today, addUtcDays(today, HIGH_DEMAND_LOOKAHEAD_DAYS)),
   ])
   const totalCount = types.reduce((sum, type) => sum + type.count, 0)
   for (const type of types) {
     const mix = roomTypeMixFrom(totals, type.id, type.count / totalCount)
-    const alert = evaluateHighDemand(recommendations.map(day => toRoomTypeDay({ ...day, recommendedPrice: null }, { count: type.count, hotelRooms: hotel.totalRooms, mix, actual: null })), today)
+    const alert = evaluateHighDemand(recommendations.map(day => toRoomTypeDay(
+      { ...day, recommendedPrice: null },
+      {
+        count: sellableRoomTypeRooms(type.count, roomClosures, day.date, type.id),
+        totalCount: type.count,
+        hotelRooms: hotel.totalRooms,
+        mix,
+        actual: null,
+      }
+    )), today)
     if (alert) {
       const scoped = { ...alert, roomTypeId: type.id, ruleKey: `${RULE_HIGH_DEMAND}:TYPE:${type.id}` }
       desired.set(scoped.ruleKey, scoped)
