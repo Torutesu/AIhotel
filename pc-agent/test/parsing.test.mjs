@@ -203,9 +203,20 @@ test('設定: 使えない項目や項目名の誤字を黙って無視しない
 test('個人情報らしい見出しを見分ける', () => {
   for (const h of [
     '宿泊者氏名', 'カナ氏名', 'お客様名', '利用者名', 'ゲスト名', '住所1', '電話番号', 'TEL', 'メールアドレス',
+    'ふりがな', 'かな', '顧客名', 'Postcode', 'クレカ', '連絡先',
     'OTA予約番号', '会員No', '会員ナンバー', '備考',
-    'Guest Name', 'CustomerFullName', 'Phone Number', 'Mobile', 'Address1', 'Zip Code', 'Member ID',
-    'Date of Birth', 'Passport Number', 'Nationality', 'Gender',
+    'Guest Name', 'CustomerFullName', 'First Name', 'Last Name', 'Surname', 'Given Name', 'Family Name', 'Traveler Name', 'Kana Name',
+    'Phone Number', 'Mobile', 'Address1', 'Zip', 'Member ID', 'Membership Number', 'Member Code', '会員コード',
+    'Date of Birth', 'DOB', 'Passport Number', 'Nationality', 'Gender',
+    'OTA Confirmation Number', 'OTA Reservation No', 'External Reservation Number', 'Site Reservation Number',
+    'Expedia Confirmation Number', 'Booking.com Confirmation Number', 'Agoda Booking ID', 'Rakuten Confirmation No',
+    'Jalan.net Reservation Number', 'Trip.com Booking ID',
+    '楽天予約番号', '楽天トラベル予約番号', 'じゃらん予約番号', '一休確認番号', 'アゴダ予約ID', '予約番号（るるぶトラベル）',
+    '旅行会社予約番号', '旅行会社確認番号', '代理店予約番号',
+    'Memo', 'Comment', 'Special Requests', 'Guest Request', 'Special Instructions', 'Guest Message', 'Customer Message', 'メッセージ',
+    'Contact Number', 'Contact No', 'Loyalty Number', 'Rewards Number', 'Mileage Number', 'マイレージ番号',
+    'zipcode', 'firstname', 'fullname', 'phonenumber', 'dateofbirth', 'passportnumber', 'Yahoo! Travel Reservation Number', 'Frequent Flyer Number', 'FF Number', 'FF番号',
+    '特記事項', '注意事項', '連絡事項', '申し送り', '自由記述', 'フリー記述', 'Free Text',
   ]) assert.ok(isPiiHeader(h), h)
-  for (const h of ['予約番号', '受付日', '室数', '部屋タイプ', '経路', 'Guest Count', 'Room Type Name', 'Plan Name', 'Company Name']) assert.ok(!isPiiHeader(h), h)
+  for (const h of ['予約番号', '受付日', '室数', '部屋タイプ', '経路', 'Guest Count', 'Room Type Name', 'Plan Name', 'Company Name', 'Reservation Number', 'Booking Number']) assert.ok(!isPiiHeader(h), h)
 })
