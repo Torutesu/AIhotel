@@ -78,7 +78,7 @@ interface PriceCalendarSectionProps {
  * 稼働率は値のある日の室数 ÷ 同じ日の室数の容量で出す（値の欠けた日を 0室と数えると月計が低く出る）。
  * 現在稼働率の容量は販売可能室数、予算・AI は客室数。ADR は売上と室数の両方が分かる日だけで出す
  */
-export function summarizeCalendar(days: PricingCalendarDay[], totalRooms: number | null, options: { useAvailableRooms?: boolean } = {}) {
+export function summarizeCalendar(days: PricingCalendarDay[], totalRooms: number | null) {
   const sum = (values: Array<number | null>) => {
     const valid = values.filter((v): v is number => v != null)
     return valid.length > 0 ? valid.reduce((a, b) => a + b, 0) : null
@@ -101,7 +101,7 @@ export function summarizeCalendar(days: PricingCalendarDay[], totalRooms: number
     const valid = days.filter((d): d is PricingCalendarDay & { onHandRooms: number } => d.onHandRooms != null)
     if (valid.length === 0 || totalRooms == null || totalRooms <= 0) return null
     const rooms = valid.reduce((a, d) => a + d.onHandRooms, 0)
-    const capacity = valid.reduce((a, d) => a + (options.useAvailableRooms === false ? totalRooms : (d.availableRooms ?? totalRooms)), 0)
+    const capacity = valid.reduce((a, d) => a + (d.availableRooms ?? totalRooms), 0)
     return capacity > 0 ? rooms / capacity : null
   }
 
@@ -196,8 +196,7 @@ export function PriceCalendarSection({
   const filteredDays = days.filter((day) => demandFilter === "all" || day.demandLevel === demandFilter)
   const receipts = filteredDays.filter(day => day.currentScReceiptId && day.currentScReceivedAt && day.currentScCapturedAt)
   const tableRooms = selectedType ? (typeData?.totalRooms ?? null) : totalRooms
-  // タイプ別の販売可能室数は、ホテル全体の停止をタイプへ配る定義が無いため使わない（ALL の月計だけ日ごとの停止を反映する）
-  const summary = useMemo(() => summarizeCalendar(days, tableRooms, { useAvailableRooms: selectedType == null }), [days, tableRooms, selectedType])
+  const summary = useMemo(() => summarizeCalendar(days, tableRooms), [days, tableRooms])
   const hasPending = days.some((d) => d.onHandAdr == null && d.actualAdr == null)
   // タイプ別の先の日の予約は、部屋タイプの入った予約明細が無い日は無い
   const typeOnHandPending = selectedType != null && days.some((d) => d.onHandRooms == null && d.actualAdr == null)

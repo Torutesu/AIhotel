@@ -252,7 +252,7 @@ export async function getPricingCalendarService(hotelId: string, year: number, m
       calendar: calendar.map(day => ({
         ...day,
         demandLevel: highestDemandAlert(mixes.map(ctx =>
-          toRoomTypeDay(day, { ...ctx, count: typeSellableRooms(ctx.id, ctx.count, day.date) }).demandLevel
+          toRoomTypeDay(day, { ...ctx, count: typeSellableRooms(ctx.id, ctx.count, day.date), totalCount: ctx.count }).demandLevel
         )),
       })) }
   }
@@ -286,6 +286,7 @@ export async function getPricingCalendarService(hotelId: string, year: number, m
       const sellable = typeSellableRooms(roomType.id, roomType.count, day.date)
       return toRoomTypeDay({ ...day, availableRooms: sellable }, {
         count: sellable,
+        totalCount: roomType.count,
         hotelRooms: totalRooms,
         mix,
         actual: typeActualByDate.get(day.date) ?? null,

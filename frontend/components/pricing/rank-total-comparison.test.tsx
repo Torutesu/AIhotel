@@ -28,4 +28,12 @@ describe('TOTAL比較の操作', () => {
     rerender(<RankTotalComparison {...props} />)
     expect(row().join(' ')).toContain('500,000')
   })
+
+  it('現在値の稼働率は販売可能室数で出す', () => {
+    // 30室のタイプで15室停止し、12室売れている日は80%。客室数30室で割ると40%に低く出る
+    const closedDay = { ...day('2027-01-01'), availableRooms: 15, onHandRooms: 12, currentRevenue: 120_000, currentRevenueRooms: 12 }
+    render(<RankTotalComparison {...props} filter="t" calendars={[{ ...props.calendars[0], totalRooms: 30, calendar: [closedDay] }]} />)
+    const cells = within(screen.getByRole('row', { name: /現在（実績・予約）/ })).getAllByRole('cell').map((c) => c.textContent)
+    expect(cells[1]).toBe('80.0%')
+  })
 })
