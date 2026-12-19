@@ -46,6 +46,28 @@ export function pickSimilarDays<T extends { date: string; dayType: string | null
     .sort((a, b) => a.date.localeCompare(b.date))
 }
 
+export interface SimilarDayActualRow {
+  soldRooms: number | null
+  occupancy: number | null
+  adr: number | null
+  totalRevenue: number | null
+}
+
+/** 同じタイプの日のカードに出す値。結果の出た日は実績だけ、それ以外は AI の予測 */
+export function similarDayValues(
+  actual: SimilarDayActualRow | null | undefined,
+  rec: { predictedOccupancy: number | null; predictedAdr: number | null } | null | undefined,
+): { isActual: boolean; occupancy: number | null; adr: number | null } {
+  // 室料不明でも販売室数のある日は結果の出た日。内訳取り込みが作る実績値の無い親行は結果にしない
+  const isActual =
+    actual != null && (actual.soldRooms != null || actual.occupancy != null || actual.adr != null || actual.totalRevenue != null)
+  if (!isActual) {
+    return { isActual: false, occupancy: rec?.predictedOccupancy ?? null, adr: rec?.predictedAdr ?? null }
+  }
+  // 結果の出た日に分からない値を予測で埋めると、実績と取り違える
+  return { isActual: true, occupancy: actual?.occupancy ?? null, adr: actual?.adr ?? null }
+}
+
 export async function getDayInsightService(hotelId: string, date: Date) {
   const hotel = await prisma.hotel.findFirst({ where: { id: hotelId, isActive: true }, select: { totalRooms: true } })
   if (!hotel) throw new NotFoundError('ホテル')
@@ -59,7 +81,7 @@ export async function getDayInsightService(hotelId: string, date: Date) {
     loadDayTypeModel(hotelId, today),
     prisma.dailyData.findMany({
       where: { hotelId, date: { gte: from, lte: to } },
-      select: { date: true, soldRooms: true, occupancy: true, adr: true },
+      select: { date: true, soldRooms: true, occupancy: true, adr: true, totalRevenue: true },
     }),
     prisma.aiPriceRecommendation.findMany({
       where: { hotelId, roomTypeId: null, date: { gte: from, lte: to } },
@@ -149,9 +171,7 @@ export async function getDayInsightService(hotelId: string, date: Date) {
     candidates.push({
       date: iso(day),
       dayType: type.name,
-      isActual: actual != null,
-      occupancy: actual?.occupancy ?? rec?.predictedOccupancy ?? null,
-      adr: actual?.adr ?? rec?.predictedAdr ?? null,
+      ...similarDayValues(actual, rec),
       recommendedPrice: rec?.recommendedPrice ?? null,
     })
   }
