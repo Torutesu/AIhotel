@@ -97,7 +97,7 @@ export async function loadDayTypeModel(
   const [daily, events, curveRows, weatherRows, overrides] = await Promise.all([
     db.dailyData.findMany({
       where: { hotelId, date: { gte: from, lt: today } },
-      select: { date: true, soldRooms: true, occupancy: true, adr: true },
+      select: { date: true, soldRooms: true, occupancy: true, adr: true, availableRooms: true },
     }),
     // イベント（日の背景）と特殊日（予測の基準から外す期間）。特殊日の過去は型の材料から外し、先の日は特日として扱う
     db.event.findMany({
@@ -139,8 +139,10 @@ export async function loadDayTypeModel(
   const patternHistory: PatternHistoryDay[] = []
   for (const d of daily) {
     if (isInRanges(d.date, specialEvents)) continue
-    const finalRooms = d.soldRooms ?? (d.occupancy != null && totalRooms > 0 ? Math.round(d.occupancy * totalRooms) : null)
-    const occupancy = d.occupancy ?? (finalRooms != null && totalRooms > 0 ? finalRooms / totalRooms : null)
+    // 日のタイプは AI 予測の土台なので、稼働率は客室数を分母にする（P1-10）。
+    // DailyData.occupancy は販売可能室数を分母にする表示用のため、販売停止のあった日は使わず販売室数へ戻す
+    const finalRooms = d.soldRooms ?? (d.occupancy != null && totalRooms > 0 ? Math.round(d.occupancy * (d.availableRooms ?? totalRooms)) : null)
+    const occupancy = finalRooms != null && totalRooms > 0 ? finalRooms / totalRooms : null
     if (finalRooms == null || occupancy == null) continue
     history.push({
       date: d.date,

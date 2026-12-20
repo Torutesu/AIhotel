@@ -70,7 +70,7 @@ const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
 export function toGroupInput(form: GroupFormState): { input?: GroupBookingInput; error?: string } {
   if (!form.name.trim()) return { error: "団体名を入力してください" }
   if (!DATE_RE.test(form.stayStartDate) || !DATE_RE.test(form.stayEndDate)) return { error: "到着日とチェックアウト日を入力してください" }
-  if (form.stayEndDate < form.stayStartDate) return { error: "チェックアウト日は到着日以降にしてください" }
+  if (form.stayEndDate <= form.stayStartDate) return { error: "チェックアウト日は到着日より後にしてください" }
   const rooms = Number(form.rooms)
   if (form.rooms.trim() === "" || !Number.isInteger(rooms) || rooms < 0) return { error: "室数は0以上の整数で入力してください" }
   const percent = (value: string, label: string): { value: number | null; error?: string } => {

@@ -28,6 +28,18 @@ export function sellableRooms(totalRooms: number, closures: ClosureSpan[], date:
   return Math.max(0, totalRooms - closedRoomsOn(closures, date))
 }
 
+/**
+ * 部屋タイプ別の販売可能室数。ホテル全体の販売停止はどのタイプの部屋か決められないので、
+ * タイプ別の分母には入れない（在庫表のタイプ別の故障部屋と同じ扱い）
+ */
+export function sellableRoomTypeRooms(typeRoomCount: number, closures: ClosureSpan[], date: Date, roomTypeId: string): number {
+  const t = date.getTime()
+  const closed = closures
+    .filter((c) => c.roomTypeId === roomTypeId && c.startDate.getTime() <= t && t <= c.endDate.getTime())
+    .reduce((sum, c) => sum + c.rooms, 0)
+  return Math.max(0, typeRoomCount - closed)
+}
+
 type CapacityDb = Prisma.TransactionClient | typeof prisma
 
 export async function loadRoomClosures(hotelId: string, from: Date, to: Date, db: CapacityDb = prisma): Promise<ClosureSpan[]> {

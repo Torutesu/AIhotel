@@ -14,6 +14,16 @@ export interface AiCommentRowForSave {
   modelVersion: string
 }
 
+/** 古い AI 解説を消すまでの日数 */
+export const AI_COMMENT_RETENTION_DAYS = 30
+
+/** 保持期間を過ぎた AI コメントを消す。生成処理がどちらかだけ成功した日も実行できるよう、セクションで絞らない */
+export async function deleteExpiredAiComments(tx: Prisma.TransactionClient, hotelId: string, now: Date): Promise<void> {
+  await tx.aiComment.deleteMany({
+    where: { hotelId, generatedAt: { lt: new Date(now.getTime() - AI_COMMENT_RETENTION_DAYS * 86_400_000) } },
+  })
+}
+
 /**
  * 同じ日・同じセクションの AI コメントを置き換える。
  * 日次バッチが同じ日に再実行されても行が増えないようにするためのもので、

@@ -319,6 +319,79 @@ describeIntegration('部屋タイプ別の日次実績の取り込み（R-4-4）
     )
   })
 
+  it('販売停止を引いた販売可能室数を超える部屋タイプ別実績は止める', async () => {
+    const std = await prisma.roomType.findFirstOrThrow({ where: { hotelId: HOTEL_A, code: 'STD' } })
+    await prisma.roomClosure.createMany({
+      data: [
+        {
+          tenantId: TENANT_A,
+          hotelId: HOTEL_A,
+          roomTypeId: std.id,
+          startDate: new Date('2026-08-09T00:00:00Z'),
+          endDate: new Date('2026-08-09T00:00:00Z'),
+          rooms: 20,
+        },
+        {
+          tenantId: TENANT_A,
+          hotelId: HOTEL_A,
+          startDate: new Date('2026-08-10T00:00:00Z'),
+          endDate: new Date('2026-08-10T00:00:00Z'),
+          rooms: 10,
+        },
+      ],
+    })
+
+    const typeRes = await post(tokens.manager, {
+      hotelId: HOTEL_A,
+      rows: [{ date: '2026-08-09', roomTypeCode: 'STD', soldRooms: 45 }],
+    })
+    expect(typeRes.status, JSON.stringify(typeRes.body)).toBe(400)
+    expect(typeRes.body.errors).toEqual(
+      expect.arrayContaining([
+        { field: 'rows.0.soldRooms', message: '販売室数 45 が部屋タイプ STD の販売可能室数 40 を超えています' },
+      ])
+    )
+
+    const totalRes = await post(tokens.manager, {
+      hotelId: HOTEL_A,
+      rows: [
+        { date: '2026-08-10', roomTypeCode: 'STD', soldRooms: 60 },
+        { date: '2026-08-10', roomTypeCode: 'TWIN', soldRooms: 40 },
+      ],
+    })
+    expect(totalRes.status, JSON.stringify(totalRes.body)).toBe(400)
+    expect(totalRes.body.errors).toEqual(
+      expect.arrayContaining([
+        { field: 'rows.0.soldRooms', message: '日付 2026-08-10 の販売室数の合計 100 が販売可能室数 90 を超えています' },
+      ])
+    )
+    expect(await prisma.dailyData.count({
+      where: { hotelId: HOTEL_A, date: { in: [new Date('2026-08-09T00:00:00Z'), new Date('2026-08-10T00:00:00Z')] } },
+    })).toBe(0)
+  })
+
+  it('親の日次実績に保存された販売可能室数も部屋タイプ別実績の上限にする', async () => {
+    await prisma.dailyData.create({
+      data: { tenantId: TENANT_A, hotelId: HOTEL_A, date: new Date('2026-08-11T00:00:00Z'), availableRooms: 40 },
+    })
+    const res = await post(tokens.manager, {
+      hotelId: HOTEL_A,
+      rows: [
+        { date: '2026-08-11', roomTypeCode: 'STD', soldRooms: 30 },
+        { date: '2026-08-11', roomTypeCode: 'TWIN', soldRooms: 20 },
+      ],
+    })
+    expect(res.status, JSON.stringify(res.body)).toBe(400)
+    expect(res.body.errors).toEqual(
+      expect.arrayContaining([
+        { field: 'rows.0.soldRooms', message: '日付 2026-08-11 の販売室数の合計 50 が販売可能室数 40 を超えています' },
+      ])
+    )
+    expect(await prisma.dailyRoomData.count({
+      where: { tenantId: TENANT_A, dailyData: { hotelId: HOTEL_A, date: new Date('2026-08-11T00:00:00Z') } },
+    })).toBe(0)
+  })
+
   it('別々の取り込みでも、保存済みを含めた日付の合計が客室数を超えると止める', async () => {
     const first = await post(tokens.manager, {
       hotelId: HOTEL_A,
@@ -406,6 +479,63 @@ describeIntegration('部屋タイプ別の日次実績の取り込み（R-4-4）
       expect(saved.reduce((sum, row) => sum + (row.soldRooms ?? 0), 0)).toBeLessThanOrEqual(100)
     } finally {
       releaseLock()
+    }
+  })
+
+  it('部屋タイプ室数の更新と取り込みを直列化する', async () => {
+    const date = '2026-08-23'
+    const roomType = await prisma.roomType.findFirstOrThrow({ where: { hotelId: HOTEL_A, code: 'STD' } })
+
+    // 室数60→15の変更がコミットされる前に取り込みが入る。更新側のロックを見ないと、
+    // 古い60室で検証した20室が保存され、コミット後はタイプ室数15室を超える
+    let releaseLock!: () => void
+    let lockAcquired!: () => void
+    const acquired = new Promise<void>((resolve) => { lockAcquired = resolve })
+    const release = new Promise<void>((resolve) => { releaseLock = resolve })
+    const lockTx = prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('room-type-create'), hashtext(${HOTEL_A}))`
+      await tx.roomType.update({ where: { id: roomType.id }, data: { count: 15 } })
+      lockAcquired()
+      await release
+    })
+    await Promise.race([acquired, lockTx])
+
+    try {
+      const importing = post(tokens.manager, {
+        hotelId: HOTEL_A,
+        rows: [{ date, roomTypeCode: 'STD', soldRooms: 20, revenue: 400_000 }],
+      }).then((res) => res)
+      for (let attempt = 0; attempt < 100; attempt += 1) {
+        const waiting = await prisma.$queryRaw<Array<{ granted: boolean }>>`
+          SELECT granted
+          FROM pg_locks
+          WHERE locktype = 'advisory'
+            AND classid = hashtext('room-type-create')
+            AND objid = hashtext(${HOTEL_A})
+            AND NOT granted
+        `
+        if (waiting.length > 0) break
+        if (attempt === 99) throw new Error('取り込みが部屋タイプのロックを待ちませんでした')
+        await new Promise((resolve) => setTimeout(resolve, 20))
+      }
+      releaseLock()
+      const res = await importing
+      await lockTx
+      expect(res.status, JSON.stringify(res.body)).toBe(400)
+      expect(res.body.errors).toEqual(
+        expect.arrayContaining([
+          { field: 'rows.0.soldRooms', message: '販売室数 20 が部屋タイプ STD の室数 15 を超えています' },
+        ])
+      )
+      expect(
+        await prisma.dailyRoomData.count({
+          where: { tenantId: TENANT_A, roomTypeId: roomType.id, dailyData: { hotelId: HOTEL_A, date: new Date(`${date}T00:00:00Z`) } },
+        })
+      ).toBe(0)
+    } finally {
+      releaseLock()
+      await lockTx.catch(() => undefined)
+      await prisma.roomType.update({ where: { id: roomType.id }, data: { count: 60 } })
     }
   })
 

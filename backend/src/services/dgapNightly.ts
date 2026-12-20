@@ -55,7 +55,7 @@ export async function applyDgapNights(tx: Prisma.TransactionClient, capture: Res
   if (!routes) throw new ConflictError('施設のDGAP日別連携が未設定です')
   const day = iso(new Date(+capturedAt + 9 * 3600000))
   const stayFrom = iso(capture.stayFrom), stayTo = iso(capture.stayTo)
-  const types = new Set((await tx.roomType.findMany({ where: { ...scope, isActive: true }, select: { code: true } })).map(t => t.code))
+  const types = new Set((await tx.roomType.findMany({ where: scope, select: { code: true } })).map(t => t.code))
   const grouped = new Map<string,DgapNight[]>()
   const newCodes = new Set<string>()
   const cancelledCodes = new Set<string>()
@@ -141,12 +141,12 @@ export async function applyDgapNights(tx: Prisma.TransactionClient, capture: Res
     }
   }
   // Do not regenerate unchanged nights or interpret a missing row as a cancellation.
-  if (projections.length) {
-    await importReservationsService({ hotelId, mode: 'upsert', stayFrom, stayTo, rows: projections }, { transaction: tx, capturedAt })
-    await tx.dgapRevision.createMany({ data: revisions })
-    if (movements.length) await tx.dgapMovement.createMany({ data: movements })
-    if (cancellations.length) await tx.dgapCancellation.createMany({ data: cancellations })
-  }
+  // 変更0件の営業日でも、現在の予約をその取得時点の推移として残す。残さないと
+  // 変化の無い期間だけ残日数の観測が抜け、予約データが止まっているように見える
+  await importReservationsService({ hotelId, mode: 'upsert', stayFrom, stayTo, rows: projections }, { transaction: tx, capturedAt })
+  if (revisions.length) await tx.dgapRevision.createMany({ data: revisions })
+  if (movements.length) await tx.dgapMovement.createMany({ data: movements })
+  if (cancellations.length) await tx.dgapCancellation.createMany({ data: cancellations })
   return { changedNights: projections.length, movements: movements.length, cancellations: cancellations.length }
 }
 

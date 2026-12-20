@@ -274,10 +274,27 @@ export function splitReservations(rows, opts) {
     // 取消済みの予約も取消日つきで送るので、0件の範囲は本当に予約が無い（全体が0件のときは buildPayloads で1件の空batchを作る）
     if (part.length === 0) return
     const overRows = part.length > DATASETS.reservations.maxRows
-    const overBytes = utf8JsonBytes({ mode: opts.mode, stayFrom: from, stayTo: to, rows: part }) > MAX_PAYLOAD_BYTES
+    const overBytes = utf8JsonBytes({ mode: opts.mode, stayFrom: from, stayTo: to, rows: part }) > MAX_PAYLOAD_BYTES - 1024
     if (overRows || overBytes) {
       const span = diffDays(from, to)
       if (span === 0) {
+        // 1日だけでも upsert は行を分割できる。全体を同じ batch で一度だけ確定する。
+        if (opts.mode === 'upsert') {
+          /** @param {Record<string, unknown>[]} subset */
+          const sendPart = (subset) => {
+            const body = { mode: opts.mode, stayFrom: from, stayTo: to, rows: subset }
+            if (subset.length <= DATASETS.reservations.maxRows && utf8JsonBytes(body) <= MAX_PAYLOAD_BYTES - 1024) {
+              payloads.push({ kind: 'reservations', body, rowCount: subset.length, note: from })
+              return
+            }
+            if (subset.length === 1) throw new Error('予約1行が本文サイズの上限を超えています')
+            const half = Math.floor(subset.length / 2)
+            sendPart(subset.slice(0, half))
+            sendPart(subset.slice(half))
+          }
+          sendPart(part)
+          return
+        }
         if (overRows) throw new Error(`${from} の泊にかかる予約が ${DATASETS.reservations.maxRows} 件を超えています`)
         throw new Error(`${from} の泊にかかる予約の本文が大きすぎます。サーバーの上限を超えるため、送る期間を分けてください`)
       }

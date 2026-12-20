@@ -245,6 +245,7 @@ const envSchema = z.object({
     try {
       return z.array(z.object({
         tenantId: z.string().min(1), hotelId: z.string().min(1),
+        reservationWatchFrom: z.string().datetime({ offset: true }).optional(),
         individualPricing: z.boolean().default(false),
         // v1.2 は施設別の明示設定。未登録のルートを個人に補完しない。
         nightlyRoutes: z.record(z.string().trim().min(1), z.enum(['INDIVIDUAL', 'GROUP'])).optional(),

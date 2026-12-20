@@ -179,6 +179,7 @@ export function enrichMockPricingCalendar(calendar: ReturnType<typeof mockPricin
       const expectedAdr = day.predictedAdr ?? day.recommendedPrice
       return {
         ...day,
+        hasActual: isPast,
         budgetRooms: budgets[i].rooms,
         budgetOccupancy: budgets[i].occupancy,
         budgetAdr: budgets[i].adr,

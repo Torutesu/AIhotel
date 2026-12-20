@@ -40,3 +40,18 @@ export function parseDate(raw) {
   if (parts) return iso(Number(parts[1]), Number(parts[2]), Number(parts[3]))
   return null
 }
+
+/**
+ * 日時を ISO 文字列にする。タイムゾーンの無い値は日本時間として読み、PC の時計の時差設定に左右されない。
+ * Z や +09:00 の付いた値は書かれたタイムゾーンを使う。読めなければ null
+ * @param {string} raw
+ */
+export function parseDateTime(raw) {
+  const text = raw.trim()
+  if (text === '') return null
+  const normalized = text.replace(/\//g, '-').replace(/\s+/, 'T')
+  const withTime = normalized.includes('T') ? normalized : `${normalized}T00:00:00`
+  const zoned = /(?:z|[+-]\d{2}:?\d{2})$/i.test(withTime)
+  const time = Date.parse(zoned ? withTime : `${withTime}+09:00`)
+  return Number.isNaN(time) ? null : new Date(time).toISOString()
+}

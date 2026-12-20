@@ -216,6 +216,46 @@ describeIntegration('チャネル別の日次実績の取り込み（R-4-4）', 
     expect(await prisma.otaChannelData.count({ where: { hotelId: HOTEL_A, date: dateOnly('2026-08-05') } })).toBe(0)
   })
 
+  it('販売停止や親実績の販売可能室数を超えるチャネル別実績は止まる', async () => {
+    await prisma.roomClosure.create({
+      data: {
+        tenantId: TENANT_A,
+        hotelId: HOTEL_A,
+        startDate: dateOnly('2026-08-12'),
+        endDate: dateOnly('2026-08-12'),
+        rooms: 10,
+      },
+    })
+    const closureRes = await post(tokens.manager, {
+      hotelId: HOTEL_A,
+      rows: [
+        { date: '2026-08-12', channel: 'RAKUTEN', roomsSold: 80, revenue: 800_000 },
+        { date: '2026-08-12', channel: 'JALAN', roomsSold: 15, revenue: 150_000 },
+      ],
+    })
+    expect(closureRes.status, JSON.stringify(closureRes.body)).toBe(400)
+    expect(closureRes.body.errors).toEqual(
+      expect.arrayContaining([
+        { field: 'rows.0.roomsSold', message: '日付 2026-08-12 の販売室数の合計 95 が販売可能室数 90 を超えています' },
+      ])
+    )
+
+    await prisma.dailyData.create({
+      data: { tenantId: TENANT_A, hotelId: HOTEL_A, date: dateOnly('2026-08-13'), availableRooms: 40 },
+    })
+    const parentRes = await post(tokens.manager, {
+      hotelId: HOTEL_A,
+      rows: [{ date: '2026-08-13', channel: 'RAKUTEN', roomsSold: 50, revenue: 500_000 }],
+    })
+    expect(parentRes.status, JSON.stringify(parentRes.body)).toBe(400)
+    expect(parentRes.body.errors).toEqual(
+      expect.arrayContaining([
+        { field: 'rows.0.roomsSold', message: '日付 2026-08-13 の販売室数の合計 50 が販売可能室数 40 を超えています' },
+      ])
+    )
+    expect(await prisma.otaChannelData.count({ where: { hotelId: HOTEL_A, date: { in: [dateOnly('2026-08-12'), dateOnly('2026-08-13')] } } })).toBe(0)
+  })
+
   it('保存済みのほかのチャネルを含めた合計が客室数を超える修正は止まる', async () => {
     // この時点で 2026-08-01 は RAKUTEN 50・JALAN 30（合計80）。JALAN を 60 にすると取り込み後の合計は110
     const res = await post(tokens.manager, {
@@ -328,4 +368,22 @@ describeIntegration('チャネル別の日次実績の取り込み（R-4-4）', 
     const audit = await prisma.auditLog.findFirst({ where: { tenantId: TENANT_A, entity: 'OtaChannelData', entityId: HOTEL_A }, orderBy: { createdAt: 'desc' } })
     expect(audit?.newValue).toMatchObject({ import: 'ota-channel-data', via: 'integration-key' })
   })
+  it('既存実績の表示名とコードを二重に保存せず、使用中の識別子変更を止める', async () => {
+    const { updateSalesChannelService } = await import('../services/salesChannelService.js')
+    const date = '2026-07-15'
+    const hotelId = HOTEL_A
+    const existing = await prisma.otaChannelData.create({ data: { hotelId, tenantId: TENANT_A, channel: '楽天トラベル', date: new Date(date), roomsSold: 3 } })
+    try {
+      for (const dryRun of [true, false]) {
+        const res = await post(tokens.manager, {hotelId, dryRun, rows: [{date, channel: 'RAKUTEN', roomsSold: 4}]})
+        expect(res.status).toBe(400)
+      }
+      expect(await prisma.otaChannelData.count({where: {hotelId, date: new Date(date)}})).toBe(1)
+      const channel = await prisma.salesChannel.findFirstOrThrow({where: {hotelId, code: 'RAKUTEN'}})
+      await expect(updateSalesChannelService(channel.id, { hotelId, code: 'NEW', name: channel.name })).rejects.toThrow(/使用中/)
+    } finally {
+      await prisma.otaChannelData.delete({where: {id: existing.id}})
+    }
+  })
+
 })

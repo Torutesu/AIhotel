@@ -282,6 +282,7 @@ jobs:
           curl -fs http://localhost:3001/livez
           curl -fs http://localhost:3001/readyz
           docker run --rm $COMMON "$IMAGE" job daily
+          docker run --rm $COMMON "$IMAGE" job integration-recompute
       # standalone 化した frontend は next start を経由しないため、生成された server.js が
       # 単体で起きて、静的ページと backend への /api/* 中継まで通ることを確かめる
       - name: Smoke test frontend image (serve → proxy)

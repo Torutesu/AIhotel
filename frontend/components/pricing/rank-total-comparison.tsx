@@ -22,13 +22,19 @@ export function RankTotalComparison({ days, totalRooms, today, filter, calendars
   const type = calendars.find(c => c.roomTypeId === filter)
   const baseline = filter === 'all' ? dates : (type?.calendar ?? []).filter(d => scope === 'month' || d.date === scope)
   const capacity = filter === 'all' ? totalRooms : type?.totalRooms ?? 0
-  const metrics = (mode: 'budget' | 'current' | 'recommended') => baseline.map(d => dayMetric(d, capacity, mode === 'recommended' && d.date < today ? 'current' : mode))
+  // 現在値の稼働率は販売可能室数で出す。予算と AI の予測は客室数を分母にする既定のままにする
+  const capacityFor = (d: PricingCalendarDay, mode: 'budget' | 'current' | 'recommended') => mode === 'current' ? (d.availableRooms ?? capacity) : capacity
+  const metrics = (mode: 'budget' | 'current' | 'recommended') => baseline.map(d => {
+    const effectiveMode = mode === 'recommended' && d.date < today ? 'current' : mode
+    return dayMetric(d, capacityFor(d, effectiveMode), effectiveMode)
+  })
   const revised: ComparisonMetric[] = []
   for (const day of baseline) {
     const relevant = calendars.filter(c => filter === 'all' || c.roomTypeId === filter)
     const edits = relevant.map(c => ({ calendar: c, rank: drafts[rankCellKey({date:day.date,roomTypeId:c.roomTypeId})]?.rank ?? approvals.entries.find(a => a.date === day.date && a.roomTypeId === c.roomTypeId)?.rank }))
     if (day.date < today || !edits.some(e => e.rank != null)) {
-      revised.push(dayMetric(day, capacity, day.date < today ? 'current' : 'recommended'))
+      const mode = day.date < today ? 'current' : 'recommended'
+      revised.push(dayMetric(day, capacityFor(day, mode), mode))
     } else if (filter === "all" && relevant.reduce((n,c) => n + (c.totalRooms ?? 0),0) !== totalRooms) {
       // 未登録・休止タイプを落とした部分合計をホテル全体の見込みにしない。
       revised.push({capacity,rooms:null,revenue:null})

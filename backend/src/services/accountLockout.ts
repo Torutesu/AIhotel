@@ -1,13 +1,15 @@
 import { prisma } from '../lib/prisma.js'
 import { writeAuditLog } from './auditService.js'
 
-// アカウントのロック（#78）。ログインのパスワード・確認コードの誤りと、多要素認証の設定画面での
-// パスワード・確認コードの誤り（21-3・23-2）を同じ回数として数える
+// アカウントのロック（#78）。ログインのパスワード・確認コードの誤りと、多要素認証の設定画面や
+// 変更系操作でのパスワード再確認の誤り（21-3・23-2）を同じ回数として数える
 
 /** 連続でこの回数だけ失敗するとアカウントをロックする（#78） */
 export const MAX_FAILED_LOGIN_ATTEMPTS = 5
 /** ロックの長さ（#78） */
 export const ACCOUNT_LOCK_MINUTES = 15
+/** 認証済みの再確認でロック中のときに返す文言 */
+export const ACCOUNT_LOCKED_MESSAGE = '失敗が続いたため、しばらく操作できません。時間をおいて再度お試しください'
 
 export interface RequestContext {
   ipAddress?: string

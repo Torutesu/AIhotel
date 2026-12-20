@@ -77,18 +77,26 @@ function parseExpiresIn(expiresIn: string): number {
 // ======================================
 
 const BCRYPT_COST = 12
+// bcrypt は入力の72バイト以降を無視する。128文字まで入る画面の約束とずれないよう、
+// 新しいハッシュは先に SHA-256 の hex（64文字）へ縮める。接頭辞で既存の素の bcrypt と区別し、
+// 旧ハッシュでもログイン時の bcrypt 比較が2回にならないようにする
+const PREHASHED_PASSWORD_PREFIX = 'v2$'
+const prehashPassword = (password: string): string => createHash('sha256').update('aihotel-password-v2\0', 'utf8').update(password, 'utf8').digest('hex')
 
 /**
  * パスワードをハッシュ化する
  */
 export async function hashPassword(password: string): Promise<string> {
-  return bcrypt.hash(password, BCRYPT_COST)
+  return PREHASHED_PASSWORD_PREFIX + await bcrypt.hash(prehashPassword(password), BCRYPT_COST)
 }
 
 /**
  * パスワードを検証する
  */
 export async function verifyPassword(password: string, hashedPassword: string): Promise<boolean> {
+  if (hashedPassword.startsWith(PREHASHED_PASSWORD_PREFIX)) {
+    return bcrypt.compare(prehashPassword(password), hashedPassword.slice(PREHASHED_PASSWORD_PREFIX.length))
+  }
   return bcrypt.compare(password, hashedPassword)
 }
 
@@ -114,7 +122,7 @@ export async function verifyPasswordConstantWork(
   hashedPassword: string | null | undefined
 ): Promise<boolean> {
   const hash = hashedPassword ?? (await getDummyPasswordHash())
-  const matches = await bcrypt.compare(password, hash)
+  const matches = await verifyPassword(password, hash)
   return hashedPassword ? matches : false
 }
 
