@@ -1,4 +1,5 @@
 import { recordIntegrationRunService } from './integrationRunService.js'
+import type { Prisma } from '@prisma/client'
 import { randomUUID } from 'node:crypto'
 import { prisma } from '../lib/prisma.js'
 import { config } from '../lib/config.js'
@@ -20,6 +21,11 @@ export function captureRecomputeFailureMessage(error: unknown, context: { captur
   return `再計算に失敗しました。照会ID: ${reference}`
 }
 
+// 同一施設の再計算を直列化しつつ、予約登録時の外部キー確認を妨げない。
+export async function lockHotelForRecomputeClaim(tx: Prisma.TransactionClient, hotelId: string) {
+  await tx.$queryRaw`SELECT id FROM "Hotel" WHERE id = ${hotelId} FOR NO KEY UPDATE`
+}
+
 // A durable queue on the committed capture. Crashed workers can be reclaimed after the lease.
 export async function processCaptureRecomputations() {
   const cutoff = new Date(Date.now() - 30 * 60_000)
@@ -39,7 +45,7 @@ export async function processCaptureRecomputations() {
     // One worker per facility, across replicas. The hotel row lock also serializes commits,
     // so every capture claimed here was already reflected in the rows used by the recompute.
     const claimed = await prisma.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT id FROM "Hotel" WHERE id = ${capture.hotelId} FOR NO KEY UPDATE`
+      await lockHotelForRecomputeClaim(tx, capture.hotelId)
       const busy = await tx.reservationCapture.findFirst({ where: { hotelId: capture.hotelId, recomputeStatus: 'RUNNING', recomputeLease: { gte: cutoff } } })
       if (busy) return null
       await tx.reservationCapture.updateMany({ where: { hotelId: capture.hotelId, status: 'APPLIED', OR: claimable }, data: { recomputeStatus: 'RUNNING', recomputeLease: lease } })

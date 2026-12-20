@@ -7,7 +7,7 @@ import bcrypt from 'bcryptjs'
 import { randomBytes, createHash } from 'node:crypto'
 import { todayJst, addUtcDays } from '../lib/date.js'
 import { config } from '../lib/config.js'
-import { processCaptureRecomputations } from '../services/captureRecomputeService.js'
+import { lockHotelForRecomputeClaim, processCaptureRecomputations } from '../services/captureRecomputeService.js'
 import { answerChat } from '../services/aiChat.js'
 import type { MessagesClient } from '../services/externalSignals/agent/collect.js'
 
@@ -74,6 +74,22 @@ suite('毎日の予約取得: 履歴・最新値・計算・UIの施設分離 (T
     expect(await db.reservation.findFirstOrThrow({ where: { hotelId: A } })).toMatchObject({ rooms: 2, segment: 'GROUP', groupType: '一般団体' })
     expect(await db.reservation.count({ where: { hotelId: C } })).toBe(0)
   })
+  it('再計算の確保中も別接続から同じ施設の予約を登録できる', async () => {
+    const reservationCode = 'RECOMPUTE-LOCK-PROBE'
+    await db.$transaction(async (claim) => {
+      await lockHotelForRecomputeClaim(claim, A)
+      // 必ずロックを保持したまま別トランザクションで外部キーを確認する。
+      await db.$transaction(async (writer) => {
+        await writer.$executeRaw`SET LOCAL lock_timeout = '1s'`
+        const row = await writer.reservation.create({
+          data: { tenantId: A, hotelId: A, reservationCode, bookedDate: today, checkInDate: stay, nights: 1, rooms: 1 },
+        })
+        expect(row.hotelId).toBe(A)
+        await writer.reservation.delete({ where: { id: row.id, tenantId: A, hotelId: A } })
+      })
+    }, { timeout: 10_000 })
+  })
+
   it('予約明細の取り込みと確定がホテル行ロックでデッドロックしない', async () => {
     const runId = 'lock-order'
     expect((await post(base, capture(runId, [r()]))).status).toBe(200)
