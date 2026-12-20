@@ -7,7 +7,7 @@ import bcrypt from 'bcryptjs'
 import { randomBytes, createHash } from 'node:crypto'
 import { todayJst, addUtcDays } from '../lib/date.js'
 import { config } from '../lib/config.js'
-import { processCaptureRecomputations } from '../services/captureRecomputeService.js'
+import { lockHotelForRecomputeClaim, processCaptureRecomputations } from '../services/captureRecomputeService.js'
 import { answerChat } from '../services/aiChat.js'
 import type { MessagesClient } from '../services/externalSignals/agent/collect.js'
 
@@ -125,6 +125,34 @@ suite('毎日の予約取得: 履歴・最新値・計算・UIの施設分離 (T
       startInsert()
       await directImport.catch(() => undefined)
       await db.reservation.deleteMany({ where: { tenantId: A, reservationCode: 'LOCK-ORDER-DIRECT' } })
+    }
+  })
+
+  it('再計算の確保がホテル行ロックで外部キー確認を止めない', async () => {
+    // 確保のトランザクションがホテル行を mutex として持っている間に、
+    // 予約明細の insert（外部キーがホテル行を確認する）が待たされてはいけない
+    let release!: () => void
+    let acquired!: () => void
+    const releasePromise = new Promise<void>((resolve) => { release = resolve })
+    const acquiredPromise = new Promise<void>((resolve) => { acquired = resolve })
+    const claimTx = db.$transaction(async (tx) => {
+      await lockHotelForRecomputeClaim(tx, A)
+      acquired()
+      await releasePromise
+    }, { timeout: 10_000 }).catch(() => undefined)
+    await Promise.race([acquiredPromise, claimTx])
+
+    let insertDone = false
+    const insert = db.reservation.create({
+      data: { tenantId: A, hotelId: A, reservationCode: 'RECOMPUTE-LOCK-PROBE', bookedDate: today, checkInDate: stay, nights: 1, rooms: 1 },
+    }).then(() => { insertDone = true }, () => undefined)
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 500))
+      expect(insertDone).toBe(true)
+    } finally {
+      release()
+      await Promise.allSettled([claimTx, insert])
+      await db.reservation.deleteMany({ where: { tenantId: A, reservationCode: 'RECOMPUTE-LOCK-PROBE' } })
     }
   })
 

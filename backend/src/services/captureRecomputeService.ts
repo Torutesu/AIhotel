@@ -1,5 +1,6 @@
 import { recordIntegrationRunService } from './integrationRunService.js'
 import { randomUUID } from 'node:crypto'
+import type { Prisma } from '@prisma/client'
 import { prisma } from '../lib/prisma.js'
 import { config } from '../lib/config.js'
 import { addUtcDays, todayJst } from '../lib/date.js'
@@ -11,6 +12,12 @@ import { evaluateAlertsService } from './alertRulesService.js'
 import { createAgentClient } from './externalSignals/agent/collect.js'
 import { generateAiCommentsForHotel } from './aiComments/generate.js'
 import { generateAnalysisInsightsForHotel } from './aiComments/analysis.js'
+
+// Serialize recomputation claims for this facility, across replicas.
+// The row is only a mutex, so use NO KEY UPDATE and do not block foreign-key checks.
+export async function lockHotelForRecomputeClaim(tx: Prisma.TransactionClient, hotelId: string) {
+  await tx.$queryRaw`SELECT id FROM "Hotel" WHERE id = ${hotelId} FOR NO KEY UPDATE`
+}
 
 // A durable queue on the committed capture. Crashed workers can be reclaimed after the lease.
 export async function processCaptureRecomputations() {
@@ -25,7 +32,7 @@ export async function processCaptureRecomputations() {
     const lease = new Date()
     // One worker per facility, across replicas. A transaction lock makes checking and claiming atomic.
     const claimed = await prisma.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT id FROM "Hotel" WHERE id = ${capture.hotelId} FOR UPDATE`
+      await lockHotelForRecomputeClaim(tx, capture.hotelId)
       const busy = await tx.reservationCapture.findFirst({ where: { hotelId: capture.hotelId, recomputeStatus: 'RUNNING', recomputeLease: { gte: cutoff } } })
       if (busy) return false
       const claim = await tx.reservationCapture.updateMany({ where: { id: capture.id, OR: [{ recomputeStatus: { in: ['PENDING', 'FAILED'] } }, { recomputeStatus: 'RUNNING', recomputeLease: { lt: cutoff } }] }, data: { recomputeStatus: 'RUNNING', recomputeLease: lease } })
