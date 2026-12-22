@@ -20,6 +20,10 @@ describe('Prisma のエラーの HTTP ステータス', () => {
     for (const sqlState of ['57P01', '40P01', '40001', '08006', '53300']) expect(statusOf(prismaError('P2010', { code: sqlState })), sqlState).toBe(503)
   })
 
+  it('起動してから一度も DB につながらないときも 503', () => {
+    expect(statusOf(new Prisma.PrismaClientInitializationError("Can't reach database server", 'test'))).toBe(503)
+  })
+
   it('値の誤りは 400、重複は 409、原因の分からない DB エラーは 500', () => {
     expect(statusOf(prismaError('P2000'))).toBe(400)
     expect(statusOf(prismaError('P2002'))).toBe(409)

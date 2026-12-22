@@ -148,6 +148,11 @@ export function errorHandler(
           message = 'データベースエラーが発生しました'
         }
     }
+  } else if (err instanceof Prisma.PrismaClientInitializationError) {
+    // 起動してから一度も DB につながっていないときは、P1001 ではなくこの型で投げられる
+    statusCode = 503
+    message = 'データベースに接続できません。時間をおいてもう一度お試しください'
+    isOperational = true
   } else if (err instanceof Prisma.PrismaClientValidationError) {
     statusCode = 400
     message = '入力データが不正です'
