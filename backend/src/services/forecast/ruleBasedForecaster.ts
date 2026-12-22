@@ -14,9 +14,11 @@ import {
   blendRanksByStrategy,
   computeAdrRank,
   computeBaseAdr,
+  computeGuestsPerRoom,
   computeCompetitorRank,
   computePredictedAdr,
   resolveCompetitorOccupancy,
+  roomPriceAt,
   type AdrRecord,
   type CompetitorPriceRecord,
   type PriceBoundRecord,
@@ -322,7 +324,7 @@ async function loadForecastContext(input: Pick<ForecastInput, 'hotelId' | 'start
         hotelId,
         date: { gte: historyWindowStart, lt: startDate },
       },
-      select: { date: true, adr: true, soldRooms: true },
+      select: { date: true, adr: true, soldRooms: true, guests: true },
       orderBy: { date: 'asc' },
     }),
     // 対象期間のイベント（影響度の加算）と、過去の特殊日（基準から外す期間 — D-11）
@@ -418,9 +420,11 @@ async function loadForecastContext(input: Pick<ForecastInput, 'hotelId' | 'start
 
   const maxRank = priceRanks.length > 0 ? Math.max(...priceRanks.map((r) => r.rank)) : DEFAULT_MAX_RANK
   const priceByRank = new Map(priceRanks.map((r) => [r.rank, r.price1P]))
-  const rankPrices: RankPrice[] = priceRanks.map((r) => ({ rank: r.rank, price: r.price1P }))
+  // 実績ADR（1室あたり）と比べるランクの料金。直近の平均利用人数で見る。人数の実績が無ければ競合比較と同じ人数を使う
+  const guestsPerRoom = computeGuestsPerRoom(usualDays, today) ?? competitorOccupancy
+  const adrRankPrices: RankPrice[] = priceRanks.map((r) => ({ rank: r.rank, price: roomPriceAt(r, guestsPerRoom) }))
   const competitorRankPrices: RankPrice[] =
-    competitorOccupancy === 2 ? priceRanks.map((r) => ({ rank: r.rank, price: r.price2P })) : rankPrices
+    priceRanks.map((r) => ({ rank: r.rank, price: competitorOccupancy === 2 ? r.price2P : r.price1P }))
   const previousRankByDate = new Map(
     previous.filter((p) => p.recommendedRank != null).map((p) => [p.date.getTime(), p.recommendedRank as number])
   )
@@ -471,7 +475,7 @@ async function loadForecastContext(input: Pick<ForecastInput, 'hotelId' | 'start
     competitorHistory,
     maxRank,
     priceByRank,
-    rankPrices,
+    adrRankPrices,
     competitorRankPrices,
     previousRankByDate,
     strategyConfig,
@@ -507,7 +511,7 @@ function computeForecasts(ctx: ForecastContext, modelOverride?: ForecastInput['m
     competitorHistory,
     maxRank,
     priceByRank,
-    rankPrices,
+    adrRankPrices,
     competitorRankPrices,
     previousRankByDate,
     strategyConfig,
@@ -588,7 +592,7 @@ function computeForecasts(ctx: ForecastContext, modelOverride?: ForecastInput['m
     const dayWeights = weightsForModel(weights, dayModel)
 
     const baseAdr = computeBaseAdr(adrHistory, date, undefined, today)
-    const adrRank = computeAdrRank(adrHistory, date, rankPrices, undefined, today)
+    const adrRank = computeAdrRank(adrHistory, date, adrRankPrices, undefined, today)
     const competitor = computeCompetitorRank(competitorHistory, date, competitorRankPrices, {
       offsetPct: strategyConfig?.competitorOffsetPct ?? 0,
       now,
@@ -617,8 +621,12 @@ function computeForecasts(ctx: ForecastContext, modelOverride?: ForecastInput['m
       recommendedRank: hasRank ? guarded.rank : null,
       recommendedPrice: hasRank ? priceByRank.get(guarded.rank) ?? null : null,
       // 予測ADRは着地シミュレーション（F-DP-04）とダッシュボードの予測ADR系列の元になる。
-      // 書き込まないと再計算のたびに消え、着地が1名料金ベースで過小になっていた（#77）
-      predictedAdr: hasRank ? computePredictedAdr({ baseAdr, recommendedRank: guarded.rank, ranks: rankPrices }) : baseAdr,
+      // 書き込まないと再計算のたびに消え、着地が1名料金ベースで過小になっていた（#77）。
+      // ADR の実績がまだ無いホテルは、平均利用人数で見た推奨ランクの料金を使う
+      predictedAdr: hasRank
+        ? computePredictedAdr({ baseAdr, recommendedRank: guarded.rank, ranks: adrRankPrices })
+          ?? adrRankPrices.find((r) => r.rank === guarded.rank)?.price ?? null
+        : baseAdr,
       modelVersion: MODEL_VERSION,
       rationale: buildRationale({
         hasRank,

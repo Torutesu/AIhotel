@@ -6,7 +6,9 @@ import {
   blendRanksByStrategy,
   computeAdrRank,
   computeCompetitorRank,
+  computeGuestsPerRoom,
   computePredictedAdr,
+  roomPriceAt,
   mapPriceToRank,
   resolveCompetitorOccupancy,
   type AdrRecord,
@@ -278,6 +280,30 @@ describe('blendRanksByStrategy', () => {
       maxRank: 40,
     })
     expect(low.rank).toBe(1)
+  })
+})
+
+describe('実績ADRと比べるランクの料金（平均利用人数）', () => {
+  const day = (n: number, soldRooms: number | null, guests: number | null) => ({ date: new Date(Date.UTC(2026, 11, n)), soldRooms, guests })
+  const today = new Date(Date.UTC(2026, 11, 22))
+
+  it('直近28日の人数÷室数。片方しか無い日と当日以降は使わない', () => {
+    expect(computeGuestsPerRoom([day(1, 10, 20), day(2, 10, 30), day(3, null, 99), day(4, 10, null), day(22, 1, 9)], today)).toBe(2.5)
+    expect(computeGuestsPerRoom([{ date: new Date(Date.UTC(2026, 0, 1)), soldRooms: 10, guests: 10 }], today)).toBeNull()
+  })
+
+  it('人数の間は直線で補い、料金の無い人数は登録のある最大の人数で止める', () => {
+    const rank = { price1P: 20_000, price2P: 34_000, price3P: 44_000, price4P: null }
+    expect([0.5, 1, 1.5, 2, 2.5, 3, 4].map((n) => roomPriceAt(rank, n))).toEqual([20_000, 20_000, 27_000, 34_000, 39_000, 44_000, 44_000])
+    expect(roomPriceAt({ price1P: 20_000, price2P: 0 }, 2)).toBe(20_000)
+  })
+
+  it('人数で料金の変わる施設で、値上げの推奨が予測ADRの値下がりにならない', () => {
+    // 80段階・2名の料金は1名の1.7倍。いま40番目の料金（2名 67,150円）で売っている
+    const ranks = Array.from({ length: 80 }, (_, i) => ({ rank: i + 1, price1P: 20_000 + i * 500, price2P: (20_000 + i * 500) * 1.7 }))
+    const basis = ranks.map((r) => ({ rank: r.rank, price: roomPriceAt(r, 2) }))
+    expect(computePredictedAdr({ baseAdr: 67_150, recommendedRank: 40, ranks: basis })).toBe(67_150)
+    expect(computePredictedAdr({ baseAdr: 67_150, recommendedRank: 56, ranks: basis })).toBeGreaterThan(67_150)
   })
 })
 

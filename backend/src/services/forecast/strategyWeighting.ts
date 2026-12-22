@@ -115,6 +115,44 @@ export function computeBaseAdr(
   return median(source.map((h) => h.adr))
 }
 
+/** 1室あたり平均利用人数（DOR）。直近 windowDays 日の、室数と人数の両方が分かる日から出す。無ければ null */
+export function computeGuestsPerRoom(
+  days: Array<{ date: Date; soldRooms: number | null; guests: number | null }>,
+  asOf: Date,
+  windowDays = DEFAULT_ADR_WINDOW_DAYS
+): number | null {
+  const from = asOf.getTime() - windowDays * 86_400_000
+  let rooms = 0
+  let guests = 0
+  for (const day of days) {
+    if (day.date.getTime() < from || day.date >= asOf || !day.soldRooms || !day.guests) continue
+    rooms += day.soldRooms
+    guests += day.guests
+  }
+  return rooms > 0 ? guests / rooms : null
+}
+
+/**
+ * 料金ランクの、1室を guestsPerRoom 人で使うときの料金（人数の間は直線で補う）。
+ *
+ * 実績ADRは1室あたり（ふつう2名前後）なので、1名料金のランク表に当てると、人数で料金の変わる施設では
+ * ほぼ最上位のランクに見なされ、予測ADRと着地見込みが過小になる。ランク表の料金は「N名で使ったときの1室の料金」
+ */
+export function roomPriceAt(
+  rank: { price1P: number; price2P: number; price3P?: number | null; price4P?: number | null },
+  guestsPerRoom: number
+): number {
+  const steps = [rank.price1P]
+  for (const price of [rank.price2P, rank.price3P, rank.price4P]) {
+    if (price == null || price <= 0) break
+    steps.push(price)
+  }
+  const position = Math.min(Math.max(guestsPerRoom, 1), steps.length) - 1
+  const lower = Math.floor(position)
+  const upper = Math.min(lower + 1, steps.length - 1)
+  return Math.round(steps[lower] + (steps[upper] - steps[lower]) * (position - lower))
+}
+
 /**
  * 基準ADR（computeBaseAdr）に対応するランク。
  * 実績が無ければ null（ADR観点を合成から除外）。
@@ -135,7 +173,7 @@ export function computeAdrRank(
  * 予測ADR（#77）。
  *
  * 実績ADRは「実績ADRに見合うランク（基準ランク）」で売った結果とみなし、
- * 推奨ランクへ動かしたときの 1名料金の変化率を実績ADRに掛ける。
+ * 推奨ランクへ動かしたときの料金（平均利用人数で見た1室の料金 — roomPriceAt）の変化率を実績ADRに掛ける。
  * 料金ランクが無い・引けない場合は基準ADRをそのまま使い、ADR実績が無ければ null
  * （着地計算側で推奨価格へフォールバックする）。
  */
