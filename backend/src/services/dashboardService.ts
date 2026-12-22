@@ -183,11 +183,13 @@ export function elapsedDaysInFiscalPeriod(
 export function aggregateBudgets(
   budgets: BudgetRecord[],
   totalRooms: number,
-  periodDays: number
+  periodDays: number,
+  /** 期間の月数。一部の月しか値が無いときに合計を出すと、全月の実績と比べて予算比が何倍にもなるので出さない */
+  periodMonths: number
 ): { budget: ComparisonTarget; lastYear: ComparisonTarget } {
   const sum = (pick: (b: BudgetRecord) => number | null): number | null => {
     const values = budgets.map(pick).filter((v): v is number => v != null)
-    return values.length > 0 ? values.reduce((a, b) => a + b, 0) : null
+    return values.length > 0 && values.length >= periodMonths ? values.reduce((a, b) => a + b, 0) : null
   }
 
   const roomNights = totalRooms * periodDays
@@ -440,7 +442,8 @@ export async function getDashboardKpiService(hotelId: string, year: number, mont
     const fiscalTargets = aggregateBudgets(
       prorateCurrentFiscalMonthBudgets(fiscalBudgets, year, month, elapsedRatio),
       hotel.totalRooms,
-      fiscalElapsedDays
+      fiscalElapsedDays,
+      (year - fiscalStart.year) * 12 + month - fiscalStart.month + 1
     )
     const fiscalYear = buildComparisonAxis(
       {
