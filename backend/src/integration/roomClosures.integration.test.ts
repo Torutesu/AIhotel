@@ -162,6 +162,10 @@ describeIntegration('販売可能室数・年度の起算月・先の日の予�
         },
       })
     ).toBe(5)
+    // 今日を基準に先の日を見る後のテストと期間が重なるので、残さない
+    await prisma.roomClosure.deleteMany({
+      where: { hotelId: HOTEL, startDate: new Date('2027-01-10T00:00:00Z'), endDate: new Date('2027-02-08T00:00:00Z') },
+    })
   })
 
   it('削除も登録・更新と同じ鍵で直列化する', async () => {

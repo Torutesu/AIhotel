@@ -3,6 +3,7 @@ import request from 'supertest'
 import type { Express } from 'express'
 import bcrypt from 'bcryptjs'
 import { PrismaClient } from '@prisma/client'
+import { addUtcDays, todayJst } from '../lib/date.js'
 
 // 受信の記録と通知（#141・#144 — P0-2）の統合テスト。
 // - 受け口の取り込みは、成功・失敗とも1回ずつ記録される（本文の値は残さない）
@@ -279,7 +280,8 @@ describeIntegration('受信の記録と通知（#141・#144）', () => {
       expect(await openAlerts(HOTEL_INGEST, 'INTEGRATION_FAILED:')).toHaveLength(1)
 
       // 試行（dryRun）の成功でも解決しない
-      const valid = { rows: [{ stayDate: '2026-12-20', roomsBooked: 3 }] }
+      // OTB は取込日より前の宿泊日を受け付けないので、今日（日本時間）を基準にする
+      const valid = { rows: [{ stayDate: addUtcDays(todayJst(), 30).toISOString().slice(0, 10), roomsBooked: 3 }] }
       const dry = await request(app).post('/api/v1/integrations/imports/otb').set('Authorization', `Bearer ${key}`).send({ ...valid, dryRun: true })
       expect(dry.status, JSON.stringify(dry.body)).toBe(200)
       expect(await openAlerts(HOTEL_INGEST, 'INTEGRATION_FAILED:')).toHaveLength(1)
