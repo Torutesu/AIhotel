@@ -1,4 +1,5 @@
 import { prisma } from '../../lib/prisma.js'
+import { config } from '../../lib/config.js'
 import { NotFoundError } from '../../middlewares/errorHandler.js'
 import { Prisma, type DemandLevel } from '@prisma/client'
 import type { DailyForecast, DemandForecaster } from './types.js'
@@ -11,6 +12,16 @@ import { addUtcDays, dateOnly, todayJst } from '../../lib/date.js'
 // 最新のルールベース予測で上書きされ、AI推奨値に戻せる。
 
 const DEFAULT_FORECAST_DAYS = 90
+
+/**
+ * 着地見込みを計算する最後の月（当月 + DAILY_JOB_MONTHS_AHEAD）の月末。90日より短くはしない。
+ * 90日で切ると最後の月が途中までしか予測されず、月間の予算と比べて「予算未達」と誤って判定される
+ */
+export function landingHorizonEnd(today: Date, monthsAhead = config.DAILY_JOB_MONTHS_AHEAD): Date {
+  const lastMonthEnd = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() + monthsAhead + 1, 0))
+  const minimum = addUtcDays(today, DEFAULT_FORECAST_DAYS)
+  return lastMonthEnd > minimum ? lastMonthEnd : minimum
+}
 
 /**
  * ホテル全体（roomTypeId=null）の AiPriceRecommendation を期間まとめて書き換える。
