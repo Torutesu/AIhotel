@@ -21,6 +21,21 @@ async function lockHotel(tx: Prisma.TransactionClient, hotelId: string) {
   if (!rows.length) throw new NotFoundError('ホテル')
 }
 
+/** 先の予約がこの件数以上あるときだけ、急減を疑う（開業前・閑散期の小さな施設を止めないため） */
+const LARGE_DROP_MIN_RESERVATIONS = 20
+
+/**
+ * 先の予約が前回の半分未満に減った全件取得は確定しない。PMS の検索条件の誤りや空の CSV を「予約が無い」と受け取ると、
+ * 現在の予約が消え、当日の予約推移・予測・推奨価格まで 0 室を前提に作り直される
+ */
+async function rejectLargeDrop(tx: Prisma.TransactionClient, scope: { hotelId: string; tenantId: string }, rows: ImportReservationsInput['rows'], from: string, to: string) {
+  const before = await tx.reservation.count({ where: { ...scope, cancelledDate: null, checkInDate: { gte: new Date(from), lte: new Date(to) } } })
+  const after = rows.filter((r) => !r.cancelledDate && r.checkInDate >= from && r.checkInDate <= to).length
+  if (before >= LARGE_DROP_MIN_RESERVATIONS && after * 2 < before) {
+    throw new ConflictError(`本日以降の予約が前回の ${before} 件から ${after} 件に減っています。CSV の出力条件を確かめてください。最新値は更新していません（正しい場合は --confirm-large-drop で送り直してください）`)
+  }
+}
+
 export function countStaleReservationCaptures(now = new Date()) {
   const cutoff = new Date(now.getTime() - STALE_RESERVATION_CAPTURE_DAYS * 86_400_000)
   return prisma.reservationCapture.count({ where: { status: 'STAGING', createdAt: { lt: cutoff } } })
@@ -115,6 +130,7 @@ export async function commitReservationCapture(input: ReservationCaptureCommitIn
       await tx.reservationCapture.update({ where: { id: capture.id }, data: { status: 'ARCHIVED', committedAt: new Date(), recomputeStatus: 'SKIPPED' } })
       return { runId: capture.runId, status: 'ARCHIVED', duplicate: false, recomputeStatus: 'SKIPPED' }
     }
+    if (last && !input.confirmLargeDrop) await rejectLargeDrop(tx, scope, rows, capturedDate > stayFrom ? capturedDate : stayFrom, stayTo)
     // All chunks validate and update the live rows in ONE transaction, including zero-reservation days.
     await importReservationsService({ hotelId: input.hotelId, mode: 'replace', stayFrom, stayTo, rows }, { transaction: tx, capturedAt: capture.capturedAt })
     await tx.reservationCapture.update({ where: { id: capture.id }, data: { status: 'APPLIED', committedAt: new Date() } })

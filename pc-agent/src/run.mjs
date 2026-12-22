@@ -91,6 +91,7 @@ const batchIdOfBody = (body) => {
  *   now?: Date,
  *   serverDryRun?: boolean,
  *   keepSource?: boolean,
+ *   confirmLargeDrop?: boolean,
  *   skipBusinessDate?: boolean,
  * }} deps
  * @returns {Promise<{ code: number, message: string }>}
@@ -162,7 +163,9 @@ export async function runAgent(config, deps) {
   let latestDailyDate = /** @type {string | null} */ (null)
   for (const ds of config.datasets) {
     const label = DATASETS[ds.kind].label
-    const files = await findFiles(config.workDir, ds.file)
+    let files = await findFiles(config.workDir, ds.file)
+    // 前の晩に受け付けられず残った CSV が混ざると、取得日がそろわず今夜の分まで送れない。いちばん新しい日の分だけを使う
+    if (ds.kind === 'reservations' && config.reservationSnapshots && files.length > 1) files = await newestDayFiles(files, logger)
     if (files.length === 0) {
       if (ds.required !== false) failures.push(`${label}の CSV（${ds.file}）がありません`)
       else logger.info(`${label}の CSV が無いので飛ばします`)
@@ -207,7 +210,7 @@ export async function runAgent(config, deps) {
           path: '/api/v1/integrations/imports/reservation-snapshots',
           body: { runId, capturedAt: captured.toISOString(), stayFrom, stayTo, expectedChunks, chunkIndex, rows: chunks[chunkIndex] },
         }))
-        built.payloads.push({ kind: 'reservations', rowCount: 0, note: '全件の確定', path: '/api/v1/integrations/imports/reservation-snapshots/commit', body: { runId, expectedRows: rows.length, complete: true } })
+        built.payloads.push({ kind: 'reservations', rowCount: 0, note: '全件の確定', path: '/api/v1/integrations/imports/reservation-snapshots/commit', body: { runId, expectedRows: rows.length, complete: true, ...(deps.confirmLargeDrop ? { confirmLargeDrop: true } : {}) } })
       }
       if (ds.kind === 'site-controller-rates') {
         if (loaded.rows.length === 0 || loaded.rows.length > 401) throw new Error('TL料金データは1〜401日を1回で送ってください')
@@ -388,6 +391,15 @@ export async function runAgent(config, deps) {
   if (failures.length > 0) logger.error(message)
   else logger.info(message)
   return { code: failures.length > 0 ? EXIT.FAILED : waiting ? EXIT.QUEUED : EXIT.OK, message }
+}
+
+/** 更新日（JST）がいちばん新しいファイルだけを返す。古いものは消さず、maxSourceAgeHours の後始末に任せる @param {string[]} files @param {Logger} logger */
+async function newestDayFiles(files, logger) {
+  const days = await Promise.all(files.map(async (file) => todayJst((await stat(file)).mtime)))
+  const newest = [...days].sort().at(-1)
+  const older = files.filter((_, i) => days[i] !== newest)
+  if (older.length > 0) logger.warn(`前の日の予約明細の CSV が ${older.length} 件残っています。今回は ${newest} の分だけを送ります`)
+  return files.filter((_, i) => days[i] === newest)
 }
 
 /** 取り込みの結果から、件数だけをログに残す（値は残さない） @param {unknown} result */

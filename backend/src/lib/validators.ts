@@ -1694,6 +1694,8 @@ export const reservationCaptureCommitSchema = z.object({
   runId: z.string().trim().min(1).max(100),
   expectedRows: z.number().int().min(0).max(240000),
   complete: z.literal(true),
+  // 先の予約が前回から半分未満に減った取得を、確かめたうえで確定する（全館休業・大口の取消など）
+  confirmLargeDrop: z.boolean().optional(),
 })
 export type ReservationCaptureCommitInput = z.infer<typeof reservationCaptureCommitSchema>
 

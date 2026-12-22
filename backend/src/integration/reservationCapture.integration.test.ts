@@ -402,6 +402,38 @@ suite('毎日の予約取得: 履歴・最新値・計算・UIの施設分離 (T
     }
   })
 
+  it('滞在中の予約が抜けた取得で消さず、過剰予約は受け取り、先の予約の急減は確認なしに確定しない', async () => {
+    const hotelId = `${A}-guards`
+    await db.hotel.create({ data: { id: hotelId, tenantId: A, name: hotelId, totalRooms: 30 } })
+    await db.roomType.create({ data: { tenantId: A, hotelId, code: 'TWN', name: 'ツイン', capacity: 2, count: 30 } })
+    const key = `rsk_${randomBytes(32).toString('base64url')}`
+    await db.integrationKey.create({ data: { tenantId: A, hotelId, name: 'test', keyHash: createHash('sha256').update(key).digest('hex'), keyPrefix: key.slice(0, 12) } })
+    try {
+      const from = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), 1))
+      const early = { ...r(1), reservationCode: 'EARLY', bookedDate: iso(addUtcDays(from, -30)), checkInDate: iso(addUtcDays(from, -2)), nights: 4 }
+      // 30室の施設に31室
+      const future = Array.from({ length: 31 }, (_, i) => ({ ...r(1), reservationCode: `F${i}` }))
+      const send = async (runId: string, rows: ReturnType<typeof r>[], extra: object = {}) => {
+        expect((await post(base, capture(runId, rows), key)).status).toBe(200)
+        return post(`${base}/commit`, { runId, expectedRows: rows.length, complete: true, ...extra }, key)
+      }
+      const first = await send('guards-1', [early, ...future])
+      expect(first.status, JSON.stringify(first.body)).toBe(200)
+      expect((await db.bookingCurveData.findFirstOrThrow({ where: { hotelId, stayDate: stay, daysBefore: 10 } })).roomsBooked).toBe(31)
+
+      expect((await send('guards-2', future)).status).toBe(200)
+      expect(await db.reservation.count({ where: { hotelId, reservationCode: 'EARLY' } })).toBe(1)
+
+      const dropped = await send('guards-3', [])
+      expect(dropped.status).toBe(409)
+      expect(dropped.body.error).toContain('31 件から 0 件')
+      expect(await db.reservation.count({ where: { hotelId } })).toBe(32)
+      expect((await post(`${base}/commit`, { runId: 'guards-3', expectedRows: 0, complete: true, confirmLargeDrop: true }, key)).status).toBe(200)
+      expect(await db.reservation.count({ where: { hotelId } })).toBe(1)
+    } finally {
+      await db.hotel.delete({ where: { id: hotelId } })
+    }
+  })
   it('同一契約の別施設や他社の取得に左右されず、古い予約・失敗・計算日時の逆転を区別する', async () => {
     const { loadRecommendationHold } = await import('../services/recommendationHold.js')
     const where = { hotelId_runId: { hotelId: A, runId: 'zero' } }
