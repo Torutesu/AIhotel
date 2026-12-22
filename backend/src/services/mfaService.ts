@@ -28,6 +28,12 @@ import { isLocked, registerFailedAttempt, type RequestContext } from './accountL
 // 秘密の列は lib/prisma.ts の既定では読まない。ここでは select で明示して読む
 
 export const MFA_CODE_REQUIRED_MESSAGE = '認証アプリの確認コード（6桁）か回復コードを入力してください'
+/** パスワードは正しく、確認コードだけが未入力。ログインの1段目なので、失敗とは数えない（routes/auth.ts の loginLimiter） */
+export class MfaCodeRequiredError extends ApiError {
+  constructor() {
+    super(401, MFA_CODE_REQUIRED_MESSAGE, [{ field: 'mfaCode', message: MFA_CODE_REQUIRED_MESSAGE }])
+  }
+}
 export const MFA_CODE_INVALID_MESSAGE = '確認コードが正しくありません'
 const MFA_UNAVAILABLE_MESSAGE = '多要素認証の確認ができません。時間をおいて再度お試しいただくか、運用担当に連絡してください'
 const LOCKED_MESSAGE = '失敗が続いたため、しばらく操作できません。時間をおいて再度お試しください'

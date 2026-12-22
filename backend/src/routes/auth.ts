@@ -37,6 +37,9 @@ const loginLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   skipSuccessfulRequests: true,
+  // 多要素認証の人は、正しいパスワードでも1段目が 401（コードの要求）になる。これを失敗と数えると、
+  // 同じ回線を共有するホテルで、正しいログインだけで全員が 429 になる
+  requestWasSuccessful: (_req, res) => res.statusCode < 400 || res.locals.mfaCodeRequired === true,
 })
 
 // トークン更新専用のレート制限（#78）。

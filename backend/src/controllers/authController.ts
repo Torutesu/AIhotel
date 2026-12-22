@@ -11,6 +11,7 @@ import {
   changePasswordService,
 } from '../services/authService.js'
 import type { ChangePasswordInput, LoginInput, RegisterInput } from '../lib/validators.js'
+import { MfaCodeRequiredError } from '../services/mfaService.js'
 import { sendTemporaryPasswordMail } from '../services/accountMailService.js'
 
 function requestContext(req: Request) {
@@ -26,7 +27,11 @@ function requestContext(req: Request) {
  */
 export const login = asyncHandler(async (req: Request, res: Response) => {
   const input: LoginInput = req.body
-  const result = await loginService(input, requestContext(req))
+  const result = await loginService(input, requestContext(req)).catch((error: unknown) => {
+    // 確認コードの要求は失敗ではないので、ログインの回数制限（routes/auth.ts）に数えさせない
+    if (error instanceof MfaCodeRequiredError) res.locals.mfaCodeRequired = true
+    throw error
+  })
   sendSuccess(res, result, 200, 'ログインしました')
 })
 

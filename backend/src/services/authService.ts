@@ -14,7 +14,7 @@ import { ApiError, BadRequestError } from '../middlewares/errorHandler.js'
 import { writeAuditLog } from './auditService.js'
 import { checkLoginFailureSpike } from './loginFailureWatch.js'
 import { ACCOUNT_LOCK_MINUTES, ACCOUNT_LOCKED_MESSAGE, MAX_FAILED_LOGIN_ATTEMPTS, isLocked, registerFailedAttempt, type RequestContext } from './accountLockout.js'
-import { consumeMfaCode, MFA_CODE_INVALID_MESSAGE, MFA_CODE_REQUIRED_MESSAGE } from './mfaService.js'
+import { consumeMfaCode, MFA_CODE_INVALID_MESSAGE, MfaCodeRequiredError } from './mfaService.js'
 import { generateTemporaryPassword } from './usersService.js'
 import { logger } from '../utils/logger.js'
 import { Prisma, type UserRole } from '@prisma/client'
@@ -324,7 +324,7 @@ export async function loginService(input: LoginInput, ctx?: RequestContext): Pro
   // 多要素認証（21-3・23-2）。パスワードが正しいときだけ、コードを求める（コードの誤りはパスワードの誤りと同じく数えてロックする）
   if (user.mfaEnabled) {
     if (!input.mfaCode) {
-      throw new ApiError(401, MFA_CODE_REQUIRED_MESSAGE, [{ field: 'mfaCode', message: MFA_CODE_REQUIRED_MESSAGE }])
+      throw new MfaCodeRequiredError()
     }
     const used = await consumeMfaCode(user.id, input.mfaCode)
     if (!used) {
