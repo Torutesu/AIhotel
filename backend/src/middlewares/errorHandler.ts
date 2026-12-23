@@ -79,6 +79,19 @@ function bodyParserErrorType(err: unknown): string | undefined {
   return typeof type === 'string' ? type : undefined
 }
 
+/** 値の長さ・型・必須など、送られた値に原因がある Prisma のエラー */
+const INVALID_DATA_CODES = new Set(['P2000', 'P2005', 'P2006', 'P2007', 'P2011', 'P2012', 'P2013', 'P2014', 'P2019', 'P2020', 'P2023'])
+/** 接続できない・切れた・時間切れ・接続プール待ち・書き込みの競合 */
+const TRANSIENT_CODES = new Set(['P1001', 'P1002', 'P1008', 'P1017', 'P2024', 'P2028', 'P2034'])
+
+/** 送り直せば通る DB エラーか。生 SQL（P2010）は PostgreSQL の SQLSTATE で見分ける */
+export function isTransientDatabaseError(err: Prisma.PrismaClientKnownRequestError): boolean {
+  if (TRANSIENT_CODES.has(err.code)) return true
+  if (err.code !== 'P2010') return false
+  const sqlState = String(err.meta?.code ?? '')
+  return /^(08...|57P0[1-3]|53...|40001|40P01|55P03)$/.test(sqlState)
+}
+
 export function errorHandler(
   err: Error,
   req: Request,
@@ -123,9 +136,23 @@ export function errorHandler(
         message = '関連するデータが存在しません'
         break
       default:
-        statusCode = 400
-        message = 'データベースエラーが発生しました'
+        if (isTransientDatabaseError(err)) {
+          // 接続断・混雑・デッドロックは送り直せば通る。400 で返すと取得 PC が「データの誤り」と受け取り、再送用にためない
+          statusCode = 503
+          message = 'データベースが混み合っています。時間をおいてもう一度お試しください'
+        } else if (INVALID_DATA_CODES.has(err.code)) {
+          statusCode = 400
+          message = '入力データが不正です'
+        } else {
+          statusCode = 500
+          message = 'データベースエラーが発生しました'
+        }
     }
+  } else if (err instanceof Prisma.PrismaClientInitializationError) {
+    // 起動してから一度も DB につながっていないときは、P1001 ではなくこの型で投げられる
+    statusCode = 503
+    message = 'データベースに接続できません。時間をおいてもう一度お試しください'
+    isOperational = true
   } else if (err instanceof Prisma.PrismaClientValidationError) {
     statusCode = 400
     message = '入力データが不正です'

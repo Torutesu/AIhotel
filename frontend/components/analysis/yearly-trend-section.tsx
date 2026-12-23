@@ -63,7 +63,9 @@ export function YearlyTrendSection(props: AnalysisSectionProps) {
     const totalRevenue = actualMonths.reduce((sum, m) => sum + m.revenue, 0)
     const budgetedMonths = actualMonths.filter((m) => m.budgetRevenue != null)
     const totalBudget = budgetedMonths.reduce((sum, m) => sum + (m.budgetRevenue ?? 0), 0)
-    const achievementRate = budgetedMonths.length > 0 && totalBudget > 0 ? (totalRevenue / totalBudget) * 100 : null
+    // 予算の無い月の売上を分子に入れると、予算比が実際より高く出る
+    const budgetedRevenue = budgetedMonths.reduce((sum, m) => sum + m.revenue, 0)
+    const achievementRate = budgetedMonths.length > 0 && totalBudget > 0 ? (budgetedRevenue / totalBudget) * 100 : null
 
     const bestAdrMonth = actualMonths.reduce<(typeof actualMonths)[number] | null>((best, m) => {
       if (m.adr == null) return best

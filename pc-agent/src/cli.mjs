@@ -30,6 +30,7 @@ const HELP = `DGAP（Data Gatherer APp）｜レブスト PMS・CMデータ自動
   run                    変換して送る（タスクスケジューラから毎日呼ぶ）
                            --server-dry-run  サーバーで検証だけして保存しない（現地の確認用）
                            --keep-source     送った CSV を消さない
+                           --confirm-large-drop  先の予約が前回の半分未満でも確定する（CSV を確かめてから）
                            --skip-business-date  業務日付の確認をしない
   flush                  ためていたデータだけを送り直す
   auth-required          TLの二段階認証待ちを記録・通知し、取得データの送信を停止
@@ -51,6 +52,7 @@ export async function main(argv) {
       delimiter: { type: 'string', default: ',' },
       'server-dry-run': { type: 'boolean', default: false },
       'keep-source': { type: 'boolean', default: false },
+      'confirm-large-drop': { type: 'boolean', default: false },
       'skip-business-date': { type: 'boolean', default: false },
     },
   })
@@ -194,6 +196,7 @@ export async function main(argv) {
       logger,
       serverDryRun: values['server-dry-run'],
       keepSource: values['keep-source'],
+      confirmLargeDrop: values['confirm-large-drop'],
       skipBusinessDate: values['skip-business-date'] || command === 'flush',
     })
     return result.code

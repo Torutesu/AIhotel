@@ -4,7 +4,7 @@ import { listActiveHotelsForJobService } from '../services/hotelsService.js'
 import { disconnectDatabase } from '../services/healthService.js'
 import { createKpiSnapshotService } from '../services/dashboardService.js'
 import { recomputeSimulationService } from '../services/pricingService.js'
-import { recomputeForecastService } from '../services/forecast/forecastService.js'
+import { landingHorizonEnd, recomputeForecastService } from '../services/forecast/forecastService.js'
 import { purgeExpiredRefreshTokensService } from '../services/authService.js'
 import { purgeExpiredTrialsService } from '../services/trialsService.js'
 import { purgeOldAuditLogsService } from '../services/auditService.js'
@@ -91,7 +91,7 @@ export async function runDailyJob(): Promise<{ succeeded: number; failed: number
       } catch (error) {
         logger.error({ err: error, hotelId: hotel.id }, `${hotel.name}: データの古さを確かめられませんでした`)
       }
-      const forecast = await recomputeForecastService(hotel.id)
+      const forecast = await recomputeForecastService(hotel.id, today, landingHorizonEnd(today))
       let simulation: Awaited<ReturnType<typeof recomputeSimulationService>> | null = null
       for (const target of months) {
         const result = await recomputeSimulationService(hotel.id, target.year, target.month)

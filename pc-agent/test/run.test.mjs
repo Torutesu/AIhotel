@@ -419,6 +419,22 @@ test('履歴モードは全分割を送ってから確定し、各送信に施�
   await rm(root, { recursive: true, force: true })
 })
 
+test('前の晩に残った予約明細のCSVがあっても、新しい日の分だけを送る', async () => {
+  const { root, config } = await setup()
+  const old = join(config.workDir, 'rsv_1209.csv')
+  await writeFile(old, '予約番号,受付日,到着日,泊数,室数\nOLD1,2026/12/01,2027/01/03,1,1')
+  await utimes(old, NOW, new Date(+NOW - 23 * 3600_000))
+  const { api, calls } = fakeServer()
+  const outbox = createOutbox(join(config.stateDir, 'outbox'), 'rsk_test')
+  const result = await runAgent({ ...config, reservationSnapshots: true }, { api, outbox, logger: createLogger(join(root, 'logs'), { quiet: true }), now: NOW, confirmLargeDrop: true })
+  assert.equal(result.code, EXIT.OK, result.message)
+  const chunk = calls.find(c => c.path.endsWith('/reservation-snapshots'))
+  assert.equal(JSON.stringify(chunk?.body).includes('OLD1'), false)
+  assert.equal(calls.find(c => c.path.endsWith('/commit'))?.body.confirmLargeDrop, true)
+  assert.deepEqual((await readdir(config.workDir)).filter(f => f.startsWith('rsv_')), ['rsv_1209.csv'])
+  await rm(root, { recursive: true, force: true })
+})
+
 test('履歴送信の途中で切れたら送り終わった分割もためる', async () => {
   const { root, config } = await setup()
   const rows = ['予約番号,受付日,到着日,泊数,室数']

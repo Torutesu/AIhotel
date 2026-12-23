@@ -246,6 +246,11 @@ describeIntegration('需要予測と推奨価格（#76 / #77 / #90）', () => {
 
     it('日のタイプの優先モデルで日ごとに重みを寄せ、推奨理由に型とモデルが残る（切ると初期値の重みのまま — 2026-10）', async () => {
       // 過去28日はどの日も稼働50% → 平日A型・週末A型とも平均50%の「稼働優先」。ADR 100% の重みから 20 ポイントが稼働へ寄る
+      // 年末年始などは過去28日に特日の実績が無く型が決まらないので、対象期間を平日に指定して暦に左右されないようにする
+      const plainDays = Array.from({ length: FORECAST_DAYS }, (_, i) => addUtcDays(today, i))
+      await prisma.dayClassOverride.createMany({
+        data: plainDays.map((date) => ({ tenantId: TENANT, hotelId: HOTEL, date, dayClass: 'WEEKDAY' as const })),
+      })
       await setWeights(0, 100, 0, { dayModelAdjust: true })
       const adjusted = await recomputeAndReadRanks()
       const rows = await prisma.aiPriceRecommendation.findMany({ where: { hotelId: HOTEL, roomTypeId: null }, orderBy: { date: 'asc' } })
@@ -260,6 +265,8 @@ describeIntegration('需要予測と推奨価格（#76 / #77 / #90）', () => {
 
       await setWeights(0, 100, 0, { dayModelAdjust: false })
       expect((await recomputeAndReadRanks()).every((r) => r === 9)).toBe(true)
+
+      await prisma.dayClassOverride.deleteMany({ where: { hotelId: HOTEL } })
     })
 
     it('日単位のシミュレーション用にデータを1回読んでモデルごとに出した推奨は、モデルごとに予測を動かした結果と同じ', async () => {

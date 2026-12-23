@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { Prisma } from '@prisma/client'
 import { prisma } from '../lib/prisma.js'
+import { logger } from '../utils/logger.js'
 import { ConflictError } from '../middlewares/errorHandler.js'
 import { todayJst } from '../lib/date.js'
 import type { ImportBookingCurveInput, ImportOtbInput, ImportReservationsInput } from '../lib/validators.js'
@@ -312,8 +313,11 @@ export async function importReservationsService(input: ImportReservationsInput, 
     ? await db.reservation.findMany({ where: { hotelId: hotel.id, reservationCode: { in: codes } }, select: RESERVATION_SELECT })
     : []
   const codeSet = new Set(codes)
-  const kept = upsert ? (await findOverlappingReservations(db, hotel.id, input.stayFrom, input.stayTo)).filter(
-    (r) => !r.reservationCode || !codeSet.has(r.reservationCode)
+  // 毎日の全件取得（capturedAt つきの replace）では、範囲より前に到着した予約は送られなくても残す。
+  // PMS の出力が到着日で絞られていると、滞在中の予約が抜けて届き、消すと実績の室数・室料が減る
+  const sentCodes = upsert ? codeSet : new Set(input.rows.map((r) => r.reservationCode))
+  const kept = upsert || options.capturedAt ? (await findOverlappingReservations(db, hotel.id, input.stayFrom, input.stayTo)).filter(
+    (r) => upsert ? !r.reservationCode || !sentCodes.has(r.reservationCode) : arrivedBeforeRange(r, input.stayFrom) && !sentCodes.has(r.reservationCode!)
   ) : []
   const curveRows = [
     ...kept.map((r) => ({
@@ -331,8 +335,13 @@ export async function importReservationsService(input: ImportReservationsInput, 
   // 行があるのに範囲外・集計対象外で1点も作れない入力は、従来どおり誤りとして止める
   const curve = curveRows.length > 0 || input.rows.length === 0 ? reservationsToCurve(curveRows, input.stayFrom, input.stayTo, today) : []
   if (curve.length === 0 && !options.capturedAt) rejectRows([{ field: 'stayFrom', message: '指定した宿泊日の範囲に、作れる予約の推移がありません（予約日が宿泊日より後の明細しかない）' }])
+  // 毎日の取得では、過剰予約（一時的なものを含む）は実際に起きたこととして受け取る。
+  // 1泊の過剰予約で全予約の取り込みを断ると、その日が範囲から外れるまで毎晩止まる。手での取り込みは重複の誤りとして止める
+  const overCapacityDates = [...new Set(curve.filter((p) => p.roomsBooked > hotel.totalRooms).map((p) => p.stayDate))]
   const over = curve.find((p) => p.roomsBooked > hotel.totalRooms)
-  if (over) {
+  if (over && options.capturedAt) {
+    logger.warn({ hotelId: hotel.id, totalRooms: hotel.totalRooms, dates: overCapacityDates.slice(0, 20), count: overCapacityDates.length }, '客室数を超える予約のある宿泊日を取り込みます（過剰予約か、客室数の登録を確かめてください）')
+  } else if (over) {
     rejectRows([{ field: 'rows', message: `宿泊日 ${over.stayDate} の${over.daysBefore}日前の予約が ${over.roomsBooked} 室で、客室数を超えます（重複した明細が無いか確かめてください）` }])
   }
 
@@ -364,7 +373,7 @@ export async function importReservationsService(input: ImportReservationsInput, 
       await upsertCurvePoints(writeTx, hotel, points, (p) => options.capturedAt ?? new Date(p.stayDate.getTime() - p.daysBefore * DAY_MS))
       const data = (r: ReservationInputRow) => ({ ...reservationData(hotel, r, roomTypeIdOf), ...(options.capturedAt ? { updatedAt: options.capturedAt } : {}) })
       if (!upsert) {
-        await replaceReservations(writeTx, hotel, input, inRange.map(data))
+        await replaceReservations(writeTx, hotel, input, inRange.map(data), new Set(kept.map((r) => r.id)))
         return
       }
       await upsertReservations(writeTx, hotel, input.rows, inRange, sameCode, data)
@@ -500,6 +509,11 @@ function reservationData(hotel: ImportHotel, r: ReservationInputRow, roomTypeIdO
 }
 
 /** 宿泊日の範囲のどれかの泊にかかる明細（泊数は最大60泊） */
+/** 宿泊日の範囲より前に到着した、予約番号のある明細か（番号が無いと、送られた明細と同じ予約か見分けられない） */
+function arrivedBeforeRange(r: { reservationCode: string | null; checkInDate: Date }, stayFrom: string): boolean {
+  return r.reservationCode != null && r.checkInDate.getTime() < toDate(stayFrom).getTime()
+}
+
 async function findOverlappingReservations(
   db: Prisma.TransactionClient | typeof prisma,
   hotelId: string,
@@ -537,9 +551,10 @@ async function replaceReservations(
   tx: Prisma.TransactionClient,
   hotel: ImportHotel,
   input: ImportReservationsInput,
-  data: Prisma.ReservationCreateManyInput[]
+  data: Prisma.ReservationCreateManyInput[],
+  keepIds: Set<string>
 ) {
-  const overlapping = (await findOverlappingReservations(tx, hotel.id, input.stayFrom, input.stayTo)).map((r) => r.id)
+  const overlapping = (await findOverlappingReservations(tx, hotel.id, input.stayFrom, input.stayTo)).map((r) => r.id).filter((id) => !keepIds.has(id))
   if (overlapping.length > 0) await tx.reservation.deleteMany({ where: { id: { in: overlapping } } })
   if (data.length > 0) await tx.reservation.createMany({ data })
 }

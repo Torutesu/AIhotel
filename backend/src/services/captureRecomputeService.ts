@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { prisma } from '../lib/prisma.js'
 import { config } from '../lib/config.js'
 import { addUtcDays, todayJst } from '../lib/date.js'
-import { recomputeForecastService } from './forecast/forecastService.js'
+import { landingHorizonEnd, recomputeForecastService } from './forecast/forecastService.js'
 import { recomputeSimulationService } from './pricingService.js'
 import { createKpiSnapshotService } from './dashboardService.js'
 import { checkDataFreshnessService } from './dataFreshnessService.js'
@@ -88,7 +88,8 @@ export async function recomputeCapturedHotel(hotelId: string, stayTo?: Date) {
   const today = todayJst(), year = today.getUTCFullYear(), month = today.getUTCMonth() + 1
   await checkDataFreshnessService(hotelId, today)
   // Cover the entire forward part of the snapshot, bounded by the import window.
-  const horizon = stayTo && stayTo > addUtcDays(today, 90) ? new Date(Math.min(stayTo.getTime(), addUtcDays(today, 400).getTime())) : undefined
+  const landingEnd = landingHorizonEnd(today)
+  const horizon = stayTo && stayTo > landingEnd ? new Date(Math.min(stayTo.getTime(), addUtcDays(today, 400).getTime())) : landingEnd
   await recomputeForecastService(hotelId, today, horizon)
   const months = Array.from({ length: config.DAILY_JOB_MONTHS_AHEAD + 1 }, (_, i) => {
     const date = new Date(Date.UTC(year, month - 1 + i, 1))
@@ -99,7 +100,13 @@ export async function recomputeCapturedHotel(hotelId: string, stayTo?: Date) {
   await evaluateAlertsService(hotelId, months, today)
   const client = createAgentClient()
   if (client) {
-    await generateAiCommentsForHotel(client, hotelId, today)
-    await generateAnalysisInsightsForHotel(client, hotelId, today)
+    // AI の解説は付け足し。失敗しても数字の再計算は終わっているので、再計算の失敗にしない（jobs/daily.ts と同じ）。
+    // 失敗にすると推奨価格が「再計算待ち」で止まり、実行のたびに有料の呼び出しをやり直し続ける
+    await generateAiCommentsForHotel(client, hotelId, today).catch((error: unknown) => {
+      logger.error({ err: error, hotelId }, '受信後の AI 解説を作れませんでした（前の解説が残ります）')
+    })
+    await generateAnalysisInsightsForHotel(client, hotelId, today).catch((error: unknown) => {
+      logger.error({ err: error, hotelId }, '受信後の分析インサイトを作れませんでした（前のインサイトが残ります）')
+    })
   }
 }

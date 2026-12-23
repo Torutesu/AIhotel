@@ -54,6 +54,9 @@ test('読み込み・通信失敗・データなしでは古い出力を保存�
   await login(page, ACCOUNTS.admin)
   const card = page.getByTestId('monthly-booking-curve')
   await expect(card.getByRole('button',{name:'CSV出力'})).toBeEnabled()
+  // 既定の宿泊日は今日の日付なので、同じ日を選ぶと再取得が起きない。今と違う日を選ぶ
+  const selected = await card.getByRole('combobox',{name:'宿泊日',exact:true}).innerText()
+  const failingDay = /\/22\D/.test(selected) ? '/21' : '/22'
   let release!: () => void
   const blocked = new Promise<void>(resolve => {release = resolve})
   await page.route('**/api/v1/daily/booking-curve?**', async route => {
@@ -61,7 +64,7 @@ test('読み込み・通信失敗・データなしでは古い出力を保存�
     await route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({success:false,error:'テスト用の通信失敗'})})
   })
   await card.getByRole('combobox',{name:'宿泊日',exact:true}).click()
-  await page.getByRole('option').filter({hasText:'/22'}).click()
+  await page.getByRole('option').filter({hasText:failingDay}).click()
   await expect(card.getByRole('button',{name:'CSV出力'})).toBeDisabled()
   await expect(card.getByRole('button',{name:'画像保存'})).toBeDisabled()
   release()

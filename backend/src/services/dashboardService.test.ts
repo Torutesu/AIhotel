@@ -202,7 +202,7 @@ describe('aggregateBudgets', () => {
   ]
 
   it('売上は合計、ADRは売上÷室数の加重平均で畳み込む', () => {
-    const { budget, lastYear } = aggregateBudgets(budgets, 100, 30)
+    const { budget, lastYear } = aggregateBudgets(budgets, 100, 30, 2)
     expect(budget.revenue).toBe(24_000_000)
     expect(budget.adr).toBe(20_000) // 24,000,000 / 1,200室
     expect(lastYear.revenue).toBe(20_000_000)
@@ -211,20 +211,26 @@ describe('aggregateBudgets', () => {
 
   it('稼働率は 室数合計 ÷（客室数 × 期間日数）で再計算する', () => {
     // 予算室数1,200室 ÷ (100室 × 30日 = 3,000室ナイト) = 0.4
-    const { budget } = aggregateBudgets(budgets, 100, 30)
+    const { budget } = aggregateBudgets(budgets, 100, 30, 2)
     expect(budget.occupancy).toBe(0.4)
   })
 
   it('予算レコードが無ければ全て null', () => {
-    const { budget, lastYear } = aggregateBudgets([], 100, 30)
+    const { budget, lastYear } = aggregateBudgets([], 100, 30, 2)
     expect(budget.revenue).toBeNull()
     expect(budget.adr).toBeNull()
     expect(budget.occupancy).toBeNull()
     expect(lastYear.revenue).toBeNull()
   })
 
+  it('一部の月しか予算が無い期間は出さない（全月の実績と比べて予算比が跳ね上がるため）', () => {
+    const { budget, lastYear } = aggregateBudgets(budgets, 100, 90, 3)
+    expect(budget).toEqual({ revenue: null, adr: null, occupancy: null })
+    expect(lastYear.revenue).toBeNull()
+  })
+
   it('期間日数が0なら稼働率は null（ゼロ除算しない）', () => {
-    const { budget } = aggregateBudgets(budgets, 100, 0)
+    const { budget } = aggregateBudgets(budgets, 100, 0, 2)
     expect(budget.occupancy).toBeNull()
     expect(budget.revenue).toBe(24_000_000)
   })
