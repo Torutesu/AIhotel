@@ -1,0 +1,28 @@
+[Unit]
+Description=Revest operator status
+After=network-online.target
+
+[Service]
+DynamicUser=yes
+StateDirectory=revest-ops
+StateDirectoryMode=0700
+WorkingDirectory=/opt/revest-ops
+ExecStart=/usr/local/bin/node /opt/revest-ops/portal.cjs
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+InaccessiblePaths=/opt/revest /etc/revest
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+UMask=0077
+MemoryMax=112M
+Restart=on-failure
+RestartSec=15
+
+[Install]
+WantedBy=multi-user.target
