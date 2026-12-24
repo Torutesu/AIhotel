@@ -7,13 +7,28 @@ import assert from 'node:assert/strict'
 import { readOffers } from './jalan-room-only.mjs'
 import { jtb, breakfast } from './other-rates.mjs'
 
+import {rakutenRoom,rakutenUrl,officialRoom} from './public-room.mjs'
+
+export function schedule(targets,referencesOnly=false) {
+  const refs=targets.flatMap(t=>[
+    ...(t.jtbBreakfast?[{...t,reference:'jtb'}]:[]),
+    ...(t.official?[{...t,reference:'official'}]:[])
+  ])
+  return referencesOnly?refs:[...targets,...refs]
+}
+export function sources(t) {
+  if(t.reference)return [t.reference]
+  return [...(t.official?['official']:[]),...(t.rakuten?['rakuten']:[]),...(t.first==='jtb'?['jtb','jalan']:['jalan','jtb'])]
+}
 export function offsets(full) {
   return Array.from({length:full?90:7},(_,i)=>i+1)
 }
 export function links(t) {
   assert(t.id && t.title && /^\d{7}$/.test(t.code) && Number.isSafeInteger(t.number))
+  if(t.rakuten)assert(/^\d{1,8}$/.test(t.rakuten))
   if(t.official) assert(/^[a-f0-9-]{36}$/.test(t.official))
   return {
+    rakuten:t.rakuten && 'https://travel.rakuten.co.jp/HOTEL/'+t.rakuten+'/',
     jalan:'https://www.jalan.net/yad'+t.number+'/',
     jtb:'https://www.jtb.co.jp/kokunai-hotel/htl/'+t.code+'/plan/',
     official:t.official && 'https://rsv.shigira.com/booking/result?code='+t.official
@@ -54,7 +69,8 @@ async function run() {
   const repair=process.argv.includes('--repair')
   const fullDays=offsets(repair || process.argv.includes('--full') || (now.getUTCHours()+9)%24===3)
   const scope={tenantId,hotelId,isActive:true,hotel:{tenantId,isActive:true,tenant:{isActive:true}}}
-  const queues={jalan:serial(),jtb:serial(),official:serial()}
+  const officialRates=new Map()
+  const queues={rakuten:serial(),jalan:serial(),jtb:serial(),official:serial()}
   const jtbRates = new Map()
   const stopBusy=congestion()
   const paused=new Set(), until=new Map()
@@ -68,6 +84,7 @@ async function run() {
     const where={tenantId,hotelId,title,ruleKey:null,status:{in:['OPEN','ACKNOWLEDGED']}}
     const old=await tx.alert.findFirst({where})
     if(!issue) {
+      if(repair)return
       if(old) await tx.alert.update({where:{id:old.id},data:{status:'RESOLVED',resolvedAt:new Date()}})
       return
     }
@@ -86,12 +103,18 @@ async function run() {
       if(congested) {until.set(key,Date.now()+90000);throw new Error('busy')}
       return html
     }
+    if(key==='rakuten')return rakutenRoom(await get(rakutenUrl(t.rakuten,day)),t,day)
     if(key==='jalan')return readOffers(await get(jalanPlanUrl(String(t.number),day,2)+'&mealType=0'),t.number,t.title,day,2,parseJalanPlans)
     const u=new URL(url)
     const start=compact(date),end=compact(addUtcDays(date,1))
     if(key==='official'){
       u.search=new URLSearchParams({adults:'2',checkin:start,checkout:end,code:t.official,is_day_use:'false',is_including_occupied:'false',kids_tiers:'[]',mcp_currency:'JPY',order:'price_low_to_high',room_count:'1',type:'plan'})
-      return breakfast(await get(u.href),t,day)
+      const cache=t.id+'|'+day
+      if(!officialRates.has(cache)){
+        const html=await get(u.href)
+        officialRates.set(cache,{room:officialRoom(html,t,day),breakfast:breakfast(html,t,day)})
+      }
+      return officialRates.get(cache)[t.reference?'breakfast':'room']
     }
     u.search=new URLSearchParams({backdate:end,checkindate:start,godate:start,dateunspecified:'0',staynight:'1',room:'1',roomassign:'m2'})
     // Both meal conditions are read from one response, without sharing data across properties.
@@ -115,15 +138,16 @@ async function run() {
     return rates[field]
   }
   async function collect(t) {
-    const refSource=t.reference?'jtb-breakfast':'official-breakfast'
-    const order=t.reference?['jtb']:t.official?['official']:t.first==='jtb'?['jtb','jalan']:['jalan','jtb']
+    const refSource=t.reference && t.reference+'-breakfast'
+    const order=sources(t)
     const c=await db.competitor.findFirst({where:{...scope,id:t.id},select:{name:true}})
     if(!c)return
     assert(c.name.normalize('NFKC').replace(/\s/g,'').includes(t.title))
     const days=[...fullDays]
+    const verified=new Set()
     if(repair){
       const where={tenantId,competitorId:t.id,observedAt:{gte:new Date(now.getTime()-24*3600000)}}
-      const confirmed=t.official||t.reference
+      const confirmed=t.reference
         ? (await db.competitorRateObservation.findMany({where:{...where,source:refSource,price2P:{gt:0}},select:{stayDate:true}})).map(r=>iso(r.stayDate))
         : (await db.competitorPriceData.findMany({where:{...where,price2P:{gt:0},soldOut:false,reliability:'high'},select:{date:true}})).map(r=>iso(r.date))
       const remaining=days.filter(n=>!confirmed.includes(iso(addUtcDays(today,n))))
@@ -140,7 +164,7 @@ async function run() {
           await tx.competitorFetchRun.update({where:{id:r.id},data:{finishedAt:new Date(),status:bad?'failed':'succeeded',
             errorMessage:r.blocked?'BLOCKED: '+c.name:bad||missing.length?msg:null}})
         }
-        if((fatal||missing.length||fullDays.length===90||paused.size) && await tx.competitor.findFirst({where:{...scope,id:t.id}}))await notify(tx,t,c.name,fatal||missing.length||[...runs.values()].some(r=>r.blocked)?msg:null)
+        if((fatal||missing.length||fullDays.length===90) && await tx.competitor.findFirst({where:{...scope,id:t.id}}))await notify(tx,t,c.name,fatal||missing.length||[...runs.values()].some(r=>r.blocked)?msg:null)
       })
     }
     try {
@@ -162,7 +186,9 @@ async function run() {
             }
             try{
               if(await isCoolingDown(key)){paused.add(key);problems.add(key+' 休止中');return null}
-              return await retrieve(t,key,date)
+              const price=await retrieve(t,key,date)
+              if(t.reference)verified.add(iso(date))
+              return price
             }
             catch(e){
               if(e instanceof SiteBlockedError||e instanceof RobotsDisallowedError){
@@ -175,7 +201,7 @@ async function run() {
           const observedAt=new Date(), competitorId=t.id
           await db.$transaction(async tx=>{
             assert(await live(tx,t,key))
-            const reference=key==='official'||t.reference
+            const reference=!!t.reference
             await tx.competitorRateObservation.create({data:{tenantId,competitorId,stayDate:date,observedAt,price2P:price,
               source:reference?refSource:key,runId:r.id}})
             if(!reference){
@@ -183,7 +209,7 @@ async function run() {
               const where={tenantId,competitorId,date}
               const old=await tx.competitorPriceData.findFirst({where})
               if(!old)await tx.competitorPriceData.create({data:{...where,...values}})
-              else if(old.price1P==null && old.price3P==null && /^(jalan|jtb)(\+(jalan|jtb))*$/.test(old.dataSource) && (!old.observedAt||old.observedAt<observedAt))
+              else if(old.price1P==null && old.price3P==null && /^(jalan|jtb|rakuten|official)(\+(jalan|jtb|rakuten|official))*$/.test(old.dataSource) && (!old.observedAt||old.observedAt<observedAt))
                 await tx.competitorPriceData.update({where:{id:old.id},data:values})
             }
             await tx.competitorFetchRun.update({where:{id:r.id},data:{observations:{increment:1}}})
@@ -193,14 +219,14 @@ async function run() {
         if(!found){
           if(!await db.competitor.findFirst({where:{...scope,id:t.id},select:{id:true}}))break
           missing.push(iso(date))
-          if(t.official||t.reference){
+          if(t.reference){
             // Tombstone supersedes an older reference without entering recommendation prices.
-            const refKey=t.reference?'jtb':'official'
+            const refKey=t.reference
             const r=runs.get(refKey)
-            if(r && await live(db,t,refKey))await db.competitorRateObservation.create({data:{tenantId,competitorId:t.id,stayDate:date,
+            if(verified.has(iso(date)) && r && await live(db,t,refKey))await db.competitorRateObservation.create({data:{tenantId,competitorId:t.id,stayDate:date,
               source:refSource,observedAt:new Date(),runId:r.id,price2P:null}})
           }else await db.competitorPriceData.updateMany({where:{tenantId,competitorId:t.id,date,competitor:scope,
-            price1P:null,price3P:null,observedAt:{lte:now},dataSource:{in:['jalan','jtb','jalan+jtb']}},data:{reliability:'low'}})
+            price1P:null,price3P:null,observedAt:{lte:now},dataSource:{in:['jalan','jtb','jalan+jtb','rakuten','official']}},data:{reliability:'low'}})
           if(missing.length===1)await notify(db,t,c.name,'取得中：'+iso(date)+' の条件一致を確認できません。'+[...problems].join('、'))
         }
       }
@@ -209,8 +235,8 @@ async function run() {
   }
   try{
     for(const k of Object.keys(queues))if(await isCoolingDown(k))paused.add(k)
-    const refs=targets.filter(t=>t.jtbBreakfast).map(t=>({...t,reference:true}))
-    const tasks=process.argv.includes('--reference-only')?refs:[...targets,...refs]
+    const selected=process.argv.includes('--additional-only')?targets.filter(t=>t.rakuten):targets
+    const tasks=process.argv.includes('--rooms-only')?selected:schedule(selected,process.argv.includes('--reference-only'))
     assert(tasks.length)
     const results=await Promise.allSettled(tasks.map(collect))
     if(results.some(x=>x.status==='rejected'))throw new Error('incomplete')
