@@ -444,7 +444,7 @@ describeIntegration('受信の記録と通知（#141・#144）', () => {
   })
 
   describe('届いていないときの監視', () => {
-    it('DGAP開始前は待機し、鍵なしでも初回未着を検出し、確定後にのみ解消する', async () => {
+    it.each(['DGAP_V12','FULL'] as const)('%s 開始前は待機し、鍵なしでも初回未着を検出し、指定形式の確定後にのみ解消する', async (format) => {
       const { checkStaleIntegrationsService, getIntegrationRunsService } = await import('../services/integrationRunService.js')
       const { config } = await import('../lib/config.js')
       const { loadRecommendationHold } = await import('../services/recommendationHold.js')
@@ -454,20 +454,24 @@ describeIntegration('受信の記録と通知（#141・#144）', () => {
       const now = new Date()
       const start = new Date(+now - (config.INTEGRATION_STALE_HOURS + 1) * 3600000)
       const monitor = (time = now) => checkStaleIntegrationsService({now: time, notifier: {emails: [], webhookUrl: ''}})
-      config.DGAP_SETTINGS.push({ ...scope, emails: [], individualPricing: true, reservationWatchFrom: start.toISOString() })
+      config.DGAP_SETTINGS.push({ ...scope, emails: ['test@example.test'], reservationFormat: format, individualPricing: true, reservationWatchFrom: start.toISOString() })
       try {
         await monitor(new Date(+start - 1))
         expect(await openAlerts(hotelId, 'INTEGRATION_STALE')).toHaveLength(0)
         const day = new Date(now.toISOString().slice(0, 10))
         const reason = async () => (await loadRecommendationHold(hotelId, day, day, day))(day, now)
         expect(await reason()).toBe('対象日のDGAP予約未着')
-        const row = await prisma.reservationCapture.create({data: { ...scope, format: 'DGAP_V12', runId: 'fixture',
+        const row = await prisma.reservationCapture.create({data: { ...scope, format: format === 'FULL' ? 'DGAP_V12' : 'FULL', runId: 'fixture',
           capturedAt: now, stayFrom: now, stayTo: now, expectedChunks: 1 }})
         await monitor()
         await monitor()
         expect(await openAlerts(hotelId, 'INTEGRATION_STALE')).toHaveLength(1)
         expect((await getIntegrationRunsService(hotelId, 10, now)).stale).toBe(true)
         await prisma.reservationCapture.update({where: {id: row.id}, data: {status: 'APPLIED', committedAt: now}})
+        await monitor()
+        expect((await getIntegrationRunsService(hotelId, 10, now)).stale).toBe(true)
+        expect(await reason()).toBe('対象日のDGAP予約未着')
+        await prisma.reservationCapture.update({where: {id: row.id}, data: {format}})
         await monitor()
         expect(await openAlerts(hotelId, 'INTEGRATION_STALE')).toHaveLength(0)
         expect((await getIntegrationRunsService(hotelId, 10, now)).stale).toBe(false)

@@ -36,3 +36,10 @@ POST /api/v1/integrations/imports/reservation-snapshots/commit
 - NEW は新規、CHANGE は変更後の全額を正で送る。税抜円の整数。室料と食事は分離。部屋振替のマイナス側はサーバーで生成する。CANCEL は直前残高の室数、人数、室料、食事をすべて符号反転。前日以前の予約で同日に変更と取消があれば CHANGE と CANCEL の組で送る。同日新規取消とメモだけの変更は送信しない。行の欠落は取消扱いにしない。
 - 氏名、備考、メール、電話番号は送らない。任意の channelCode、accountCode は英数字・下線・ハイフンの管理コードのみ。groupType は団体のみ。1予約の同じ宿泊日に複数の部屋タイプがある場合、泊数の短縮、日付移動、端数、取消料の扱いは運用合意まで送信を保留する。
 - 認証済みの GET /api/v1/dashboard/dgap/rm?hotelId=example&recordedOn=2026-12-01 で宿泊日・部屋・区分別の movements（符号付き）と cancellations（分析用の正数）を別々に確認。金額は10進文字列。取消実績を再度差し引かない。
+
+## 連携形式の明示と取消の復活
+
+- 新規導入では、対象施設の DGAP_SETTINGS に reservationFormat を指定する。FULL は全件専用で nightlyRoutes と併用できない。DGAP_V12 は日別専用で nightlyRoutes に1件以上必要。既存の確定履歴と異なる形式には切り替えない。既存の形式未指定の監視は従来どおり DGAP_V12 を待つ。
+- 明示設定では channelCodes に許可したコードだけを送る。マスタが空なら経路は省略する。全件は channel、日別は channelCode が対象。氏名による代替は禁止。日別の reservationRoute は分類表の値か空文字にし、不明を個人に分類しない。設定変更時は未確定分も再検査する。予約番号はPMS内部番号に限定する。
+- reservationWatchFrom と形式を指定するときは施設の emails が必須。実際の受信と再計算完了、メール到達は別々に確認する。
+- 取消済みの同一予約番号・宿泊日を後の営業日に復活させる場合のみ operation を REINSTATE にする。復活後の残高を正数で送り、元の予約日と過去の取消実績は保持する。NEW や CHANGE では復活させない。再送時は同じ runId を使う。同日中の複数変更は現地で最終状態を確定する。

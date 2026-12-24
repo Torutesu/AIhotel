@@ -1,3 +1,4 @@
+import { watchFormat } from './dgapPolicy.js'
 import { Prisma, type AlertSeverity, type IntegrationRunStatus } from '@prisma/client'
 import { prisma } from '../lib/prisma.js'
 import { config } from '../lib/config.js'
@@ -318,7 +319,7 @@ function watchStart(tenantId: string, hotelId: string) {
 // 確定済みの当該施設の観測だけを採用し、再送・別経路の成功で復旧扱いにしない。
 async function lastObservation(db: AlertDb, tenantId: string, hotelId: string, start: Date, now: Date) {
   const row = await db.reservationCapture.findFirst({
-    where: { tenantId, hotelId, format: 'DGAP_V12', status: 'APPLIED', committedAt: { lte: now },
+    where: { tenantId, hotelId, format: watchFormat(tenantId, hotelId), status: 'APPLIED', committedAt: { lte: now },
       capturedAt: { gte: start, lte: now } },
     select: { capturedAt: true }, orderBy: { capturedAt: 'desc' },
   })
