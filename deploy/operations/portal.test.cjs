@@ -1,0 +1,33 @@
+const {test}=require('node:test')
+const assert=require('node:assert/strict')
+const {generateKeyPairSync}=require('node:crypto')
+const http=require('node:http')
+const jwt=require('../../backend/node_modules/jsonwebtoken')
+const {handler,verifier}=require('./portal.cjs')
+const {privateKey,publicKey}=generateKeyPairSync('rsa',{modulusLength:2048})
+const policy={team:'example',audience:'a'.repeat(64),operators:['a@example.test','b@example.test']}
+const certs=async()=>({ok:true,json:async()=>({keys:[{...publicKey.export({format:'jwk'}),kid:'test'}]})})
+const sign=(fields={})=>jwt.sign({sub:'abc',email:policy.operators[0],type:'app',aud:policy.audience,iss:'https://example.cloudflareaccess.com',exp:Math.floor(Date.now()/1000)+90,...fields},privateKey,{keyid:'test',algorithm:'RS256'})
+test('個別の本人確認、発行者、対象アプリ、期限、署名を検証',async()=>{
+ const check=verifier(policy,certs)
+ assert.equal(await check(sign()),1)
+ assert.equal(await check(sign({email:policy.operators[1]})),2)
+ for(const invalid of [undefined,sign({email:'other@example.test'}),sign({iss:'wrong'}),sign({aud:'other'}),sign({exp:0}),sign({type:'org'}),sign().slice(0,-8)+'AAAAAAAA']) await assert.rejects(check(invalid))
+})
+test('証明書取得失敗で拒否',async()=>await assert.rejects(verifier(policy,async()=>({ok:false}))(sign())))
+test('施設・APIへの経路なし、偽のメールヘッダーを無視、監査に失敗したら非表示',async t=>{
+ let writes=0
+ const s=http.createServer(handler(verifier(policy,certs),async()=>true,e=>{if(++writes>1) throw Error();return [e]}))
+ await new Promise(r=>s.listen(0,'127.0.0.1',r));t.after(()=>s.close())
+ const get=(url,method='GET',auth=sign(),host='admin.revenewstream.com')=>new Promise((resolve,reject)=>{
+  http.request({hostname:'127.0.0.1',port:s.address().port,path:url,method,headers:{host,'cf-access-jwt-assertion':auth,'cf-access-authenticated-user-email':policy.operators[0]}},r=>{let body='';r.on('data',b=>body+=b);r.on('end',()=>resolve([r.statusCode,body]))}).on('error',reject).end()
+ })
+ assert.equal((await get('/','GET','fake'))[0],403)
+ for(const path of ['/api/v1/auth/login','/api/v1/integrations/status','/api/v1/hotels','/?hotelId=123','/settings']) assert.equal((await get(path))[0],404)
+ assert.equal((await get('/','POST'))[0],404)
+ assert.equal((await get('/','GET',sign(),'haimurubushi.revenewstream.com'))[0],404)
+ assert.equal(writes,0)
+ const [status,html]=await get('/')
+ assert.equal(status,200);assert.match(html,/データベース正常/);assert.doesNotMatch(html,/@example/)
+ assert.equal((await get('/'))[0],503)
+})
