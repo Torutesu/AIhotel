@@ -1658,6 +1658,8 @@ const dgapNight = z.object({
   operation: z.enum(['NEW','CHANGE','CANCEL','REINSTATE']),
   reservationCode: z.string().trim().min(1).max(100),
   recordedOn: importDateSchema,
+  // 初期残高の作成日と実際の予約日を区別する。以降の更新は保存済みの予約日を引き継ぐ。
+  bookedDate: importDateSchema.optional(),
   stayDate: importDateSchema,
   roomTypeCode: z.string().trim().min(1).max(50),
   rooms: nightlyCount,
@@ -1668,7 +1670,9 @@ const dgapNight = z.object({
   accountCode: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/).optional(),
   channelCode: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/).optional(),
   groupType: z.string().trim().min(1).max(50).optional(),
-}).strict().refine(r => {
+}).strict().refine(r => r.bookedDate === undefined ||
+  (r.operation === 'NEW' && r.bookedDate <= r.recordedOn && r.bookedDate <= r.stayDate),
+{ path: ['bookedDate'], message: '元の予約日は新規行に限り、記録日・宿泊日以前の日付を指定してください' }).refine(r => {
   const sign = r.operation === 'CANCEL' ? -1 : 1
   return r.rooms * sign > 0 && [r.guests, r.roomRevenueNet, r.mealRevenueNet].every(v => v * sign >= 0)
 }, {message: '取消は負数、新規と変更は変更後の非負の残高で送信してください'})

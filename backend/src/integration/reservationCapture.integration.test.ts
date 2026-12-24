@@ -6,6 +6,7 @@ import { PrismaClient } from '@prisma/client'
 import bcrypt from 'bcryptjs'
 import { randomBytes, createHash } from 'node:crypto'
 import { todayJst, addUtcDays } from '../lib/date.js'
+import { loadSegmentAdr } from '../services/segmentAdr.js'
 import { config } from '../lib/config.js'
 import { lockHotelForRecomputeClaim, processCaptureRecomputations } from '../services/captureRecomputeService.js'
 import { answerChat } from '../services/aiChat.js'
@@ -521,6 +522,73 @@ suite('毎日の予約取得: 履歴・最新値・計算・UIの施設分離 (T
       expect(points.map((p) => [p.daysBefore, p.roomsBooked])).toEqual([[11, 1], [10, 1]])
     } finally {
       config.DGAP_SETTINGS = config.DGAP_SETTINGS.filter((s) => s.hotelId !== hotelId)
+    }
+  })
+
+  it('初期残高から翌日差分、取消、再送、復活まで個人・団体・未分類と経路を分けて保存する', async () => {
+    const hotelId = 'dgap-opening-balance'
+    const scope = { tenantId: A, hotelId }
+    await db.hotel.create({ data: { tenantId: A, id: hotelId, name: hotelId, totalRooms: 20 } })
+    await db.roomType.create({ data: { ...scope, code: 'TWN', name: 'TWN', count: 20, capacity: 2 } })
+    const key = 'rsk_' + randomBytes(32).toString('base64url')
+    await db.integrationKey.create({ data: { ...scope, name: 'test', keyPrefix: key.slice(0, 12), keyHash: createHash('sha256').update(key).digest('hex') } })
+    const format = 'DGAP_V12'
+    const date = (n: number) => iso(addUtcDays(today, n))
+    const stayDate = date(8)
+    const hotel = { ...scope, reservationFormat: 'DGAP_V12' as const, individualPricing: true, emails: [],
+      nightlyRoutes: { FIT: 'INDIVIDUAL' as const, AGT: 'GROUP' as const }, channelCodes: ['P01', 'P02'] }
+    config.DGAP_SETTINGS.push(hotel)
+    const stage = (runId: string, offset: number, rows: object[]) => post(base, {
+      hotelId, format, runId, capturedAt: date(offset) + 'T02:00:00Z', stayFrom: date(1), stayTo: date(30),
+      chunkIndex: 0, expectedChunks: 1, rows: rows.map(row => ({ ...row, recordedOn: date(offset) })),
+    }, key)
+    const finish = (runId: string, expectedRows = 1) => post(base + '/commit', { hotelId, format, runId, expectedRows, complete: true }, key)
+    const apply = async (runId: string, offset: number, rows: object[]) => {
+      expect((await stage(runId, offset, rows)).status).toBe(200)
+      expect((await finish(runId, rows.length)).body.data.status).toBe('APPLIED')
+    }
+    const active = () => db.reservation.findMany({ where: { ...scope, cancelledDate: null }, orderBy: { revenue: 'asc' },
+      select: { rooms: true, revenue: true, segment: true, individualConfirmed: true, channel: true } })
+    const a = { operation: 'NEW', reservationCode: 'A001', stayDate, roomTypeCode: 'TWN', rooms: 2, guests: 4,
+      roomRevenueNet: 40000, mealRevenueNet: 0, reservationRoute: 'FIT', channelCode: 'P01' }
+    const b = { ...a, reservationCode: 'B001', reservationRoute: 'AGT', rooms: 1, guests: 2, roomRevenueNet: 10000 }
+    const c = { ...b, reservationCode: 'C001', reservationRoute: '', roomRevenueNet: 12000, channelCode: undefined }
+    const summary = () => loadSegmentAdr({ id: hotelId, tenantId: A, compCountsAsSold: true }, new Date(stayDate), new Date(date(9)))
+    const group = { rooms: 1, revenue: 10000, segment: 'GROUP', individualConfirmed: false, channel: 'P01' }
+    const unknown = { rooms: 1, revenue: 12000, segment: 'INDIVIDUAL', individualConfirmed: false, channel: null }
+    const changed = { rooms: 1, revenue: 24000, segment: 'INDIVIDUAL', individualConfirmed: true, channel: 'P02' }
+    try {
+      expect((await stage('future-booking', -6, [{ ...a, bookedDate: date(-5) }])).status).toBe(400)
+      await apply('opening', -6, [{ ...a, bookedDate: date(-35) }, { ...b, bookedDate: date(-24) }, c])
+      expect((await stage('rewrite-booking', -5, [{ ...a, operation: 'CHANGE', bookedDate: date(-10) }])).status).toBe(400)
+      expect(await active()).toEqual([group, unknown, { ...changed, rooms: 2, revenue: 40000, channel: 'P01' }])
+      expect(await summary()).toMatchObject({
+        total: { roomNights: 4, roomRevenue: 62000, adr: 15500 },
+        individual: { roomNights: 2, roomRevenue: 40000, adr: 20000 },
+        group: { roomNights: 1, adr: 10000 }, unknownRoomNights: 1,
+      })
+      await apply('adjust', -5, [{ ...a, operation: 'CHANGE', rooms: 1, guests: 2, roomRevenueNet: 24000, channelCode: 'P02' }])
+      expect(await active()).toEqual([group, unknown, changed])
+      expect(await summary()).toMatchObject({ total: { roomNights: 3, roomRevenue: 46000, adr: 15333 }, individual: { adr: 24000 } })
+      await apply('void', -3, [{ ...b, operation: 'CANCEL', rooms: -1, guests: -2, roomRevenueNet: -10000 }])
+      expect(await active()).toEqual([unknown, changed])
+      expect((await finish('void')).body.data.duplicate).toBe(true)
+      expect(await active()).toEqual([unknown, changed])
+      expect(await db.dgapCancellation.count({ where: scope })).toBe(1)
+      expect(await summary()).toMatchObject({ total: { roomNights: 2, roomRevenue: 36000, adr: 18000 }, group: { adr: null } })
+      await apply('reopen', -2, [{ ...b, operation: 'REINSTATE' }])
+      expect(await active()).toEqual([group, unknown, changed])
+      expect((await stage('late', -4, [{ ...a, operation: 'CHANGE' }])).status).toBe(200)
+      expect((await finish('late')).status).toBe(409)
+      expect(await active()).toEqual([group, unknown, changed])
+      expect(await db.dgapRevision.count({ where: { ...scope, runId: 'opening' } })).toBe(3)
+      const bookings = await db.reservation.findMany({ where: scope, orderBy: { revenue: 'asc' }, select: { bookedDate: true } })
+      expect(bookings.map(r => iso(r.bookedDate))).toEqual([date(-24), date(-6), date(-35)])
+      expect((await db.dgapCancellation.findFirstOrThrow({ where: scope })).bookedDate).toEqual(new Date(date(-24)))
+      const total = await db.dgapMovement.aggregate({ where: scope, _sum: { rooms: true, roomRevenueNet: true } })
+      expect(total._sum).toEqual({ rooms: 3, roomRevenueNet: 46000n })
+    } finally {
+      config.DGAP_SETTINGS = config.DGAP_SETTINGS.filter(s => s.hotelId !== hotelId)
     }
   })
 

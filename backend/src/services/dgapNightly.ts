@@ -127,7 +127,7 @@ export async function applyDgapNights(tx: Prisma.TransactionClient, capture: Res
       if (intermediate) legs.push(...postings(r, segment, intermediate, segment))
       movements.push(...legs.map(m => ({ ...base, ...m })))
       const projection: Projection = r.operation === 'CANCEL' && !intermediate && prior ? { ...prior } : {
-        reservationCode, bookedDate: prior?.bookedDate ?? r.recordedOn, checkInDate: r.stayDate,
+        reservationCode, bookedDate: prior?.bookedDate ?? r.bookedDate ?? r.recordedOn, checkInDate: r.stayDate,
         nights: 1, rooms: balance.rooms, guests: balance.guests, revenue: balance.roomRevenueNet,
         roomTypeCode: balance.roomTypeCode, channel: balance.channelCode ?? null, groupType: balance.groupType ?? null,
         cancelledDate: null, ...(segment ? { segment } : {}),

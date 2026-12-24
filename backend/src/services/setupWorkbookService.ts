@@ -1,3 +1,4 @@
+import { requireUnusedKeys } from './salesChannelService.js'
 import ExcelJS from 'exceljs'
 import type { HotelType, Prisma, RevenueBasis } from '@prisma/client'
 import { prisma } from '../lib/prisma.js'
@@ -781,7 +782,7 @@ export async function importSetupWorkbookService(input: {
     prisma.priceRank.findMany({ where: { hotelId: hotel.id }, select: { rank: true, isActive: true } }),
     prisma.competitor.findMany({ where: { hotelId: hotel.id }, select: { id: true, name: true, isActive: true, otaUrls: true } }),
     prisma.monthlyBudget.findMany({ where: { hotelId: hotel.id }, select: { year: true, month: true } }),
-    prisma.salesChannel.findMany({ where: { hotelId: hotel.id }, select: { id: true, code: true } }),
+    prisma.salesChannel.findMany({ where: { hotelId: hotel.id, tenantId: hotel.tenantId }, select: { id: true, code: true, name: true } }),
     getStrategyService(hotel.id),
   ])
 
@@ -897,6 +898,15 @@ export async function importSetupWorkbookService(input: {
         after: strategy,
       }
     : null
+  // 手動編集と同じく、実績の照合に使う旧表示名を一括取込で失わない。
+  const checkAliases = (db: Prisma.TransactionClient | typeof prisma, channels: typeof channelByCode) => {
+    const removed = content.salesChannels.flatMap(c => {
+      const old = channels.get(c.code.toLowerCase())
+      return old && old.name !== old.code && old.name !== c.name ? [old.name] : []
+    })
+    return requireUnusedKeys(db, { tenantId: hotel.tenantId, hotelId: hotel.id }, removed)
+  }
+  await checkAliases(prisma, channelByCode)
   if (input.dryRun) return { ...result, strategyChange }
 
   const keepBlanks = <T extends object>(values: T): Partial<T> =>
@@ -943,7 +953,7 @@ export async function importSetupWorkbookService(input: {
         content.competitors.length > 0
           ? tx.competitor.findMany({ where: { hotelId }, select: { id: true, name: true, isActive: true, otaUrls: true } })
           : [],
-        content.salesChannels.length > 0 ? tx.salesChannel.findMany({ where: { hotelId }, select: { id: true, code: true } }) : [],
+        content.salesChannels.length > 0 ? tx.salesChannel.findMany({ where: { hotelId, tenantId }, select: { id: true, code: true, name: true } }) : [],
         content.budgets.length > 0 ? tx.monthlyBudget.findMany({ where: { hotelId }, select: { year: true, month: true } }) : [],
       ])
       if (content.competitors.length > 0) {
@@ -1027,9 +1037,10 @@ export async function importSetupWorkbookService(input: {
           create: { tenantId, hotelId, year, month, ...values },
         })
       }
+      await checkAliases(tx, lockedChannelByCode)
       for (const c of content.salesChannels) {
         const existing = lockedChannelByCode.get(c.code.toLowerCase())
-        if (existing) await tx.salesChannel.update({ where: { id: existing.id }, data: keepBlanks(c) })
+        if (existing) await tx.salesChannel.update({ where: { id: existing.id, tenantId, hotelId }, data: keepBlanks({ ...c, code: existing.code }) })
         else await tx.salesChannel.create({ data: { tenantId, hotelId, ...c } })
       }
       if (result.strategyUpdated) {

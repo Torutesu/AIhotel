@@ -929,6 +929,31 @@ describeIntegration('初期設定（#13）', () => {
       }
     })
 
+    it('シートで実績に使われた経路名を上書きせず、大小違いの既存コードを保持する', async () => {
+      const scope = { tenantId: TENANT, hotelId: NEW_HOTEL }
+      const row = await prisma.salesChannel.create({ data: { ...scope, code: 'PMS_01', name: '旧経路' } })
+      const actual = await prisma.otaChannelData.create({ data: { ...scope, date: new Date('2030-02-01'), channel: '旧経路', roomsSold: 1 } })
+      try {
+        const wb = await download(NEW_HOTEL)
+        const sheet = wb.getWorksheet('販売チャネル')!
+        const entry = sheet.getRows(2, sheet.rowCount - 1)!.find(r => r.getCell(1).value === row.code)!
+        entry.getCell(1).value = 'pms_01'
+        entry.getCell(2).value = '新経路'
+        for (const dryRun of [true, false]) {
+          const res = await upload(NEW_HOTEL, wb, dryRun, true)
+          expect(res.status).toBe(400)
+          expect(JSON.stringify(res.body)).toContain('使用中のチャネル')
+        }
+        entry.getCell(2).value = '旧経路'
+        entry.getCell(3).value = '直販'
+        expect((await upload(NEW_HOTEL, wb, false, true)).status).toBe(200)
+        expect(await prisma.salesChannel.findUniqueOrThrow({ where: { id: row.id } })).toMatchObject({ code: 'PMS_01', name: '旧経路', category: '直販' })
+      } finally {
+        await prisma.otaChannelData.delete({ where: { id: actual.id } })
+        await prisma.salesChannel.delete({ where: { id: row.id } })
+      }
+    })
+
     it('初期設定シートと手動登録が同時でも競合5社を超えない', async () => {
       await prisma.competitor.deleteMany({ where: { hotelId: NEW_HOTEL } })
       const wb = await download(NEW_HOTEL)
