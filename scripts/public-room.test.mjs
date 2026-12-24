@@ -27,3 +27,10 @@ test('公式の通常価格のみ、会員、朝食、別日、別施設は対�
   assert.equal(officialRoom(page,target,day),30000)
   for(const bad of ['食事:なし','テスト','2027','素泊まり','大人×2名','通常価格'])assert.equal(officialRoom(page.replace(bad,'朝食付'),target,day),null)
 })
+test('公式の参考料金を取れない時だけJTB朝食を照合。通常枠には流さない',()=>{
+  const t={...target,jtbFallback:true}
+  const refs=schedule([t],true)
+  assert.equal(refs.length,1)
+  assert.deepEqual(sources(refs[0]),['official','jtb'])
+  assert.equal(sources(t).includes('rakuten'),true)
+})

@@ -17,7 +17,7 @@ export function schedule(targets,referencesOnly=false) {
   return referencesOnly?refs:[...targets,...refs]
 }
 export function sources(t) {
-  if(t.reference)return [t.reference]
+  if(t.reference)return t.reference==='official' && t.jtbFallback ? ['official','jtb'] : [t.reference]
   return [...(t.official?['official']:[]),...(t.rakuten?['rakuten']:[]),...(t.first==='jtb'?['jtb','jalan']:['jalan','jtb'])]
 }
 export function offsets(full) {
@@ -127,7 +127,7 @@ async function run() {
       const html=await get(u.href)
       const n=jtb(html,t,day)
       if(n)prices.push(n)
-      if(t.jtbBreakfast){
+      if(t.jtbBreakfast||t.jtbFallback){
         const ref=jtb(html,t,day,'朝食のみ')
         if(ref)breakfastPrices.push(ref)
       }
@@ -138,7 +138,6 @@ async function run() {
     return rates[field]
   }
   async function collect(t) {
-    const refSource=t.reference && t.reference+'-breakfast'
     const order=sources(t)
     const c=await db.competitor.findFirst({where:{...scope,id:t.id},select:{name:true}})
     if(!c)return
@@ -148,7 +147,7 @@ async function run() {
     if(repair){
       const where={tenantId,competitorId:t.id,observedAt:{gte:new Date(now.getTime()-24*3600000)}}
       const confirmed=t.reference
-        ? (await db.competitorRateObservation.findMany({where:{...where,source:refSource,price2P:{gt:0}},select:{stayDate:true}})).map(r=>iso(r.stayDate))
+        ? (await db.competitorRateObservation.findMany({where:{...where,source:{in:order.map(key=>key+'-breakfast')}},orderBy:{observedAt:'desc'},distinct:['stayDate'],select:{stayDate:true,price2P:true}})).filter(r=>r.price2P>0).map(r=>iso(r.stayDate))
         : (await db.competitorPriceData.findMany({where:{...where,price2P:{gt:0},soldOut:false,reliability:'high'},select:{date:true}})).map(r=>iso(r.date))
       const remaining=days.filter(n=>!confirmed.includes(iso(addUtcDays(today,n))))
       if(!remaining.length)return
@@ -187,7 +186,7 @@ async function run() {
             try{
               if(await isCoolingDown(key)){paused.add(key);problems.add(key+' 休止中');return null}
               const price=await retrieve(t,key,date)
-              if(t.reference)verified.add(iso(date))
+              if(t.reference)verified.add(key+'|'+iso(date))
               return price
             }
             catch(e){
@@ -203,7 +202,7 @@ async function run() {
             assert(await live(tx,t,key))
             const reference=!!t.reference
             await tx.competitorRateObservation.create({data:{tenantId,competitorId,stayDate:date,observedAt,price2P:price,
-              source:reference?refSource:key,runId:r.id}})
+              source:reference?key+'-breakfast':key,runId:r.id}})
             if(!reference){
               const values={price2P:price,observedAt,soldOut:false,dataSource:key,reliability:'high'}
               const where={tenantId,competitorId,date}
@@ -223,8 +222,8 @@ async function run() {
             // Tombstone supersedes an older reference without entering recommendation prices.
             const refKey=t.reference
             const r=runs.get(refKey)
-            if(verified.has(iso(date)) && r && await live(db,t,refKey))await db.competitorRateObservation.create({data:{tenantId,competitorId:t.id,stayDate:date,
-              source:refSource,observedAt:new Date(),runId:r.id,price2P:null}})
+            if(order.every(key=>verified.has(key+'|'+iso(date))) && r && await live(db,t,refKey))await db.competitorRateObservation.create({data:{tenantId,competitorId:t.id,stayDate:date,
+              source:refKey+'-breakfast',observedAt:new Date(),runId:r.id,price2P:null}})
           }else await db.competitorPriceData.updateMany({where:{tenantId,competitorId:t.id,date,competitor:scope,
             price1P:null,price3P:null,observedAt:{lte:now},dataSource:{in:['jalan','jtb','jalan+jtb','rakuten','official']}},data:{reliability:'low'}})
           if(missing.length===1)await notify(db,t,c.name,'取得中：'+iso(date)+' の条件一致を確認できません。'+[...problems].join('、'))
