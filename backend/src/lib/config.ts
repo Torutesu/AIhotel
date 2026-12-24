@@ -245,12 +245,17 @@ const envSchema = z.object({
     try {
       return z.array(z.object({
         tenantId: z.string().min(1), hotelId: z.string().min(1),
+        reservationFormat: z.enum(['FULL', 'DGAP_V12']).optional(),
+        channelCodes: z.array(z.string().regex(/^[A-Za-z0-9_-]{1,64}$/)).optional(),
         reservationWatchFrom: z.string().datetime({ offset: true }).optional(),
         individualPricing: z.boolean().default(false),
         // v1.2 は施設別の明示設定。未登録のルートを個人に補完しない。
         nightlyRoutes: z.record(z.string().trim().min(1), z.enum(['INDIVIDUAL', 'GROUP'])).optional(),
         emails: z.array(z.string().email()).max(10).default([]),
-      }).strict()).refine(a => new Set(a.map(x => x.hotelId)).size === a.length).parse(JSON.parse(raw))
+      }).strict().refine(s => s.reservationFormat !== 'FULL' || !s.nightlyRoutes)
+        .refine(s => s.reservationFormat !== 'DGAP_V12' || Boolean(s.nightlyRoutes && Object.keys(s.nightlyRoutes).length))
+        .refine(s => !s.reservationFormat || !s.reservationWatchFrom || s.emails.length > 0)
+      ).refine(a => new Set(a.map(x => x.hotelId)).size === a.length).parse(JSON.parse(raw))
     } catch {
       ctx.addIssue({ code: 'custom', message: 'DGAPの施設設定を確認してください' })
       return z.NEVER

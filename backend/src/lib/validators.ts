@@ -1655,7 +1655,7 @@ export const bookingComparisonQuerySchema = monthQuerySchema.extend({ baseDate: 
 const nightlyCount = z.number().int().min(-100000).max(100000)
 const nightlyAmount = z.number().int().min(-9999999999).max(9999999999)
 const dgapNight = z.object({
-  operation: z.enum(['NEW','CHANGE','CANCEL']),
+  operation: z.enum(['NEW','CHANGE','CANCEL','REINSTATE']),
   reservationCode: z.string().trim().min(1).max(100),
   recordedOn: importDateSchema,
   stayDate: importDateSchema,

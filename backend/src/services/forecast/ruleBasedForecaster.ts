@@ -450,13 +450,20 @@ async function loadForecastContext(input: Pick<ForecastInput, 'hotelId' | 'start
       checkInDate: { gt: addUtcDays(historyWindowStart, -60), lte: endDate }, bookedDate: { lte: today },
     },
     select: { checkInDate: true, bookedDate: true, cancelledDate: true, noShow: true,
-      nights: true, rooms: true, revenue: true, segment: true, individualConfirmed: true },
+      nights: true, rooms: true, guests: true, revenue: true, segment: true, individualConfirmed: true },
   }), startDate, endDate, today, hotel.totalRooms) : null
+  // Group-heavy days must not change the occupancy used to map individual ADR to a rank.
+  const individualGuests = individual
+    ? computeGuestsPerRoom(individual.partyHistory.filter(d => !isInRanges(d.date, specialDays)), today) ?? competitorOccupancy
+    : null
+  const individualRankPrices = individualGuests == null ? adrRankPrices
+    : priceRanks.map(r => ({ rank: r.rank, price: roomPriceAt(r, individualGuests) }))
   const bounds: PriceBoundRecord[] = priceBounds
   const now = new Date()
 
   return {
     individual,
+    individualRankPrices,
     individualPrevious: new Map(previous.filter(p => p.modelVersion === MODEL_VERSION + '-individual' && p.recommendedRank != null)
       .map(p => [+p.date, p.recommendedRank as number])),
     startDate,
@@ -664,7 +671,7 @@ function withIndividualPricing(ctx: ForecastContext, model?: ForecastInput['mode
   if (!demand) return all
   const history = demand.history.filter(d => !isInRanges(d.date, ctx.specialDays))
   const recommendations = computeForecasts({
-    ...ctx, ...demand, history,
+    ...ctx, ...demand, history, adrRankPrices: ctx.individualRankPrices,
     adrHistory: demand.adrHistory.filter(d => !isInRanges(d.date, ctx.specialDays)),
     dayTypeModel: { ...ctx.dayTypeModel, typesFor: () => [], predict: () => null },
     budgetStances: new Map(), previousRankByDate: ctx.individualPrevious,

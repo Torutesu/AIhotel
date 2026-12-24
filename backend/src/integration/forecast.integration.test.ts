@@ -205,6 +205,27 @@ describeIntegration('需要予測と推奨価格（#76 / #77 / #90）', () => {
       expect(res.body.data).toMatchObject({ id: null, weightOccupancy: 100, weightAdr: 0, weightCompetitor: 0 })
     })
 
+    it('個人ADRを人数別料金へ写すとき、全館の平均利用人数を変えても個人ランクを変えない', async () => {
+      const { config } = await import('../lib/config.js')
+      await setWeights(0, 100, 0)
+      const scope = { hotelId: HOTEL, tenantId: TENANT }
+      config.DGAP_SETTINGS.push({ ...scope, individualPricing: true, emails: [] })
+      try {
+        const base = { ...scope, nights: 1, bookedDate: addUtcDays(today, -10),
+          rooms: 1, guests: 2, revenue: 45000, segment: 'INDIVIDUAL' as const, individualConfirmed: true }
+        await prisma.reservation.createMany({data: [today, addUtcDays(today, -7)].map(checkInDate => ({...base, checkInDate}))})
+        for (const guests of [50, 100]) {
+          await prisma.dailyData.updateMany({where: scope, data: { guests }})
+          const [day] = await ruleBasedForecaster.forecast({ hotelId: HOTEL, startDate: today, endDate: today })
+          expect(day.recommendedRank).toBe(5)
+        }
+      } finally {
+        config.DGAP_SETTINGS.pop()
+        await prisma.reservation.deleteMany({where: scope})
+        await prisma.dailyData.updateMany({where: scope, data: {guests: null}})
+      }
+    })
+
     it('重みを変えると推奨ランクが変わる', async () => {
       await setWeights(100, 0, 0)
       const byOccupancy = await recomputeAndReadRanks()

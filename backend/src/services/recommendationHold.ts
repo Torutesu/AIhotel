@@ -1,3 +1,4 @@
+import { watchFormat } from './dgapPolicy.js'
 import { config } from '../lib/config.js'
 import { prisma } from '../lib/prisma.js'
 
@@ -28,7 +29,7 @@ export async function loadRecommendationHold(hotelId: string, from: Date, to: Da
   return (day: Date, computedAt?: Date) => {
     const capture = captures.get(day.getTime())
     if (day >= today && watchFrom !== null && now >= watchFrom &&
-        (!capture || capture.tenantId !== plan?.tenantId || capture.format !== 'DGAP_V12' || +capture.capturedAt < watchFrom)) {
+        (!capture || capture.tenantId !== plan?.tenantId || capture.format !== watchFormat(capture.tenantId, hotelId) || +capture.capturedAt < watchFrom)) {
       return '対象日のDGAP予約未着'
     }
     if (!capture) return null

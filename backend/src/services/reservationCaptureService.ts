@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto'
 import type { Prisma } from '@prisma/client'
 import { prisma } from '../lib/prisma.js'
 import { ApiError, ConflictError, NotFoundError } from '../middlewares/errorHandler.js'
-import { applyDgapNights, nightlyRoutes } from './dgapNightly.js'
+import { checkCapturePolicy } from './dgapPolicy.js'
+import { applyDgapNights } from './dgapNightly.js'
 import type { DgapNight, ImportReservationsInput, ReservationCaptureChunkInput, ReservationCaptureCommitInput } from '../lib/validators.js'
 import { lockBookingCurveImport, findReservationRowErrors, findUpsertRowErrors, importReservationsService } from './otbImportService.js'
 import { rejectRows } from './imports/importKit.js'
@@ -68,8 +69,7 @@ export async function stageReservationCapture(input: ReservationCaptureChunkInpu
     await lockHotel(tx, input.hotelId)
     const hotel = await tx.hotel.findUniqueOrThrow({ where: { id: input.hotelId }, select: { tenantId: true } })
     const format = input.format ?? 'FULL'
-    if (format === 'FULL' && nightlyRoutes(hotel.tenantId, input.hotelId)) throw new ConflictError('日別差分専用施設です')
-    if (format === 'DGAP_V12' && !nightlyRoutes(hotel.tenantId, input.hotelId)) throw new ConflictError('施設のDGAP日別連携が未設定です')
+    checkCapturePolicy(hotel.tenantId, input.hotelId, format, input.rows)
     const key = { hotelId: input.hotelId, runId: input.runId }
     const capture = await tx.reservationCapture.upsert({
       where: { hotelId_runId: key },
@@ -102,7 +102,7 @@ export async function commitReservationCapture(input: ReservationCaptureCommitIn
     const payload = capture.chunks.flatMap(c => c.rows as unknown[])
     if (payload.length !== input.expectedRows) throw new ConflictError('取得件数と受信件数が一致しません。最新値は更新していません')
     const scope = { hotelId: input.hotelId, tenantId: capture.tenantId }
-    if (capture.format === 'FULL' && nightlyRoutes(scope.tenantId, scope.hotelId)) throw new ConflictError('日別差分専用施設です')
+    checkCapturePolicy(scope.tenantId, scope.hotelId, capture.format, payload)
     const last = await tx.reservationCapture.findFirst({ where: { ...scope, status: 'APPLIED' }, orderBy: { capturedAt: 'desc' } })
     if (last && last.format !== capture.format) throw new ConflictError('全件取込と日別差分の併用はできません')
     if (capture.format === 'DGAP_V12') {

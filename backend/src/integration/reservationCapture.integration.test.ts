@@ -551,6 +551,10 @@ suite('毎日の予約取得: 履歴・最新値・計算・UIの施設分離 (T
     expect((await stage('disabled',[first],-10)).status).toBe(409)
     config.DGAP_SETTINGS.push({ ...h, individualPricing: true, emails: [], nightlyRoutes: { '個人':'INDIVIDUAL','団体':'GROUP' } })
     try {
+      const plan = config.DGAP_SETTINGS.at(-1)!
+      plan.channelCodes = ['OTA01']
+      expect((await stage('bad-channel',[{ ...first, channelCode: 'Unregistered' }],-10)).status).toBe(400)
+      expect(await db.reservationCapture.count({where:{...h,runId:'bad-channel'}})).toBe(0)
       expect((await stage('pii',[{ ...first, guestName:'no' }],-10)).status).toBe(400)
       expect((await stage('bad-sign',[{ ...first, operation:'CANCEL' }],-10)).status).toBe(400)
       expect((await stage('orphan',[change],-6)).status).toBe(200)
@@ -600,6 +604,13 @@ suite('毎日の予約取得: 履歴・最新値・計算・UIの施設分離 (T
       expect(rm.status,JSON.stringify(rm.body)).toBe(200)
       expect(rm.body.data.movements).toMatchObject([{roomRevenueNet:'-28000',mealRevenueNet:'-6000',rooms:-1,segment:'INDIVIDUAL'}])
       expect(rm.body.data.cancellations).toMatchObject([{roomRevenueNet:'28000',mealRevenueNet:'6000',rooms:1}])
+      const restore = { ...meal, operation: 'REINSTATE', recordedOn: date(0), channelCode: 'OTA01' }
+      expect((await stage('restore',[restore],0)).status).toBe(200)
+      expect((await finish('restore')).status).toBe(200)
+      expect((await finish('restore')).body.data.duplicate).toBe(true)
+      expect(await db.reservation.findFirstOrThrow({where:{...h,checkInDate:where.stayDate}})).toMatchObject({cancelledDate:null, revenue:28000, bookedDate:new Date(first.recordedOn)})
+      expect((await db.dgapMovement.aggregate({where,_sum:{roomRevenueNet:true,rooms:true}}))._sum).toMatchObject({rooms:1, roomRevenueNet:28000n})
+      expect(await db.dgapCancellation.count({where})).toBe(1)
       const retired = { ...first, reservationCode: 'RET-1', roomTypeCode: 'RET', recordedOn: date(0) }
       const retiredStage = await stage('retired',[retired],0)
       expect(retiredStage.status, JSON.stringify(retiredStage.body)).toBe(200)

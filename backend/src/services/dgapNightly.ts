@@ -78,7 +78,7 @@ export async function applyDgapNights(tx: Prisma.TransactionClient, capture: Res
     const cancel = nights.find(r => r.operation === 'CANCEL')
     const balance = nights.find(r => r.operation !== 'CANCEL')
     if (nights.length === 2) {
-      if (!balance || !cancel) throw new ConflictError('同じ宿泊日の増減が重複しています')
+      if (!balance || !cancel || balance.operation === 'REINSTATE') throw new ConflictError('同じ宿泊日の増減が重複しています')
       postings(cancel, null, balance)
       beforeCancel.set(id, balance)
     }
@@ -113,7 +113,9 @@ export async function applyDgapNights(tx: Prisma.TransactionClient, capture: Res
       }
       if (!intermediate && prev && iso(prev.recordedOn) === r.recordedOn &&
           Object.keys({ ...old, ...r }).every(k => old?.[k as keyof DgapNight] === r[k as keyof DgapNight])) continue
-      if ((r.operation === 'NEW') === Boolean(prev) || old?.operation === 'CANCEL' ||
+      // Only an explicit, later reinstatement may reopen a cancelled night.
+      const reopening = r.operation === 'REINSTATE'
+      if ((r.operation === 'NEW') === Boolean(prev) || reopening !== (old?.operation === 'CANCEL') ||
           (prev && iso(prev.recordedOn) >= r.recordedOn)) {
         throw new ConflictError('過去の明細が不足、確定済み、または記録日の順序が不正です')
       }
@@ -121,7 +123,7 @@ export async function applyDgapNights(tx: Prisma.TransactionClient, capture: Res
       const segment = balance.reservationRoute.trim() && Object.hasOwn(routes, balance.reservationRoute) ? routes[balance.reservationRoute] : null
       if (balance.groupType && segment !== 'GROUP') throw new ApiError(400, '団体種別と予約経路が一致しません')
       const base = { ...scope, runId, reservationCode: r.reservationCode, stayDate: new Date(r.stayDate), recordedOn: new Date(r.recordedOn) }
-      const legs = postings(balance, segment, old, prior?.segment ?? null)
+      const legs = postings(balance, segment, reopening ? undefined : old, prior?.segment ?? null)
       if (intermediate) legs.push(...postings(r, segment, intermediate, segment))
       movements.push(...legs.map(m => ({ ...base, ...m })))
       const projection: Projection = r.operation === 'CANCEL' && !intermediate && prior ? { ...prior } : {
