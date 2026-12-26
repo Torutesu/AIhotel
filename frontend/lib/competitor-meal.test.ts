@@ -1,0 +1,27 @@
+import { describe, expect, it } from "vitest"
+import { periodRate } from "./competitor-meal"
+
+const base = { sampleSize: 1, medianPrice: 100, minPrice: 100, maxPrice: 100 }
+const obs = (day: number, price: number, stale = false, source = "jtb-breakfast") => ({
+  date: "2027-01-0" + day, price, stale, source, observedAt: "2026-12-2" + day + "T01:00:00Z",
+})
+const hotel = {
+  ...base, id: "a", name: "A", category: null,
+  breakfastReference: [obs(1, 201), obs(2, 150, false, "official-breakfast"), obs(3, 500, true), obs(4, 0), obs(5, 99, false, "unknown")],
+}
+describe("periodRate", () => {
+  it("uses verified breakfast only for two guests and leaves source prices intact", () => {
+    expect(periodRate(hotel, 2, false)).toMatchObject({
+      breakfast: true, sampleSize: 2, medianPrice: 176, minPrice: 150, maxPrice: 201,
+      lastObservedAt: hotel.breakfastReference[1].observedAt,
+    })
+    expect(periodRate(hotel, 1, false)).toMatchObject({ ...base, breakfast: false })
+    expect(periodRate(hotel, 3, false).sampleSize).toBe(0)
+    expect(periodRate(hotel, 2, true).medianPrice).toBeNull()
+  })
+  it("never mixes meal plans across dates or uses expired observations", () => {
+    expect(periodRate({ ...hotel, byOccupancy: { 2: base } }, 2, false)).toMatchObject({ ...base, breakfast: false })
+    expect(periodRate({ ...hotel, breakfastReference: [obs(1, 100, true)] }, 2, false).sampleSize).toBe(0)
+    expect(periodRate({ ...hotel, breakfastReference: [obs(1, 123)] }, 2, false).medianPrice).toBe(123)
+  })
+})
