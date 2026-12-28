@@ -57,3 +57,11 @@ test('a higher OTA rate cannot displace a cheaper unexpired direct offer',async(
   assert.equal(preferDirect(row,85800,new Date(+observedAt+48*3600000+1)),false)
   assert.equal(preferDirect(undefined,85800,observedAt),false)
 })
+test('only the configured Risonare breakfast chain uses Jalan as a third provider',async()=>{
+  const {coverage,sources}=await import('./rate-range.mjs')
+  const t={number:331004,code:'8728005',rakuten:'178403',jtbBreakfast:true,reference:'jtb'}
+  assert.deepEqual(sources(t),['jtb','rakuten','jalan'])
+  assert.deepEqual(sources({...t,number:555555}),['jtb','rakuten'])
+  const now=new Date(),day='2027-01-07'
+  assert.equal(coverage([day],[{stayDate:new Date(day),observedAt:now,source:'jalan-breakfast',price2P:50000}],now).prices,1)
+})

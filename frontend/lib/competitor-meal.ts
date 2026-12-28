@@ -8,7 +8,7 @@ export function periodRate(c: Hotel, guests: number, roomOnly: boolean) {
   const base = c.byOccupancy?.[guests] ?? (guests === 1 ? c : empty)
   const rows = (c.breakfastReference ?? []).filter(r =>
     r.stale === false && Number.isSafeInteger(r.price) && r.price > 0 &&
-    (r.source === "rakuten-breakfast" || r.source === "jtb-breakfast" || r.source === "official-breakfast"))
+    (r.source === "jalan-breakfast" || r.source === "rakuten-breakfast" || r.source === "jtb-breakfast" || r.source === "official-breakfast"))
   if (roomOnly || guests !== 2 || base.sampleSize > 0 || !rows.length) {
     return { ...c, ...base, breakfast: false }
   }

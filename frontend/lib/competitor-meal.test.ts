@@ -30,3 +30,8 @@ it("楽天の通常朝食プランだけを参考集計に使う", () => {
   expect(periodRate(c, 2, false).medianPrice).toBe(500)
   expect(periodRate(c, 2, true).sampleSize).toBe(0)
 })
+it("じゃらん通常朝食料金を素泊まりと混ぜない", () => {
+  const c = { ...hotel, breakfastReference: [obs(1, 85800, false, "jalan-breakfast")] }
+  expect(periodRate(c, 2, false).medianPrice).toBe(85800)
+  expect(periodRate(c, 2, true).sampleSize).toBe(0)
+})

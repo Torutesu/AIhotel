@@ -81,7 +81,7 @@ export async function getCompetitorAnalysisService(
     where: { hotelId, isActive: true },
     include: {
       observations: {
-        where: { source: { in: ['official-breakfast', 'jtb-breakfast', 'rakuten-breakfast', 'official-closed-breakfast', 'official-full-breakfast'] }, stayDate: { gte: startDate, lte: endDate } },
+        where: { source: { in: ['official-breakfast', 'jtb-breakfast', 'rakuten-breakfast', 'jalan-breakfast', 'official-closed-breakfast', 'official-full-breakfast'] }, stayDate: { gte: startDate, lte: endDate } },
         orderBy: { observedAt: 'desc' },
         distinct: ['stayDate'],
         select: { stayDate: true, price2P: true, observedAt: true, source: true },
@@ -123,7 +123,7 @@ export async function getCompetitorAnalysisService(
           return [{ date: o.stayDate.toISOString().slice(0, 10), status: closed ? 'closed' : 'soldOut',
             observedAt: o.observedAt.toISOString() }]
         }).sort((a, b) => a.date.localeCompare(b.date)),
-        breakfastReference: (c.observations ?? []).flatMap(o => ['official-breakfast', 'jtb-breakfast', 'rakuten-breakfast'].includes(o.source) && o.price2P && o.price2P > 0 ? [{
+        breakfastReference: (c.observations ?? []).flatMap(o => ['official-breakfast', 'jtb-breakfast', 'rakuten-breakfast', 'jalan-breakfast'].includes(o.source) && o.price2P && o.price2P > 0 ? [{
           source: o.source, date: o.stayDate.toISOString().slice(0, 10), price: o.price2P, stale: rateStatus({ date: o.stayDate, observedAt: o.observedAt }) !== 'ok', observedAt: o.observedAt.toISOString(),
         }] : []).sort((a, b) => a.date.localeCompare(b.date)),
       }
