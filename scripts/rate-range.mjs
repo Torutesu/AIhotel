@@ -20,7 +20,7 @@ function standardBreakfast(t) {
   return t.jtbBreakfast && t.code==='8728005' && t.rakuten==='178403'
 }
 export function sources(t) {
-  if(t.reference==='jtb' && standardBreakfast(t))return ['jtb','rakuten']
+  if(t.reference==='jtb' && standardBreakfast(t))return t.number===331004?['jtb','rakuten','jalan']:['jtb','rakuten']
   if(t.reference)return t.reference==='official' && t.jtbFallback ? ['official','jtb'] : [t.reference]
   return [...(t.official?['official']:[]),...(t.rakuten?['rakuten']:[]),...(t.first==='jtb'?['jtb','jalan']:['jalan','jtb'])]
 }
@@ -42,7 +42,7 @@ export function coverage(dates,rows,now) {
     if(!row||row.observedAt>now){report.missing.push(day);continue}
     if(row.source==='official-closed-breakfast')report.closed++
     else if(row.source==='official-full-breakfast'&&keepDirect(row,now))report.full++
-    else if(['official-breakfast','jtb-breakfast','rakuten-breakfast'].includes(row.source)&&
+    else if(['official-breakfast','jtb-breakfast','rakuten-breakfast','jalan-breakfast'].includes(row.source)&&
         row.price2P>0 && now-row.observedAt<=48*3600000)report.prices++
     else report.missing.push(day)
   }
@@ -161,7 +161,7 @@ async function run() {
       }
       return rakutenRates.get(cache)[t.reference?'breakfast':'room']
     }
-    if(key==='jalan')return readOffers(await get(jalanPlanUrl(String(t.number),day,2)+'&mealType=0'),t.number,t.title,day,2,parseJalanPlans)
+    if(key==='jalan')return readOffers(await get(jalanPlanUrl(String(t.number),day,2)+'&mealType='+(t.reference?'1':'0')),t.number,t.title,day,2,parseJalanPlans,t.reference?'朝のみ':'食事なし')
     const u=new URL(url)
     const start=compact(date),end=compact(addUtcDays(date,1))
     if(key==='official'){

@@ -26,3 +26,12 @@ test('条件不一致と空応答を保存しない', () => {
   assert.throws(()=>read(html.replace('見本ホテル','別ホテル')))
   assert.throws(()=>read(html.replace('selected','')))
 })
+test('朝のみは通常プラン・正しい施設・宿泊日・大人2名の合計に限定',()=>{
+  const readBreakfast=html=>readOffers(html,123456,'見本ホテル','2027-01-07',2,parseJalanPlans,'朝のみ')
+  const heading=head.replace('value="0"','value="1"').replace('食事なし','朝のみ')
+  const card=plan('朝のみ','85,800').replace('<dd','<p class="p-searchResultItem__catchPhrase">スタンダード（朝食付）</p><dd')
+  assert.equal(readBreakfast(heading+card.replace('スタンダード','早割').replace('85,800','51,480')+card),85800)
+  for(const key of ['スタンダード','朝のみ','adultNum','yadNo','stayDay'])assert.equal(readBreakfast(heading+card.replace(key,'不一致')),null)
+  assert.throws(()=>readBreakfast(head+card))
+  assert.throws(()=>read(heading+card))
+})

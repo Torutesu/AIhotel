@@ -5,13 +5,18 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-export function readOffers(html, number, title, date, adults, parse) {
+export function readOffers(html, number, title, date, adults, parse, meal = "食事なし") {
+  assert(meal==="食事なし"||meal==="朝のみ")
   const heading = html.match(/<title>([^<]+)/i)?.[1] ?? ''
   assert(heading.includes(title), '施設名不一致')
-  assert(/<option value="0" selected[^>]*>食事なし/.test(html), '食事条件不一致')
+  assert((meal==="朝のみ"?/<option value="1" selected[^>]*>朝のみ/:/<option value="0" selected[^>]*>食事なし/).test(html), '食事条件不一致')
   const offers = []
   for (const block of html.split('p-planCassette__header p-searchResultItem__header').slice(1)) {
-    if (!block.includes('p-mealType__value">食事なし</dd>')) continue
+    if (!block.includes('p-mealType__value">'+meal+'</dd>')) continue
+    if (meal==="朝のみ") {
+      const label=block.match(/<p class="p-searchResultItem__catchPhrase">([^<]+)<\/p>/)?.[1]
+      if (label?.normalize('NFKC').replace(/\s/g,'')!=='スタンダード(朝食付)') continue
+    }
     for (const part of block.split('<tr class="js-searchYadoRoomPlanCd').slice(1)) {
       const row = '<tr class="js-searchYadoRoomPlanCd' + part.split('</tbody>')[0] + '</tbody>'
       const href = row.match(/class="p-searchResultItem__planName jsc-planDetailLink"[^>]*href="([^"]+)"/)?.[1]

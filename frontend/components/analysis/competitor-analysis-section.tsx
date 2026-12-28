@@ -221,7 +221,7 @@ export function CompetitorAnalysisSection(props: AnalysisSectionProps & { guests
                           <div className="text-xs text-muted-foreground">
                             {c.lastObservedAt ? "最終取得 " + new Date(c.lastObservedAt).toLocaleString("ja-JP", { timeZone: "Asia/Tokyo" }) : "未取得"}
                           </div>
-                          {!!c.unverified && <div className="text-xs text-amber-600">素泊まり再取得失敗・要確認 {c.unverified}日</div>}
+                          {!!c.unverified && <div className="text-xs text-amber-600">素泊まり未確認（集計対象外） {c.unverified}日</div>}
                           {!!c.stale && <div className="text-xs text-amber-600">素泊まり期限切れ {c.stale}日</div>}
                         </td>
                         <td className="py-2 px-2">{c.category ?? "-"}</td>
@@ -260,7 +260,7 @@ export function CompetitorAnalysisSection(props: AnalysisSectionProps & { guests
                 <div className="max-h-80 overflow-y-auto space-y-2" tabIndex={0} aria-label={c.name + " 朝食付き参考料金"}>
                 {c.breakfastReference?.map(r => (
                   <div key={r.date} className="flex flex-wrap items-center justify-between gap-2 border-t pt-2">
-                    <span>{r.date} ・ {r.source === "jtb-breakfast" ? "JTB" : r.source === "rakuten-breakfast" ? "楽天トラベル" : "公式サイト（通常価格）"}</span>
+                    <span>{r.date} ・ {r.source === "jtb-breakfast" ? "JTB" : r.source === "rakuten-breakfast" ? "楽天トラベル" : r.source === "jalan-breakfast" ? "じゃらん" : "公式サイト（通常価格）"}</span>
                     <span className="text-xs text-muted-foreground">{new Date(r.observedAt).toLocaleString("ja-JP", { timeZone: "Asia/Tokyo" })} 取得（日本時間）</span>
                     <strong>{r.stale ? "期限切れ" : "¥" + r.price.toLocaleString("ja-JP")}</strong>
                   </div>
