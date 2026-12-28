@@ -16,9 +16,18 @@ export function schedule(targets,referencesOnly=false) {
   ])
   return referencesOnly?refs:[...targets,...refs]
 }
+function standardBreakfast(t) {
+  return t.jtbBreakfast && t.code==='8728005' && t.rakuten==='178403'
+}
 export function sources(t) {
+  if(t.reference==='jtb' && standardBreakfast(t))return ['jtb','rakuten']
   if(t.reference)return t.reference==='official' && t.jtbFallback ? ['official','jtb'] : [t.reference]
   return [...(t.official?['official']:[]),...(t.rakuten?['rakuten']:[]),...(t.first==='jtb'?['jtb','jalan']:['jalan','jtb'])]
+}
+export function keepDirect(row,now) {
+  const age=now-row.observedAt
+  return age>=0 && age<=48*3600000 && (row.source==='official-full-breakfast' ||
+    (row.source==='official-breakfast' && row.price2P>0))
 }
 export function offsets(full) {
   return Array.from({length:full?90:7},(_,i)=>i+1)
@@ -71,6 +80,7 @@ async function run() {
   const scope={tenantId,hotelId,isActive:true,hotel:{tenantId,isActive:true,tenant:{isActive:true}}}
   const officialRates=new Map()
   const queues={rakuten:serial(),jalan:serial(),jtb:serial(),official:serial()}
+  const rakutenRates=new Map()
   const jtbRates = new Map()
   const stopBusy=congestion()
   const paused=new Set(), until=new Map()
@@ -103,7 +113,15 @@ async function run() {
       if(congested) {until.set(key,Date.now()+90000);throw new Error('busy')}
       return html
     }
-    if(key==='rakuten')return rakutenRoom(await get(rakutenUrl(t.rakuten,day)),t,day)
+    if(key==='rakuten'){
+      const cache=t.id+'|'+day
+      if(!rakutenRates.has(cache)){
+        const html=await get(rakutenUrl(t.rakuten,day))
+        rakutenRates.set(cache,{room:rakutenRoom(html,t,day),
+          breakfast:standardBreakfast(t)?rakutenRoom(html,t,day,'breakfast'):null})
+      }
+      return rakutenRates.get(cache)[t.reference?'breakfast':'room']
+    }
     if(key==='jalan')return readOffers(await get(jalanPlanUrl(String(t.number),day,2)+'&mealType=0'),t.number,t.title,day,2,parseJalanPlans)
     const u=new URL(url)
     const start=compact(date),end=compact(addUtcDays(date,1))
@@ -143,6 +161,18 @@ async function run() {
     if(!c)return
     assert(c.name.normalize('NFKC').replace(/\s/g,'').includes(t.title))
     const days=[...fullDays]
+    // A negative OTA search is not evidence against a direct booking or an official closure.
+    const direct=new Set()
+    if(standardBreakfast(t)){
+      const rows=await db.competitorRateObservation.findMany({
+        where:{tenantId,competitorId:t.id,stayDate:{gte:today,lte:addUtcDays(today,90)},source:{endsWith:'-breakfast'}},
+        orderBy:{observedAt:'desc'},distinct:['stayDate'],select:{source:true,stayDate:true,observedAt:true,price2P:true}
+      })
+      for(const row of rows){
+        if(row.source==='official-closed-breakfast')direct.add(iso(row.stayDate))
+        else if(t.reference && keepDirect(row,now))direct.add(iso(row.stayDate))
+      }
+    }
     const verified=new Set()
     if(repair){
       const where={tenantId,competitorId:t.id,observedAt:{gte:new Date(now.getTime()-24*3600000)}}
@@ -215,7 +245,7 @@ async function run() {
           },{isolationLevel:'Serializable'})
           saved++;r.count++;found=true;break
         }
-        if(!found){
+        if(!found && !direct.has(iso(date))){
           if(!await db.competitor.findFirst({where:{...scope,id:t.id},select:{id:true}}))break
           missing.push(iso(date))
           if(t.reference){

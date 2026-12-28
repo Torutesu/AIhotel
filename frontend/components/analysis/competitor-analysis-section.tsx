@@ -36,7 +36,7 @@ export function CompetitorAnalysisSection(props: AnalysisSectionProps & { guests
   const [raw, setCompetitorAnalysis] = useState<CompetitorAnalysis | null>(null)
   const [choice, setChoice] = useState<number | null>(null)
   const guests = props.guests ?? choice ?? ([1, 2, 3].find(n =>
-    raw?.competitors.some(c => (n === 2 && c.breakfastReference?.length) || (c.byOccupancy?.[n]?.sampleSize ?? (n === 1 ? c.sampleSize : 0)) > 0)
+    raw?.competitors.some(c => (n === 2 && (c.breakfastReference?.length || c.availabilityNotes?.length)) || (c.byOccupancy?.[n]?.sampleSize ?? (n === 1 ? c.sampleSize : 0)) > 0)
   ) ?? 1)
   const competitorAnalysis = raw?.hotelId === hotelId && raw?.startDate === competitorRange.startDate &&
     raw?.endDate === competitorRange.endDate && raw ? {
@@ -239,16 +239,28 @@ export function CompetitorAnalysisSection(props: AnalysisSectionProps & { guests
               </div>
             </CardContent>
           </Card>
-          {guests === 2 && competitorAnalysis.competitors.map(c => c.breakfastReference?.length ? (
+          {guests === 2 && competitorAnalysis.competitors.map(c => c.breakfastReference?.length || c.availabilityNotes?.length ? (
             <Card key={c.id}>
-              <CardHeader><CardTitle className="text-sm">日別料金（朝食付き・2名）{horizon && "　" + c.breakfastReference.filter(r => !r.stale).length + " / 90日"}</CardTitle></CardHeader>
+              <CardHeader><CardTitle className="text-sm">日別料金（朝食付き・2名）{horizon && "　" + (c.breakfastReference ?? []).filter(r => !r.stale).length + " / 90日"}</CardTitle></CardHeader>
               <CardContent className="space-y-2 text-sm">
-                <p>{c.name} ・ 1室1泊の税込合計</p>
+                <p>{c.name} ・ 1室1泊の表示総額</p>
                 <p className="text-xs text-muted-foreground">{c.breakfast ? "施設別の集計に表示中。" : "施設別の集計対象外。"}朝食付きは価格提案には使用しません。</p>
+                {!!c.availabilityNotes?.length && (
+                  <details className="rounded-md bg-muted p-3 text-xs">
+                    <summary className="cursor-pointer">
+                      公式で休館 {c.availabilityNotes.filter(n => n.status === "closed").length}日 ・ 公式で満室 {c.availabilityNotes.filter(n => n.status === "soldOut").length}日
+                      {horizon && " ・ 未確認 " + (90 - c.availabilityNotes.length - (c.breakfastReference ?? []).filter(r => !r.stale).length) + "日"}
+                    </summary>
+                    <p className="my-2">公式予約サイトの確認時点の状況です。他の販売先には空室がある場合があります。</p>
+                    {c.availabilityNotes.map(n => (
+                      <p className="py-1" key={n.date}>{n.date} ・ {n.status === "closed" ? "休館" : "満室"} ・ {new Date(n.observedAt).toLocaleString("ja-JP", { timeZone: "Asia/Tokyo" })} 確認（日本時間）</p>
+                    ))}
+                  </details>
+                )}
                 <div className="max-h-80 overflow-y-auto space-y-2" tabIndex={0} aria-label={c.name + " 朝食付き参考料金"}>
-                {c.breakfastReference.map(r => (
+                {c.breakfastReference?.map(r => (
                   <div key={r.date} className="flex flex-wrap items-center justify-between gap-2 border-t pt-2">
-                    <span>{r.date} ・ {r.source === "jtb-breakfast" ? "JTB" : "公式サイト（通常価格）"}</span>
+                    <span>{r.date} ・ {r.source === "jtb-breakfast" ? "JTB" : r.source === "rakuten-breakfast" ? "楽天トラベル" : "公式サイト（通常価格）"}</span>
                     <span className="text-xs text-muted-foreground">{new Date(r.observedAt).toLocaleString("ja-JP", { timeZone: "Asia/Tokyo" })} 取得（日本時間）</span>
                     <strong>{r.stale ? "期限切れ" : "¥" + r.price.toLocaleString("ja-JP")}</strong>
                   </div>

@@ -25,3 +25,13 @@ test('repeated congestion pauses only the affected origin and successful respons
   assert.equal(stop('jtb',true),false)
   assert.equal(stop('jalan',true),true)
 })
+test('OTA missing results cannot erase fresh official rates or full dates',async()=>{
+  const {keepDirect}=await import('./rate-range.mjs')
+  const now=new Date()
+  for(const source of ['official-full-breakfast','official-breakfast']){
+    const row={source,price2P:source==='official-breakfast'?10000:null,observedAt:now}
+    assert.equal(keepDirect(row,now),true)
+    assert.equal(keepDirect(row,new Date(+now+48*3600000+1)),false)
+  }
+  assert.equal(keepDirect({source:'official-breakfast',price2P:null,observedAt:now},now),false)
+})

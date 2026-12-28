@@ -25,3 +25,8 @@ describe("periodRate", () => {
     expect(periodRate({ ...hotel, breakfastReference: [obs(1, 123)] }, 2, false).medianPrice).toBe(123)
   })
 })
+it("楽天の通常朝食プランだけを参考集計に使う", () => {
+  const c = { ...hotel, breakfastReference: [obs(1, 500, false, "rakuten-breakfast")] }
+  expect(periodRate(c, 2, false).medianPrice).toBe(500)
+  expect(periodRate(c, 2, true).sampleSize).toBe(0)
+})

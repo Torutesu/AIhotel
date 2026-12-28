@@ -19,6 +19,13 @@ test('楽天の検索条件、宿、食事、税込の合計、非会員を照�
   const form=Object.entries(params).map(([k,v])=>'<input value="'+v+'" name="'+k+'">').join('')
   const page='<title>テスト＜島＞</title><form id="dh-form-squeezes">'+form+'</form><h4>スタンダード</h4><dd class="htlPlnTypTxt"><span data-locate="roomType-option-meal">食事 朝食なし 夕食なし</span><span data-locate="plan-price-detail">大人2人 ／1泊の料金 (税込)</span><span class="ndPrice">合計<strong>25,000</strong>円</span><input id="totalPrice-12345-1-x" value="25000"/>'
   assert.equal(rakutenRoom(page,target,day),25000)
+  const ref=page.replace('スタンダード','スタンダード（朝食付）').replace('朝食なし','朝食あり')
+  const read=s=>rakutenRoom(s,target,day,'breakfast')
+  assert.equal(read(ref),25000)
+  assert.equal(rakutenRoom(ref,target,day),null)
+  assert.equal(read(page),null)
+  for(const bad of ['スタンダード','夕食なし','大人2人','25000','f_no','f_nen2','税込'])assert.equal(read(ref.replace(bad,'早割')),null)
+  assert.deepEqual(sources({reference:'jtb',code:'8728005',rakuten:'178403',jtbBreakfast:true}),['jtb','rakuten'])
   for(const bad of ['スタンダード','朝食なし','夕食なし','大人2人','25000','f_no','f_nen2','税込','f_y3','テスト','25,000'])assert.equal(rakutenRoom(page.replace(bad,'会員限定'),target,day),null)
   assert.equal(rakutenRoom(page,target,'2026-12-30'),null)
 })

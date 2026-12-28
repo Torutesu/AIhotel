@@ -25,6 +25,9 @@ export function jtb(html, target, date, meal = '食事なし') {
   const prices = []
   for (const card of s.split('<h2 class="f-list-card-name">').slice(1)) {
     if (!card.includes('f-list-card-special__text">'+meal+'</span>')) continue
+    // This property lists early-bird and seasonal discounts alongside the regular plan.
+    if (meal === '朝食のみ' && target.code === '8728005' &&
+        !['スタンダード(朝食付)', '【カジュアルステイ】朝食付き'].includes(compact(card.split('</h2>')[0]))) continue
     const total = card.match(/<p class="f-list-card-price-total-text">([\s\S]*?)<p class="f-list-card-price-person-text">/)?.[1]
     const value = amount(compact(total || '').match(/^おとな2名1泊1部屋合計税込([\d,]+)円$/)?.[1])
     if (value) prices.push(value)
