@@ -29,6 +29,28 @@ export function keepDirect(row,now) {
   return age>=0 && age<=48*3600000 && (row.source==='official-full-breakfast' ||
     (row.source==='official-breakfast' && row.price2P>0))
 }
+// Latest observation per stay date, including null markers. No OTA result implies neither closure nor sell-out.
+export function coverage(dates,rows,now) {
+  const latest=new Map()
+  for(const row of rows){
+    const day=iso(row.stayDate)
+    if(!latest.has(day)||latest.get(day).observedAt<row.observedAt)latest.set(day,row)
+  }
+  const report={prices:0,closed:0,full:0,missing:[]}
+  for(const day of dates){
+    const row=latest.get(day)
+    if(!row||row.observedAt>now){report.missing.push(day);continue}
+    if(row.source==='official-closed-breakfast')report.closed++
+    else if(row.source==='official-full-breakfast'&&keepDirect(row,now))report.full++
+    else if(['official-breakfast','jtb-breakfast','rakuten-breakfast'].includes(row.source)&&
+        row.price2P>0 && now-row.observedAt<=48*3600000)report.prices++
+    else report.missing.push(day)
+  }
+  return report
+}
+export function preferDirect(row,price,at) {
+  return row?.source==='official-breakfast' && keepDirect(row,at) && row.price2P<price
+}
 export function offsets(full) {
   return Array.from({length:full?90:7},(_,i)=>i+1)
 }
@@ -102,6 +124,23 @@ async function run() {
     if(old) await tx.alert.update({where:{id:old.id},data})
     else await tx.alert.create({data:{tenantId,hotelId,title,...data}})
   }
+  async function review(tx,t,at,write) {
+    assert(t.reference==='jtb'&&standardBreakfast(t))
+    const c=await live(tx,t,'jtb')
+    assert(c && await live(tx,t,'rakuten') && c.name.normalize('NFKC').replace(/\s/g,'').includes(t.title))
+    const baseDate=todayJst(at)
+    const dates=offsets(true).map(n=>iso(addUtcDays(baseDate,n)))
+    const rows=await tx.competitorRateObservation.findMany({
+      where:{tenantId,competitorId:t.id,source:{endsWith:'-breakfast'},
+        stayDate:{gte:addUtcDays(baseDate,1),lte:addUtcDays(baseDate,90)}},
+      orderBy:{observedAt:'desc'},distinct:['stayDate'],select:{source:true,stayDate:true,observedAt:true,price2P:true}
+    })
+    const result=coverage(dates,rows,at)
+    const {prices,full,closed,missing}=result
+    if(write)await notify(tx,t,c.name,missing.length?
+      '朝食付き90日中、料金'+prices+'日、公式休館'+closed+'日、公式満室'+full+'日。未確認'+missing.length+'日（'+missing.slice(0,6).join('、')+'）。公式予約画面で再確認してください。':null)
+    return result
+  }
   async function retrieve(t,key,date) {
     const url=links(t)[key]
     const day=iso(date)
@@ -162,15 +201,18 @@ async function run() {
     assert(c.name.normalize('NFKC').replace(/\s/g,'').includes(t.title))
     const days=[...fullDays]
     // A negative OTA search is not evidence against a direct booking or an official closure.
-    const direct=new Set()
+    const direct=new Set(),closed=new Set(),directPrices=new Map()
     if(standardBreakfast(t)){
       const rows=await db.competitorRateObservation.findMany({
         where:{tenantId,competitorId:t.id,stayDate:{gte:today,lte:addUtcDays(today,90)},source:{endsWith:'-breakfast'}},
         orderBy:{observedAt:'desc'},distinct:['stayDate'],select:{source:true,stayDate:true,observedAt:true,price2P:true}
       })
       for(const row of rows){
-        if(row.source==='official-closed-breakfast')direct.add(iso(row.stayDate))
-        else if(t.reference && keepDirect(row,now))direct.add(iso(row.stayDate))
+        if(row.source==='official-closed-breakfast')closed.add(iso(row.stayDate))
+        else if(t.reference && keepDirect(row,now)){
+          direct.add(iso(row.stayDate))
+          if(row.source==='official-breakfast')directPrices.set(iso(row.stayDate),row)
+        }
       }
     }
     const verified=new Set()
@@ -184,14 +226,21 @@ async function run() {
       days.splice(0,days.length,...remaining)
     }
     const runs=new Map(), missing=[], problems=new Set()
-    let saved=0
+    let saved=0,skipped=0
     const finish=async(fatal=false)=>{
-      const msg=c.name+'：'+days.length+'日中'+saved+'日取得。'+(missing.length?'未取得 '+missing.slice(0,6).join('、')+'。':'')+[...problems].join('、')
+      const msg=c.name+'：'+days.length+'日中'+saved+'日取得。'+(skipped?'公式休館'+skipped+'日。':'')+(missing.length?'未取得 '+missing.slice(0,6).join('、')+'。':'')+[...problems].join('、')
       await db.$transaction(async tx=>{
         for(const [key,r] of runs){
-          const bad=fatal||r.count===0||r.blocked
+          const covered=t.reference&&standardBreakfast(t)&&!missing.length&&!problems.size
+          const bad=fatal||(!covered&&r.count===0)||r.blocked
           await tx.competitorFetchRun.update({where:{id:r.id},data:{finishedAt:new Date(),status:bad?'failed':'succeeded',
             errorMessage:r.blocked?'BLOCKED: '+c.name:bad||missing.length?msg:null}})
+        }
+        if(standardBreakfast(t)&&t.reference&&!repair&&!fatal){
+          if(!await tx.competitor.findFirst({where:{...scope,id:t.id}}))return
+          if(problems.size||[...runs.values()].some(r=>r.blocked))await notify(tx,t,c.name,msg)
+          else await review(tx,t,new Date(),true)
+          return
         }
         if((fatal||missing.length||fullDays.length===90) && await tx.competitor.findFirst({where:{...scope,id:t.id}}))await notify(tx,t,c.name,fatal||missing.length||[...runs.values()].some(r=>r.blocked)?msg:null)
       })
@@ -199,6 +248,7 @@ async function run() {
     try {
       for(const n of days){
         const date=addUtcDays(today,n)
+        if(closed.has(iso(date))){skipped++;continue}
         let found=false
         for(const key of order){
           if(paused.has(key)||!await live(db,t,key)) {problems.add(key+' 休止・設定確認');continue}
@@ -228,6 +278,12 @@ async function run() {
           })
           if(!price)continue
           const observedAt=new Date(), competitorId=t.id
+          const directPrice=directPrices.get(iso(date))
+          // Keep the cheaper direct offer for its original lifetime. Never extend its observation time.
+          if(preferDirect(directPrice,price,observedAt)){
+            found=true
+            break
+          }
           await db.$transaction(async tx=>{
             assert(await live(tx,t,key))
             const reference=!!t.reference
@@ -263,6 +319,14 @@ async function run() {
     } catch(e){problems.add('処理中断');await finish(true);throw e}
   }
   try{
+    if(process.argv.includes('--review-only')){
+      const selected=schedule(targets,true).filter(t=>standardBreakfast(t)&&t.reference==='jtb')
+      assert.equal(selected.length,1)
+      const result=await db.$transaction(tx=>review(tx,selected[0],new Date(),process.argv.includes('--apply-alert')),
+        {isolationLevel:'Serializable'})
+      console.log(JSON.stringify(result))
+      return
+    }
     for(const k of Object.keys(queues))if(await isCoolingDown(k))paused.add(k)
     const selected=process.argv.includes('--additional-only')?targets.filter(t=>t.rakuten):targets
     const tasks=process.argv.includes('--rooms-only')?selected:schedule(selected,process.argv.includes('--reference-only'))

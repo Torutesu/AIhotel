@@ -35,3 +35,25 @@ test('OTA missing results cannot erase fresh official rates or full dates',async
   }
   assert.equal(keepDirect({source:'official-breakfast',price2P:null,observedAt:now},now),false)
 })
+test('90-day review distinguishes closures, time-limited sell-outs, prices and unresolved dates',async()=>{
+  const {coverage}=await import('./rate-range.mjs')
+  const now=new Date('2027-01-01T00:00Z')
+  const days=offsets(true).map(n=>new Date(+now+n*86400000).toISOString().slice(0,10))
+  const rows=days.map((day,i)=>({stayDate:new Date(day),observedAt:now,
+    source:i<14?'official-closed-breakfast':i<17?'official-full-breakfast':'jtb-breakfast',price2P:i<17?null:35000}))
+  const at=new Date(+now+48*3600000)
+  assert.deepEqual(coverage(days,rows,at),{prices:73,closed:14,full:3,missing:[]})
+  assert.deepEqual(coverage(days,rows,new Date(+at+1)).missing,days.slice(14))
+  const reopened={...rows[14],observedAt:at,source:'rakuten-breakfast',price2P:42000}
+  const missing={...rows[18],observedAt:at,price2P:null}
+  assert.deepEqual(coverage(days,[reopened,...rows,missing],at),{prices:73,closed:14,full:2,missing:[days[18]]})
+  assert.deepEqual(coverage(days,[],now).missing,days)
+})
+test('a higher OTA rate cannot displace a cheaper unexpired direct offer',async()=>{
+  const {preferDirect}=await import('./rate-range.mjs')
+  const observedAt=new Date(),row={source:'official-breakfast',observedAt,price2P:66000}
+  assert.equal(preferDirect(row,85800,observedAt),true)
+  assert.equal(preferDirect(row,60000,observedAt),false)
+  assert.equal(preferDirect(row,85800,new Date(+observedAt+48*3600000+1)),false)
+  assert.equal(preferDirect(undefined,85800,observedAt),false)
+})
