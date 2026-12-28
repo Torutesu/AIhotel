@@ -13,7 +13,9 @@ export function rakutenUrl(id,date){
   const {f_no,...q}=conditions(id,date)
   return 'https://hotel.travel.rakuten.co.jp/hotelinfo/plan/'+f_no+'?'+new URLSearchParams(q)
 }
-export function rakutenRoom(html,t,date){
+export function rakutenRoom(html,t,date,mealType="room"){
+  assert(mealType==="room"||mealType==="breakfast")
+  const withBreakfast=mealType==="breakfast"
   const s=clean(html), title=compact(s.match(/<title[^>]*>([^<]*)<\/title>/i)?.[1]||'')
   if(title.split('<')[0].split('宿泊プラン一覧')[0]!==t.title)return null
   const form=s.match(/<form id="dh-form-squeezes"[^>]*>([\s\S]*?)<\/form>/)?.[1]??''
@@ -23,11 +25,11 @@ export function rakutenRoom(html,t,date){
   const prices=[]
   for(const plan of s.split('<h4>').slice(1)){
     const name=compact(plan.split('</h4>')[0])
-    if(!name||excluded.test(name))continue
+    if(withBreakfast ? name!=="スタンダード(朝食付)" : !name||excluded.test(name))continue
     for(const room of plan.split('<dd class="htlPlnTypTxt"').slice(1)){
       const meal=room.match(/data-locate="roomType-option-meal">([\s\S]*?)<\/span>/)?.[1]
       const label=room.match(/data-locate="plan-price-detail">([\s\S]*?)<\/span>/)?.[1]
-      if(compact(meal??'')!=='食事朝食なし夕食なし'||compact(label??'')!=='大人2人/1泊の料金(税込)')continue
+      if(compact(meal??'')!==(withBreakfast?'食事朝食あり夕食なし':'食事朝食なし夕食なし')||compact(label??'')!=='大人2人/1泊の料金(税込)')continue
       const sum=room.match(/class="ndPrice">合計<strong>([\d,]+)<\/strong>円<\/span>/)?.[1]
       const price=Number(sum?.replaceAll(',',''))
       const check=room.match(/id="totalPrice-(\d+)-[^"]+" value="(\d+)"/)

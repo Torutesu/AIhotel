@@ -81,7 +81,7 @@ export async function getCompetitorAnalysisService(
     where: { hotelId, isActive: true },
     include: {
       observations: {
-        where: { source: { in: ['official-breakfast', 'jtb-breakfast'] }, stayDate: { gte: startDate, lte: endDate } },
+        where: { source: { in: ['official-breakfast', 'jtb-breakfast', 'rakuten-breakfast', 'official-closed-breakfast', 'official-full-breakfast'] }, stayDate: { gte: startDate, lte: endDate } },
         orderBy: { observedAt: 'desc' },
         distinct: ['stayDate'],
         select: { stayDate: true, price2P: true, observedAt: true, source: true },
@@ -114,7 +114,16 @@ export async function getCompetitorAnalysisService(
         lastObservedAt: last?.toISOString() ?? null,
         unverified: c.priceData.filter(p => rateStatus(p) === 'unverified').length,
         stale: c.priceData.filter(p => rateStatus(p) === 'stale').length,
-        breakfastReference: (c.observations ?? []).flatMap(o => o.price2P && o.price2P > 0 ? [{
+        availabilityNotes: (c.observations ?? []).flatMap(o => {
+          const closed = o.source === 'official-closed-breakfast'
+          if (!closed && (o.source !== 'official-full-breakfast' ||
+              rateStatus({ date: o.stayDate, observedAt: o.observedAt }) !== 'ok')) return []
+          if (current.some(p => p.date.getTime() === o.stayDate.getTime() && p.price2P &&
+              (p.observedAt ?? p.updatedAt) >= o.observedAt)) return []
+          return [{ date: o.stayDate.toISOString().slice(0, 10), status: closed ? 'closed' : 'soldOut',
+            observedAt: o.observedAt.toISOString() }]
+        }).sort((a, b) => a.date.localeCompare(b.date)),
+        breakfastReference: (c.observations ?? []).flatMap(o => ['official-breakfast', 'jtb-breakfast', 'rakuten-breakfast'].includes(o.source) && o.price2P && o.price2P > 0 ? [{
           source: o.source, date: o.stayDate.toISOString().slice(0, 10), price: o.price2P, stale: rateStatus({ date: o.stayDate, observedAt: o.observedAt }) !== 'ok', observedAt: o.observedAt.toISOString(),
         }] : []).sort((a, b) => a.date.localeCompare(b.date)),
       }

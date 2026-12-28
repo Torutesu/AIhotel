@@ -11,6 +11,10 @@ test('JTB: dated two-adult total only, no meal or price ranges',()=>{
   const read = input => jtb(page+input,target,date)
   assert.equal(jtb(page+card,target,date,"朝食のみ"),null)
   assert.equal(jtb(page+card.replace("食事なし","朝食のみ"),target,date,"朝食のみ"),35000)
+  const standard = name => jtb(page.replace('1234567','8728005')+card.replace('宿泊',name).replace('食事なし','朝食のみ'),
+    {...target,code:'8728005'},date,'朝食のみ')
+  for (const name of ['スタンダード（朝食付）','【カジュアルステイ】朝食付き'])assert.equal(standard(name),35000)
+  for (const name of ['【早期14★カジュアルステイ】朝食付き','【40％OFF】早割60日前優待（朝食付）','スタンダード（朝食付）会員限定'])assert.equal(standard(name),null)
   assert.equal(read(card+card.replace('35,','30,')),30000)
   for (const bad of [card.replace('2名','1名'),card.replace('食事なし','朝食付'),card.replace('円','円〜')]) assert.equal(read(bad),null)
   assert.equal(jtb(page+card,target,'2026-12-21'),null)

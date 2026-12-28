@@ -729,6 +729,7 @@ export interface CompetitorAnalysis {
     lastObservedAt?: string | null
     stale?: number
     unverified?: number
+    availabilityNotes?: { date: string; status: "closed" | "soldOut"; observedAt: string }[]
     breakfastReference?: { source?: string; stale?: boolean; date: string; price: number; observedAt: string }[]
     byOccupancy?: Partial<Record<number, {
       sampleSize: number
