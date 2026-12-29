@@ -22,6 +22,7 @@ function standardBreakfast(t) {
 export function sources(t) {
   if(t.reference==='jtb' && standardBreakfast(t))return t.number===331004?['jtb','rakuten','jalan']:['jtb','rakuten']
   if(t.reference)return t.reference==='official' && t.jtbFallback ? ['official','jtb'] : [t.reference]
+  if(t.first==='jtb' && t.rakuten && !t.official)return ['jtb','rakuten','jalan']
   return [...(t.official?['official']:[]),...(t.rakuten?['rakuten']:[]),...(t.first==='jtb'?['jtb','jalan']:['jalan','jtb'])]
 }
 export function keepDirect(row,now) {
@@ -53,6 +54,20 @@ export function preferDirect(row,price,at) {
 }
 export function offsets(full) {
   return Array.from({length:full?90:7},(_,i)=>i+1)
+}
+// Keep the weekly window and bound extra traffic if a whole provider is unavailable.
+export function refreshDays(calendar,missing,onlyGaps=false) {
+  const gaps=new Set(missing)
+  const candidates=calendar.flatMap((day,i)=>gaps.has(day)?[i+1]:[])
+  if(onlyGaps)return candidates
+  return [...offsets(false),...candidates.filter(n=>n>7).slice(0,6)]
+}
+export function jtbNoRoom(html,t,day) {
+  const page=html.split('<script id="__NEXT_DATA__"')[0]
+  return page.includes('/htl/'+t.code+'/') && page.includes('value="'+day.replaceAll('-','/')+' - 1泊"') &&
+    page.includes('roomassign=m2') && page.includes('checkindate='+day.replaceAll('-','')) &&
+    page.includes('食事なし<span class="f-list-narrowdown-field__num">0</span>') &&
+    !page.includes('f-list-card-special__text">食事なし</span>')
 }
 export function links(t) {
   assert(t.id && t.title && /^\d{7}$/.test(t.code) && Number.isSafeInteger(t.number))
@@ -97,7 +112,9 @@ async function run() {
   const {jalanPlanUrl,parseJalanPlans}=await lib(base+'crawler/sites/jalan')
   const {isCoolingDown}=await lib(base+'fetchService')
   const now=new Date(), today=todayJst(now)
-  const repair=process.argv.includes('--repair')
+  const gapsOnly=process.argv.includes('--gaps-only')
+  const repair=process.argv.includes('--repair') || gapsOnly
+  const {rateStatus}=await lib(base+'freshness')
   const fullDays=offsets(repair || process.argv.includes('--full') || (now.getUTCHours()+9)%24===3)
   const scope={tenantId,hotelId,isActive:true,hotel:{tenantId,isActive:true,tenant:{isActive:true}}}
   const officialRates=new Map()
@@ -116,7 +133,7 @@ async function run() {
     const where={tenantId,hotelId,title,ruleKey:null,status:{in:['OPEN','ACKNOWLEDGED']}}
     const old=await tx.alert.findFirst({where})
     if(!issue) {
-      if(repair)return
+      if(repair && !gapsOnly)return
       if(old) await tx.alert.update({where:{id:old.id},data:{status:'RESOLVED',resolvedAt:new Date()}})
       return
     }
@@ -188,6 +205,7 @@ async function run() {
         const ref=jtb(html,t,day,'朝食のみ')
         if(ref)breakfastPrices.push(ref)
       }
+      if(!t.jtbBreakfast && !t.jtbFallback && !n && jtbNoRoom(html,t,day))break
       if(!html.includes('&amp;page='+(p+1)+'"'))break
     }
     const rates={room:prices.length?Math.min(...prices):null,breakfast:breakfastPrices.length?Math.min(...breakfastPrices):null}
@@ -216,7 +234,28 @@ async function run() {
       }
     }
     const verified=new Set()
-    if(repair){
+    // Only retry the configured comparison basis. A breakfast-only hotel would
+    // otherwise appear to be missing every single room-only price.
+    const primary=t.reference || !(t.jtbBreakfast||t.official)
+    if(gapsOnly && !primary)return
+    if(primary && (gapsOnly || fullDays.length===7)){
+      const calendar=offsets(true).map(n=>iso(addUtcDays(today,n)))
+      const range={gte:addUtcDays(today,1),lte:addUtcDays(today,90)}
+      const where={tenantId,competitorId:t.id}
+      let missing
+      if(t.reference){
+        const rows=await db.competitorRateObservation.findMany({where:{...where,stayDate:range,source:{endsWith:'-breakfast'}},
+          orderBy:{observedAt:'desc'},distinct:['stayDate'],select:{stayDate:true,source:true,price2P:true,observedAt:true}})
+        missing=coverage(calendar,rows,now).missing
+      }else{
+        const rows=await db.competitorPriceData.findMany({where:{...where,date:range}})
+        const known=new Set(rows.filter(p=>rateStatus(p,now)==='soldOut' ||
+          (p.price2P>0 && rateStatus(p,now)==='ok')).map(p=>iso(p.date)))
+        missing=calendar.filter(day=>!known.has(day))
+      }
+      days.splice(0,days.length,...refreshDays(calendar,missing,gapsOnly))
+      if(!days.length)return
+    }else if(repair){
       const where={tenantId,competitorId:t.id,observedAt:{gte:new Date(now.getTime()-24*3600000)}}
       const confirmed=t.reference
         ? (await db.competitorRateObservation.findMany({where:{...where,source:{in:order.map(key=>key+'-breakfast')}},orderBy:{observedAt:'desc'},distinct:['stayDate'],select:{stayDate:true,price2P:true}})).filter(r=>r.price2P>0).map(r=>iso(r.stayDate))
@@ -236,7 +275,7 @@ async function run() {
           await tx.competitorFetchRun.update({where:{id:r.id},data:{finishedAt:new Date(),status:bad?'failed':'succeeded',
             errorMessage:r.blocked?'BLOCKED: '+c.name:bad||missing.length?msg:null}})
         }
-        if(standardBreakfast(t)&&t.reference&&!repair&&!fatal){
+        if(standardBreakfast(t)&&t.reference&&(!repair||gapsOnly)&&!fatal){
           if(!await tx.competitor.findFirst({where:{...scope,id:t.id}}))return
           if(problems.size||[...runs.values()].some(r=>r.blocked))await notify(tx,t,c.name,msg)
           else await review(tx,t,new Date(),true)
@@ -310,7 +349,7 @@ async function run() {
             const r=runs.get(refKey)
             if(order.every(key=>verified.has(key+'|'+iso(date))) && r && await live(db,t,refKey))await db.competitorRateObservation.create({data:{tenantId,competitorId:t.id,stayDate:date,
               source:refKey+'-breakfast',observedAt:new Date(),runId:r.id,price2P:null}})
-          }else await db.competitorPriceData.updateMany({where:{tenantId,competitorId:t.id,date,competitor:scope,
+          }else if(!gapsOnly)await db.competitorPriceData.updateMany({where:{tenantId,competitorId:t.id,date,competitor:scope,
             price1P:null,price3P:null,observedAt:{lte:now},dataSource:{in:['jalan','jtb','jalan+jtb','rakuten','official']}},data:{reliability:'low'}})
           if(missing.length===1)await notify(db,t,c.name,'取得中：'+iso(date)+' の条件一致を確認できません。'+[...problems].join('、'))
         }
