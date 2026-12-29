@@ -17,7 +17,8 @@ export function rakutenRoom(html,t,date,mealType="room"){
   assert(mealType==="room"||mealType==="breakfast")
   const withBreakfast=mealType==="breakfast"
   const s=clean(html), title=compact(s.match(/<title[^>]*>([^<]*)<\/title>/i)?.[1]||'')
-  if(title.split('<')[0].split('宿泊プラン一覧')[0]!==t.title)return null
+  const expected=t.rakuten==='1973' && t.code==='8724004' ? t.title+'byIHG' : t.title
+  if(title.split('<')[0].split('宿泊プラン一覧')[0]!==expected)return null
   const form=s.match(/<form id="dh-form-squeezes"[^>]*>([\s\S]*?)<\/form>/)?.[1]??''
   const fields=new Map([...form.matchAll(/value="(\d+)" name="(f_\w+)"/g)].map(m=>[m[2],Number(m[1])]))
   for(const [k,v] of Object.entries(conditions(t.rakuten,date)))if(fields.get(k)!==Number(v))return null

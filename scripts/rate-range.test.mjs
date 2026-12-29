@@ -65,3 +65,20 @@ test('only the configured Risonare breakfast chain uses Jalan as a third provide
   const now=new Date(),day='2027-01-07'
   assert.equal(coverage([day],[{stayDate:new Date(day),observedAt:now,source:'jalan-breakfast',price2P:50000}],now).prices,1)
 })
+test('retry uncovered dates only, bounded during the 7-day refresh',async()=>{
+  const {refreshDays,sources}=await import('./rate-range.mjs')
+  const dates=offsets(true).map(String)
+  assert.deepEqual(refreshDays(dates,['1','90','90','91']),[1,2,3,4,5,6,7,90])
+  assert.deepEqual(refreshDays(dates,dates),dates.slice(0,13).map(Number))
+  assert.deepEqual(refreshDays(dates,['1','90'],true),[1,90])
+  assert.deepEqual(refreshDays(dates,[],true),[])
+  assert.deepEqual(sources({first:'jtb',rakuten:'1973'}),['jtb','rakuten','jalan'])
+})
+test('explicit JTB zero meal count can skip pagination but does not mean sold out',async()=>{
+  const {jtbNoRoom}=await import('./rate-range.mjs')
+  const s='/htl/1234567/ value="2027/01/01 - 1泊" roomassign=m2 checkindate=20270101 食事なし<span class="f-list-narrowdown-field__num">0</span>'
+  const check=html=>jtbNoRoom(html,{code:'1234567'},'2027-01-01')
+  assert.equal(check(s),true)
+  for(const token of ['1234567','m2','20270101','>0<'])assert.equal(check(s.replace(token,'x')),false)
+  assert.equal(check(s+'f-list-card-special__text">食事なし</span>'),false)
+})

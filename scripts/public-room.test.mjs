@@ -19,6 +19,11 @@ test('楽天の検索条件、宿、食事、税込の合計、非会員を照�
   const form=Object.entries(params).map(([k,v])=>'<input value="'+v+'" name="'+k+'">').join('')
   const page='<title>テスト＜島＞</title><form id="dh-form-squeezes">'+form+'</form><h4>スタンダード</h4><dd class="htlPlnTypTxt"><span data-locate="roomType-option-meal">食事 朝食なし 夕食なし</span><span data-locate="plan-price-detail">大人2人 ／1泊の料金 (税込)</span><span class="ndPrice">合計<strong>25,000</strong>円</span><input id="totalPrice-12345-1-x" value="25000"/>'
   assert.equal(rakutenRoom(page,target,day),25000)
+  const ana={...target,code:'8724004',rakuten:'1973'}
+  const branded=page.replaceAll('12345','1973').replace('テスト','テスト ｂｙ ＩＨＧ')
+  assert.equal(rakutenRoom(branded,ana,day),25000)
+  assert.equal(rakutenRoom(branded,{...ana,code:'0000001'},day),null)
+  assert.equal(rakutenRoom(branded.replace('スタンダード','限定プラン（朝食付）'),ana,day),null)
   const ref=page.replace('スタンダード','スタンダード（朝食付）').replace('朝食なし','朝食あり')
   const read=s=>rakutenRoom(s,target,day,'breakfast')
   assert.equal(read(ref),25000)
