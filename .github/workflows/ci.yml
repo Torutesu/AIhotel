@@ -148,6 +148,8 @@ jobs:
           --health-timeout 5s
           --health-retries 10
     env:
+      # All browser contexts share one loopback IP. Only for the isolated E2E job.
+      RATE_LIMIT_MAX_REQUESTS: '6000'
       DATABASE_URL: postgresql://postgres:password@localhost:5432/hotel_revenue_e2e?schema=public
       JWT_SECRET: ci-only-jwt-secret-value-not-used-in-production-0000
       FRONTEND_URL: http://localhost:3000
