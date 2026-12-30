@@ -31,7 +31,8 @@ export async function getForecastReadinessService(hotelId: string) {
   if (!hotel) throw new NotFoundError('ホテル')
   const today = todayJst()
   const [historyDays, model, lastYearCurveDays, weather, agentRun, agentEnabledRuns, freshCompetitors, competitors] = await Promise.all([
-    prisma.dailyData.count({ where: { hotelId, date: { gte: addUtcDays(today, -400), lt: today }, occupancy: { not: null } } }),
+    // ruleBasedForecaster uses soldRooms even when the PMS has not supplied an OCC denominator.
+    prisma.dailyData.count({ where: { hotelId, date: { gte: addUtcDays(today, -400), lt: today }, soldRooms: { not: null } } }),
     loadDayTypeModel(hotelId, today),
     prisma.bookingCurveData.groupBy({
       by: ['stayDate'],
@@ -143,7 +144,7 @@ export async function getForecastReadinessService(hotelId: string) {
         ? '実績がまだ少ないため、ホテルタイプの典型と今の予約から予測しています。予測は参考値です'
         : mode === 'learning'
           ? '実績がたまりつつあります。季節をひと回りするまでは、一部の機能が限られた材料で動いています'
-          : '必要な材料がそろっています',
+          : '販売室数と予約の入り方を使って需要を予測しています',
     historyDays,
     openedOn: hotel.openedOn?.toISOString().slice(0, 10) ?? null,
     capabilities,
