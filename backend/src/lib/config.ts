@@ -248,6 +248,7 @@ const envSchema = z.object({
         tenantId: z.string().min(1), hotelId: z.string().min(1),
         reservationFormat: z.enum(['FULL', 'DGAP_V12']).optional(),
         channelMode: z.literal('TAP_V14').optional(),
+        channelUsage: z.record(z.string(), z.enum(['COMP','HOUSE_USE'])).optional(),
         channelSegments: z.record(z.string(), z.enum(['INDIVIDUAL','GROUP'])).optional(),
         channelCodes: z.array(channelCodeSchema).optional(),
         reservationWatchFrom: z.string().datetime({ offset: true }).optional(),

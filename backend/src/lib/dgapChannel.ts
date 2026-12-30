@@ -10,11 +10,13 @@ export function validChannelMaster(plan: {
   channelMode?: 'TAP_V14'
   reservationFormat?: string
   channelCodes?: string[]
+  channelUsage?: Record<string, string>
   channelSegments?: Record<string, string>
 }) {
   const codes = plan.channelCodes ?? []
-  if (!plan.channelMode) return !plan.channelSegments && codes.every(code => legacy.test(code))
+  if (!plan.channelMode) return !plan.channelUsage && !plan.channelSegments && codes.every(code => legacy.test(code))
   const paths = new Set(codes)
+  if (plan.channelUsage && Object.keys(plan.channelUsage).some(code => code.includes('/') || !paths.has(code))) return false
   if (plan.channelSegments) {
     const roots = codes.filter(code => !code.includes('/'))
     if (roots.length !== Object.keys(plan.channelSegments).length ||

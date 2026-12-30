@@ -2,7 +2,7 @@ import { prisma } from '../lib/prisma.js'
 import { createHash } from 'node:crypto'
 import type { Prisma, ReservationCapture, ReservationSegment } from '@prisma/client'
 import type { DgapNight, ImportReservationsInput } from '../lib/validators.js'
-import { config } from '../lib/config.js'
+import { dgapPlan } from './dgapPolicy.js'
 import { ApiError, ConflictError } from '../middlewares/errorHandler.js'
 import { importReservationsService } from './otbImportService.js'
 
@@ -12,7 +12,7 @@ const key = (code: string, stay: string) =>
   'dgap:' + createHash('sha256').update(JSON.stringify([code, stay])).digest('hex')
 
 export function nightlyRoutes(tenantId: string, hotelId: string) {
-  return config.DGAP_SETTINGS.find(s => s.tenantId === tenantId && s.hotelId === hotelId)?.nightlyRoutes
+  return dgapPlan(tenantId, hotelId)?.nightlyRoutes
 }
 
 function amounts(r: DgapNight, sign = 1) {
@@ -51,7 +51,7 @@ export function postings(r: DgapNight, segment: ReservationSegment | null, old?:
 export async function applyDgapNights(tx: Prisma.TransactionClient, capture: ReservationCapture, rows: DgapNight[]) {
   const { tenantId, hotelId, runId, capturedAt } = capture
   const scope = { tenantId, hotelId }
-  const routes = nightlyRoutes(tenantId, hotelId)
+  const { nightlyRoutes: routes, channelUsage } = dgapPlan(tenantId, hotelId) ?? {}
   if (!routes) throw new ConflictError('施設のDGAP日別連携が未設定です')
   const day = iso(new Date(+capturedAt + 9 * 3600000))
   const stayFrom = iso(capture.stayFrom), stayTo = iso(capture.stayTo)
@@ -129,6 +129,7 @@ export async function applyDgapNights(tx: Prisma.TransactionClient, capture: Res
       const projection: Projection = r.operation === 'CANCEL' && !intermediate && prior ? { ...prior } : {
         reservationCode, bookedDate: prior?.bookedDate ?? r.bookedDate ?? r.recordedOn, checkInDate: r.stayDate,
         nights: 1, rooms: balance.rooms, guests: balance.guests, revenue: balance.roomRevenueNet,
+        usage: balance.channelCode ? channelUsage?.[balance.channelCode.split('/')[0]] ?? 'SALE' : 'SALE',
         roomTypeCode: balance.roomTypeCode, channel: balance.channelCode ?? null, groupType: balance.groupType ?? null,
         cancelledDate: null, ...(segment ? { segment } : {}),
       }
