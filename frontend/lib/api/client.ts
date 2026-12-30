@@ -381,6 +381,9 @@ export async function performRefresh(refreshToken: string): Promise<RefreshResul
     return { outcome: "retryable", status: res.status, message: `認証の更新応答を読み取れませんでした (${res.status})` }
   }
 
+  // A delayed response must never resurrect a logged-out session or replace a new login.
+  if (getRefreshToken() === null) return { outcome: "expired" }
+  if (hasRotatedRefreshToken(refreshToken)) return { outcome: "refreshed" }
   if (res.ok) {
     if (body.success && body.data?.tokens) {
       storeTokens(body.data.tokens.accessToken, body.data.tokens.refreshToken)
@@ -390,9 +393,6 @@ export async function performRefresh(refreshToken: string): Promise<RefreshResul
     return { outcome: "retryable", status: res.status, message: "認証の更新応答を読み取れませんでした" }
   }
 
-  // 別タブが先に回転させていたなら、拒否されたのはこのタブの古いトークンだけ。
-  // 新しいトークンまで消すと全タブがログアウトするため、そのまま再試行させる
-  if (hasRotatedRefreshToken(refreshToken)) return { outcome: "refreshed" }
 
   // 401 だけをトークン失効として扱う。403（IP制限など）・429・5xx・応答不良で消すと、
   // 一時的な利用条件や障害のたびに全タブがログアウトする
@@ -431,6 +431,7 @@ export async function tryRefresh(): Promise<RefreshResult> {
     refreshInFlight = withRefreshLock(async () => {
       // 別タブのリフレッシュ完了を待って取れたロックなら、保存済みの新しいトークンで再試行できる
       if (hasRotatedRefreshToken(refreshToken)) return { outcome: "refreshed" as const }
+      if (!getRefreshToken()) return { outcome: "expired" as const }
       return performRefresh(refreshToken)
     }).finally(() => {
       refreshInFlight = null

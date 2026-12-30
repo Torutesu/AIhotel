@@ -87,6 +87,22 @@ describe("アクセストークンのリフレッシュ（single-flight — F-2�
     clearTokens()
   })
 
+  it.each(["logout", "login"])("古い更新成功が別タブの%sを上書きしない", async action => {
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url.includes("/auth/refresh")) {
+        if (action === "logout") clearTokens()
+        else storeTokens("second-access", "second-refresh")
+        return ok({ tokens: TOKENS })
+      }
+      return (init?.headers as Record<string, string>).Authorization === "Bearer second-access"
+        ? ok([]) : fail(401)
+    })
+    if (action === "logout") await expect(api.hotels()).rejects.toMatchObject({ status: 401 })
+    else await expect(api.hotels()).resolves.toEqual([])
+    expect(getAccessToken()).toBe(action === "logout" ? null : "second-access")
+    expect(getRefreshToken()).toBe(action === "logout" ? null : "second-refresh")
+  })
+
   it("並列の 401 でもリフレッシュは1回しか実行しない", async () => {
     const refreshCalls: string[] = []
     let refreshResolve: (() => void) | null = null

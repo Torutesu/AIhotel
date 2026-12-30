@@ -82,3 +82,17 @@ test('explicit JTB zero meal count can skip pagination but does not mean sold ou
   for(const token of ['1234567','m2','20270101','>0<'])assert.equal(check(s.replace(token,'x')),false)
   assert.equal(check(s+'f-list-card-special__text">食事なし</span>'),false)
 })
+test('separate breakfast coverage from room-only gaps and closures',async()=>{
+  const {coverageNotice}=await import('./rate-range.mjs')
+  const s=coverageNotice('テスト',{prices:68,closed:14,full:0,missing:offsets(true).slice(0,8)})
+  assert.match(s,/素泊まりの比較料金は未確認/)
+  assert.match(s,/90日中68日、公式休館14日、公式満室0日/)
+  assert.match(s,/朝食付き未確認8日/)
+  assert.doesNotMatch(coverageNotice('テスト',{prices:90,closed:0,full:0,missing:[]}),/朝食付き未確認/)
+})
+
+test('daily and missing-only runs reconcile the entire period, partial diagnostics do not',async()=>{
+  const {useCoverageSummary}=await import('./rate-range.mjs')
+  for(const args of [[],['--full'],['--gaps-only']])assert.equal(useCoverageSummary(args),true)
+  for(const flag of ['--repair','--rooms-only','--reference-only'])assert.equal(useCoverageSummary([flag]),false)
+})

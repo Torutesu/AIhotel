@@ -99,6 +99,17 @@ export function serial() {
 const iso=d=>d.toISOString().slice(0,10)
 const compact=d=>iso(d).replaceAll('-','')
 
+// Keep the room-only search, but show the reference separately when it is the only available basis.
+export function coverageNotice(name,result) {
+  const {prices,closed,full,missing}=result
+  return name+'：素泊まりの比較料金は未確認です。朝食付き参考料金は90日中'+prices+'日、公式休館'+closed+'日、公式満室'+full+'日。'+
+    (missing.length?'朝食付き未確認'+missing.length+'日（'+missing.slice(0,6).join('、')+'）。':'')+
+    '朝食付きは推奨料金の計算には使いません。'
+}
+export function useCoverageSummary(args) {
+  return !args.includes('--rooms-only') && !args.includes('--reference-only') &&
+    (!args.includes('--repair') || args.includes('--gaps-only'))
+}
 async function run() {
   const {hotelId,tenantId,targets}=JSON.parse(readFileSync(process.argv[2],'utf8'))
   assert(hotelId && tenantId && targets.length && targets.length<=5 && new Set(targets.map(t=>t.id)).size===targets.length)
@@ -114,6 +125,7 @@ async function run() {
   const now=new Date(), today=todayJst(now)
   const gapsOnly=process.argv.includes('--gaps-only')
   const repair=process.argv.includes('--repair') || gapsOnly
+  const summarize=useCoverageSummary(process.argv)
   const {rateStatus}=await lib(base+'freshness')
   const fullDays=offsets(repair || process.argv.includes('--full') || (now.getUTCHours()+9)%24===3)
   const scope={tenantId,hotelId,isActive:true,hotel:{tenantId,isActive:true,tenant:{isActive:true}}}
@@ -140,6 +152,28 @@ async function run() {
     const data={message:issue,detectedAt:new Date(),linkTab:'analysis',severity:'YELLOW',level:4}
     if(old) await tx.alert.update({where:{id:old.id},data})
     else await tx.alert.create({data:{tenantId,hotelId,title,...data}})
+  }
+  async function reconcile(tx,t,write) {
+    const c=await live(tx,t,'jtb')
+    assert(c && c.name.normalize('NFKC').replace(/\s/g,'').includes(t.title))
+    const at=new Date(),base=todayJst(at),dates=offsets(true).map(n=>iso(addUtcDays(base,n)))
+    const where={tenantId,competitorId:t.id}
+    const range={gte:addUtcDays(base,1),lte:addUtcDays(base,90)}
+    const rates=await tx.competitorPriceData.findMany({where:{...where,date:range}})
+    const valid=new Set(rates.filter(r=>rateStatus(r,at)==='soldOut'||(rateStatus(r,at)==='ok'&&r.price2P>0)).map(r=>iso(r.date)))
+    const gaps=dates.filter(d=>!valid.has(d))
+    const ref=t.jtbBreakfast||t.official
+    const rows=ref?await tx.competitorRateObservation.findMany({where:{...where,stayDate:range,source:{endsWith:'-breakfast'}},
+      orderBy:{observedAt:'desc'},distinct:['stayDate'],select:{stayDate:true,observedAt:true,source:true,price2P:true}}):[]
+    const result=coverage(dates,rows,at)
+    if(write){
+      const notice=ref&&!valid.size?coverageNotice(c.name,result):gaps.length?
+        c.name+'：素泊まり90日中'+valid.size+'日確認。未確認'+gaps.length+'日（'+gaps.slice(0,6).join('、')+'）。条件に合う料金がない日も含みます。':null
+      await notify(tx,t,c.name,notice)
+      if(ref)await notify(tx,{...t,reference:'summary'},c.name,valid.size&&result.missing.length?
+        c.name+'：朝食付き未確認'+result.missing.length+'日（'+result.missing.slice(0,6).join('、')+'）。':null)
+    }
+    return {name:c.name,confirmed:valid.size,missing:gaps.length,reference:ref?result:null}
   }
   async function review(tx,t,at,write) {
     assert(t.reference==='jtb'&&standardBreakfast(t))
@@ -275,6 +309,7 @@ async function run() {
           await tx.competitorFetchRun.update({where:{id:r.id},data:{finishedAt:new Date(),status:bad?'failed':'succeeded',
             errorMessage:r.blocked?'BLOCKED: '+c.name:bad||missing.length?msg:null}})
         }
+        if(summarize&&!fatal)return
         if(standardBreakfast(t)&&t.reference&&(!repair||gapsOnly)&&!fatal){
           if(!await tx.competitor.findFirst({where:{...scope,id:t.id}}))return
           if(problems.size||[...runs.values()].some(r=>r.blocked))await notify(tx,t,c.name,msg)
@@ -351,13 +386,17 @@ async function run() {
               source:refKey+'-breakfast',observedAt:new Date(),runId:r.id,price2P:null}})
           }else if(!gapsOnly)await db.competitorPriceData.updateMany({where:{tenantId,competitorId:t.id,date,competitor:scope,
             price1P:null,price3P:null,observedAt:{lte:now},dataSource:{in:['jalan','jtb','jalan+jtb','rakuten','official']}},data:{reliability:'low'}})
-          if(missing.length===1)await notify(db,t,c.name,'取得中：'+iso(date)+' の条件一致を確認できません。'+[...problems].join('、'))
+          if(!summarize&&missing.length===1)await notify(db,t,c.name,'取得中：'+iso(date)+' の条件一致を確認できません。'+[...problems].join('、'))
         }
       }
       await finish()
     } catch(e){problems.add('処理中断');await finish(true);throw e}
   }
   try{
+    if(process.argv.includes('--coverage-only')){
+      for(const t of targets)console.log(JSON.stringify(await db.$transaction(tx=>reconcile(tx,t,process.argv.includes('--apply-alert')),{isolationLevel:'Serializable'})))
+      return
+    }
     if(process.argv.includes('--review-only')){
       const selected=schedule(targets,true).filter(t=>standardBreakfast(t)&&t.reference==='jtb')
       assert.equal(selected.length,1)
@@ -372,6 +411,9 @@ async function run() {
     assert(tasks.length)
     const results=await Promise.allSettled(tasks.map(collect))
     if(results.some(x=>x.status==='rejected'))throw new Error('incomplete')
+    if(summarize){
+      for(const t of selected)await db.$transaction(tx=>reconcile(tx,t,true),{isolationLevel:'Serializable'})
+    }
   }finally{await db.$disconnect()}
 }
 if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href)
