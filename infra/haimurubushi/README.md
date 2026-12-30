@@ -10,3 +10,7 @@
 - 156室は仮値。ホテルのマスタ確認まで全館指標の判断に使わない。連携はPLANNED。TLはV68075の対象グループ1プランのみ。TAPの経路別室数表は予約明細へ変換しない。試験後に取得元、権限、送信データ、監視通知、販売ランクの照合を確認し、運用移行を判断する。
 
 再配備のときは backup.sh の REVEST_BACKUP_BUCKET を専用バケット名に設定。稼働版はこの変数を展開したファイル。root の systemd から実行する。アプリのOSユーザーにバックアップ読取・削除権限を与えない。health.sh は同じホストの監視用。監視の値には施設の予約数や顧客情報を含めない。
+
+## 帳票の配備確認
+
+切替前に backend/assets/fonts/NotoSansJP-Regular.ttf を含む backend/assets を配備し、API実行ユーザーで `sh infra/haimurubushi/check-report-font.sh /配備候補/backend` を実行する。失敗時は切替を止める。切替後は施設画面のレポートから月次PDFを出力し、完了通知とファイルの日本語を確認する。
