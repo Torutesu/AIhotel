@@ -672,19 +672,30 @@ suite('毎日の予約取得: 履歴・最新値・計算・UIの施設分離 (T
       expect(rm.status,JSON.stringify(rm.body)).toBe(200)
       expect(rm.body.data.movements).toMatchObject([{roomRevenueNet:'-28000',mealRevenueNet:'-6000',rooms:-1,segment:'INDIVIDUAL'}])
       expect(rm.body.data.cancellations).toMatchObject([{roomRevenueNet:'28000',mealRevenueNet:'6000',rooms:1}])
-      const restore = { ...meal, operation: 'REINSTATE', recordedOn: date(0), channelCode: 'OTA01' }
+      plan.reservationFormat = 'DGAP_V12'
+      plan.channelMode = 'TAP_V14'
+      plan.channelCodes = ['001', '001/AB', '001/AB/002', '002', '003']
+      plan.channelUsage = { '002':'HOUSE_USE', '003':'COMP' }
+      const restore = { ...meal, operation: 'REINSTATE', recordedOn: date(0), channelCode: '001 / AB / 002' }
+      expect((await stage('missing-path',[{...restore, channelCode: undefined}],0)).status).toBe(400)
+      expect((await stage('wrong-path',[{...restore, channelCode: '001/AB/003'}],0)).status).toBe(400)
       expect((await stage('restore',[restore],0)).status).toBe(200)
+      plan.channelCodes.splice(2,1)
+      expect((await finish('restore')).status).toBe(400)
+      plan.channelCodes.push('001/AB/002')
       expect((await finish('restore')).status).toBe(200)
       expect((await finish('restore')).body.data.duplicate).toBe(true)
-      expect(await db.reservation.findFirstOrThrow({where:{...h,checkInDate:where.stayDate}})).toMatchObject({cancelledDate:null, revenue:28000, bookedDate:new Date(first.recordedOn)})
+      expect(await db.reservation.findFirstOrThrow({where:{...h,checkInDate:where.stayDate}})).toMatchObject({channel: '001/AB/002', cancelledDate:null, revenue:28000, bookedDate:new Date(first.recordedOn)})
       expect((await db.dgapMovement.aggregate({where,_sum:{roomRevenueNet:true,rooms:true}}))._sum).toMatchObject({rooms:1, roomRevenueNet:28000n})
       expect(await db.dgapCancellation.count({where})).toBe(1)
-      const retired = { ...first, reservationCode: 'RET-1', roomTypeCode: 'RET', recordedOn: date(0) }
-      const retiredStage = await stage('retired',[retired],0)
+      const retired = { ...first, channelCode: '002', reservationCode: 'RET-1', roomTypeCode: 'RET', recordedOn: date(0) }
+      const comp = { ...retired, reservationCode:'COMP1', channelCode:'003', roomRevenueNet:0 }
+      const retiredStage = await stage('retired',[retired,comp],0)
       expect(retiredStage.status, JSON.stringify(retiredStage.body)).toBe(200)
-      const retiredCommit = await finish('retired')
+      const retiredCommit = await finish('retired',2)
       expect(retiredCommit.status, JSON.stringify(retiredCommit.body)).toBe(200)
-      expect((await db.reservation.findFirstOrThrow({ where: { ...h, roomTypeId: retiredType.id, checkInDate: new Date(retired.stayDate) } })).roomTypeId).toBe(retiredType.id)
+      const special = await db.reservation.findMany({ where: { ...h, roomTypeId: retiredType.id, checkInDate: new Date(retired.stayDate) } })
+      expect(special.map(r => r.usage).sort()).toEqual(['COMP','HOUSE_USE'])
       config.DGAP_SETTINGS.pop()
       expect((await post(base,{...body('full',[],0),format:'FULL'},key)).status).toBe(200)
       expect((await post(base+'/commit',{hotelId,runId:'full',expectedRows:0,complete:true},key)).status).toBe(409)

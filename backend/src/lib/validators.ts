@@ -1,3 +1,4 @@
+import { channelCodeSchema } from './dgapChannel.js'
 import { z } from 'zod'
 import { MAX_IP_ALLOW_ENTRIES, parseCidr } from './ipAllowlist.js'
 import { dateOnly, todayJst } from './date.js'
@@ -1668,7 +1669,8 @@ const dgapNight = z.object({
   mealRevenueNet: nightlyAmount,
   reservationRoute: z.string().max(100).regex(/^[^@\r\n]*$/),
   accountCode: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/).optional(),
-  channelCode: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/).optional(),
+  channelCode: z.string().max(64).transform(code => code.split('/').map(part => part.trim()).join('/'))
+    .pipe(channelCodeSchema).optional(),
   groupType: z.string().trim().min(1).max(50).optional(),
 }).strict().refine(r => r.bookedDate === undefined ||
   (r.operation === 'NEW' && r.bookedDate <= r.recordedOn && r.bookedDate <= r.stayDate),

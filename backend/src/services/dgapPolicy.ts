@@ -20,7 +20,12 @@ export function checkCapturePolicy(tenantId: string, hotelId: string, format: st
   if (format === 'FULL' && plan?.nightlyRoutes) throw new ConflictError('日別差分専用施設です')
   if (format === 'DGAP_V12' && !plan?.nightlyRoutes) throw new ConflictError('施設のDGAP日別連携が未設定です')
   // In explicit mode an empty master permits only an omitted channel.
-  if (!plan?.channelCodes && !plan?.reservationFormat) return
+  if (!plan?.channelCodes && !plan?.reservationFormat) {
+    if (format === 'DGAP_V12' && rows.some(row => (row as DgapNight).channelCode?.includes('/'))) {
+      throw new ApiError(400, '階層経路が未設定です')
+    }
+    return
+  }
   const allowed = new Set(plan.channelCodes ?? [])
   for (const row of rows) {
     if (plan.reservationFormat === 'DGAP_V12') {
@@ -30,6 +35,13 @@ export function checkCapturePolicy(tenantId: string, hotelId: string, format: st
       }
     }
     const code = format === 'FULL' ? (row as ImportReservationsInput['rows'][number]).channel : (row as DgapNight).channelCode
+    if (plan.channelMode === 'TAP_V14' && !code) throw new ApiError(400, '経路コードが必要です')
     if (code != null && !allowed.has(code)) throw new ApiError(400, '施設に登録した経路コードのみ送信できます')
+    if (code && plan.channelSegments) {
+      const route = (row as DgapNight).reservationRoute
+      if (route && plan.nightlyRoutes?.[route] !== plan.channelSegments[code.split('/')[0]]) {
+        throw new ApiError(400, '経路と個人団体区分が一致しません')
+      }
+    }
   }
 }

@@ -1,3 +1,4 @@
+import { channelCodeSchema } from '../lib/dgapChannel.js'
 import { z } from 'zod'
 import { importOtaChannelDataSchema } from '../lib/validators.js'
 import { todayJst } from '../lib/date.js'
@@ -9,7 +10,7 @@ const amount = z.int().nonnegative()
 const scope = { tenantId: id, hotelId: id }
 const totals = { date: day, roomsSold: amount, revenue: amount }
 const input = z.object({
-  master: z.object({ ...scope, codes: z.array(z.string().regex(/^[A-Za-z0-9_-]{1,64}$/)).min(1) }).strict(),
+  master: z.object({ ...scope, codes: z.array(channelCodeSchema).min(1) }).strict(),
   mapping: z.object({ ...scope, version: id, rows: z.array(z.object({
     marks: id, pms: id, from: day, through: day, approved: z.boolean(),
   }).strict()).min(1) }).strict(),
