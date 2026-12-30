@@ -25,7 +25,7 @@
 # ---------------------------------------
 # Stage 1: install workspace dependencies
 # ---------------------------------------
-FROM public.ecr.aws/docker/library/node:22-slim AS deps
+FROM docker.io/library/node:22-slim AS deps
 RUN corepack enable
 WORKDIR /app
 
@@ -58,7 +58,7 @@ RUN pnpm --filter frontend build
 # ---------------------------------------
 # Stage 3: runtime image
 # ---------------------------------------
-FROM public.ecr.aws/docker/library/node:22-slim AS runtime
+FROM docker.io/library/node:22-slim AS runtime
 
 WORKDIR /app
 ENV NODE_ENV=production
