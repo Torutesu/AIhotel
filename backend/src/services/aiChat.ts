@@ -134,7 +134,7 @@ export async function answerChatService(input: ChatInput, meta: ChatMeta = {}): 
     const { dailyChat } = await import('./dailyChat.js')
     const reply = await dailyChat(input.hotelId, input.messages[input.messages.length - 1].content)
     if (reply) return { reply, model: 'database' }
-    throw new ApiError(503, 'AI チャットは使えません（Claude API のキーが未設定です）。「12月21日の残室と推奨ランク」「12月16日と17日の現在ランク」のように本日以降の日付で登録データを照会できます。')
+    throw new ApiError(503, 'AI チャットは使えません（Claude API のキーが未設定です）。「今日の予約と残室」「明日の残室と推奨ランク」のように本日以降の日付で登録データを照会できます。')
   }
   return answerChat(client, input, todayJst(), meta)
 }

@@ -170,5 +170,11 @@ describeIntegration('AI チャット（D-13）', () => {
     expect(res.status).toBe(503)
     expect(res.body).toMatchObject({ success: false })
     expect(res.body.error).toContain('AI チャットは使えません')
+    for (const content of ['今日の予約と残室', '明日の残室と推奨ランク']) {
+      expect(res.body.error).toContain(content)
+      const lookup = await post({ hotelId: HOTEL_A, messages: [{ role: 'user', content }] })
+      expect(lookup.status).toBe(200)
+      expect(lookup.body.data.reply).toContain('データベース照会')
+    }
   })
 })

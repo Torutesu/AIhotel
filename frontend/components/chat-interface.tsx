@@ -39,9 +39,10 @@ const greeting = (): Message => ({
 
 // レベニュー担当が毎日聞くこと。押したらすぐ送る
 const SUGGESTED_QUESTIONS = [
+  "今日の予約と残室",
   "今月は予算に届きそう？",
   "この先2週間で価格を上げるべき日は？",
-  "年末年始の残室と推奨ランクは？",
+  "明日の残室と推奨ランク",
   "直近7日で予約が伸びた日は？",
   "来月の見通しと気をつける日は？",
 ]
@@ -230,9 +231,15 @@ export function ChatInterface({ isOpen, onClose, triggerRef, context, onRestoreF
           {error && (
             <div className="space-y-2 rounded-lg border border-destructive/40 bg-destructive/5 px-4 py-3 text-sm" role="alert">
               <p>{error}</p>
+              {error.includes("Claude API のキーが未設定") ? (
+                <Button size="sm" variant="outline" onClick={() => ask("明日の残室と推奨ランク")} disabled={isTyping}>
+                  明日の残室と推奨ランクを照会
+                </Button>
+              ) : (
               <Button size="sm" variant="outline" onClick={() => send(messages, true)} disabled={isTyping}>
                 もう一度送る
               </Button>
+              )}
             </div>
           )}
         </div>

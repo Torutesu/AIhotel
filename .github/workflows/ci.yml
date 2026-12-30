@@ -197,6 +197,8 @@ jobs:
         working-directory: e2e
 
       - name: Run E2E smoke tests
+        env:
+          CHAT_DB_E2E: "1"
         run: pnpm --filter @hotel-revenue-system/e2e test
 
       - name: Upload traces and server logs on failure
