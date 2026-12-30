@@ -1,3 +1,4 @@
+import { tlObservationScope } from './integrationRunService.js'
 import type { ApprovedRank, RankApprovalState } from '@hotel-revenue-system/shared/types'
 import { prisma } from '../lib/prisma.js'
 import { todayJst } from '../lib/date.js'
@@ -38,7 +39,7 @@ export function checkChange(entry: ApprovedRank, ranks: Rank[], observed: Observ
   const before = ranks.find(r => r.rank === entry.previousRank)
   const after = ranks.find(r => r.rank === entry.rank)
   if (!before || !after || entry.label !== after.label ||
-      [before, after].some(r => !r.label.trim() || r.price1P <= 0 || +r.updatedAt > at ||
+      [before, after].some(r => !/^[A-Z]{1,2}$/.test(r.label) || !Number.isSafeInteger(r.price1P) || r.price1P <= 0 || !(+r.updatedAt <= at) ||
         ranks.filter(other => other.label === r.label).length !== 1)) return 'CHECK_MAPPING'
   if (!observed || observed.stale || observed.rateGroupCode !== group ||
       !(Date.parse(observed.capturedAt) <= +now && Date.parse(observed.capturedAt) >= at)) return 'REFETCH'
@@ -58,7 +59,9 @@ export async function withRateChecks(state: RankApprovalState) {
   const from = new Date(Date.UTC(state.year, state.month - 1, 1))
   const to = new Date(Date.UTC(state.year, state.month, 0))
   const ranks = await prisma.priceRank.findMany({ where, select: { rank: true, label: true, price1P: true, updatedAt: true } })
-  const days = await loadSiteControllerDays(hotelId, from, to)
+  const scope = tlObservationScope(tenantId, hotelId, group)
+  if (scope.rateGroupCode !== group || (scope.roomTypeCode && scope.roomTypeCode !== 'GVD')) return state
+  const days = await loadSiteControllerDays(hotelId, from, to, scope.roomTypeCode)
   const today = todayJst().toISOString().slice(0, 10)
   const now = new Date()
   const checks = state.entries.filter(e => e.roomTypeId === room.id && e.date >= today).map(e => ({

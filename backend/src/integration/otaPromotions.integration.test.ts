@@ -185,8 +185,15 @@ describeIntegration('OTA 販促', () => {
 
     const promo = { name: 'じゃらん冬クーポン', channel: 'じゃらん', startDate: '2030-12-01', endDate: '2030-12-31', participation: 'JOINED' }
     const send = (body: object) => request(app).post('/api/v1/integrations/imports/ota-promotions').set('Authorization', `Bearer ${key}`).send(body)
+    for (const dryRun of [true, false]) {
+      for (const account of [{channel:'じゃらん',status:'FAILED'}, {channel:'別',status:'OK'},
+          {channel:'じゃらん',status:'OK',facilityId:'J-2'}]) {
+        const denied = await send({dryRun, rows:[{...promo,externalCode:'C1'}],accounts:[account]})
+        expect(denied.status).toBe(400)
+      }
+    }
     const first = await send({
-      rows: [{ ...promo, externalCode: 'C1', redeemed: 30 }],
+      rows: [{ ...promo, sales: 5000, cost: 500, soldRooms: 4, externalCode: 'C1', redeemed: 30 }],
       accounts: [
         { channel: 'じゃらん', status: 'OK', passwordExpiresOn: '2031-03-01' },
         { channel: '一休.com', status: 'FAILED', message: 'パスワードの更新が必要です' },
@@ -196,6 +203,9 @@ describeIntegration('OTA 販促', () => {
     expect(first.body.data).toMatchObject({ total: 1, created: 1, updated: 0, failedChannels: ['一休.com'] })
     const second = await send({ rows: [{ ...promo, externalCode: 'C1', redeemed: 45 }] })
     expect(second.body.data).toMatchObject({ created: 0, updated: 1 })
+    const partial = await send({rows:[{name:promo.name,channel:promo.channel,startDate:promo.startDate,
+      endDate:promo.endDate,externalCode:'C1',cost:0,soldRooms:null}]})
+    expect(partial.status).toBe(200)
     const dup = await send({ rows: [{ ...promo, externalCode: 'X' }, { ...promo, externalCode: 'X' }] })
     expect(dup.status).toBe(400)
 
@@ -211,7 +221,7 @@ describeIntegration('OTA 販促', () => {
 
     const list = await request(app).get('/api/v1/settings/ota-promotions').query({ hotelId: HOTEL, from: '2030-01-01' }).set(auth('operator'))
     const imported = list.body.data.find((p: { name: string }) => p.name === 'じゃらん冬クーポン')
-    expect(imported).toMatchObject({ redeemed: 45, fromOta: true, lastYearParticipation: 'NONE' })
+    expect(imported).toMatchObject({ sales:5000, cost:0, soldRooms:null, participation:'JOINED', redeemed: 45, fromOta: true, lastYearParticipation: 'NONE' })
     // OTA から取り込んだ販促は画面で直さない
     const edit = await request(app).put(`/api/v1/settings/ota-promotions/${imported.id}`).set(auth('manager')).send({ hotelId: HOTEL, ...promo })
     expect(edit.status).toBe(400)

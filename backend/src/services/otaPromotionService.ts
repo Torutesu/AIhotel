@@ -336,6 +336,7 @@ export async function requestOtaRefreshService(id: string, hotelId: string) {
     await lockOtaAccountWrite(tx, hotelId)
     const found = await tx.otaAccount.findFirst({ where: { id, hotelId }, select: ACCOUNT_SELECT })
     if (!found) throw new NotFoundError('OTA アカウント')
+    if (found.refreshRequestedAt) return accountView(found, todayJst())
     const after = await tx.otaAccount.update({ where: { id }, data: { refreshRequestedAt: new Date() }, select: ACCOUNT_SELECT })
     return accountView(after, todayJst())
   })
@@ -377,9 +378,22 @@ export async function importOtaPromotionsService(input: ImportOtaPromotionsInput
     if (seen.has(a.channel)) throw new BadRequestError(`OTA ${a.channel} の取得結果が重複しています`)
     seen.add(a.channel)
   })
+  if (accounts.length) {
+    const ok = new Set(accounts.filter(a => a.status === 'OK').map(a => a.channel))
+    if (input.rows.some(r => !ok.has(r.channel))) throw new BadRequestError('取得成功の記録と販促のチャネルが一致しません')
+  }
   errors.throwIfAny()
 
   const loadSummary = async (db: OtaPromotionDb) => {
+    const registered = await db.otaAccount.findMany({
+      where: { hotelId: hotel.id, tenantId: hotel.tenantId, channel: { in: accounts.map(a => a.channel) } },
+      select: { channel: true, facilityId: true },
+    })
+    for (const a of accounts) {
+      const saved = registered.find(r => r.channel === a.channel)
+      if (saved?.facilityId && a.facilityId !== undefined && saved.facilityId !== a.facilityId)
+        throw new BadRequestError('登録済みのOTA施設と一致しません。施設設定を確認してください')
+    }
     const existing = await db.campaign.findMany({
       where: { hotelId: hotel.id, externalCode: { not: null } },
       select: { channel: true, externalCode: true },
@@ -411,7 +425,20 @@ export async function importOtaPromotionsService(input: ImportOtaPromotionsInput
         const data = { ...promotionData(fields), source: 'ota', fetchedAt: now, isActive: true }
         await tx.campaign.upsert({
           where: { hotelId_channel_externalCode: { hotelId: hotel.id, channel: row.channel, externalCode } },
-          update: data,
+          // 未送信は維持。明示的なnullと数値の0はそのまま反映する。
+          update: {
+            ...data,
+            description: fields.description,
+            deadline: fields.deadline === undefined ? undefined : data.deadline,
+            stayStartDate: fields.stayStartDate === undefined && fields.stayEndDate === undefined ? undefined : data.stayStartDate,
+            stayEndDate: fields.stayStartDate === undefined && fields.stayEndDate === undefined ? undefined : data.stayEndDate,
+            participation: fields.participation,
+            lastYearParticipation: fields.lastYearParticipation,
+            actualRooms: fields.soldRooms,
+            sales: fields.sales,
+            redeemed: fields.redeemed,
+            cost: fields.cost,
+          },
           create: { tenantId: hotel.tenantId, hotelId: hotel.id, externalCode, ...data },
         })
       }

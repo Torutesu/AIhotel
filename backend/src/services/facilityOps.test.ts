@@ -22,6 +22,8 @@ it('distinguishes confirmed, proposed and conflicting rates',()=>{
   expect(checkChange({...entry,keep:true},ranks,tl,now)).toBe('KEEP')
   expect(checkChange({...entry,decision:'SET'},ranks,tl,now)).toBe('CHECK_APPROVAL')
   expect(checkChange(entry,[...ranks,ranks[0]],tl,now)).toBe('CHECK_MAPPING')
+  for (const bad of [{label:"..."},{price1P:NaN},{updatedAt:new Date(NaN)}])
+    expect(checkChange(entry,[{...ranks[0],...bad},ranks[1]],tl,now)).toBe("CHECK_MAPPING")
   for(const change of [{stale:true},{rateGroupCode:'other'},{capturedAt:'2027-01-01'}])
     expect(checkChange(entry,ranks,{...tl,...change},now)).toBe('REFETCH')
 })
