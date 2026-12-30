@@ -1,3 +1,4 @@
+import { gainAlert, gainThreshold } from './dailyGain.js'
 import { toRoomTypeDay, roomTypeMixFrom, roomTypeTotalsFrom } from '@hotel-revenue-system/shared/pricing'
 import type { AlertSeverity } from '@prisma/client'
 import { prisma } from '../lib/prisma.js'
@@ -241,6 +242,22 @@ export async function evaluateAlertsService(
   const budgetByMonth = new Map(budgets.map((b) => [key(b.year, b.month), b.budgetRevenue]))
 
   const desired = new Map<string, DesiredAlert>()
+  if (gainThreshold(hotel.tenantId, hotelId) != null && recommendations.length) {
+    const { getPricingCalendarService } = await import('./pricingService.js')
+    const where = { hotelId, tenantId: hotel.tenantId }
+    const ranks = await prisma.priceRank.findMany({ where: { ...where, isActive: true } })
+    const strategy = await prisma.pricingStrategyConfig.findFirst({ where })
+    const periods = new Set(recommendations.map(r => r.date.toISOString().slice(0, 7)))
+    if (ranks.length && strategy) for (const period of periods) {
+      const [year, month] = period.split('-').map(Number)
+      const { calendar } = await getPricingCalendarService(hotelId, year, month)
+      for (const day of calendar) {
+        if (day.date < today.toISOString().slice(0, 10) || day.date >= anomalyEnd.toISOString().slice(0, 10)) continue
+        const alert = gainAlert(hotel.tenantId, hotelId, day, ranks, strategy.priceElasticity)
+        if (alert) desired.set(alert.ruleKey, alert)
+      }
+    }
+  }
   for (const { year, month } of months) {
     const alert = evaluateLandingBudget({
       year,
@@ -315,6 +332,7 @@ export async function evaluateAlertsService(
   const isPastLanding = (ruleKey: string) =>
     ruleKey.startsWith(`${RULE_LANDING}:`) && ruleKey.slice(RULE_LANDING.length + 1) < currentMonthKey
   const isEvaluated = (ruleKey: string) =>
+    (gainThreshold(hotel.tenantId, hotelId) != null && ruleKey.startsWith('DAILY_GAIN:')) ||
     ruleKey === RULE_HIGH_DEMAND || ruleKey.startsWith(`${RULE_HIGH_DEMAND}:TYPE:`) ||
     ruleKey === RULE_RECOMMENDATION_ANOMALY ||
     evaluatedLandingKeys.has(ruleKey) ||

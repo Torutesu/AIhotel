@@ -249,7 +249,7 @@ export async function runAgent(config, deps) {
     if (status.hotelId !== config.expectedHotelId) throw new ApiError('接続先の施設IDが端末設定と一致しません。送信を停止しました', { retryable: false })
     logger.info(`レブストに接続しました（${status.hotelName}）`)
     await mkdir(config.stateDir, { recursive: true })
-    await writeFile(join(config.stateDir, 'ota-refresh-requests.json'), JSON.stringify(status.otaRefreshRequests ?? [], null, 2))
+    await writeFile(join(config.stateDir, 'ota-refresh-requests.json'), JSON.stringify([...new Set([...(status.otaRefreshRequests ?? []), ...(status.otaScheduledChannels ?? [])])], null, 2))
   } catch (error) {
     if (error instanceof ApiError && !error.retryable) {
       const message = `レブストが受け付けません: ${error.message}（連携キー・IP 制限を確かめてください）`

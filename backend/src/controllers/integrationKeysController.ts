@@ -1,3 +1,4 @@
+import { scheduledOta } from '../services/facilityOps.js'
 import { pendingOtaRefreshChannels } from '../services/otaPromotionService.js'
 import type { Request, Response } from 'express'
 import { asyncHandler } from '../middlewares/errorHandler.js'
@@ -74,6 +75,7 @@ export const getIntegrationStatus = asyncHandler(async (req: Request, res: Respo
     serverTime: new Date().toISOString(),
     // 画面の「更新」ボタンで取り直しを頼まれている OTA（取り込みが済むと消える）
     otaRefreshRequests: await pendingOtaRefreshChannels(principal.hotelId),
+    otaScheduledChannels: await scheduledOta(principal, new Date()),
   })
 })
 

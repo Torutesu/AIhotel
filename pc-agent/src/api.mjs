@@ -101,7 +101,7 @@ export function createApi(options) {
   }
 
   return {
-    /** 鍵と回線の確認 @returns {Promise<{ hotelId: string, hotelName: string, serverTime: string, otaRefreshRequests?: unknown[] }>} */
+    /** 鍵と回線の確認 @returns {Promise<{ hotelId: string, hotelName: string, serverTime: string, otaRefreshRequests?: unknown[], otaScheduledChannels?: unknown[] }>} */
     status: () => request('GET', '/api/v1/integrations/status'),
     /** @param {string} path @param {Record<string, unknown>} body */
     post: (path, body) => request('POST', path, body),

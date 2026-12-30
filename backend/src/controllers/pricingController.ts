@@ -1,3 +1,4 @@
+import { withRateChecks } from '../services/facilityOps.js'
 import { getRankApprovals, approveRanks } from "../services/rankApprovalService.js"
 import type { ApproveRanksRequest } from "@hotel-revenue-system/shared/types"
 import type { Request, Response } from 'express'
@@ -239,7 +240,7 @@ export const getDaySimulation = asyncHandler(async (req: Request, res: Response)
 
 export const listRankApprovals = asyncHandler(async (req: Request, res: Response) => {
   const { hotelId, year, month } = req.query as unknown as { hotelId: string; year: number; month: number }
-  sendSuccess(res, await getRankApprovals(hotelId, year, month))
+  sendSuccess(res, await withRateChecks(await getRankApprovals(hotelId, year, month)))
 })
 export const approveRankChanges = asyncHandler(async (req: Request, res: Response) => {
   sendSuccess(res, await approveRanks(req.body as ApproveRanksRequest, req.user!.userId, { ipAddress: req.ip, userAgent: req.headers['user-agent'] }))

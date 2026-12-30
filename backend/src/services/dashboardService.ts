@@ -544,16 +544,27 @@ export async function getKpiComparisonService(
 export const MAX_OPEN_ALERTS = 200
 
 export async function getAlertsService(hotelId: string, minLevel?: number) {
-  return prisma.alert.findMany({
+  const gain = { startsWith: 'DAILY_GAIN:' }
+  const priority = hotelId === 'prod-haimurubushi-v68075' && (minLevel ?? 0) <= 5
+    ? await prisma.alert.findMany({
+        where: { hotelId, tenantId: 'prod-haimurubushi', status: { not: 'RESOLVED' }, ruleKey: gain, level: 5 },
+        include: { roomType: { select: { id: true, name: true } } },
+        orderBy: { targetDate: 'asc' },
+        take: MAX_OPEN_ALERTS,
+      })
+    : []
+  const alerts = await prisma.alert.findMany({
     where: {
       hotelId,
       status: { not: 'RESOLVED' },
+      ...(priority.length && { id: { notIn: priority.map(a => a.id) } }),
       ...(minLevel != null && { level: { gte: minLevel } }),
     },
     include: { roomType: { select: { id: true, name: true } } },
     orderBy: [{ level: 'desc' }, { detectedAt: 'desc' }],
     take: MAX_OPEN_ALERTS,
   })
+  return [...priority, ...alerts].slice(0, MAX_OPEN_ALERTS)
 }
 
 /**
