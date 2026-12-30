@@ -34,3 +34,20 @@ it('日別差分の明示設定では不明区分を空欄とし、氏名や未�
     config.DGAP_SETTINGS.pop()
   }
 })
+
+it('階層経路は登録施設のみ許可し、別経路の組合せや区分矛盾を拒否する', () => {
+  const common = {tenantId:'one', emails:[], individualPricing:true, nightlyRoutes:{FIT:'INDIVIDUAL' as const}}
+  config.DGAP_SETTINGS.push({...common, hotelId:'old'}, {...common, hotelId:'new', reservationFormat:'DGAP_V12',
+    channelMode:'TAP_V14', channelCodes:['001','001/AB','002','002/CD'], channelSegments:{'001':'GROUP','002':'INDIVIDUAL'}})
+  try {
+    const check = (hotel: string, channelCode: string, reservationRoute = 'FIT') =>
+      checkCapturePolicy('one', hotel, 'DGAP_V12', [{reservationRoute, channelCode}])
+    expect(() => check('new','002/CD')).not.toThrow()
+    expect(() => check('old','002/CD')).toThrow()
+    expect(() => check('new','002/AB')).toThrow()
+    expect(() => check('new','001/AB')).toThrow()
+    expect(() => check('new','001/AB','')).not.toThrow()
+  } finally {
+    config.DGAP_SETTINGS.splice(-2)
+  }
+})

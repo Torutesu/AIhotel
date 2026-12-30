@@ -1,3 +1,4 @@
+import { channelCodeSchema, validChannelMaster } from './dgapChannel.js'
 import dotenv from 'dotenv'
 import { z } from 'zod'
 
@@ -246,13 +247,15 @@ const envSchema = z.object({
       return z.array(z.object({
         tenantId: z.string().min(1), hotelId: z.string().min(1),
         reservationFormat: z.enum(['FULL', 'DGAP_V12']).optional(),
-        channelCodes: z.array(z.string().regex(/^[A-Za-z0-9_-]{1,64}$/)).optional(),
+        channelMode: z.literal('TAP_V14').optional(),
+        channelSegments: z.record(z.string(), z.enum(['INDIVIDUAL','GROUP'])).optional(),
+        channelCodes: z.array(channelCodeSchema).optional(),
         reservationWatchFrom: z.string().datetime({ offset: true }).optional(),
         individualPricing: z.boolean().default(false),
         // v1.2 は施設別の明示設定。未登録のルートを個人に補完しない。
         nightlyRoutes: z.record(z.string().trim().min(1), z.enum(['INDIVIDUAL', 'GROUP'])).optional(),
         emails: z.array(z.string().email()).max(10).default([]),
-      }).strict().refine(s => s.reservationFormat !== 'FULL' || !s.nightlyRoutes)
+      }).strict().refine(validChannelMaster).refine(s => s.reservationFormat !== 'FULL' || !s.nightlyRoutes)
         .refine(s => s.reservationFormat !== 'DGAP_V12' || Boolean(s.nightlyRoutes && Object.keys(s.nightlyRoutes).length))
         .refine(s => !s.reservationFormat || !s.reservationWatchFrom || s.emails.length > 0)
       ).refine(a => new Set(a.map(x => x.hotelId)).size === a.length).parse(JSON.parse(raw))

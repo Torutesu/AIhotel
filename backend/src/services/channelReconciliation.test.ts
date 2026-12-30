@@ -62,3 +62,12 @@ describe('旧経路の照合', () => {
     }
   })
 })
+
+it('前年照合も承認した階層経路を桁まで区別する', () => {
+  const s = sample()
+  s.master.codes = ['001/02','001/002']
+  s.mapping.rows = s.mapping.rows.map(r => ({...r, pms: r.pms === 'A' ? '001/02' : '001/002'}))
+  expect(run(s).preview.rows.map(r => r.channel)).toEqual(['001/02','001/002'])
+  s.master.codes.pop()
+  expect(() => run(s)).toThrow('未承認・未登録')
+})
