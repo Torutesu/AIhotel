@@ -85,6 +85,13 @@ export async function loadSiteControllerDays(hotelId: string, from: Date, to: Da
   const hotel = await prisma.hotel.findFirst({ where: { id: hotelId, isActive: true }, select: { tenantId: true, scRateGroupCode: true } })
   const days = new Map<string, SiteControllerDay>()
   if (!hotel?.scRateGroupCode) return days
+  // 施設全体の表示には指定した基準客室だけを使い、別の客室に転用しない。
+  const binding = config.TL_OBSERVATION_BINDINGS.find(b => b.hotelId === hotelId)
+  if (binding) {
+    if (binding.tenantId !== hotel.tenantId || binding.rateGroupCode !== hotel.scRateGroupCode ||
+        (roomTypeCode && roomTypeCode !== binding.roomTypeCode)) return days
+    roomTypeCode = binding.roomTypeCode
+  }
   // Only read the most recent observation for each requested date. Historic
   // payloads remain available for audit without fetching every past JSON array.
   // JS の Date を raw SQL の date に直接 cast すると、DB のタイムゾーンが UTC 以外のとき前の日にずれる。
