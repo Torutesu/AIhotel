@@ -231,7 +231,7 @@ export function ChatInterface({ isOpen, onClose, triggerRef, context, onRestoreF
           {error && (
             <div className="space-y-2 rounded-lg border border-destructive/40 bg-destructive/5 px-4 py-3 text-sm" role="alert">
               <p>{error}</p>
-              {error.includes("Claude API のキーが未設定") ? (
+              {(error.includes("Claude API のキーが未設定") || error.includes("登録データから照会できます")) ? (
                 <Button size="sm" variant="outline" onClick={() => ask("明日の残室と推奨ランク")} disabled={isTyping}>
                   明日の残室と推奨ランクを照会
                 </Button>

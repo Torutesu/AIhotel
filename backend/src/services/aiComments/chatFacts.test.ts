@@ -66,6 +66,10 @@ describe('mapChatError（Claude API のエラーを利用者向けに直す）',
     expect(mapChatError(new Anthropic.APIConnectionTimeoutError())?.statusCode).toBe(504)
     expect(mapChatError(new Anthropic.RateLimitError(429, undefined, 'rate', new Headers()))?.statusCode).toBe(503)
     expect(mapChatError(new Anthropic.InternalServerError(529, undefined, 'overloaded', new Headers()))?.statusCode).toBe(503)
+    const billing = mapChatError(new Anthropic.BadRequestError(400, undefined, 'Your credit balance is too low to access the Anthropic API.', new Headers()))
+    expect(billing?.statusCode).toBe(503)
+    expect(billing?.message).toContain('明日の残室と推奨ランク')
+    expect(billing?.message).not.toContain('credit balance')
     expect(mapChatError(new Anthropic.BadRequestError(400, undefined, 'bad', new Headers()))?.statusCode).toBe(502)
   })
   it('ApiError はそのまま、ほかの例外は直さない', () => {

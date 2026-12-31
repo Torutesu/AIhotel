@@ -120,8 +120,8 @@ describe("ChatInterface", () => {
     expect(chat.mock.calls[0][2]).toEqual({ tab: "ダイナミックプライシング", year: 2027, month: 1 })
   })
 
-  it("キー未設定時は同じ質問を再送せず日付指定の照会に切り替えられる", async () => {
-    chat.mockRejectedValueOnce(new ApiClientError(503, "Claude API のキーが未設定です")).mockResolvedValueOnce({ reply: "データベース照会" })
+  it.each(["Claude API のキーが未設定です", "登録データから照会できます"])("定型照会に切り替えられる %s", async (message) => {
+    chat.mockRejectedValueOnce(new ApiClientError(503, message)).mockResolvedValueOnce({ reply: "データベース照会" })
     render(<ChatInterface isOpen onClose={vi.fn()} />)
     ask("予算は？")
     fireEvent.click(await screen.findByText("明日の残室と推奨ランクを照会"))

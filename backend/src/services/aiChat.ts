@@ -63,6 +63,9 @@ export function mapChatError(error: unknown): ApiError | null {
   if (error instanceof Anthropic.APIConnectionError) return new ApiError(503, 'AI に接続できませんでした。少し待ってからもう一度お試しください')
   if (error instanceof Anthropic.APIError) {
     const status = error.status ?? 0
+    if (status === 400 && /credit balance is too low/i.test(error.message)) {
+      return new ApiError(503, 'AIによる分析は現在利用できません。管理者にお問い合わせください。「今日の予約と残室」「明日の残室と推奨ランク」は登録データから照会できます。')
+    }
     if (status === 429 || status === 529 || status === 503) return new ApiError(503, 'AI が混み合っています。少し待ってからもう一度お試しください')
     return new ApiError(502, 'AI から答えを受け取れませんでした。もう一度お試しください')
   }
@@ -129,6 +132,14 @@ export async function answerChat(client: MessagesClient, input: ChatInput, today
 
 /** キー未設定時は単日の数値と同月の2日分のTLランクをDBから照会する。 */
 export async function answerChatService(input: ChatInput, meta: ChatMeta = {}): Promise<ChatReply> {
+  // 単独で完結する定型照会は、外部サービスの利用可否によらず登録値を返す。
+  const question = input.messages[input.messages.length - 1].content
+  if (/^(今日の予約と残室|明日の残室と推奨ランク)[?。]?$/.test(question.normalize('NFKC').trim())) {
+    const { dailyChat } = await import('./dailyChat.js')
+    const reply = await dailyChat(input.hotelId, question)
+    if (reply) return { reply, model: 'database' }
+    throw new ApiError(503, '指定日の登録データを照会できませんでした。時間をおいて再度お試しください。')
+  }
   const client = createAgentClient({ maxRetries: 1, timeoutMs: CHAT_TIMEOUT_MS })
   if (!client) {
     const { dailyChat } = await import('./dailyChat.js')
