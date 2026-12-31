@@ -15,6 +15,8 @@ interface Day {
   recommendedRank: number | null
   predictedAdr: number | null
   predictedOccupancy: number | null
+  /** 客室数（予測稼働率の分母） */
+  totalRooms: number
   availableRooms: number
   onHandRooms: number | null
   hasActual: boolean
@@ -23,7 +25,7 @@ interface Day {
 export function gainAlert(tenant: string, hotel: string, day: Day,
   ranks: { label: string; rank: number; price1P: number }[], elasticity: number): DesiredAlert | null {
   const threshold = gainThreshold(tenant, hotel)
-  const { availableRooms: rooms, onHandRooms: booked, predictedAdr: adr, predictedOccupancy: occ } = day
+  const { totalRooms, availableRooms: rooms, onHandRooms: booked, predictedAdr: adr, predictedOccupancy: occ } = day
   if (!threshold || day.hasActual || day.recommendationHold || day.currentScStale || !day.currentScCapturedAt ||
       !day.currentScRankCode || booked == null || booked < 0 || booked >= rooms ||
       adr == null || adr <= 0 || occ == null || occ <= 0 || occ > 1 || elasticity < 0) return null
@@ -34,8 +36,9 @@ export function gainAlert(tenant: string, hotel: string, day: Day,
   const oldAdr = Math.round(adr * current[0].price1P / next.price1P)
   if (oldAdr <= 0) return null
   const oldOcc = simulateOccupancy({ baseOccupancy: occ, basePrice: adr, price: oldAdr,
-    elasticity, totalRooms: rooms, otbRooms: booked })
-  const pickup = (rate: number) => Math.max(0, Math.round(rate * rooms) - booked)
+    elasticity, totalRooms, otbRooms: booked })
+  // 予測稼働率は客室数に対する割合。室数に直してから、販売可能室数（故障・休館を除く）で頭打ちにする
+  const pickup = (rate: number) => Math.max(0, Math.min(rooms, Math.round(rate * totalRooms)) - booked)
   const gain = Math.round(pickup(occ) * adr - pickup(oldOcc) * oldAdr)
   if (!Number.isSafeInteger(gain) || gain < threshold) return null
   return {
