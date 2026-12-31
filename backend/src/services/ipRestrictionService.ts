@@ -1,6 +1,6 @@
 import type { Prisma } from '@prisma/client'
 import { prisma } from '../lib/prisma.js'
-import { BadRequestError, NotFoundError } from '../middlewares/errorHandler.js'
+import { ApiError, BadRequestError, NotFoundError } from '../middlewares/errorHandler.js'
 import { isIpAllowed, normalizeIp, readAllowlist, type IpAllowEntry } from '../lib/ipAllowlist.js'
 
 // テナントの IP 制限（#12）。設定するのはテナントの管理者（ADMIN）。
@@ -43,9 +43,15 @@ function restrictionView(
 export async function updateIpRestrictionService(
   tenantId: string,
   input: { enabled: boolean; entries: IpAllowEntry[] },
-  clientIp: string | undefined
+  clientIp: string | undefined,
+  /** 操作している利用者の所属ホテル（テナント全体の利用者は null） */
+  actorHotelId: string | null = null
 ): Promise<{ before: IpRestrictionSettings; after: IpRestrictionSettings }> {
   return prisma.$transaction(async (tx) => {
+    // IP 制限はテナントの全ホテルに効く。1つのホテルに所属する管理者が、触れないはずの他のホテルを締め出せないようにする（#79 と同じ境界）
+    if (actorHotelId && await tx.hotel.findFirst({ where: { tenantId, isActive: true, id: { not: actorHotelId } }, select: { id: true } })) {
+      throw new ApiError(403, 'IP 制限は会社のすべてのホテルに効くため、会社全体の管理者だけが変更できます')
+    }
     // 監査ログへ渡す before は、ほかの保存・運営解除を待ったあとの値にする
     const locked = await lockTenantIpRestriction(tx, tenantId)
     const before = restrictionView(locked, clientIp)

@@ -8,7 +8,7 @@
 // ヘッダーのホテル切替で対象を変えられる。選択は URL の ?hotel= に載せて全タブで共有する（X-5）。
 
 import { useSearchParams } from "next/navigation"
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { createContext, Fragment, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { api, getAccessToken, clearTokens, ApiClientError, AUTH_EXPIRED_EVENT, type Hotel } from "@/lib/api"
 import { useAppState } from "@/components/app-state-provider"
 import type { User } from "@shared/types"
@@ -238,6 +238,7 @@ export function AuthProvider({ children, initialTrialAccess }: {
     }
   }, [user, loading, retryRestore])
 
+  const hasUser = user !== null
   useEffect(() => {
     const onStorage = (event: StorageEvent) => {
       if (event.key !== "hrms.accessToken" && event.key !== "hrms.mockUser" && event.key !== null) return
@@ -245,11 +246,15 @@ export function AuthProvider({ children, initialTrialAccess }: {
         generation.current++
         setUser(null); setHotels([]); setRestoreError(null); setLoading(false)
         setSessionNotice("別のタブでログアウトしました。必要ならもう一度ログインしてください")
+      } else if (hasUser) {
+        // 別のタブのトークン更新は1時間ごとに起きる。画面を読み込み中に戻すと入力中の内容が消えるので、裏で確かめる
+        backgroundCheck.current = true
+        setRestoreAttempt((n) => n + 1)
       } else retryRestore()
     }
     window.addEventListener("storage", onStorage)
     return () => window.removeEventListener("storage", onStorage)
-  }, [retryRestore])
+  }, [hasUser, retryRestore])
 
   /** URL の ?hotel= が実際にアクセスできるホテルのときだけ採用する（X-5） */
   const hotel = useMemo(() => {
@@ -311,7 +316,8 @@ export function AuthProvider({ children, initialTrialAccess }: {
         logout,
       }}
     >
-      {children}
+      {/* 別のタブで別の利用者に切り替わったら、前の利用者の入力中の内容を引き継がない */}
+      <Fragment key={user?.id ?? ""}>{children}</Fragment>
     </AuthContext.Provider>
   )
 }

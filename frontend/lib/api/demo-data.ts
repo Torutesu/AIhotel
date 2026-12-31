@@ -848,9 +848,15 @@ const MOCK_CHANNELS = [
   { channel: "電話・直接", share: 0.005, adrFactor: 1.08 },
 ]
 
+/** 内訳を分ける元の実績。実績の無い月は 0 として扱う（内訳の行を作らない） */
+function actualTotals(hotelId: string, year: number, month: number) {
+  const { summary } = mockDashboardKpi(hotelId, year, month)
+  return { ...summary, soldRooms: summary.soldRooms ?? 0, roomRevenue: summary.roomRevenue ?? 0 }
+}
+
 /** チャネル別の実績（対象月の実績を seed と同じ比率で分ける。前年同月は 5〜10% 低い水準） */
 export function mockChannelBreakdown(hotelId: string, year: number, month: number): ChannelBreakdown {
-  const { summary } = mockDashboardKpi(hotelId, year, month)
+  const summary = actualTotals(hotelId, year, month)
   const totalRooms = MOCK_HOTEL.totalRooms
   const rng = createSeededRandom(year * 100 + month + 11)
   const weightSum = MOCK_CHANNELS.reduce((sum, c) => sum + c.share * c.adrFactor, 0)
@@ -898,7 +904,7 @@ export function mockRoomTypes(hotelId: string): RoomType[] {
 
 /** 部屋タイプ別の実績（上位の部屋ほど単価が高い） */
 export function mockRoomTypeBreakdown(hotelId: string, year: number, month: number): RoomTypeBreakdown {
-  const { summary } = mockDashboardKpi(hotelId, year, month)
+  const summary = actualTotals(hotelId, year, month)
   const types = mockRoomTypes(hotelId)
   const totalCount = types.reduce((sum, t) => sum + t.count, 0)
   const weightSum = types.reduce((sum, t) => sum + t.count * (1 + t.sortOrder * 0.12), 0)

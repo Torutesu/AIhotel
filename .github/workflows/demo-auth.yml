@@ -15,6 +15,8 @@ on:
       - 'shared/**'
       - 'pnpm-lock.yaml'
       - '.github/workflows/demo-auth.yml'
+permissions:
+  contents: read
 jobs:
   demo-auth:
     runs-on: ubuntu-latest

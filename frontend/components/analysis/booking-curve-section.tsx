@@ -7,7 +7,7 @@ import { AdrSeriesPicker, type AdrSeries } from "@/components/adr-series-picker"
 // 月単位: GET /analysis/month-curve（予約明細の残月数ごとの積み上がり・前年・月の予算）。
 // 部屋タイプ別の内訳は予約明細に部屋タイプが無いため、データがあるとき（デモ）だけ選べる。無い系列は描かない（作り値で埋めない）。
 
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useMemo, useState } from "react"
 import {
   LineChart,
   Line,
@@ -29,8 +29,9 @@ import { DatePicker } from "@/components/date-picker"
 import { ErrorState } from "@/components/error-state"
 import { useAuth } from "@/components/auth-provider"
 import { useApiQuery } from "@/hooks/use-api-query"
-import { api, ApiClientError, type BookingCurve, type MonthCurve } from "@/lib/api"
-import { startOfTodayJst } from "@/lib/date"
+import { api, type BookingCurve, type MonthCurve } from "@/lib/api"
+import { parseDateStr, startOfTodayJst } from "@/lib/date"
+import { useJstDate } from "@/hooks/use-jst-date"
 import { formatYen as yen } from "@/lib/format"
 import { toNumber, type ChartTooltipEntry, type ChartTooltipProps } from "@/lib/chart-tooltip"
 
@@ -68,9 +69,9 @@ export function BookingCurveSection({
 }: BookingCurveSectionProps = {}) {
   const { hotelId } = useAuth()
 
-  // 現在の日付（実績/予測の境界判定用）。毎レンダーで作り直すと useMemo の依存が
-  // 常に変化してしまうため、マウント時に 1 度だけ確定させる。
-  const todayDateOnly = useMemo(() => startOfTodayJst(), [])
+  // 現在の日付（実績/予測の境界判定用）。開いたまま日付が変わったら更新する
+  const today = useJstDate()
+  const todayDateOnly = useMemo(() => parseDateStr(today), [today])
 
   // ---- ブッキングカーブ（実データ: api.bookingCurve） ----
   const [internalStayDate, setInternalStayDate] = useState<Date | undefined>(() => {
@@ -83,33 +84,23 @@ export function BookingCurveSection({
     setInternalStayDate(date)
     onStayDateChange?.(date)
   }
-  const [bookingCurve, setBookingCurve] = useState<BookingCurve | null>(null)
-  const [bookingCurveLoading, setBookingCurveLoading] = useState(false)
-  const [bookingCurveError, setBookingCurveError] = useState<string | null>(null)
+  // 宿泊日を続けて変えたとき、遅れて届いた前の日の結果で上書きしない（useApiQuery）
+  const stayDateStr = selectedStayDate ? format(selectedStayDate, "yyyy-MM-dd") : null
+  const {
+    data: bookingCurve,
+    loading: bookingCurveLoading,
+    error: bookingCurveError,
+    reload: loadBookingCurve,
+  } = useApiQuery<BookingCurve>(
+    hotelId && stayDateStr ? () => api.bookingCurve(hotelId, stayDateStr) : null,
+    [hotelId, stayDateStr],
+    "ブッキングカーブの取得に失敗しました",
+  )
   // 表示単位（日単位 / 月単位）と表示区分（全体 / 部屋タイプ別 / 利用人数別）
   const [adrView, setAdrView] = useState<AdrSeries>("all")
   const [curveUnit, setCurveUnit] = useState<"daily" | "monthly">("daily")
   const [curveSegmentType, setCurveSegmentType] = useState<SegmentType>("total")
   const [curveSegmentValue, setCurveSegmentValue] = useState("")
-
-  const loadBookingCurve = useCallback(async () => {
-    if (!hotelId || !selectedStayDate) return
-    setBookingCurveLoading(true)
-    setBookingCurveError(null)
-    try {
-      const dateStr = format(selectedStayDate, "yyyy-MM-dd")
-      const result = await api.bookingCurve(hotelId, dateStr)
-      setBookingCurve(result)
-    } catch (err) {
-      setBookingCurveError(err instanceof ApiClientError ? err.message : "ブッキングカーブの取得に失敗しました")
-    } finally {
-      setBookingCurveLoading(false)
-    }
-  }, [hotelId, selectedStayDate])
-
-  useEffect(() => {
-    loadBookingCurve()
-  }, [loadBookingCurve])
 
   // 月単位（宿泊日の月。予約明細から）
   const stayYear = selectedStayDate?.getFullYear() ?? 0
@@ -130,7 +121,7 @@ export function BookingCurveSection({
     if (!monthCurve.data) return []
     return monthCurve.data.points.map((p) => ({
       monthsBefore: p.monthsBefore,
-      cumulative: segmentType === "guests" ? (p.segments[segmentValue] ?? 0) : p.cumulative,
+      cumulative: segmentType === "guests" ? (p.segments[segmentValue] ?? null) : p.cumulative,
       monthly: segmentType === "total" ? p.monthly : null,
       lastYearCumulative: segmentType === "total" ? p.lastYearCumulative : null,
     }))
@@ -345,7 +336,7 @@ export function BookingCurveSection({
               </LineChart>
             </ResponsiveContainer>
             <p className="text-[10px] text-muted-foreground">
-              予約明細 {monthCurve.data.reservations.toLocaleString()}件から集計。残月数1は宿泊月の前月末まで、0は月末（最終）の時点です。取消は取り消した時点から外します。
+              予約明細 {monthCurve.data.reservations.toLocaleString()}件から集計。残月数1は宿泊月の前月末まで、0は月末（最終）の時点です。まだ来ていない時点は表示しません。取消は取り消した時点から外します。
             </p>
           </div>
           )

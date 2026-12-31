@@ -25,6 +25,13 @@ export function summarizeResponseBody(body: unknown): string | null {
   return parts.length > 0 ? parts.join('：') : null
 }
 
+/** 確定済みの再送・古い取得の保管（新しいデータは入っていない）。成功として記録するが、失敗のアラートは解決しない */
+export function isNoNewData(kind: RecordedKind, body: unknown): boolean {
+  if (kind !== 'reservations') return false
+  const data = (body as { data?: { duplicate?: unknown; status?: unknown } } | null)?.data
+  return data?.duplicate === true || data?.status === 'ARCHIVED'
+}
+
 /**
  * 受け口の取り込みを1回ずつ記録する（#141・#144 — P0-2）。authenticateIntegrationKey の後に置く。
  * 応答を返す直前に記録を書く（記録が終わってから応答する。PC が応答を受けた時点で、画面にも記録が出ている）。
@@ -51,6 +58,7 @@ export function recordIntegrationRun(kind: RecordedKind) {
         rowCount: Array.isArray(input.rows) ? input.rows.length : null,
         httpStatus: res.statusCode,
         message: summarizeResponseBody(body),
+        noNewData: isNoNewData(kind, body),
         clientIp: req.ip ?? null,
       })
         .catch((error) => logger.error({ err: error, hotelId: principal.hotelId }, '受信の記録に失敗しました'))

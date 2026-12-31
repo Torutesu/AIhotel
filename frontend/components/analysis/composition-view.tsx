@@ -43,7 +43,7 @@ export interface CompositionRow {
   /** 室料売上の前年同月比（%） */
   yoy: number | null
   /** 区分ごとの月の予約の積み上がり（予約明細から — D-13）。あれば SegmentMonthCurveChart がサンプルの代わりに使う */
-  curve?: Array<{ lead: number; rooms: number; lastYear: number | null }>
+  curve?: Array<{ lead: number; rooms: number | null; lastYear: number | null }>
   /** 前年同月の室料売上（その他にまとめるときに使う） */
   lastYearRevenue?: number | null
 }
@@ -66,7 +66,7 @@ export function topWithOthers(rows: CompositionRow[], limit: number, unit: strin
   const curve = rest.every((r) => r.curve)
     ? rest[0].curve!.map((p, i) => ({
         lead: p.lead,
-        rooms: rest.reduce((a, r) => a + (r.curve![i]?.rooms ?? 0), 0),
+        rooms: rest.every((r) => r.curve![i]?.rooms != null) ? rest.reduce((a, r) => a + (r.curve![i].rooms ?? 0), 0) : null,
         lastYear: rest.every((r) => r.curve![i]?.lastYear != null) ? rest.reduce((a, r) => a + (r.curve![i].lastYear ?? 0), 0) : null,
       }))
     : undefined
@@ -100,7 +100,7 @@ export function attachCurves<T extends { key: string }>(
   curves: { reservations: number; segments: Array<{ key: string; curve: CompositionRow["curve"] }> } | null | undefined,
 ): Array<T & { curve?: CompositionRow["curve"] }> {
   if (!curves || curves.reservations === 0) return rows
-  const empty = curves.segments[0]?.curve?.map((p) => ({ lead: p.lead, rooms: 0, lastYear: p.lastYear == null ? null : 0 }))
+  const empty = curves.segments[0]?.curve?.map((p) => ({ lead: p.lead, rooms: p.rooms == null ? null : 0, lastYear: p.lastYear == null ? null : 0 }))
   const byKey = new Map(curves.segments.map((s) => [s.key, s.curve]))
   return rows.map((r) => ({ ...r, curve: byKey.get(r.key) ?? empty }))
 }
@@ -209,7 +209,7 @@ export function CompositionShareCharts({ rows }: { rows: CompositionRow[] }) {
 
 /** 今年か前年に予約のある実カーブか。0件で埋めただけの線は出さない */
 export function hasMeaningfulCurve(curve: CompositionRow["curve"]): boolean {
-  return (curve ?? []).some((p) => p.rooms > 0 || (p.lastYear ?? 0) > 0)
+  return (curve ?? []).some((p) => (p.rooms ?? 0) > 0 || (p.lastYear ?? 0) > 0)
 }
 
 /** 実カーブがあれば最終の実績室数が分からなくても出せる。サンプルにする行だけ最終室数を要する */

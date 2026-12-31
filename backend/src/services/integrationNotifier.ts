@@ -35,11 +35,18 @@ export function buildIntegrationNoticeText(notice: IntegrationNotice): { subject
   return { subject, text }
 }
 
-/** 通知を送る。送った先の数を返す（テスト・ログ用） */
+export interface OpsNoticeResult {
+  mailed: number
+  webhook: boolean
+  /** 宛先はあるのに、1件も届けられなかった（送り直しの対象）。宛先が未設定のときは false */
+  undelivered: boolean
+}
+
+/** 通知を送る。送った先の数を返す */
 export async function notifyIntegrationIssue(
   notice: IntegrationNotice,
   deps: NotifierDeps = {}
-): Promise<{ mailed: number; webhook: boolean }> {
+): Promise<OpsNoticeResult> {
   return sendOpsNotice(buildIntegrationNoticeText(notice), deps)
 }
 
@@ -50,7 +57,7 @@ export async function notifyIntegrationIssue(
 export async function sendOpsNotice(
   notice: { subject: string; text: string },
   deps: NotifierDeps = {}
-): Promise<{ mailed: number; webhook: boolean }> {
+): Promise<OpsNoticeResult> {
   const m = deps.mailer ?? mailer
   const emails = deps.emails ?? config.INTEGRATION_ALERT_EMAILS
   const webhookUrl = deps.webhookUrl ?? config.INTEGRATION_ALERT_WEBHOOK_URL
@@ -87,5 +94,6 @@ export async function sendOpsNotice(
     }
   }
 
-  return { mailed, webhook }
+  const attempted = (m.enabled && emails.length > 0) || Boolean(webhookUrl)
+  return { mailed, webhook, undelivered: attempted && mailed === 0 && !webhook }
 }

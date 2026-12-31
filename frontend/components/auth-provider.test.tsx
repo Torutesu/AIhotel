@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest"
-import { act, render, screen, waitFor } from "@testing-library/react"
-import type { ReactNode } from "react"
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { useState, type ReactNode } from "react"
 
 import { ApiClientError, AUTH_EXPIRED_EVENT, type Hotel } from "@/lib/api"
 import { AuthProvider, useAuth } from "@/components/auth-provider"
@@ -235,6 +235,32 @@ describe("AuthProvider", () => {
 
     expect(mockApi.logout).toHaveBeenCalled()
     await waitFor(() => expect(screen.getByTestId("user")).toHaveTextContent("なし"))
+  })
+
+  it("別タブのトークン更新では入力中の内容を消さず、別の利用者に切り替わったら引き継がない", async () => {
+    function Draft() {
+      const { user, loading } = useAuth()
+      const [text, setText] = useState("")
+      return loading || !user ? null : <input aria-label="入力" value={text} onChange={(e) => setText(e.target.value)} />
+    }
+    mocks.accessToken.current = "valid-token"
+    mockApi.me.mockResolvedValue({ ...USER, hotel: HOTEL_A })
+    mockApi.hotels.mockResolvedValue([HOTEL_A])
+    renderAuth(<><Draft /><AuthProbe /></>)
+    const input = () => screen.getByLabelText("入力") as HTMLInputElement
+    await waitFor(() => expect(input()).toBeTruthy())
+    await act(async () => {})
+    fireEvent.change(input(), { target: { value: "書きかけ" } })
+
+    const refreshed = () => act(async () => { window.dispatchEvent(new StorageEvent("storage", { key: "hrms.accessToken", newValue: "new" })) })
+    await refreshed()
+    expect(mockApi.me).toHaveBeenCalledTimes(2)
+    expect(input().value).toBe("書きかけ")
+
+    mockApi.me.mockResolvedValue({ ...USER, id: "u2", email: "other@example.com", hotel: HOTEL_A })
+    await refreshed()
+    await waitFor(() => expect(screen.getByTestId("user")).toHaveTextContent("other@example.com"))
+    expect(input().value).toBe("")
   })
 
   it("別タブのログアウト通知後に古い復元結果を適用しない", async () => {

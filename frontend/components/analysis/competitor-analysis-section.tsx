@@ -3,7 +3,7 @@
 // 競合価格分析（U-15 で analysis-tab.tsx から分割）。
 // GET /analysis/competitor の実データ。代表値は中央値（C-9 / U-13）。
 
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useMemo, useState } from "react"
 import { AlertTriangle } from "lucide-react"
 import { XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, BarChart, Bar, Cell } from "recharts"
 
@@ -13,7 +13,8 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { ErrorCard } from "@/components/error-state"
 import { useAuth } from "@/components/auth-provider"
 import { useTargetPeriod, type AnalysisSectionProps } from "@/components/analysis/section-props"
-import { api, ApiClientError, type CompetitorAnalysis } from "@/lib/api"
+import { useApiQuery } from "@/hooks/use-api-query"
+import { api, type CompetitorAnalysis } from "@/lib/api"
 import { periodRate } from "@/lib/competitor-meal"
 import { monthRange, parseMonthStr } from "@/lib/date"
 
@@ -33,7 +34,16 @@ export function CompetitorAnalysisSection(props: AnalysisSectionProps & { guests
     return monthRange(year, month)
   }, [targetPeriod, horizon])
 
-  const [raw, setCompetitorAnalysis] = useState<CompetitorAnalysis | null>(null)
+  const {
+    data: raw,
+    loading: competitorAnalysisLoading,
+    error: competitorAnalysisError,
+    reload: loadCompetitorAnalysis,
+  } = useApiQuery<CompetitorAnalysis>(
+    hotelId ? () => api.competitorAnalysis(hotelId, competitorRange.startDate, competitorRange.endDate) : null,
+    [hotelId, competitorRange.startDate, competitorRange.endDate],
+    "競合分析データの取得に失敗しました",
+  )
   const [choice, setChoice] = useState<number | null>(null)
   const guests = props.guests ?? choice ?? ([1, 2, 3].find(n =>
     raw?.competitors.some(c => (n === 2 && (c.breakfastReference?.length || c.availabilityNotes?.length)) || (c.byOccupancy?.[n]?.sampleSize ?? (n === 1 ? c.sampleSize : 0)) > 0)
@@ -43,26 +53,6 @@ export function CompetitorAnalysisSection(props: AnalysisSectionProps & { guests
       ...raw,
       competitors: raw.competitors.map(c => periodRate(c, guests, roomOnly)),
     } : null
-  const [competitorAnalysisLoading, setCompetitorAnalysisLoading] = useState(true)
-  const [competitorAnalysisError, setCompetitorAnalysisError] = useState<string | null>(null)
-
-  const loadCompetitorAnalysis = useCallback(async () => {
-    if (!hotelId) return
-    setCompetitorAnalysisLoading(true)
-    setCompetitorAnalysisError(null)
-    try {
-      const result = await api.competitorAnalysis(hotelId, competitorRange.startDate, competitorRange.endDate)
-      setCompetitorAnalysis(result)
-    } catch (err) {
-      setCompetitorAnalysisError(err instanceof ApiClientError ? err.message : "競合分析データの取得に失敗しました")
-    } finally {
-      setCompetitorAnalysisLoading(false)
-    }
-  }, [hotelId, competitorRange])
-
-  useEffect(() => {
-    loadCompetitorAnalysis()
-  }, [loadCompetitorAnalysis])
 
   return (
     <div className="space-y-6">
@@ -70,7 +60,7 @@ export function CompetitorAnalysisSection(props: AnalysisSectionProps & { guests
         <h3 className="font-semibold">期間集計</h3>
         <button type="button" className="rounded-md border px-3 py-1.5 text-sm hover:bg-muted" aria-pressed={horizon}
           onClick={() => setHorizon(v => !v)}>{horizon ? "月別に戻る" : "明日から90日間"}</button>
-        <button type="button" className="text-sm underline" onClick={loadCompetitorAnalysis}>集計を更新</button>
+        <button type="button" className="text-sm underline" onClick={() => void loadCompetitorAnalysis()}>集計を更新</button>
         <label className="text-sm">利用人数
           <select className="ml-2 rounded-md border bg-background px-3 py-1.5" value={guests}
             onChange={e => (props.onGuestChange ?? setChoice)(Number(e.target.value))}>

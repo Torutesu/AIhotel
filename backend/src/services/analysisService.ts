@@ -2,7 +2,7 @@ import { rateStatus } from './competitorRates/freshness.js'
 import { prisma } from '../lib/prisma.js'
 import { channelLookup, listSalesChannelsService } from './salesChannelService.js'
 import { getSegmentCurvesService } from './reservationAnalysis.js'
-import { loadRoomClosures, loadSellableRooms, sellableRoomNights, type ClosureSpan } from './capacity.js'
+import { dayOccupancy, loadRoomClosures, loadSellableRooms, sellableRoomNights, type ClosureSpan } from './capacity.js'
 import { loadOnHandRevenue } from './onHandRevenue.js'
 import { NotFoundError } from '../middlewares/errorHandler.js'
 import {maxOf, median, minOf} from '../lib/stats.js'
@@ -639,7 +639,7 @@ export async function getDailyPerformanceService(hotelId: string, year: number, 
       actual: actual
         ? {
             soldRooms: actual.soldRooms,
-            occupancy: actual.occupancy,
+            occupancy: dayOccupancy(actual, sellableOf(day)),
             adr: actual.adr == null ? null : Math.round(actual.adr),
             revPar: actual.revPar == null ? null : Math.round(actual.revPar),
             revenue: actual.totalRevenue == null ? null : Math.round(actual.totalRevenue),

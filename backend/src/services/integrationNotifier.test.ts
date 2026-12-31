@@ -24,7 +24,7 @@ describe('連携の異常の通知（#141・#144）', () => {
         return new Response('ok', { status: 200 })
       }) as typeof fetch,
     })
-    expect(result).toEqual({ mailed: 2, webhook: true })
+    expect(result).toEqual({ mailed: 2, webhook: true, undelivered: false })
     expect(mailer.sent.map((m) => m.to)).toEqual(['a@example.com', 'b@example.com'])
     expect(JSON.parse(bodies[0]).text).toContain('はいむるぶし')
   })
@@ -34,6 +34,7 @@ describe('連携の異常の通知（#141・#144）', () => {
     expect(await notifyIntegrationIssue(notice, { mailer: disabled, emails: ['a@example.com'], webhookUrl: undefined })).toEqual({
       mailed: 0,
       webhook: false,
+      undelivered: false,
     })
 
     const failing: Mailer = { enabled: true, send: async () => { throw new Error('SMTP down') } }
@@ -43,6 +44,6 @@ describe('連携の異常の通知（#141・#144）', () => {
       webhookUrl: 'https://hooks.example.com/x',
       fetchImpl: (async () => { throw new Error('network') }) as typeof fetch,
     })
-    expect(result).toEqual({ mailed: 0, webhook: false })
+    expect(result).toEqual({ mailed: 0, webhook: false, undelivered: true })
   })
 })

@@ -31,7 +31,7 @@ export async function importSiteControllerCapture(input: SiteControllerCaptureIn
   const canonical = { ...input, dryRun: undefined, complete: true }
   const hash = createHash('sha256').update(JSON.stringify({ ...canonical, rows: [...input.rows].sort((a, b) => a.date.localeCompare(b.date)) })).digest('hex')
   return prisma.$transaction(async (tx) => {
-    await tx.$queryRaw`SELECT id FROM "Hotel" WHERE id = ${input.hotelId} FOR UPDATE`
+    await tx.$queryRaw`SELECT id FROM "Hotel" WHERE id = ${input.hotelId} FOR NO KEY UPDATE`
     // 監視が古い鮮度でアラートを開かないよう、確定と判定を同じ鍵で直列化する
     await lockIntegrationAlertWrite(tx, input.hotelId)
     const hotel = await tx.hotel.findFirst({ where: { id: input.hotelId, isActive: true }, select: { tenantId: true, scRateGroupCode: true, name: true } })

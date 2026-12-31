@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { summarizeResponseBody } from './integrationRunRecorder.js'
+import { isNoNewData, summarizeResponseBody } from './integrationRunRecorder.js'
 
 describe('summarizeResponseBody（受信の記録に残す要約 — #141）', () => {
   it('成功はメッセージだけ', () => {
@@ -21,5 +21,15 @@ describe('summarizeResponseBody（受信の記録に残す要約 — #141）', (
     expect(summarizeResponseBody(null)).toBeNull()
     expect(summarizeResponseBody('text')).toBeNull()
     expect(summarizeResponseBody({ success: true })).toBeNull()
+  })
+})
+
+describe('isNoNewData（失敗のアラートを解決しない成功）', () => {
+  it('予約の確定で、再送と古い取得の保管だけを見分ける', () => {
+    expect(isNoNewData('reservations', { data: { status: 'APPLIED', duplicate: true } })).toBe(true)
+    expect(isNoNewData('reservations', { data: { status: 'ARCHIVED', duplicate: false } })).toBe(true)
+    expect(isNoNewData('reservations', { data: { status: 'APPLIED', duplicate: false } })).toBe(false)
+    expect(isNoNewData('otb', { data: { duplicate: true } })).toBe(false)
+    expect(isNoNewData('reservations', null)).toBe(false)
   })
 })

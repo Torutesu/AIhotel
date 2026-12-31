@@ -4,7 +4,7 @@
 // テナント内の操作履歴を新しい順に表示する。ログイン失敗・アカウントのロック・
 // トークンの再利用検知など、不正アクセスの兆候もここで確認する。
 
-import { useState } from "react"
+import { useRef, useState } from "react"
 import { Loader2 } from "lucide-react"
 import { toast } from "sonner"
 
@@ -94,6 +94,11 @@ export function AuditLogSection() {
   )
   const items = [...(data ?? []), ...more]
 
+  // 絞り込みを変えたあとに届いた前の条件の続きを、新しい一覧に混ぜない
+  const queryKey = JSON.stringify([hotelId, filters, effectiveScope, tenantId])
+  const latestQueryKey = useRef(queryKey)
+  latestQueryKey.current = queryKey
+
   const loadMore = async () => {
     if (!cursor || !canQuery) return
     setLoadingMore(true)
@@ -101,6 +106,7 @@ export function AuditLogSection() {
       const page = usesCurrentTenant
         ? await api.auditLogs({ hotelId: hotelId!, ...filters, cursor })
         : await api.platformAuditLogs({ tenantId: needsTenantChoice ? tenantId : undefined, ...filters, cursor })
+      if (latestQueryKey.current !== queryKey) return
       setMore((prev) => [...prev, ...page.items])
       setCursor(page.nextCursor)
     } catch (err) {

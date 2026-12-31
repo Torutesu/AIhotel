@@ -9,7 +9,7 @@ import { storage } from '../lib/storage.js'
 import { NotFoundError } from '../middlewares/errorHandler.js'
 import { APP_NAME, APP_NAME_EN } from '../lib/brand.js'
 import { DEFAULT_WEEKEND_DAYS, monthRange, todayJst } from '../lib/date.js'
-import { loadSellableRooms } from './capacity.js'
+import { dayOccupancy, loadSellableRooms } from './capacity.js'
 import { logger } from '../utils/logger.js'
 
 // 月次レポート生成（F-REP-01: Excel / F-REP-02: PDF）。
@@ -57,13 +57,14 @@ interface MonthlyReportData {
   /** 室料の分かる日の販売可能室数の合計（RevPAR の分母。期間合計用の内部情報） */
   revenueRoomNights: number
   summary: {
-    roomRevenue: number
-    soldRooms: number
+    /** 室料の分かる日が無ければ null（0円と見せない） */
+    roomRevenue: number | null
+    soldRooms: number | null
     /** 分母が 0 なら null（表示ルール A-10） */
     adr: number | null
     occupancyRate: number | null
     revPar: number | null
-    guests: number
+    guests: number | null
     daysWithActuals: number
     budgetRevenue: number | null
     budgetRatio: number | null
@@ -95,6 +96,8 @@ export async function buildMonthlyReportData(hotelId: string, year: number, mont
     }),
   ])
 
+  // 販売可能室数（故障・休館を除く — P1-3）
+  const sellableOf = await loadSellableRooms(hotelId, hotel.totalRooms, start, new Date(end.getTime() - 86_400_000))
   const byDate = new Map(dailyData.map((d) => [toDateKey(d.date), d]))
 
   const dailyRows: DailyReportRow[] = []
@@ -108,7 +111,7 @@ export async function buildMonthlyReportData(hotelId: string, year: number, mont
       dayOfWeek: WEEKDAY_LABELS[dow],
       isWeekend: weekendDays.includes(dow),
       isHoliday: row?.isHoliday ?? false,
-      occupancy: row?.occupancy ?? null,
+      occupancy: dayOccupancy(row, sellableOf(date)),
       // ADR・RevPAR は整数（表示ルール A-01〜A-10）
       adr: roundYen(row?.adr ?? null),
       revPar: roundYen(row?.revPar ?? null),
@@ -127,8 +130,7 @@ export async function buildMonthlyReportData(hotelId: string, year: number, mont
   const revenueForAdr = revenueDays.filter((d) => (d.soldRooms ?? 0) > 0).reduce((sum, d) => sum + (d.totalRevenue ?? 0), 0)
   const soldRooms = roomDays.reduce((sum, d) => sum + (d.soldRooms ?? 0), 0)
   const guests = dailyData.reduce((sum, d) => sum + (d.guests ?? 0), 0)
-  // 分母は実績のある日の販売可能室数（故障・休館を除く — P1-3）
-  const sellableOf = await loadSellableRooms(hotelId, hotel.totalRooms, start, new Date(end.getTime() - 86_400_000))
+  // 分母は実績のある日の販売可能室数
   const roomNights = roomDays.reduce((sum, d) => sum + sellableOf(d.date), 0)
   const revenueRoomNights = revenueDays.reduce((sum, d) => sum + sellableOf(d.date), 0)
   const actualDays = dailyData.filter((d) => d.soldRooms != null || d.totalRevenue != null || d.guests != null)
@@ -145,21 +147,21 @@ export async function buildMonthlyReportData(hotelId: string, year: number, mont
     revenueForAdr,
     revenueRoomNights,
     summary: {
-      roomRevenue: Math.round(totalRevenue),
-      soldRooms,
+      roomRevenue: revenueDays.length ? Math.round(totalRevenue) : null,
+      soldRooms: roomDays.length ? soldRooms : null,
       adr: roundYen(kpiRatio(revenueForAdr, revenueSoldRooms)),
       occupancyRate: roundRate(kpiRatio(soldRooms, roomNights)),
       revPar: roundYen(kpiRatio(totalRevenue, revenueRoomNights)),
-      guests,
+      guests: dailyData.some((d) => d.guests != null) ? guests : null,
       daysWithActuals: actualDays.length,
       budgetRevenue: budget?.budgetRevenue ?? null,
       budgetRatio:
-        actualDays.length && budget?.budgetRevenue && budget.budgetRevenue > 0
+        revenueDays.length && budget?.budgetRevenue && budget.budgetRevenue > 0
           ? Math.round((totalRevenue / budget.budgetRevenue) * 1000) / 1000
           : null,
       lastYearRevenue: budget?.lastYearRevenue ?? null,
       lastYearRatio:
-        actualDays.length && budget?.lastYearRevenue && budget.lastYearRevenue > 0
+        revenueDays.length && budget?.lastYearRevenue && budget.lastYearRevenue > 0
           ? Math.round((totalRevenue / budget.lastYearRevenue) * 1000) / 1000
           : null,
     },
@@ -189,12 +191,12 @@ async function generateExcelReport(data: MonthlyReportData): Promise<Buffer> {
     { label: 'ホテル', value: data.hotelName },
     { label: '対象年月', value: `${data.year}年${data.month}月` },
     { label: '実績の登録状況', value: data.summary.daysWithActuals ? data.summary.daysWithActuals + '日分' : '未登録' },
-    { label: '売上（室料）', value: data.summary.daysWithActuals ? data.summary.roomRevenue : KPI_EMPTY },
-    { label: '販売室数', value: data.summary.daysWithActuals ? data.summary.soldRooms : KPI_EMPTY },
+    { label: '売上（室料）', value: data.summary.roomRevenue ?? KPI_EMPTY },
+    { label: '販売室数', value: data.summary.soldRooms ?? KPI_EMPTY },
     { label: 'ADR', value: data.summary.adr ?? KPI_EMPTY },
     { label: '稼働率', value: data.summary.occupancyRate ?? KPI_EMPTY },
     { label: 'RevPAR', value: data.summary.revPar ?? KPI_EMPTY },
-    { label: '宿泊人数', value: data.summary.daysWithActuals ? data.summary.guests : KPI_EMPTY },
+    { label: '宿泊人数', value: data.summary.guests ?? KPI_EMPTY },
     { label: '予算売上', value: data.summary.budgetRevenue ?? KPI_EMPTY },
     { label: '予算比', value: data.summary.budgetRatio ?? KPI_EMPTY },
     { label: '前年売上', value: data.summary.lastYearRevenue ?? KPI_EMPTY },
@@ -271,12 +273,12 @@ async function generatePdfReport(data: MonthlyReportData): Promise<Buffer> {
     doc.fontSize(10)
     const summaryLines: Array<[string, string]> = [
       ['実績の登録状況', data.summary.daysWithActuals ? data.summary.daysWithActuals + '日分' : '未登録'],
-      ['売上（室料）', !data.summary.daysWithActuals ? KPI_EMPTY : `${data.summary.roomRevenue.toLocaleString()} 円`],
-      ['販売室数', !data.summary.daysWithActuals ? KPI_EMPTY : `${data.summary.soldRooms.toLocaleString()} 室`],
+      ['売上（室料）', data.summary.roomRevenue == null ? KPI_EMPTY : `${data.summary.roomRevenue.toLocaleString()} 円`],
+      ['販売室数', data.summary.soldRooms == null ? KPI_EMPTY : `${data.summary.soldRooms.toLocaleString()} 室`],
       ['ADR', data.summary.adr != null ? `${data.summary.adr.toLocaleString()} 円` : KPI_EMPTY],
       ['稼働率', formatPercent(data.summary.occupancyRate)],
       ['RevPAR', data.summary.revPar != null ? `${data.summary.revPar.toLocaleString()} 円` : KPI_EMPTY],
-      ['宿泊人数', !data.summary.daysWithActuals ? KPI_EMPTY : `${data.summary.guests.toLocaleString()} 人`],
+      ['宿泊人数', data.summary.guests == null ? KPI_EMPTY : `${data.summary.guests.toLocaleString()} 人`],
       ['予算売上', data.summary.budgetRevenue != null ? `${Math.round(data.summary.budgetRevenue).toLocaleString()} 円` : KPI_EMPTY],
       ['予算比', formatPercent(data.summary.budgetRatio)],
       ['前年売上', data.summary.lastYearRevenue != null ? `${Math.round(data.summary.lastYearRevenue).toLocaleString()} 円` : KPI_EMPTY],
@@ -520,13 +522,14 @@ export async function getMonthlyReportService(
 export interface PeriodSummaryRow {
   year: number
   month: number
-  roomRevenue: number
-  soldRooms: number
+  /** 室料の分かる日が無ければ null（0円と見せない） */
+  roomRevenue: number | null
+  soldRooms: number | null
   /** 分母が 0 なら null（表示ルール A-10） */
   adr: number | null
   occupancyRate: number | null
   revPar: number | null
-  guests: number
+  guests: number | null
   daysWithActuals: number
   budgetRevenue: number | null
   budgetRatio: number | null
@@ -539,7 +542,8 @@ export function totalPeriod(
   rows: Array<PeriodSummaryRow & { roomNights: number; revenueSoldRooms: number; revenueForAdr: number; revenueRoomNights: number }>
 ): Omit<PeriodSummaryRow, 'year' | 'month'> {
   type TotalInput = PeriodSummaryRow & { roomNights: number; revenueSoldRooms: number; revenueForAdr: number; revenueRoomNights: number }
-  const sum = (pick: (r: TotalInput) => number) => rows.reduce((acc, r) => acc + pick(r), 0)
+  const sum = (pick: (r: TotalInput) => number | null) => rows.reduce((acc, r) => acc + (pick(r) ?? 0), 0)
+  const known = (pick: (r: TotalInput) => number | null) => rows.some((r) => pick(r) != null)
   const revenue = sum((r) => r.roomRevenue)
   const sold = sum((r) => r.soldRooms)
   const nights = sum((r) => r.roomNights)
@@ -551,14 +555,14 @@ export function totalPeriod(
   const lastYears = rows.map((r) => r.lastYearRevenue)
   const budgetRevenue = budgets.every((b) => b != null) && rows.length > 0 ? budgets.reduce<number>((a, b) => a + (b as number), 0) : null
   const lastYearRevenue = lastYears.every((b) => b != null) && rows.length > 0 ? lastYears.reduce<number>((a, b) => a + (b as number), 0) : null
-  const ratio = (base: number | null) => (rows.every(r => r.daysWithActuals > 0) && base != null && base > 0 ? Math.round((revenue / base) * 1000) / 1000 : null)
+  const ratio = (base: number | null) => (rows.every(r => r.roomRevenue != null) && base != null && base > 0 ? Math.round((revenue / base) * 1000) / 1000 : null)
   return {
-    roomRevenue: revenue,
-    soldRooms: sold,
+    roomRevenue: known((r) => r.roomRevenue) ? revenue : null,
+    soldRooms: known((r) => r.soldRooms) ? sold : null,
     adr: roundYen(kpiRatio(revenueForAdr, revenueSold)),
     occupancyRate: roundRate(kpiRatio(sold, nights)),
     revPar: roundYen(kpiRatio(revenue, revenueNights)),
-    guests: sum((r) => r.guests),
+    guests: known((r) => r.guests) ? sum((r) => r.guests) : null,
     daysWithActuals: sum((r) => r.daysWithActuals),
     budgetRevenue,
     budgetRatio: ratio(budgetRevenue),
@@ -626,12 +630,12 @@ function summaryCells(label: string, r: Omit<PeriodSummaryRow, 'year' | 'month'>
   const yen = (v: number | null) => (v == null ? KPI_EMPTY : Math.round(v).toLocaleString())
   return [
     label,
-    r.daysWithActuals ? yen(r.roomRevenue) : KPI_EMPTY,
-    r.daysWithActuals ? r.soldRooms.toLocaleString() : KPI_EMPTY,
+    yen(r.roomRevenue),
+    r.soldRooms?.toLocaleString() ?? KPI_EMPTY,
     yen(r.adr),
     formatPercent(r.occupancyRate),
     yen(r.revPar),
-    r.daysWithActuals ? r.guests.toLocaleString() : KPI_EMPTY,
+    r.guests?.toLocaleString() ?? KPI_EMPTY,
     yen(r.budgetRevenue),
     formatPercent(r.budgetRatio),
     yen(r.lastYearRevenue),
@@ -653,12 +657,12 @@ async function generatePeriodExcel(data: PeriodReportData, title: string): Promi
   SUMMARY_COLUMNS.forEach((c, i) => (summary.getColumn(i + 1).width = c.width))
   const numeric = (r: Omit<PeriodSummaryRow, 'year' | 'month'>, label: string) => [
     label,
-    r.daysWithActuals ? r.roomRevenue : KPI_EMPTY,
-    r.daysWithActuals ? r.soldRooms : KPI_EMPTY,
+    r.roomRevenue ?? KPI_EMPTY,
+    r.soldRooms ?? KPI_EMPTY,
     r.adr ?? KPI_EMPTY,
     r.occupancyRate ?? KPI_EMPTY,
     r.revPar ?? KPI_EMPTY,
-    r.daysWithActuals ? r.guests : KPI_EMPTY,
+    r.guests ?? KPI_EMPTY,
     r.budgetRevenue ?? KPI_EMPTY,
     r.budgetRatio ?? KPI_EMPTY,
     r.lastYearRevenue ?? KPI_EMPTY,
@@ -771,8 +775,8 @@ export function generateReportCsv(hotelName: string, summaries: PeriodSummaryRow
   const percent = (v: number | null) => v == null ? null : v * 100
   const rows: Array<Array<string | number | null>> = [
     ['施設', hotelName], summaryHeaders,
-    ...summaries.map(r => [`${r.year}-${String(r.month).padStart(2, '0')}`, r.daysWithActuals ? r.roomRevenue : null, r.daysWithActuals ? r.soldRooms : null, r.adr, percent(r.occupancyRate), r.revPar, r.daysWithActuals ? r.guests : null, r.budgetRevenue, percent(r.budgetRatio), r.lastYearRevenue, percent(r.lastYearRatio), r.daysWithActuals]),
-    ...(total ? [['期間合計', total.daysWithActuals ? total.roomRevenue : null, total.daysWithActuals ? total.soldRooms : null, total.adr, percent(total.occupancyRate), total.revPar, total.daysWithActuals ? total.guests : null, total.budgetRevenue, percent(total.budgetRatio), total.lastYearRevenue, percent(total.lastYearRatio), total.daysWithActuals]] : []),
+    ...summaries.map(r => [`${r.year}-${String(r.month).padStart(2, '0')}`, r.roomRevenue, r.soldRooms, r.adr, percent(r.occupancyRate), r.revPar, r.guests, r.budgetRevenue, percent(r.budgetRatio), r.lastYearRevenue, percent(r.lastYearRatio), r.daysWithActuals]),
+    ...(total ? [['期間合計', total.roomRevenue, total.soldRooms, total.adr, percent(total.occupancyRate), total.revPar, total.guests, total.budgetRevenue, percent(total.budgetRatio), total.lastYearRevenue, percent(total.lastYearRatio), total.daysWithActuals]] : []),
     [], ['日付', '曜日', '稼働率(%)', 'ADR', 'RevPAR', '室料売上', '販売室数', '宿泊人数', '週末区分', '祝日'],
     ...dailyRows.map(r => [r.date, r.dayOfWeek, percent(r.occupancy), r.adr, r.revPar, r.totalRevenue, r.soldRooms, r.guests, r.isWeekend ? "週末" : "平日", r.isHoliday ? "祝日" : ""]),
   ]

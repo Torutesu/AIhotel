@@ -539,6 +539,31 @@ describeIntegration('受信の記録と通知（#141・#144）', () => {
       expect(await openAlerts(HOTEL_STALE, 'INTEGRATION_STALE')).toHaveLength(0)
     })
 
+    it('メールの送信に失敗した通知は、次の監視で1回だけ送り直す', async () => {
+      const { recordIntegrationRunService, checkStaleIntegrationsService } = await import('../services/integrationRunService.js')
+      const { MemoryMailer } = await import('../lib/mailer.js')
+      const broken = { enabled: true, send: async () => { throw new Error('smtp down') } }
+      const failed = { tenantId: TENANT, hotelId: HOTEL_REVOKED, integrationKeyId: null, kind: 'groups' as const, status: 'FAILED' as const, message: '取り込めませんでした' }
+      await recordIntegrationRunService(failed, { awaitNotify: true, notifier: { mailer: broken, emails: ['support@example.com'], webhookUrl: '' } })
+      const mailer = new MemoryMailer()
+      const deps = { notifier: { mailer, emails: ['support@example.com'], webhookUrl: '' } }
+      const mails = () => mailer.sent.filter((m) => m.subject.includes(HOTEL_REVOKED) && m.text.includes('取り込めませんでした'))
+      await checkStaleIntegrationsService(deps)
+      expect(mails()).toHaveLength(1)
+      await checkStaleIntegrationsService(deps)
+      expect(mails()).toHaveLength(1)
+    })
+
+    it('確定済みの送り直しでは、失敗した取込のアラートを解決しない', async () => {
+      const { recordIntegrationRunService } = await import('../services/integrationRunService.js')
+      const run = { tenantId: TENANT, hotelId: HOTEL_REVOKED, integrationKeyId: null, kind: 'reservations' as const }
+      await recordIntegrationRunService({ ...run, status: 'FAILED', message: '経路が未登録です' })
+      await recordIntegrationRunService({ ...run, status: 'SUCCEEDED', httpStatus: 200, noNewData: true })
+      expect(await openAlerts(HOTEL_REVOKED, 'INTEGRATION_FAILED:reservations')).toHaveLength(1)
+      await recordIntegrationRunService({ ...run, status: 'SUCCEEDED', httpStatus: 200 })
+      expect(await openAlerts(HOTEL_REVOKED, 'INTEGRATION_FAILED:reservations')).toHaveLength(0)
+    })
+
     it('運用中のTLは、別施設・別料金グループ・古い再送・PMSの成功で回復したことにしない', async () => {
       const { checkSiteControllerWatchService, RULE_TL_CAPTURE_STALE } = await import('../services/siteControllerWatchService.js')
       const { config } = await import('../lib/config.js')

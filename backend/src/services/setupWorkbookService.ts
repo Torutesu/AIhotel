@@ -68,19 +68,20 @@ async function assertSetupWorkbookZipWithinLimits(zip: Buffer): Promise<void> {
   } catch {
     throw invalidWorkbookError()
   }
-  const files = directory.files.filter((file) => file.type === 'File')
+  // フォルダ扱いの項目も検査する（名前の読み方の違いで、検査をすり抜けた中身を ExcelJS に読ませない）
+  const files = directory.files
   if (files.length > MAX_SETUP_XLSX_ENTRIES) throw workbookTooLargeError()
 
   let total = 0
   for (const file of files) {
     const remaining = MAX_SETUP_XLSX_UNCOMPRESSED_BYTES - total
     if (file.uncompressedSize > remaining) throw workbookTooLargeError()
-    let size: number
+    let content: Buffer
     if (file.compressionMethod === 0) {
-      size = zipFileData(zip, file).length
+      content = zipFileData(zip, file)
     } else if (file.compressionMethod === 8) {
       try {
-        size = inflateRawSync(zipFileData(zip, file), { maxOutputLength: Math.max(remaining, 1) }).length
+        content = inflateRawSync(zipFileData(zip, file), { maxOutputLength: Math.max(remaining, 1) })
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code === 'ERR_BUFFER_TOO_LARGE') throw workbookTooLargeError()
         throw invalidWorkbookError()
@@ -88,8 +89,13 @@ async function assertSetupWorkbookZipWithinLimits(zip: Buffer): Promise<void> {
     } else {
       throw invalidWorkbookError()
     }
-    total += size
+    total += content.length
     if (total > MAX_SETUP_XLSX_UNCOMPRESSED_BYTES) throw workbookTooLargeError()
+    // ExcelJS は名前付き範囲を1セルずつ展開する。数KBのファイルでも全シートの範囲を書けばメモリを使い切り、
+    // プロセスごと落ちる（try/catch では止められない）。当社のシートは名前付き範囲を使わないので、読む前に断る
+    if (/<(?:[\w.-]+:)?definedName[\s/>]/.test(content.toString('utf8'))) {
+      throw new BadRequestError('名前付き範囲のある Excel ファイルは取り込めません。シートを出力し直して、値だけを入力してください')
+    }
   }
 }
 
@@ -743,10 +749,13 @@ export async function importSetupWorkbookService(input: {
   const file = Buffer.from(input.fileBase64, 'base64')
   await assertSetupWorkbookZipWithinLimits(file)
   try {
-    await wb.xlsx.load(file as unknown as ArrayBuffer)
+    // 結合セル・入力規則・列幅も、範囲を1つずつ展開するので読み飛ばす（取り込みでは使わない）
+    await wb.xlsx.load(file as unknown as ArrayBuffer, { ignoreNodes: ['mergeCells', 'dataValidations', 'cols'] })
   } catch {
     throw invalidWorkbookError()
   }
+  // 行番号は1から順に走査するので、Excel に無い行番号（最大 1,048,576 行）を書いたファイルは走査の前に断る
+  if (wb.worksheets.some((sheet) => sheet.rowCount > 1_048_576)) throw invalidWorkbookError()
   const origin = wb.getWorksheet(SHEETS.guide)?.getCell('B1').value
   if (origin !== JSON.stringify([hotel.tenantId, hotel.id])) {
     throw new BadRequestError('出力元の施設が一致しないか、旧形式です。対象施設でシートを再出力してください')

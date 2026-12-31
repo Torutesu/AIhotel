@@ -253,7 +253,7 @@ export async function evaluateAlertsService(
       const { calendar } = await getPricingCalendarService(hotelId, year, month)
       for (const day of calendar) {
         if (day.date < today.toISOString().slice(0, 10) || day.date >= anomalyEnd.toISOString().slice(0, 10)) continue
-        const alert = gainAlert(hotel.tenantId, hotelId, day, ranks, strategy.priceElasticity)
+        const alert = gainAlert(hotel.tenantId, hotelId, { ...day, totalRooms: hotel.totalRooms }, ranks, strategy.priceElasticity)
         if (alert) desired.set(alert.ruleKey, alert)
       }
     }

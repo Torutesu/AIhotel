@@ -64,6 +64,17 @@ describeIntegration('ホテル所属の利用者のユーザー管理（#79）',
     }
   })
 
+  it('1つのホテルに所属する管理者は、会社全体に効く IP 制限を変えられない', async () => {
+    const email = PREFIX + '-hotel-admin@example.com'
+    await prisma.user.create({ data: { email, name: 'ホテル1管理者', role: 'ADMIN', password: await bcrypt.hash(PASSWORD, 10), tenantId: TENANT, hotelId: HOTEL_1 } })
+    const login = await request(app).post('/api/v1/auth/login').send({ email, password: PASSWORD })
+    const res = await request(app).put('/api/v1/settings/ip-restriction').set({ Authorization: `Bearer ${login.body.data.tokens.accessToken}` })
+      .send({ enabled: true, entries: [{ cidr: '127.0.0.1', label: '自分' }, { cidr: '::1', label: '自分' }] })
+    expect(res.status, JSON.stringify(res.body)).toBe(403)
+    expect((await prisma.tenant.findUniqueOrThrow({ where: { id: TENANT } })).ipRestrictionEnabled).toBe(false)
+    await prisma.user.delete({ where: { email } })
+  })
+
   it('施設限定の閲覧者はカレンダーを読めるが、イベント登録と他館の参照は不可', async () => {
     const email = PREFIX + '-view@example.com'
     await prisma.user.create({ data: { id: 'viewer-' + PREFIX, email, name: '閲覧', password: await bcrypt.hash(PASSWORD, 10), tenantId: TENANT, hotelId: HOTEL_2 } })

@@ -9,7 +9,7 @@
 ## 施設ごとの配置
 
 1. 既存のアプリ用サービスユーザーで実行。アプリ本体には先に鮮度判定と参考料金の分離を配備する。DBのスキーマ変更は不要。
-2. scripts の rate-range.mjs、own-public-rate.mjs、other-rates.mjs、jalan-room-only.mjs を /usr/local/lib/revest/ に配置。revest-range@ と revest-public@ の各 service と timer を /etc/systemd/system/ に配置。運用中の単独ユニットと二重に動かさない。
+2. scripts の rate-range.mjs、own-public-rate.mjs、other-rates.mjs、jalan-room-only.mjs、public-room.mjs を /usr/local/lib/revest/ に配置。revest-range@ と revest-public@ の各 service と timer を /etc/systemd/system/ に配置。運用中の単独ユニットと二重に動かさない。
 3. /etc/revest/識別名-range.json を root 所有、サービスグループ読取、0640 で配置。tenantId、hotelId、own（自館の title とJTBの7桁の code）、targets 配列が必要。競合ごとに id、title（空白なしの照合用施設名）、number（じゃらん宿番号、数値）、code（JTB宿コード、文字列）を指定。first が jtb ならJTB優先。waitOnBusy が true なら混雑後の次の取得は休止時間が過ぎるまで待つ。対象施設だけ jtbBreakfast を true にすると、JTBの食事なしと朝食のみを同じ応答から別々に読み取る。--reference-only を指定するとJTB参考価格のみを収集する。公式の参考価格には official にシギラ公式の宿識別子を指定。管理画面の掲載URLと完全一致する有効な対象だけを取得する。
 4. systemctl daemon-reload 後、各サービスを起動。初回全期間実行はサービスの ExecStart に --full を付けた単発実行で行う。競合のみ --repair で直近24時間に確認できなかった日を対象に再取得できる。進行中の巡回とは重ねない。アクセス制限・robots.txt 禁止時は巡回を休止する。
 5. サービスとタイマーの対象を照合し、対応するタイマーを有効化。競合は3時に90日、9・15・21時に直近7日。自館は1時に90日、8・14・20時に直近7日。旧4日取得のタイマーは無効化して保持。タイマー起動時にホストが停止していた場合は次の起動後に不足分を点検する。

@@ -79,6 +79,7 @@ export async function processCaptureRecomputations() {
     }
     if (!await finish('SUCCEEDED', null)) continue
     await recordIntegrationRunService({ tenantId: first.tenantId, hotelId: capture.hotelId, integrationKeyId: null, kind: 'recompute', status: 'SUCCEEDED', message: '受信後の予測・着地・集計の再計算が完了しました' })
+      .catch((error) => logger.error({ err: error, hotelId: capture.hotelId }, '再計算の記録に失敗しました'))
     results.push({ captureId: first.id, captureIds, captures: captureIds.length, hotelId: capture.hotelId, ok: true })
   }
   return results

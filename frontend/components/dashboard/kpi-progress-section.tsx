@@ -201,7 +201,7 @@ export function KpiProgressSection({
       {
         key: "soldRooms",
         label: "販売室数",
-        actual: actualOr((a) => `${a.soldRooms.toLocaleString()}室`),
+        actual: actualOr((a) => (a.soldRooms == null ? EM_DASH : `${a.soldRooms.toLocaleString()}室`)),
         budgetRatio: "-",
         budgetNegative: false,
         lastYearRatio: "-",
@@ -257,7 +257,7 @@ export function KpiProgressSection({
       {
         key: "guests",
         label: "宿泊人数",
-        actual: actualOr((a) => `${a.guests.toLocaleString()}人`),
+        actual: actualOr((a) => (a.guests == null ? EM_DASH : `${a.guests.toLocaleString()}人`)),
         budgetRatio: "-",
         budgetNegative: false,
         lastYearRatio: "-",
@@ -322,11 +322,11 @@ export function KpiProgressSection({
 
     const formatters: Record<string, (k: DashboardKpi) => string> = {
       roomRevenue: withActuals((k) => formatYen(k.summary.roomRevenue)),
-      soldRooms: withActuals((k) => `${k.summary.soldRooms.toLocaleString()}室`),
+      soldRooms: withActuals((k) => (k.summary.soldRooms == null ? EM_DASH : `${k.summary.soldRooms.toLocaleString()}室`)),
       adr: withActuals((k) => formatYen(k.summary.adr)),
       occupancyRate: withActuals((k) => formatPercent(k.summary.occupancyRate)),
       revPar: withActuals((k) => formatYen(k.summary.revPar)),
-      guests: withActuals((k) => `${k.summary.guests.toLocaleString()}人`),
+      guests: withActuals((k) => (k.summary.guests == null ? EM_DASH : `${k.summary.guests.toLocaleString()}人`)),
       dor: withActuals((k) => formatDor(k.summary.dor)),
       guestUnitPrice: withActuals((k) => formatYen(k.summary.guestUnitPrice)),
     }

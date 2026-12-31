@@ -48,13 +48,14 @@ export interface ComparisonAxis {
 
 /** KPI進捗表に出す実績サマリー（F-DASH-01 の8指標＋集計日数） */
 export interface ActualSummary {
-  roomRevenue: number
-  soldRooms: number
+  /** 室料の分かる日が無ければ null（未取り込みを 0円と見せない） */
+  roomRevenue: number | null
+  soldRooms: number | null
   /** 分母が 0 の指標は null（表示ルール A-10 — shared/pricing/kpi.ts） */
   adr: number | null
   occupancyRate: number | null
   revPar: number | null
-  guests: number
+  guests: number | null
   dor: number | null
   guestUnitPrice: number | null
   actualDays: number
@@ -536,8 +537,8 @@ export interface DaySimulationOption {
   isCurrent: boolean
   occupancy: number
   rooms: number
-  revenue: number
-  revPar: number
+  revenue: number | null
+  revPar: number | null
 }
 
 export interface DaySimulation {
@@ -549,7 +550,7 @@ export interface DaySimulation {
   /** AI が今この日に割り当てているモデル */
   aiModel: DayModel | null
   dayType: string | null
-  base: { rank: number | null; price: number | null; adr: number | null; occupancy: number; rooms: number; revenue: number; revPar: number }
+  base: { rank: number | null; price: number | null; adr: number | null; occupancy: number; rooms: number; revenue: number | null; revPar: number | null }
   options: DaySimulationOption[]
   manual: DaySimulationOption | null
 }
@@ -905,7 +906,7 @@ export interface SegmentCurves {
     revenue: number | null
     /** 室料の分かる予約の室泊（ADRの分母） */
     revenueRoomNights: number
-    curve: Array<{ lead: number; rooms: number; lastYear: number | null }>
+    curve: Array<{ lead: number; rooms: number | null; lastYear: number | null }>
   }>
 }
 
@@ -1151,7 +1152,7 @@ export interface GuestCounts {
     avgNights: number | null
     yoy: number | null
     /** 区分ごとの月の予約の積み上がり（残日数 → 予約室数・前年） */
-    curve: Array<{ lead: number; rooms: number; lastYear: number | null }>
+    curve: Array<{ lead: number; rooms: number | null; lastYear: number | null }>
   }>
   reservations: number
 }
@@ -1169,10 +1170,11 @@ export interface MonthCurve {
   /** 残月数 6 → 0（0 は月末＝最終）。monthly はその月に入った室数 */
   points: Array<{
     monthsBefore: number
-    cumulative: number
-    monthly: number
+    /** まだ来ていない時点は null */
+    cumulative: number | null
+    monthly: number | null
     lastYearCumulative: number | null
-    segments: Record<string, number>
+    segments: Record<string, number | null>
   }>
 }
 

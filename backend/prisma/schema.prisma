@@ -932,6 +932,8 @@ model Alert {
   ruleKey    String?
   detectedAt DateTime      @default(now())
   resolvedAt DateTime?
+  /// 連携の異常を運用担当へ知らせた日時。送信に失敗したら null に戻し、監視（job integration-watch）が送り直す
+  notifiedAt DateTime?
   createdAt  DateTime      @default(now())
   updatedAt  DateTime      @updatedAt
 
@@ -1601,5 +1603,6 @@ model DgapCancellation {
 
   @@index([tenantId])
   @@index([tenantId, hotelId, runId])
-  @@unique([tenantId, hotelId, reservationCode, stayDate])
+  // 取消 → 復活 → 再取消 があるので、同じ泊でも記録日ごとに1件ずつ残す
+  @@unique([tenantId, hotelId, reservationCode, stayDate, recordedOn])
 }

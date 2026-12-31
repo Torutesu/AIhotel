@@ -527,8 +527,9 @@ export interface LandingProjection {
  * （予測稼働率 × 客室数、予測ADR）を積み上げる。
  * 予測ADR が無い日は推奨価格を代わりに使う。forecaster は ADR 実績があれば必ず
  * predictedAdr を出すので（#77）、この代替が効くのは ADR 実績がまだ無い新規ホテルだけ。
- * どちらも無い日は積み上げない
- * （0円で積むと着地ADRが不当に下がるため、日数から除外する）。
+ * 単価がどちらも無い日も室数・稼働率には積み、売上は「不明」（null）にする
+ * （0円で積むと着地売上・ADR が不当に下がり、予算未達の誤報になるため）。
+ * 積み上げる日が1日も無ければ、すべて null（0 と見せない）。
  *
  * DB に触れない純関数にしてあり、単体テストで検証する。
  */
@@ -555,10 +556,17 @@ export function computeLandingProjection(
   }
 
   let predictedDays = 0
+  let unpricedDays = 0
   for (const day of predictions) {
     const adr = day.predictedAdr ?? day.recommendedPrice
-    if (day.predictedOccupancy == null || adr == null) continue
+    if (day.predictedOccupancy == null) continue
     const predictedRooms = Math.round(totalRooms * day.predictedOccupancy)
+    if (adr == null) {
+      rooms += predictedRooms
+      predictedDays += 1
+      unpricedDays += 1
+      continue
+    }
     const predictedRevenue = predictedRooms * adr
     revenue += predictedRevenue
     revenueForAdr += predictedRevenue
@@ -569,8 +577,9 @@ export function computeLandingProjection(
 
   const roomNights = sellableRoomNights ?? totalRooms * daysInMonth
   // 欠損した実績をゼロで月計に含めない。ADR は両方が判明した日だけで計算する。
-  const revenueKnown = actuals.every(day => day.totalRevenue != null)
-  const roomsKnown = actuals.every(day => day.soldRooms != null)
+  const hasDays = actuals.length + predictedDays > 0
+  const revenueKnown = hasDays && unpricedDays === 0 && actuals.every(day => day.totalRevenue != null)
+  const roomsKnown = hasDays && actuals.every(day => day.soldRooms != null)
 
   return {
     projectedRevenue: revenueKnown ? Math.round(revenue) : null,

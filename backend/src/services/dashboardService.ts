@@ -1,3 +1,4 @@
+import { dayOccupancy } from './capacity.js'
 import { loadSegmentAdr } from './segmentAdr.js'
 import type { Alert } from '@prisma/client'
 import { prisma } from '../lib/prisma.js'
@@ -41,7 +42,7 @@ export interface ComparisonTarget {
 
 /** 実績側の集計値（比率算出に使う最小項目） */
 export interface ActualAggregate {
-  revenue: number
+  revenue: number | null
   adr: number | null
   occupancy: number | null
 }
@@ -218,42 +219,40 @@ export function aggregateBudgets(
 }
 
 /**
- * 年度累計のうち表示中の月の予算・前年実績を、経過日数の割合に按分する。
+ * 年度累計の予算・前年実績を、月ごとの経過日数の割合に按分する。
+ * 先の月を開いたとき、途中の月（今月）は経過分だけ、まだ始まっていない月は 0 にする。
  * 月の途中で月1か月分の室数を経過日数の分母に当てると、予算稼働率が100%を大きく超える。
  * ADR・稼働率の率そのものは按分せず、売上・室数の量だけを按分する。
  */
-export function prorateCurrentFiscalMonthBudgets<T extends BudgetRecord & { year: number; month: number }>(
+export function prorateFiscalBudgets<T extends BudgetRecord & { year: number; month: number }>(
   budgets: T[],
-  year: number,
-  month: number,
-  elapsedRatio: number
+  today: Date = todayJst()
 ): T[] {
-  const ratio = Math.min(1, Math.max(0, elapsedRatio))
-  if (ratio >= 1) return budgets
-  const money = (value: number | null) => (value == null ? null : Math.round(value * ratio))
-  const quantity = (value: number | null) => (value == null ? null : value * ratio)
-  return budgets.map((budget) =>
-    budget.year === year && budget.month === month
-      ? {
-          ...budget,
-          budgetRevenue: money(budget.budgetRevenue),
-          budgetRooms: quantity(budget.budgetRooms),
-          lastYearRevenue: money(budget.lastYearRevenue),
-          lastYearRooms: quantity(budget.lastYearRooms),
-        }
-      : budget
-  )
+  return budgets.map((budget) => {
+    const ratio = elapsedDaysInMonth(budget.year, budget.month, today) / monthRange(budget.year, budget.month).daysInMonth
+    if (ratio >= 1) return budget
+    const money = (value: number | null) => (value == null ? null : Math.round(value * ratio))
+    const quantity = (value: number | null) => (value == null ? null : value * ratio)
+    return {
+      ...budget,
+      budgetRevenue: money(budget.budgetRevenue),
+      budgetRooms: quantity(budget.budgetRooms),
+      lastYearRevenue: money(budget.lastYearRevenue),
+      lastYearRooms: quantity(budget.lastYearRooms),
+    }
+  })
 }
 
 /** KPI進捗表に出す実績サマリー（F-DASH-01 の8指標＋集計日数） */
 export interface ActualSummary {
-  roomRevenue: number
-  soldRooms: number
+  /** 室料の分かる日が1日も無ければ null（未取り込みを 0円と見せない） */
+  roomRevenue: number | null
+  soldRooms: number | null
   /** 分母が 0 の指標は null（表示ルール A-10 — shared/pricing/kpi.ts） */
   adr: number | null
   occupancyRate: number | null
   revPar: number | null
-  guests: number
+  guests: number | null
   dor: number | null
   guestUnitPrice: number | null
   actualDays: number
@@ -280,26 +279,25 @@ export function computeBudgetBridge(
  * 実績KPIの集計（F-DASH-01）。
  * DOR = 宿泊人数 / 販売室数（1室あたり平均利用人数。要件定義書「14. 用語集」準拠）
  *
- * @param periodDays 稼働率・REV-Per の分母に使う期間日数。既定は実績行の件数。
+ * @param periodDays 稼働率・REV-Per の分母に使う期間日数。既定は販売室数の分かる日の件数。
  *   年度累計軸では予算側と分母を揃えるため暦日ベースの経過日数を渡す（C-1 / #54）。
  */
 export function computeSummary(
   actualDays: ActualDayRecord[],
   totalRooms: number,
-  periodDays: number = actualDays.length
+  periodDays?: number
 ): ActualSummary {
   const totalRevenue = actualDays.reduce((sum, d) => sum + (d.totalRevenue ?? 0), 0)
   const soldRooms = actualDays.reduce((sum, d) => sum + (d.soldRooms ?? 0), 0)
   const guests = actualDays.reduce((sum, d) => sum + (d.guests ?? 0), 0)
-  // 分母は販売可能室数の合計（A-03）。実績の無い日（periodDays が実績の日数より多いとき）は客室数で数える。
-  // periodDays が実績の日数より少ないときは、実績の日の販売可能室数の平均 × periodDays
-  const available = actualDays.reduce((sum, d) => sum + (d.availableRooms ?? totalRooms), 0)
-  const roomNights =
-    periodDays >= actualDays.length
-      ? available + (periodDays - actualDays.length) * totalRooms
-      : actualDays.length > 0
-        ? (available / actualDays.length) * periodDays
-        : 0
+  // 分母は販売可能室数の合計（A-03）。periodDays の指定が無ければ、その値の分かる日だけで割る。
+  // 指定があるときは、値の無い日を客室数で数える（実績の日数より少ないときは平均 × periodDays）
+  const roomNightsOf = (days: ActualDayRecord[]) => {
+    const available = days.reduce((sum, d) => sum + (d.availableRooms ?? totalRooms), 0)
+    if (periodDays === undefined) return available
+    if (periodDays >= days.length) return available + (periodDays - days.length) * totalRooms
+    return (available / days.length) * periodDays
+  }
   // DOR・客単価は人数のある日だけで出す（人数の無い日の販売室数・売上を混ぜると低く出る — A-01）
   const dorDays = actualDays.filter((d) => d.guests != null && d.soldRooms != null)
   const arpgDays = actualDays.filter((d) => d.guests != null && d.totalRevenue != null)
@@ -307,20 +305,21 @@ export function computeSummary(
   // 室料不明の日も販売室数・稼働率には入れるが、ADR・REV-Per の分母には入れない。
   // 分かっている室料を無関係の室数・日数で割ると単価が低く出る（表示ルール A-01）
   const revenueDays = actualDays.filter((d) => d.totalRevenue != null)
+  const roomDays = actualDays.filter((d) => d.soldRooms != null)
   const revenueForAdrDays = revenueDays.filter((d) => d.soldRooms != null)
   const revenueForAdr = total(revenueForAdrDays, (d) => d.totalRevenue)
   const revenueRooms = total(revenueForAdrDays, (d) => d.soldRooms)
   const revenueRoomNights = revenueDays.length === actualDays.length
-    ? roomNights
+    ? roomNightsOf(revenueDays)
     : revenueDays.reduce((sum, d) => sum + (d.availableRooms ?? totalRooms), 0)
 
   return {
-    roomRevenue: Math.round(totalRevenue),
-    soldRooms,
+    roomRevenue: revenueDays.length > 0 ? Math.round(totalRevenue) : null,
+    soldRooms: roomDays.length > 0 ? soldRooms : null,
     adr: roundYen(kpiRatio(revenueForAdr, revenueRooms)),
-    occupancyRate: roundRate(kpiRatio(soldRooms, roomNights)),
-    revPar: roundYen(kpiRatio(totalRevenue, revenueRoomNights)),
-    guests,
+    occupancyRate: roomDays.length > 0 ? roundRate(kpiRatio(soldRooms, roomNightsOf(roomDays))) : null,
+    revPar: revenueDays.length > 0 ? roundYen(kpiRatio(totalRevenue, revenueRoomNights)) : null,
+    guests: actualDays.some((d) => d.guests != null) ? guests : null,
     dor: roundDor(kpiRatio(total(dorDays, (d) => d.guests), total(dorDays, (d) => d.soldRooms))),
     guestUnitPrice: roundYen(kpiRatio(total(arpgDays, (d) => d.totalRevenue), total(arpgDays, (d) => d.guests))),
     actualDays: actualDays.length,
@@ -440,7 +439,7 @@ export async function getDashboardKpiService(hotelId: string, year: number, mont
       missingDays: Math.max(0, fiscalElapsedDays - fiscalActualDays.length),
     }
     const fiscalTargets = aggregateBudgets(
-      prorateCurrentFiscalMonthBudgets(fiscalBudgets, year, month, elapsedRatio),
+      prorateFiscalBudgets(fiscalBudgets),
       hotel.totalRooms,
       fiscalElapsedDays,
       (year - fiscalStart.year) * 12 + month - fiscalStart.month + 1
@@ -502,11 +501,11 @@ export async function getDashboardKpiService(hotelId: string, year: number, mont
     const lastYear = lastYearByDay.get(day)
     dailyTrend.push({
       date: key,
-      occupancy: actual?.occupancy ?? null,
+      occupancy: dayOccupancy(actual, hotel.totalRooms),
       adr: actual?.adr ?? null,
       predictedOccupancy: rec?.predictedOccupancy ?? null,
       predictedAdr: rec?.predictedAdr ?? null,
-      lastYearOccupancy: lastYear?.occupancy ?? null,
+      lastYearOccupancy: dayOccupancy(lastYear, hotel.totalRooms),
       lastYearAdr: lastYear?.adr ?? null,
       isActual: actual?.totalRevenue != null || actual?.soldRooms != null,
     })

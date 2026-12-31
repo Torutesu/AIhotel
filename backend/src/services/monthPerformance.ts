@@ -140,7 +140,7 @@ async function loadMonthPerformanceDays(hotelId: string, year: number, month: nu
     }),
     prisma.aiPriceRecommendation.findMany({
       where: { hotelId, roomTypeId: null, date: { gte: start, lt: end } },
-      select: { date: true, predictedOccupancy: true },
+      select: { date: true, predictedOccupancy: true, predictedAdr: true },
     }),
     loadSellableRooms(hotelId, totalRooms, start, end),
     loadOnHandRevenue(hotelId, start > today ? start : today, end, hotel.compCountsAsSold),
@@ -164,7 +164,7 @@ async function loadMonthPerformanceDays(hotelId: string, year: number, month: nu
   const lastYear = new Map<number, PerformanceLastYear>(
     [...context.lastYearDaily.values()].map((d) => [d.date.getTime(), { date: d.date, soldRooms: d.soldRooms, revenue: d.totalRevenue, availableRooms: d.availableRooms ?? null }])
   )
-  const predictedByDate = new Map(recommendations.map((r) => [r.date.getTime(), r.predictedOccupancy]))
+  const predictedByDate = new Map(recommendations.map((r) => [r.date.getTime(), r]))
   return { hotel, totalRooms, today, days, lastYear, curves: context.curves, predictedByDate }
 }
 
@@ -198,7 +198,8 @@ export async function getDayTypeBreakdownService(hotelId: string, year: number, 
       types: model.typesFor(d.date),
       points: curves.get(d.date.getTime()) ?? [],
       actualSoldRooms: d.soldRooms,
-      predictedOccupancy: predictedByDate.get(d.date.getTime()) ?? null,
+      predictedOccupancy: predictedByDate.get(d.date.getTime())?.predictedOccupancy ?? null,
+      predictedAdr: predictedByDate.get(d.date.getTime())?.predictedAdr ?? null,
       actualAdr: d.soldRooms != null && d.soldRooms > 0 && d.revenue != null ? d.revenue / d.soldRooms : null,
     }).current
     return { day: d, current }

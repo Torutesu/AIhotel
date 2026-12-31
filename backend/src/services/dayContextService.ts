@@ -1,6 +1,7 @@
 import { prisma } from '../lib/prisma.js'
 import { allocateDailyBudgetWithFixed, type DailyBudget, type MonthBudgetInput } from './budgetAllocation.js'
 import { addUtcDays, eachUtcDay, monthRange, todayJst } from '../lib/date.js'
+import { dayOccupancy } from './capacity.js'
 import { isInRanges, lastYearSameWeekday, type BookingCurvePoint } from './forecast/pace.js'
 
 // 月の「日ごとの比較の材料」をまとめて読む（2026-10 デモ画面の修正）。
@@ -117,7 +118,7 @@ export async function loadMonthContext(
   ])
 
   const special = (date: Date) => isInRanges(date, specialDays)
-  const lastYearDaily = new Map(lastYearRows.filter((r) => !special(r.date)).map((r) => [r.date.getTime(), r]))
+  const lastYearDaily = new Map(lastYearRows.filter((r) => !special(r.date)).map((r) => [r.date.getTime(), { ...r, occupancy: dayOccupancy(r, totalRooms) }]))
   const lastYearCurves = groupCurves(lastYearCurveRows.filter((r) => !special(r.stayDate)))
 
   const fixedByDate = new Map(dailyBudgets.map((b) => [b.date.getTime(), { rooms: b.budgetRooms, revenue: b.budgetRevenue }]))

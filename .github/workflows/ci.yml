@@ -13,6 +13,10 @@ concurrency:
 env:
   NEXT_TELEMETRY_DISABLED: 1
 
+# 検査だけなので、リポジトリの読み取り以外の権限を渡さない
+permissions:
+  contents: read
+
 jobs:
   verify:
     name: Type-check, lint, test, build
