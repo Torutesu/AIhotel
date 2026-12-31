@@ -1249,6 +1249,26 @@ describeIntegration('初期設定（#13）', () => {
       expect(res.status).toBe(400)
     })
 
+    it.each([
+      ['結合セル', 'sheet1', '</sheetData>', '</sheetData><mergeCells count="1"><mergeCell ref="A1:XFD1048576"/></mergeCells>'],
+      ['入力規則', 'sheet1', '</sheetData>', '</sheetData><dataValidations count="1"><dataValidation type="whole" sqref="A1:XFD1048576"/></dataValidations>'],
+      ['列幅', 'sheet1', '<sheetData>', '<cols><col min="1" max="999999999" width="9" customWidth="1"/></cols><sheetData>'],
+      ['行番号', 'sheet1', '</sheetData>', '<row r="4000000000"><c r="A4000000000"><v>1</v></c></row></sheetData>'],
+      ['名前付き範囲', 'workbook', '</sheets>', "</sheets><definedNames><definedName name=\"x\">'使い方'!$A$1:$XFD$1048576</definedName></definedNames>"],
+    ])('全シートに及ぶ%sを書いた小さな Excel でもサーバーが止まらない', async (label, part, from, to) => {
+      const original = Buffer.from(await (await download(HOTEL)).xlsx.writeBuffer())
+      const path = part === 'workbook' ? 'xl/workbook.xml' : 'xl/worksheets/sheet1.xml'
+      const file = (await Open.buffer(original)).files.find((f) => f.path === path)!
+      // 書き出した側の範囲の要素は外してから、細工した要素だけを入れる
+      const xml = (await file.buffer()).toString('utf8').replace(/<(cols|mergeCells|dataValidations)[ >].*?<\/\1>/gs, '')
+      expect(xml).toContain(from)
+      const res = await request(app)
+        .post(`/api/v1/hotels/${HOTEL}/setup-workbook`)
+        .set(auth('admin'))
+        .send({ dryRun: true, fileBase64: (await replaceZipEntry(original, path, Buffer.from(xml.replace(from, to)))).toString('base64') })
+      expect(res.status, JSON.stringify(res.body)).toBe(['行番号', '名前付き範囲'].includes(label) ? 400 : 200)
+    }, 20_000)
+
     it('展開後が大きすぎる xlsx は Excel として読む前に 400', async () => {
       const wb = await download(HOTEL)
       const original = Buffer.from(await wb.xlsx.writeBuffer())
