@@ -1,6 +1,7 @@
 name: Demo authentication regression
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'frontend/**'
       - 'e2e/**'
@@ -15,11 +16,17 @@ on:
       - 'shared/**'
       - 'pnpm-lock.yaml'
       - '.github/workflows/demo-auth.yml'
+# 続けて push したときは、古いほうを止める
+concurrency:
+  group: demo-auth-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
   demo-auth:
     runs-on: ubuntu-latest
+    # 下書きの PR では動かさない（ci.yml の E2E と同じ）
+    if: github.event.pull_request.draft != true
     # 通常は10分以内だが、WebKit の依存パッケージ導入が遅い runner では 20 分を超えることがある。
     timeout-minutes: 35
     steps:

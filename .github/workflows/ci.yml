@@ -1,7 +1,15 @@
 name: CI
 
+# 実行時間を抑えるための方針（main への push では常に全部動かす。リリースのタグはその結果を見る）:
+# - 文書だけの PR では動かさない
+# - 下書き（draft）の PR では、時間のかかる E2E と Docker を動かさない。レビュー可能にした時点で全部動く
+# - Docker は、イメージの作り方に関わるファイルを変えた PR だけで動かす
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
   push:
     branches:
       - main
@@ -21,8 +29,19 @@ jobs:
   verify:
     name: Type-check, lint, test, build
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      docker: ${{ steps.changes.outputs.docker }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          # PR ではマージ後の状態を取り出す。1つ目の親（PR の向き先）との差分を見るために2つ分取る
+          fetch-depth: 2
+
+      - name: Decide whether the Docker job is needed
+        id: changes
+        run: node scripts/ci-needs-docker.mjs >> "$GITHUB_OUTPUT"
+
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
@@ -38,8 +57,8 @@ jobs:
       - name: Type-check all packages
         run: pnpm --filter './*' type-check
 
-      - name: Release gate script tests
-        run: node --test scripts/verify-release-checks.test.mjs
+      - name: CI script tests (release gate, Docker job decision)
+        run: node --test scripts/verify-release-checks.test.mjs scripts/ci-needs-docker.test.mjs
 
       - name: Lint backend (architecture boundary rules)
         run: pnpm --filter backend lint
@@ -71,6 +90,7 @@ jobs:
   database:
     name: Migrations, schema drift, seed
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     services:
       postgres:
         image: docker.io/library/postgres:16-alpine
@@ -136,6 +156,8 @@ jobs:
     # ロール別の表示・PDF ダウンロード・ログアウト
     name: E2E smoke (Playwright)
     runs-on: ubuntu-latest
+    timeout-minutes: 25
+    if: github.event.pull_request.draft != true
     needs: verify
     services:
       postgres:
@@ -219,6 +241,7 @@ jobs:
   audit:
     name: Dependency audit (high / critical)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -234,6 +257,8 @@ jobs:
   docker:
     name: Docker images build and smoke test
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    if: github.event.pull_request.draft != true && needs.verify.outputs.docker == 'true'
     needs: verify
     services:
       postgres:

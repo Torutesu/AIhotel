@@ -325,6 +325,7 @@ pnpm --filter backend db:studio       # Prisma Studio（DB GUI）起動
   - **e2e**: 両サーバーを起動して Playwright のスモークテスト
   - **audit**: `pnpm audit --prod --audit-level=high`
   - **docker**: backend / frontend の本番イメージビルドと、backend コンテナの起動確認（`migrate` → `/livez`・`/readyz` → `job daily`）
+  - 実行時間を抑えるため、PR では一部を省く: 文書だけの PR では動かさない／下書き（draft）の PR では **e2e**・**docker**・デモ認証を動かさない／**docker** はイメージに関わるファイル（`scripts/ci-needs-docker.mjs`）を変えた PR だけで動かす。`main` への push では、ci.yml のジョブをすべて動かす。作業中は下書きにし、マージの前に「Ready for review」にして全部通す
 - タグ（`v*`）を push すると **Release images**（`.github/workflows/release.yml`）が GHCR にイメージを push する。リリース手順は `docs/運用手順書.md`
 
 ### プロジェクト構造の詳細
