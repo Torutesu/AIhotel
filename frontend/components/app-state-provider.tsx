@@ -10,7 +10,8 @@ import { createContext, useCallback, useContext, useMemo, type ReactNode } from 
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import type { Tab } from "@shared/types"
 import type { AnalysisView } from "@/lib/alert-link"
-import { startOfTodayJst, toMonthStr } from "@/lib/date"
+import { parseDateStr, toMonthStr } from "@/lib/date"
+import { useJstDate } from "@/hooks/use-jst-date"
 
 const TABS: Tab[] = ["dashboard", "pricing", "analysis", "reports", "ai-summary", "settings"]
 const ANALYSIS_VIEWS: AnalysisView[] = [
@@ -74,7 +75,9 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const pathname = usePathname()
   const searchParams = useSearchParams()
 
-  const now = useMemo(() => startOfTodayJst(), [])
+  // 開いたまま月をまたいだら、年月を選んでいない画面の既定も新しい月にする
+  const today = useJstDate()
+  const now = useMemo(() => parseDateStr(today), [today])
   const tab = parseTab(searchParams.get("tab"))
   const year = parseYear(searchParams.get("year"), now.getFullYear())
   const month = parseMonth(searchParams.get("month"), now.getMonth() + 1)

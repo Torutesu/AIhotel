@@ -227,8 +227,14 @@ export function BudgetSection() {
     if (!data || data.hotelId !== hotelId || data.year !== year) return null
     const months: UpsertBudgetsRequest["months"] = changedMonths.map((month) => {
       const row = draft[month]
+      const before = data.months.find((m) => m.month === month)?.budget ?? null
       const entry: UpsertBudgetsRequest["months"][number] = { month }
       for (const field of FIELDS) {
+        // 直していない欄は登録済みの値をそのまま送る（稼働率は 0.1% に丸めて表示しているので、読み直すと値が変わる）
+        if (before && (row[field.key] ?? "") === original[month]?.[field.key]) {
+          entry[field.key] = before[field.key]
+          continue
+        }
         const { value } = parseCell(row[field.key] ?? "", field.kind)
         // 稼働率はパーセント入力を 0〜1 の比率に戻す（バックエンドの保存スケール）
         entry[field.key] = value != null && field.kind === "percent" ? value / 100 : value
@@ -289,7 +295,7 @@ export function BudgetSection() {
             <Label htmlFor="budget-year" className="whitespace-nowrap text-xs">
               対象年
             </Label>
-            <Select value={String(year)} onValueChange={(v) => setYear(Number(v))}>
+            <Select value={String(year)} onValueChange={(v) => setYear(Number(v))} disabled={saving}>
               <SelectTrigger id="budget-year" className="h-8 w-24 text-xs" aria-label="対象年">
                 <SelectValue />
               </SelectTrigger>

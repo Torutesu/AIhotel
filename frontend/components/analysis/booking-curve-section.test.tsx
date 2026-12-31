@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest"
-import { render, screen } from "@testing-library/react"
+import { act, render, screen } from "@testing-library/react"
 
 import { BookingCurveSection, curveSegmentOptions } from "./booking-curve-section"
 import type { BookingCurve } from "@/lib/api"
@@ -38,6 +38,17 @@ describe("BookingCurveSection", () => {
     expect(await screen.findByText(/室料・人数の入った予約明細を取り込むと表示します/)).toBeTruthy()
     expect(bookingCurve).toHaveBeenCalledWith("h1", "2026-11-20")
     expect(screen.queryByText(/サンプル/)).toBeNull()
+  })
+
+  it("宿泊日を続けて変えたとき、遅れて届いた前の日の結果で上書きしない", async () => {
+    const answers: Record<string, (v: BookingCurve) => void> = {}
+    bookingCurve.mockImplementation((_hotel: string, date: string) => new Promise((resolve) => { answers[date] = resolve }))
+    const { rerender } = render(<BookingCurveSection stayDate={new Date(2026, 10, 20)} />)
+    rerender(<BookingCurveSection stayDate={new Date(2026, 10, 21)} />)
+    await act(async () => answers["2026-11-21"]({ ...base, stayDate: "2026-11-21", points: [] }))
+    const latest = document.body.innerHTML
+    await act(async () => answers["2026-11-20"](base))
+    expect(document.body.innerHTML).toBe(latest)
   })
 
 })

@@ -38,7 +38,7 @@ import {
   type OtaPromotionInput,
 } from "@/lib/api"
 import { formatRooms, formatYen } from "@/lib/format"
-import { todayJstStr } from "@/lib/date"
+import { useJstDate } from "@/hooks/use-jst-date"
 import { cn } from "@/lib/utils"
 import { canManage } from "@shared/types"
 
@@ -150,7 +150,7 @@ const errorMessage = (e: unknown, fallback: string) => (e instanceof ApiClientEr
 export function OtaPromotionSection() {
   const { hotelId, user } = useAuth()
   const editable = canManage(user?.role)
-  const todayIso = useMemo(() => todayJstStr(), [])
+  const todayIso = useJstDate()
 
   const { data, loading, error, reload } = useApiQuery(
     hotelId

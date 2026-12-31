@@ -2,7 +2,7 @@
 
 // 年間推移（U-15 で analysis-tab.tsx から分割）。GET /analysis/monthly の実データ。
 
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useMemo, useState } from "react"
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend } from "recharts"
 
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
@@ -12,7 +12,8 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { ErrorCard } from "@/components/error-state"
 import { useAuth } from "@/components/auth-provider"
 import { useTargetPeriod, type AnalysisSectionProps } from "@/components/analysis/section-props"
-import { api, ApiClientError, type MonthlyTrend } from "@/lib/api"
+import { api, type MonthlyTrend } from "@/lib/api"
+import { useApiQuery } from "@/hooks/use-api-query"
 import { toNumber, type ChartTooltipEntry, type ChartTooltipProps } from "@/lib/chart-tooltip"
 
 export function YearlyTrendSection(props: AnalysisSectionProps) {
@@ -20,27 +21,16 @@ export function YearlyTrendSection(props: AnalysisSectionProps) {
   const { targetPeriod } = useTargetPeriod(props)
 
   const [trendYear, setTrendYear] = useState(() => Number.parseInt(targetPeriod.split("-")[0], 10))
-  const [monthlyTrend, setMonthlyTrend] = useState<MonthlyTrend | null>(null)
-  const [monthlyTrendLoading, setMonthlyTrendLoading] = useState(true)
-  const [monthlyTrendError, setMonthlyTrendError] = useState<string | null>(null)
-
-  const loadMonthlyTrend = useCallback(async () => {
-    if (!hotelId) return
-    setMonthlyTrendLoading(true)
-    setMonthlyTrendError(null)
-    try {
-      const result = await api.monthlyTrend(hotelId, trendYear)
-      setMonthlyTrend(result)
-    } catch (err) {
-      setMonthlyTrendError(err instanceof ApiClientError ? err.message : "年間推移データの取得に失敗しました")
-    } finally {
-      setMonthlyTrendLoading(false)
-    }
-  }, [hotelId, trendYear])
-
-  useEffect(() => {
-    loadMonthlyTrend()
-  }, [loadMonthlyTrend])
+  const {
+    data: monthlyTrend,
+    loading: monthlyTrendLoading,
+    error: monthlyTrendError,
+    reload: loadMonthlyTrend,
+  } = useApiQuery<MonthlyTrend>(
+    hotelId ? () => api.monthlyTrend(hotelId, trendYear) : null,
+    [hotelId, trendYear],
+    "年間推移データの取得に失敗しました",
+  )
 
   const monthlyTrendChartData = useMemo(() => {
     if (!monthlyTrend) return []

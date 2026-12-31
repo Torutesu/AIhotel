@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest"
-import { fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 
 import { AuditLogSection } from "@/components/settings/audit-log-section"
 
@@ -44,6 +44,21 @@ describe("AuditLogSection（#89）", () => {
     await waitFor(() => expect(screen.getByText("一時パスワードの発行")).toBeTruthy())
     expect(mocks.auditLogs).toHaveBeenLastCalledWith(expect.objectContaining({ hotelId: "hotel-a", cursor: "1" }))
     expect(screen.queryByRole("button", { name: /さらに読み込む/ })).toBeNull()
+  })
+
+  it("続きを読み込んでいる間に条件を変えたら、前の条件の続きを混ぜない", async () => {
+    let resolveMore!: (v: unknown) => void
+    mocks.auditLogs
+      .mockResolvedValueOnce({ items: [row("1", "LOGIN_FAILED")], nextCursor: "1" })
+      .mockReturnValueOnce(new Promise((r) => { resolveMore = r }))
+      .mockResolvedValue({ items: [row("3", "LOGOUT")], nextCursor: null })
+    const { container } = render(<AuditLogSection />)
+    await waitFor(() => expect(screen.getByText("ログイン失敗")).toBeTruthy())
+    fireEvent.click(screen.getByRole("button", { name: /さらに読み込む/ }))
+    fireEvent.change(container.querySelector('input[type="date"]')!, { target: { value: "2026-12-01" } })
+    await waitFor(() => expect(screen.getByText("ログアウト")).toBeTruthy())
+    await act(async () => resolveMore({ items: [row("2", "PASSWORD_RESET")], nextCursor: "2" }))
+    expect(screen.queryByText("一時パスワードの発行")).toBeNull()
   })
 
   it("運営はテナントに属さない記録と、指定したテナントの記録に切り替えられる（R-3-10）", async () => {
