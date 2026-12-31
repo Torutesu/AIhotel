@@ -106,3 +106,9 @@ node src/tl-onboarding.mjs screen.json check-production.json production
 | workDir / stateDir | ./work-tl-prod / ./state-tl-prod |
 
 送信前に運営が本番の TL_OBSERVATION_BINDINGS の施設・対象プラン・料金グループ・客室コードを現地と一致させる。未設定のまま送らない。資格情報の登録は既存の対象を上書きせず、現地の担当者が専用の未使用ターゲットに行う。status で施設一致を確認し、read で照合したCSVを run --server-dry-run --keep-source で検査する。初回はそこで止める。日別ランクの受信だけでは人数別の金額表は作れない。
+
+### TAP予約とTLを併用する場合
+
+施設・プラン照合を有効にすると既定ではTL専用になる。両方を扱う場合に限り、該当する施設の `TL_OBSERVATION_BINDINGS` 要素に `allowReservationSnapshots: true` を設定する。増えるのは予約履歴の分割と確定のPOSTだけ。施設ID・テナント・施設名・IPの照合は維持する。予約の監視開始日は別途 `reservationWatchFrom` を照合する。
+
+施設全体の現在ランクは設定した基準客室から読み、別の客室に転用しない。APIと定期監視の両方に同じ設定を読み込ませ、監視の検索に `tlObservationScope` を使う。客室コード空欄を固定した旧監視のまま切り替えない。初回はTL照合、TAP分割・確定、別施設の拒否を検証する。ランク表・個人予約・再計算の確認まで推奨ランクを運用に使わない。

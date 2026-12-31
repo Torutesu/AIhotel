@@ -42,7 +42,9 @@ export async function authenticateIntegrationKey(req: Request, _res: Response, n
     const binding = config.TL_OBSERVATION_BINDINGS.find(b => b.hotelId === result.hotelId)
     if (binding) {
       const allowed = (req.method === 'GET' && req.path === '/status') ||
-        (req.method === 'POST' && ['/imports/site-controller-rates', '/runs'].includes(req.path))
+        (req.method === 'POST' && ['/imports/site-controller-rates', '/runs'].includes(req.path)) ||
+        (binding.allowReservationSnapshots === true && req.method === 'POST' &&
+          ['/imports/reservation-snapshots', '/imports/reservation-snapshots/commit'].includes(req.path))
       if (!allowed || binding.tenantId !== result.tenantId || binding.facilityName !== result.hotelName) {
         throw new ApiError(403, 'TL専用の接続先と施設設定を確認してください')
       }

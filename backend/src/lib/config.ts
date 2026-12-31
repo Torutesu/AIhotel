@@ -25,6 +25,7 @@ const tlBindings = z.array(z.object({
   plans: z.array(z.string().min(1)).min(1),
   rateGroupCode: z.string().min(1),
   roomTypeCode: z.string(),
+  allowReservationSnapshots: z.boolean().optional(),
 }).strict()).refine(items => new Set(items.map(item => item.hotelId)).size === items.length, 'TLの施設設定が重複しています')
 
 const envSchema = z.object({

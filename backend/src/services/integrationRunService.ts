@@ -362,6 +362,12 @@ function staleSince(lastReceivedAt: Date | null, firstKeyCreatedAt: Date | null)
 const isStale = (since: Date | null, now: Date, hours: number) =>
   since !== null && now.getTime() - since.getTime() > hours * 3_600_000
 
+// TLと予約の併用時は、TLが届いても予約未着の監視を継続する。
+function isTlOnly(tenantId: string, hotelId: string) {
+  return config.TL_OBSERVATION_BINDINGS.some(b =>
+    b.tenantId === tenantId && b.hotelId === hotelId && b.allowReservationSnapshots !== true)
+}
+
 function watchStart(tenantId: string, hotelId: string) {
   const value = config.DGAP_SETTINGS.find(s => s.tenantId === tenantId && s.hotelId === hotelId)?.reservationWatchFrom
   return value ? new Date(value) : null
@@ -434,7 +440,7 @@ export async function getIntegrationRunsService(
     lastReceivedByKind: Object.fromEntries(INGEST_KINDS.map((kind, i) => [kind, byKind[i]])) as Record<IngestKind, Date | null>,
     lastReport: lastReport ? { status: lastReport.status, at: lastReport.createdAt, message: lastReport.message } : null,
     staleHours,
-    stale: start ? isStale(lastReceivedAt ?? start, now, staleHours) : !config.TL_OBSERVATION_BINDINGS.some(b => b.hotelId === hotelId) && firstKey !== null && isStale(staleSince(lastReceivedAt, firstKey.createdAt), now, staleHours),
+    stale: start ? isStale(lastReceivedAt ?? start, now, staleHours) : !isTlOnly(hotel.tenantId, hotelId) && firstKey !== null && isStale(staleSince(lastReceivedAt, firstKey.createdAt), now, staleHours),
     hasActiveKey: firstKey !== null,
     runs: runs.map(({ integrationKey, ...run }) => ({ ...run, integrationKeyName: integrationKey?.name ?? null })),
   }
@@ -459,7 +465,7 @@ export async function checkStaleIntegrationsService(
   // ホテルごとに、最初に発行した有効な鍵
   const hotels = new Map<string, { tenantId: string; firstKeyCreatedAt: Date }>()
   for (const key of keys) {
-    if (isTrialExpired(key.tenant, now) || config.TL_OBSERVATION_BINDINGS.some(b => b.hotelId === key.hotelId)) continue
+    if (isTrialExpired(key.tenant, now) || isTlOnly(key.tenantId, key.hotelId)) continue
     if (!hotels.has(key.hotelId)) hotels.set(key.hotelId, { tenantId: key.tenantId, firstKeyCreatedAt: key.createdAt })
   }
 

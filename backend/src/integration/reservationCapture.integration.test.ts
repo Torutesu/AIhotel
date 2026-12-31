@@ -365,6 +365,7 @@ suite('毎日の予約取得: 履歴・最新値・計算・UIの施設分離 (T
     const path = '/api/v1/integrations/imports/site-controller-rates'
     const binding = { tenantId: A, hotelId: A, apiBaseUrl: 'https://test.example.com', facilityId: 'example',
       facilityName: A, netGroup: 'テスト', plans: ['朝食'], rateGroupCode: 'BASE', roomTypeCode: '' }
+    await db.hotel.update({ where: { id: A }, data: { scRateGroupCode: 'BASE' } })
     config.TL_OBSERVATION_BINDINGS.push(binding)
     try {
       const capturedAt = new Date().toISOString()
@@ -378,6 +379,27 @@ suite('毎日の予約取得: 履歴・最新値・計算・UIの施設分離 (T
       expect((await post(path, { ...data, rateGroupCode: 'OTHER' })).status).toBe(403)
       expect((await post(path, { ...data, rows: [{ date: iso(stay), rankCode: 'BQ' }] })).status).toBe(403)
       expect((await post(base, capture('pms-blocked'))).status).toBe(403)
+      const { getIntegrationRunsService } = await import('../services/integrationRunService.js')
+      const later = addUtcDays(today, 5)
+      expect((await getIntegrationRunsService(A, 10, later)).stale).toBe(false)
+      Object.assign(binding, { allowReservationSnapshots: true, roomTypeCode: 'TWN' })
+      expect((await getIntegrationRunsService(A, 10, later)).stale).toBe(true)
+      expect((await post(base, { ...capture('mixed-other'), hotelId: B })).status).toBe(403)
+      expect((await post(base, capture('mixed-pms'))).status).toBe(200)
+      expect((await commit('mixed-pms')).status).toBe(200)
+      expect((await post(path, data)).status).toBe(403)
+      const runId = createHash('sha256').update(JSON.stringify([
+        'TL-v1', binding.apiBaseUrl, A, binding.facilityId, A, binding.netGroup, ['朝食'], 'BASE', 'TWN', capturedAt, [iso(stay) + ',BR'],
+      ])).digest('hex')
+      const mixed = { ...data, roomTypeCode: 'TWN', runId }
+      expect((await post(path, mixed)).status).toBe(200)
+      expect((await post(path, { ...mixed, complete: true, dryRun: false })).status).toBe(200)
+      const { tlObservationScope } = await import('../services/integrationRunService.js')
+      expect(tlObservationScope(A, A, 'BASE')).toEqual({ rateGroupCode: 'BASE', roomTypeCode: 'TWN' })
+      expect(tlObservationScope(B, A, 'BASE').rateGroupCode).toBeNull()
+      const { loadSiteControllerDays } = await import('../services/siteControllerCaptureService.js')
+      expect((await loadSiteControllerDays(A, stay, stay)).get(iso(stay))?.rankCode).toBe('BR')
+      expect((await loadSiteControllerDays(A, stay, stay, 'OTHER')).size).toBe(0)
     } finally {
       config.TL_OBSERVATION_BINDINGS.pop()
     }
