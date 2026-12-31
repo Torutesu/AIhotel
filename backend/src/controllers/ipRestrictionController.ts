@@ -25,7 +25,7 @@ export const getIpRestriction = asyncHandler(async (req: Request, res: Response)
 /** PUT /api/v1/settings/ip-restriction（ADMIN・監査対象） */
 export const updateIpRestriction = asyncHandler(async (req: Request, res: Response) => {
   const tenantId = ownTenantId(req)
-  const { before, after } = await updateIpRestrictionService(tenantId, req.body as UpdateIpRestrictionInput, req.ip)
+  const { before, after } = await updateIpRestrictionService(tenantId, req.body as UpdateIpRestrictionInput, req.ip, req.user!.hotelId ?? null)
   await writeAuditLog({
     tenantId,
     userId: req.user!.userId,
