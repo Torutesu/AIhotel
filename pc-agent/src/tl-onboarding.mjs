@@ -4,7 +4,7 @@ import { isIP } from 'node:net'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-const origin = 'https://staging.revenewstream.com'
+import { staging, production } from './tl-target.mjs'
 /** @param {unknown} s */
 function label(s) {
   if (typeof s !== 'string' || !s.trim() || s.length > 160 || s !== s.trim() ||
@@ -13,7 +13,10 @@ function label(s) {
 }
 
 /** @param {Record<string,any>} screen @param {typeof fetch} [request] */
-export async function onboarding(screen, request = fetch) {
+export async function onboarding(screen, request = fetch, target = 'staging') {
+  if (!['staging','production'].includes(target)) throw Error('接続先が不正です')
+  const origin = target === 'production' ? production : staging
+  if (origin === production && screen.facilityId !== 'V68075') throw Error('施設ID不一致')
   if (!(screen.origin === 'https://tl-lincoln.net' || screen.origin === 'https://www.tl-lincoln.net') || screen.view !== 'プラン・料金一覧' ||
       screen.facilityName !== 'はいむるぶし' || screen.edit || !Array.isArray(screen.days) || !screen.days.length ||
       !Number.isFinite(Date.parse(screen.observedAt))) throw Error('施設または取得画面を確認してください')
@@ -30,14 +33,15 @@ export async function onboarding(screen, request = fetch) {
   const check = (path) => request(origin + path, { redirect: 'manual', credentials: 'omit', signal: AbortSignal.timeout(10000) }).catch(() => null)
   const [trace, status] = await Promise.all([check('/cdn-cgi/trace'), check('/api/v1/integrations/status')])
   const ip = trace?.ok ? (await trace.text()).match(/^ip=([^\s]+)$/m)?.[1] : undefined
-  return { facilityId, facilityName: screen.facilityName, netGroup, plans,
+  return { origin, facilityId, facilityName: screen.facilityName, netGroup, plans,
     observedAt: new Date(screen.observedAt).toISOString(), checkedAt: new Date().toISOString(),
     sourceIp: ip && isIP(ip) ? ip : null, unauthenticatedStatus: status?.status ?? null }
 }
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
   try {
     const screen = JSON.parse((await readFile(process.argv[2], 'utf8')).replace(/^\uFEFF/, ''))
-    const result = await onboarding(screen)
+    if (process.argv.length > 5) throw Error('引数が不正です')
+    const result = await onboarding(screen, fetch, process.argv[4])
     await writeFile(process.argv[3], JSON.stringify(result, null, 2), { mode: 0o600, flag: 'wx' })
     console.log('接続確認ファイル作成済み。施設情報の送信・料金変更はありません。')
   } catch {

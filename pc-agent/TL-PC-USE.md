@@ -84,3 +84,25 @@
 - `verify` の指示には `before` と `after` に加えてISO日時の `preparedAt` と `sentAt` を入れる。観測は送信後に開き直した「プラン・料金一覧」。送信直前の観測の流用は拒否する。
 
 照合コマンドは観測データと指定条件を突き合わせる。実画面の操作はCodex PC USEが担当する。
+
+## はいむるぶし本番の読み取り準備
+
+検証用の設定は残し、別フォルダに config.tl.example.json をコピーする。初回はログイン済み現地PCで正式な表示名を照合する。接続確認は次のコマンドで行う。末尾の production を省略すると検証環境になる。
+
+```
+node src/tl-onboarding.mjs screen.json check-production.json production
+```
+
+結果の origin を確認する。匿名GETの401は入口への到達のみ。403なら現地回線を確認する。画面データ・鍵は送らない。
+
+| 設定 | 本番の値 |
+|---|---|
+| apiBaseUrl | https://haimurubushi.revenewstream.com |
+| expectedHotelId | prod-haimurubushi-v68075 |
+| tlScreen.facilityId / facilityName | V68075 / はいむるぶし |
+| tlScreen.netGroup / plans | 現地で照合したネット室タイプグループと対象の朝食付プランの完全名1件 |
+| rateGroupCode / roomTypeCode | ガーデンビュー・デラックス / GVD |
+| credential | windows、target は revst-haimurubushi-tl-prod |
+| workDir / stateDir | ./work-tl-prod / ./state-tl-prod |
+
+送信前に運営が本番の TL_OBSERVATION_BINDINGS の施設・対象プラン・料金グループ・客室コードを現地と一致させる。未設定のまま送らない。資格情報の登録は既存の対象を上書きせず、現地の担当者が専用の未使用ターゲットに行う。status で施設一致を確認し、read で照合したCSVを run --server-dry-run --keep-source で検査する。初回はそこで止める。日別ランクの受信だけでは人数別の金額表は作れない。

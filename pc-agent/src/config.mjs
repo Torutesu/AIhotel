@@ -1,5 +1,6 @@
 // @ts-check
 // 設定ファイル（config.json）。現地で書き換えるので、// のコメントを書けるようにする
+import { validTlTarget } from "./tl-target.mjs"
 import { readFile } from 'node:fs/promises'
 import { dirname, isAbsolute, resolve } from 'node:path'
 import { DATASETS } from './datasets.mjs'
@@ -257,7 +258,7 @@ export function validateConfig(raw, configPath) {
       }
     }
   }
-  if (seen.has('site-controller-rates') && (!c.tlScreen || c.datasets.length !== 1 || c.apiBaseUrl !== 'https://staging.revenewstream.com')) problems.push('TL画面取得には専用設定と承認済みのステージングURLが必要です')
+  if (seen.has('site-controller-rates') && !validTlTarget(c)) problems.push('TL画面取得の接続先・施設・プラン・専用資格情報と保存先を確認してください')
   if (!Number.isFinite(Number(c.maxSourceAgeHours ?? 24)) || Number(c.maxSourceAgeHours ?? 24) <= 0) problems.push('maxSourceAgeHours が不正です')
   if (problems.length > 0) throw new Error(`設定ファイル（${configPath}）に誤りがあります:\n- ${problems.join('\n- ')}`)
 

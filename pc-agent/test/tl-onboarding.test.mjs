@@ -18,3 +18,37 @@ test('確認用ファイルは必要項目のみ。通信は資格情報を含�
   await assert.rejects(onboarding({...screen,facilityName:'他館'}))
   await assert.rejects(onboarding({...screen,days:[...screen.days,{rows:[{plan:'別'}]}]}))
 })
+
+import { validateConfig } from '../src/config.mjs'
+import { readFileSync } from 'node:fs'
+test('本番の到達確認では指定施設の匿名GETだけを許可',async()=>{
+  const calls = /** @type {string[]} */ ([])
+  /** @type {typeof fetch} */
+  const probe = async (url,opts={}) => {
+    assert.equal(opts.credentials,'omit')
+    assert.equal(opts.redirect,'manual')
+    assert.equal(opts.body,undefined)
+    calls.push(String(url))
+    return new Response('',{status:401})
+  }
+  const hm = {...screen,facilityId:'V68075'}
+  await assert.rejects(onboarding(screen,probe,'production'))
+  await assert.rejects(onboarding(hm,probe,'invalid'))
+  const r = await onboarding(hm,probe,'production')
+  assert.equal(r.unauthenticatedStatus,401)
+  assert.deepEqual(calls,['https://haimurubushi.revenewstream.com/cdn-cgi/trace','https://haimurubushi.revenewstream.com/api/v1/integrations/status'])
+})
+test('本番で検証用設定・別施設・不明プラン・共有フォルダを拒否',()=>{
+  const c=JSON.parse(readFileSync(new URL('../config.tl.example.json',import.meta.url),'utf8'))
+  const check=()=>validateConfig(c,'config.json')
+  c.apiBaseUrl='https://haimurubushi.revenewstream.com'
+  assert.throws(check)
+  Object.assign(c,{expectedHotelId:'prod-haimurubushi-v68075',workDir:'./work-tl-prod',stateDir:'./state-tl-prod'})
+  c.credential.target='revst-haimurubushi-tl-prod'
+  Object.assign(c.tlScreen,{facilityId:'V68075',netGroup:'検証用',plans:['照合テスト']})
+  Object.assign(c.datasets[0],{rateGroupCode:'ガーデンビュー・デラックス',roomTypeCode:'GVD'})
+  check()
+  for(const [obj,key,value] of [[c,'apiBaseUrl','https://staging.revenewstream.com'],[c,'expectedHotelId','other'],[c.tlScreen,'facilityId','other'],[c.tlScreen,'plans',['REPLACE_PLAN']],[c,'workDir','./work-tl'],[c.credential,'target','revst-haimurubushi-tl'],[c.datasets[0],'roomTypeCode','']]){
+    const old=obj[key];obj[key]=value;assert.throws(check);obj[key]=old
+  }
+})
