@@ -1,0 +1,21 @@
+[Unit]
+Description=Collect external factors for HM
+After=network-online.target revest-backend.service
+Requires=revest-claude-key.service
+After=revest-claude-key.service
+Requires=revest-backend.service
+[Service]
+IPAddressDeny=any
+IPAddressAllow=127.0.0.0/8 ::1/128 10.82.0.128/26 10.82.0.64/26
+Environment=NODE_OPTIONS=--require=/usr/local/lib/revest/claude-local.cjs
+Type=oneshot
+User=revest
+WorkingDirectory=/opt/revest/backend
+EnvironmentFile=/etc/revest/prod-api
+Environment=AWS_REGION=ap-northeast-1
+EnvironmentFile=/run/revest-claude/key
+ExecStart=/usr/local/bin/node /opt/revest/claude-qa-1231/external-check.mjs
+TimeoutStartSec=480
+NoNewPrivileges=true
+PrivateTmp=true
+UMask=0077

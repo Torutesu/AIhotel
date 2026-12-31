@@ -1,0 +1,8 @@
+[Unit]
+Description=Weekly HM external factors
+[Timer]
+OnCalendar=Thu *-*-* 11:00:00 Asia/Tokyo
+Persistent=true
+Unit=revest-hm-agent.service
+[Install]
+WantedBy=timers.target

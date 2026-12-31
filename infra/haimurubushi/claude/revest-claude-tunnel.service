@@ -1,0 +1,14 @@
+[Unit]
+Description=Revest fixed TLS destination for Claude
+After=network-online.target
+[Service]
+DynamicUser=yes
+ExecStart=/usr/local/bin/node /usr/local/lib/revest/claude-tunnel.cjs
+Restart=on-failure
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+[Install]
+WantedBy=multi-user.target

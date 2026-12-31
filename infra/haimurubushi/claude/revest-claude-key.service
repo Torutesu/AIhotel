@@ -1,0 +1,14 @@
+[Unit]
+Description=Resolve production Claude reference in memory
+After=network-online.target
+[Service]
+Type=oneshot
+RuntimeDirectory=revest-claude
+RuntimeDirectoryMode=0700
+RemainAfterExit=yes
+UMask=0077
+Environment="PATH=/opt/revest/claude-qa-1231/bin:/usr/local/bin:/usr/bin:/bin"
+Environment=AWS_REGION=ap-northeast-1
+Environment="ANTHROPIC_API_KEY={{resolve:secretsmanager:revest/production/anthropic:SecretString:ANTHROPIC_API_KEY}}"
+ExecStart=/opt/revest/claude-qa-1231/asm-exec -- /usr/bin/python3 /opt/revest/claude-qa-1231/write-env.py
+TimeoutStartSec=120
