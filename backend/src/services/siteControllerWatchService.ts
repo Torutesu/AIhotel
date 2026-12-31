@@ -1,7 +1,7 @@
 import { config } from '../lib/config.js'
 import { prisma } from '../lib/prisma.js'
 import { logger } from '../utils/logger.js'
-import { tlObservationScope, openIntegrationAlertTx, resolveIntegrationAlertsTx, withIntegrationAlertWrite, type RunServiceDeps } from './integrationRunService.js'
+import { markNoticeUndelivered, tlObservationScope, openIntegrationAlertTx, resolveIntegrationAlertsTx, withIntegrationAlertWrite, type RunServiceDeps } from './integrationRunService.js'
 import { notifyIntegrationIssue } from './integrationNotifier.js'
 
 export const RULE_TL_CAPTURE_STALE = 'TL_CAPTURE_STALE'
@@ -86,7 +86,8 @@ export async function checkSiteControllerWatchService(deps: RunServiceDeps = {})
       stale += 1
       if (outcome.created && outcome.title && outcome.message) {
         opened += 1
-        await notifyIntegrationIssue({ hotelName: hotel.name, tenantName: tenant.name, title: outcome.title, message: outcome.message }, deps.notifier)
+        const sent = await notifyIntegrationIssue({ hotelName: hotel.name, tenantName: tenant.name, title: outcome.title, message: outcome.message }, deps.notifier)
+        if (sent.undelivered) await markNoticeUndelivered(hotelId, RULE_TL_CAPTURE_STALE)
       }
     } catch (error) {
       failed += 1

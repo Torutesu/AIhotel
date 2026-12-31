@@ -5,7 +5,7 @@ import { config } from '../lib/config.js'
 import { todayJst } from '../lib/date.js'
 import { logger } from '../utils/logger.js'
 import { isTrialExpired } from './authService.js'
-import { dgapMailer } from '../lib/mailer.js'
+import { dgapMailer, mailer } from '../lib/mailer.js'
 import { notifyIntegrationIssue, type NotifierDeps } from './integrationNotifier.js'
 import { RULE_COMPETITOR_MOVE } from './competitorRates/monitoring.js'
 
@@ -68,6 +68,8 @@ export interface RecordIntegrationRunInput {
   rowCount?: number | null
   httpStatus?: number | null
   message?: string | null
+  /** すでに確定済み・古い取得の送り直しなど、新しいデータが入っていない成功。記録だけ残し、アラートは解決しない */
+  noNewData?: boolean
   startedAt?: Date | null
   finishedAt?: Date | null
   clientIp?: string | null
@@ -126,6 +128,7 @@ export async function openIntegrationAlertTx(
       message,
       linkTab: 'settings',
       ruleKey,
+      notifiedAt: new Date(),
     },
   })
   return true
@@ -167,17 +170,64 @@ export async function resolveIntegrationAlerts(
   })
 }
 
-async function sendNotice(hotelId: string, title: string, message: string, deps: RunServiceDeps, useDgapDelivery = false) {
+/** 送れなかった通知に印を付ける（次の監視で送り直す） */
+export async function markNoticeUndelivered(hotelId: string, ruleKey: string): Promise<void> {
+  await prisma.alert.updateMany({
+    where: { hotelId, ruleKey, status: { in: ['OPEN', 'ACKNOWLEDGED'] } },
+    data: { notifiedAt: null },
+  })
+}
+
+/** DGAP の施設の宛先へ送る種類。予約の取込・確定・再計算の失敗も、通常のメールが無効な構成で誰にも届かないことがないようにする */
+const DGAP_NOTICE_KINDS = new Set<string>(['agent-report', 'dgap-logon', 'reservations', 'reservation-stage', 'recompute'])
+
+/**
+ * 前の通知がどこにも届かなかったアラートを送り直す（監視の実行ごと）。
+ * 送る前に notifiedAt を入れて取り合い、2つの監視が同時に動いても1回だけ送る
+ */
+async function resendUndeliveredNotices(deps: RunServiceDeps): Promise<number> {
+  const pending = await prisma.alert.findMany({
+    where: {
+      status: 'OPEN',
+      notifiedAt: null,
+      hotel: { isActive: true },
+      tenant: { isActive: true },
+      OR: [{ ruleKey: { in: [RULE_INTEGRATION_STALE, 'TL_CAPTURE_STALE'] } }, { ruleKey: { startsWith: RULE_INTEGRATION_FAILED_PREFIX } }],
+    },
+    select: { id: true, tenantId: true, hotelId: true, ruleKey: true, title: true, message: true },
+  })
+  let sent = 0
+  for (const alert of pending) {
+    const claimed = await prisma.alert.updateMany({ where: { id: alert.id, status: 'OPEN', notifiedAt: null }, data: { notifiedAt: new Date() } })
+    if (claimed.count === 0) continue
+    const ruleKey = alert.ruleKey!
+    const useDgap = ruleKey === RULE_INTEGRATION_STALE
+      ? Boolean(watchStart(alert.tenantId, alert.hotelId))
+      : DGAP_NOTICE_KINDS.has(ruleKey.split(':')[1])
+    await sendNotice(alert.hotelId, ruleKey, alert.title, alert.message, { ...deps, awaitNotify: true }, useDgap)
+    sent += 1
+  }
+  return sent
+}
+
+async function sendNotice(hotelId: string, ruleKey: string, title: string, message: string, deps: RunServiceDeps, useDgapDelivery = false) {
   const hotel = await prisma.hotel.findUnique({
     where: { id: hotelId },
     select: { tenantId: true, name: true, tenant: { select: { name: true } } },
   })
   if (!hotel) return
   const dgap = config.DGAP_SETTINGS.find(x => x.hotelId === hotelId && x.tenantId === hotel.tenantId)
-  const delivery = useDgapDelivery ? {
+  // 予約の取込などは、DGAP の設定が無い施設では通常の宛先のまま。DGAP の宛先へ切り替えるのは通常のメールが無効なときだけ
+  const kind = ruleKey.split(':')[1]
+  const dedicated = kind === undefined || kind === 'agent-report' || kind === 'dgap-logon'
+  const delivery = useDgapDelivery && !dedicated ? (
+    dgap && !deps.notifier && !mailer.enabled ? { mailer: dgapMailer, emails: [...new Set(dgap.emails)] } : deps.notifier
+  ) : useDgapDelivery ? {
     ...deps.notifier, mailer: deps.notifier?.mailer ?? dgapMailer, emails: deps.notifier?.emails ?? [...new Set(dgap?.emails ?? [])], webhookUrl: '',
   } : deps.notifier
-  const task = notifyIntegrationIssue({ hotelName: hotel.name, tenantName: hotel.tenant.name, title, message }, delivery)
+  const task = notifyIntegrationIssue({ hotelName: hotel.name, tenantName: hotel.tenant.name, title, message }, delivery).then(async (result) => {
+    if (result.undelivered) await markNoticeUndelivered(hotelId, ruleKey)
+  })
   if (deps.awaitNotify) {
     await task
   } else {
@@ -224,7 +274,8 @@ export async function recordIntegrationRunService(
     if (input.status === 'SUCCEEDED') {
       // 分割取り込みの 202 は本文を預かっただけで、予約・推移はまだ確定していない。
       // 「届いた」・「失敗が直った」に数えるのは最後の chunk が確定したとき（200）だけにする
-      const completed = input.httpStatus !== 202
+      // 確定済みの再送・古い取得の保管（noNewData）も、失敗した日のデータが入ったことにはならない
+      const completed = input.httpStatus !== 202 && !input.noNewData
       const staleResolved = !watchStart(input.tenantId, input.hotelId) && completed && (INGEST_KINDS as readonly string[]).includes(input.kind)
         ? await resolveIntegrationAlertsTx(tx, input.hotelId, RULE_INTEGRATION_STALE)
         : 0
@@ -253,10 +304,10 @@ export async function recordIntegrationRunService(
       alertCreated,
       staleResolved: 0,
       failedResolved: 0,
-      notice: alertCreated ? { title, message: alertMessage, useDgapDelivery: input.kind === 'agent-report' || input.kind === 'dgap-logon' } : null,
+      notice: alertCreated ? { ruleKey: integrationFailedRuleKey(input.kind, day), title, message: alertMessage, useDgapDelivery: DGAP_NOTICE_KINDS.has(input.kind) } : null,
     }
   })
-  if (outcome.notice) await sendNotice(input.hotelId, outcome.notice.title, outcome.notice.message, deps, outcome.notice.useDgapDelivery)
+  if (outcome.notice) await sendNotice(input.hotelId, outcome.notice.ruleKey, outcome.notice.title, outcome.notice.message, deps, outcome.notice.useDgapDelivery)
   const { notice: _notice, ...result } = outcome
   return result
 }
@@ -398,6 +449,7 @@ export async function checkStaleIntegrationsService(
 ): Promise<{ checked: number; stale: number; notified: number; resolved: number; failed: number }> {
   const now = deps.now ?? new Date()
   const hours = config.INTEGRATION_STALE_HOURS
+  await resendUndeliveredNotices(deps).catch((error) => logger.error({ err: error }, '届かなかった通知の送り直しに失敗しました'))
   const keys = await prisma.integrationKey.findMany({
     where: { ...activeKeyWhere(now), hotel: { isActive: true }, tenant: { isActive: true } },
     select: { hotelId: true, tenantId: true, createdAt: true, tenant: { select: { trialExpiresAt: true } } },
@@ -466,7 +518,7 @@ export async function checkStaleIntegrationsService(
       stale += 1
       if (outcome.created && outcome.title && outcome.message) {
         notified += 1
-        await sendNotice(hotelId, outcome.title, outcome.message, { ...deps, awaitNotify: true }, Boolean(start))
+        await sendNotice(hotelId, RULE_INTEGRATION_STALE, outcome.title, outcome.message, { ...deps, awaitNotify: true }, Boolean(start))
       }
     } catch (error) {
       failed += 1

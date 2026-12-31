@@ -587,6 +587,13 @@ suite('毎日の予約取得: 履歴・最新値・計算・UIの施設分離 (T
       expect((await db.dgapCancellation.findFirstOrThrow({ where: scope })).bookedDate).toEqual(new Date(date(-24)))
       const total = await db.dgapMovement.aggregate({ where: scope, _sum: { rooms: true, roomRevenueNet: true } })
       expect(total._sum).toEqual({ rooms: 3, roomRevenueNet: 46000n })
+      // 復活した泊の再取消も確定でき、同じ日の別の変更を巻き添えにしない
+      await apply('void-again', -1, [
+        { ...b, operation: 'CANCEL', rooms: -1, guests: -2, roomRevenueNet: -10000 },
+        { ...a, operation: 'CHANGE', rooms: 1, guests: 2, roomRevenueNet: 26000, channelCode: 'P02' },
+      ])
+      expect(await active()).toEqual([unknown, { ...changed, revenue: 26000 }])
+      expect(await db.dgapCancellation.count({ where: scope })).toBe(2)
     } finally {
       config.DGAP_SETTINGS = config.DGAP_SETTINGS.filter(s => s.hotelId !== hotelId)
     }
