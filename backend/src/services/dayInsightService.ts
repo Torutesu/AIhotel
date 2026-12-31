@@ -1,6 +1,7 @@
 import { prisma } from '../lib/prisma.js'
 import { BadRequestError, NotFoundError } from '../middlewares/errorHandler.js'
 import { addUtcDays, todayJst } from '../lib/date.js'
+import { dayOccupancy, loadSellableRooms } from './capacity.js'
 import { loadDayTypeModel } from './dayTypeService.js'
 import { PICKUP_TERM_LABELS } from './forecast/dayPattern.js'
 import { JMA_ATTRIBUTION } from './externalSignals/jmaWeather.js'
@@ -77,7 +78,7 @@ export async function getDayInsightService(hotelId: string, date: Date) {
   const to = addUtcDays(date, SIMILAR_DAY_RANGE)
   const curveFrom = from > today ? from : today
 
-  const [model, daily, recommendations, curveRows, events, strategy, weather] = await Promise.all([
+  const [model, daily, recommendations, curveRows, events, strategy, weather, sellableOf] = await Promise.all([
     loadDayTypeModel(hotelId, today),
     prisma.dailyData.findMany({
       where: { hotelId, date: { gte: from, lte: to } },
@@ -103,6 +104,7 @@ export async function getDayInsightService(hotelId: string, date: Date) {
       where: { hotelId_date: { hotelId, date } },
       select: { weatherCode: true, weatherText: true, pop: true, tempMax: true, tempMin: true, reliability: true, reportedAt: true },
     }),
+    loadSellableRooms(hotelId, totalRooms, from, to),
   ])
 
   const curves = new Map<number, BookingCurvePoint[]>()
@@ -111,7 +113,7 @@ export async function getDayInsightService(hotelId: string, date: Date) {
     list.push(row)
     curves.set(row.stayDate.getTime(), list)
   }
-  const actualByDate = new Map(daily.map((d) => [d.date.getTime(), d]))
+  const actualByDate = new Map(daily.map((d) => [d.date.getTime(), { ...d, occupancy: dayOccupancy(d, sellableOf(d.date)) }]))
   const recByDate = new Map(recommendations.map((r) => [r.date.getTime(), r]))
 
   const timelineOf = (day: Date) => {
@@ -278,7 +280,7 @@ export async function getDaySimulationService(hotelId: string, date: Date, rank?
       adr,
       weights: { occupancy: w.weightOccupancy, adr: w.weightAdr, competitor: w.weightCompetitor },
       isCurrent: aiModel === model,
-      ...outcomeAt(occupancy, adr ?? 0, totalRooms),
+      ...outcomeAt(occupancy, adr, totalRooms),
     }
   }
 
@@ -294,7 +296,7 @@ export async function getDaySimulationService(hotelId: string, date: Date, rank?
       baseAdr != null && adr != null
         ? simulateOccupancy({ baseOccupancy: base.predictedOccupancy, basePrice: baseAdr, price: adr, elasticity, totalRooms, otbRooms })
         : base.predictedOccupancy
-    manual = { model: 'manual', rank, price, adr, weights: null, isCurrent: false, ...outcomeAt(occupancy, adr ?? 0, totalRooms) }
+    manual = { model: 'manual', rank, price, adr, weights: null, isCurrent: false, ...outcomeAt(occupancy, adr, totalRooms) }
   }
 
   return {
@@ -310,7 +312,7 @@ export async function getDaySimulationService(hotelId: string, date: Date, rank?
       rank: base.recommendedRank,
       price: base.recommendedPrice,
       adr: baseAdr,
-      ...outcomeAt(base.predictedOccupancy, baseAdr ?? 0, totalRooms),
+      ...outcomeAt(base.predictedOccupancy, baseAdr, totalRooms),
     },
     options,
     manual,

@@ -1,4 +1,5 @@
 import type { Prisma } from '@prisma/client'
+import { roundRate, kpiRatio } from '@hotel-revenue-system/shared/pricing'
 import { prisma } from '../lib/prisma.js'
 
 // 販売可能室数（はいむるぶし導入計画 P1-3、ヒアリング ID1・2、A-01・A-03）。
@@ -68,6 +69,18 @@ export async function loadSellableRooms(
   ])
   const actualByDate = new Map(actuals.map((a) => [a.date.getTime(), a.availableRooms as number]))
   return (date: Date) => actualByDate.get(date.getTime()) ?? sellableRooms(totalRooms, closures, date)
+}
+
+/**
+ * 日の稼働率。取り込みで稼働率が来ていない日も、販売室数が分かれば販売可能室数で割って出す
+ * （月の集計は販売室数から出すので、日の表・グラフだけ空欄になるのを防ぐ）
+ */
+export function dayOccupancy(
+  day: { occupancy: number | null; soldRooms: number | null; availableRooms?: number | null } | null | undefined,
+  fallbackRooms: number
+): number | null {
+  if (!day) return null
+  return day.occupancy ?? (day.soldRooms == null ? null : roundRate(kpiRatio(day.soldRooms, day.availableRooms ?? fallbackRooms)))
 }
 
 /** 期間（from から days 日）の販売可能室数の合計 */

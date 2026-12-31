@@ -42,6 +42,14 @@ describe("KpiComparisonSection", () => {
     expect(mocks.dashboardKpi).not.toHaveBeenCalled()
   })
 
+  it("実績が1日も無い月は ¥0・0室 と見せない", async () => {
+    mocks.kpiComparison.mockResolvedValue([{ id: "s", hotelId: "hotel-a", snapshotDate: new Date().toISOString().slice(0, 10), targetYear: 2027, targetMonth: 1, revenue: null, soldRooms: null, adr: null, occupancy: null, revPar: null }])
+    render(<KpiComparisonSection year={2027} month={1} summary={{ ...SUMMARY!, actualDays: 0, roomRevenue: null, soldRooms: null, adr: null, occupancyRate: null, revPar: null }} />)
+    await waitFor(() => expect(screen.getAllByText("室料売上").length).toBeGreaterThan(0))
+    expect(screen.queryByText("¥0")).toBeNull()
+    expect(screen.queryByText("0室")).toBeNull()
+  })
+
   it("別の月を選ぶとその月の実績を取り直し、失敗したらエラーと再試行を出す", async () => {
     mocks.dashboardKpi.mockRejectedValueOnce(new Error("network")).mockResolvedValueOnce({ summary: SUMMARY })
     render(<KpiComparisonSection year={2026} month={10} summary={SUMMARY} />)

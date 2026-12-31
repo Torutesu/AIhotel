@@ -6,7 +6,7 @@ import {
   buildComparisonAxis,
   fiscalYearStart,
   aggregateBudgets,
-  prorateCurrentFiscalMonthBudgets,
+  prorateFiscalBudgets,
   buildFiscalBudgetWhere,
   elapsedDaysInMonth,
   elapsedDaysInFiscalPeriod,
@@ -49,19 +49,29 @@ describe('computeSummary', () => {
     expect(computeSummary(days, 100).dor).toBeNull()
   })
 
-  it('実績が空なら合計は0、分母が0の指標は null（表示ルール A-10）', () => {
+  it('実績が空なら合計も指標も null（0円・0室と見せない）', () => {
     const summary = computeSummary([], 200)
     expect(summary).toMatchObject({
-      roomRevenue: 0,
-      soldRooms: 0,
+      roomRevenue: null,
+      soldRooms: null,
       adr: null,
       occupancyRate: null,
       revPar: null,
-      guests: 0,
+      guests: null,
       dor: null,
       guestUnitPrice: null,
       actualDays: 0,
     })
+  })
+
+  it('販売室数だけの月は、室料・人数を 0 ではなく null にする', () => {
+    const summary = computeSummary([{ totalRevenue: null, soldRooms: 100, guests: null }, { totalRevenue: null, soldRooms: 56, guests: null }], 156)
+    expect(summary).toMatchObject({ roomRevenue: null, soldRooms: 156, occupancyRate: 0.5, adr: null, revPar: null, guests: null, actualDays: 2 })
+  })
+
+  it('販売室数の分からない日は稼働率の分母に入れない', () => {
+    const summary = computeSummary([{ totalRevenue: 800_000, soldRooms: 80, guests: null }, { totalRevenue: 500_000, soldRooms: null, guests: null }], 100)
+    expect(summary).toMatchObject({ roomRevenue: 1_300_000, occupancyRate: 0.8, adr: 10_000 })
   })
 
   it('ADR・稼働率・REV-Per・客単価を実績から算出する', () => {
@@ -236,7 +246,7 @@ describe('aggregateBudgets', () => {
   })
 })
 
-describe('prorateCurrentFiscalMonthBudgets', () => {
+describe('prorateFiscalBudgets', () => {
   const rows = [
     {
       year: 2026,
@@ -264,27 +274,18 @@ describe('prorateCurrentFiscalMonthBudgets', () => {
     },
   ]
 
-  it('表示中の月だけ売上・室数を経過割合に按分し、率は変えない', () => {
-    const prorated = prorateCurrentFiscalMonthBudgets(rows, 2026, 12, 0.5)
-    expect(prorated[0]).toBe(rows[0])
-    expect(prorated[1]).toMatchObject({
-      budgetRevenue: 10_000_000,
-      budgetRooms: 500,
-      budgetAdr: 20_000,
-      budgetOccupancy: 0.8,
-      lastYearRevenue: 5_000_000,
-      lastYearRooms: 250,
-      lastYearAdr: 20_000,
-      lastYearOccupancy: 0.6,
-    })
+  const day = (v: string) => new Date(`${v}T00:00:00Z`)
+
+  it('今月の売上・室数を経過日数の割合に按分し、率と過ぎた月は変えない', () => {
+    const prorated = prorateFiscalBudgets(rows, day('2026-12-31'))
+    expect(prorated).toEqual(rows)
+    const mid = prorateFiscalBudgets(rows, day('2026-11-15'))
+    expect(mid[0]).toMatchObject({ budgetRevenue: 4_000_000, budgetRooms: 200, budgetAdr: 20_000, budgetOccupancy: 0.8, lastYearRevenue: 3_000_000, lastYearRooms: 150 })
   })
 
-  it('経過割合が1以上なら元の行をそのまま返し、0なら当月分を0にする', () => {
-    expect(prorateCurrentFiscalMonthBudgets(rows, 2026, 12, 1)).toBe(rows)
-    const future = prorateCurrentFiscalMonthBudgets(rows, 2026, 12, 0)
-    expect(future[1].budgetRevenue).toBe(0)
-    expect(future[1].budgetRooms).toBe(0)
-    expect(future[0].budgetRevenue).toBe(8_000_000)
+  it('先の月を開いても、まだ始まっていない月の予算を累計の目標に入れない', () => {
+    const mid = prorateFiscalBudgets(rows, day('2026-11-15'))
+    expect(mid[1]).toMatchObject({ budgetRevenue: 0, budgetRooms: 0, lastYearRevenue: 0, budgetAdr: 20_000 })
   })
 })
 
@@ -396,7 +397,7 @@ describe('年度累計の実績サマリー (#54)', () => {
   it('年度売上 ÷ 販売室数 が表示中のADRと一致する（#54 の再現条件）', () => {
     const summary = computeSummary(fiscalDays, 200, 91)
     expect(summary.adr).toBe(20_000) // 5,000,000 / 250室
-    expect(Math.round(summary.roomRevenue / summary.soldRooms)).toBe(summary.adr)
+    expect(Math.round(summary.roomRevenue! / summary.soldRooms!)).toBe(summary.adr)
   })
 
   it('稼働率・REV-Per の分母に暦日ベースの期間日数を使う（予算側と揃える）', () => {

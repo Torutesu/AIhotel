@@ -116,7 +116,9 @@ describeIntegration('在庫表', () => {
     expect(curves.status, JSON.stringify(curves.body)).toBe(200)
     const twn = curves.body.data.segments.find((s: { key: string }) => s.key === types.body.data.roomTypes.find((t: { code: string }) => t.code === 'TWN').roomTypeId)
     expect(twn.roomNights).toBe(15)
-    expect(twn.curve.at(-1)).toMatchObject({ lead: 0, rooms: 15 })
+    // 明日を含む月はまだ終わっていないので、結果（0日前）は出さない。過ぎた時点は予約済みの室数を出す
+    expect(twn.curve.at(-1)).toMatchObject({ lead: 0, rooms: null })
+    expect(twn.curve[0]).toMatchObject({ lead: 360, rooms: 0 })
 
     // チャネル別の日次実績も無いので、チャネル別は予約明細から
     const channels = await request(app).get('/api/v1/analysis/channels').query(q).set('Authorization', `Bearer ${token}`)

@@ -8,7 +8,7 @@ describe("demo snapshots match the actual API's actuals semantics",()=>{
   const {summary}=mockDashboardKpi("hotel",2026,12)
   expect(snapshots).toHaveLength(2)
   expect(snapshots.at(-1)).toMatchObject({revenue:summary.roomRevenue,soldRooms:summary.soldRooms,adr:summary.adr,occupancy:summary.occupancyRate})
-  expect(snapshots[0].revenue).toBeLessThan(summary.roomRevenue)
+  expect(snapshots[0].revenue).toBeLessThan(summary.roomRevenue!)
   expect(mockKpiSnapshots("hotel",2027,1)).toEqual([])
  })
 })

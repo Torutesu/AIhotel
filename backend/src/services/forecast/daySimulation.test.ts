@@ -23,6 +23,7 @@ describe('simulateOccupancy', () => {
 
   it('稼働から室数・売上・REV-Per を出す', () => {
     expect(outcomeAt(0.82, 20_000, 100)).toEqual({ occupancy: 0.82, rooms: 82, revenue: 1_640_000, revPar: 16_400 })
+    expect(outcomeAt(0.6, null, 156)).toEqual({ occupancy: 0.6, rooms: 94, revenue: null, revPar: null })
   })
 })
 

@@ -139,7 +139,7 @@ describe('aggregateStayMonthCurve（月単位のブッキングカーブ）', ()
     r({ bookedDate: d('2026-12-03'), checkInDate: d('2026-12-20'), nights: 2 }), // 宿泊月の中
     r({ bookedDate: d('2026-10-01'), checkInDate: d('2026-12-15'), cancelledDate: d('2026-12-20') }), // 泊のあとの取消は関係ない
   ]
-  const result = aggregateStayMonthCurve(rows, [], d('2026-12-01'), d('2027-01-01'))
+  const result = aggregateStayMonthCurve(rows, [], d('2026-12-01'), d('2027-01-01'), d('2027-02-01'))
   const k = (n: number) => result.points.find((p) => p.monthsBefore === n)!
 
   it('残月数ごとの累積と、その月に入った室数', () => {
@@ -152,6 +152,23 @@ describe('aggregateStayMonthCurve（月単位のブッキングカーブ）', ()
     expect(k(0)).toMatchObject({ cumulative: 6, monthly: 2 }) // 月末: 12/3 の2泊。泊のあとの取消は数えたまま
     expect(k(0).lastYearCumulative).toBeNull()
     expect(k(0).segments).toMatchObject({ '1名': 2, '2名': 4 }) // 2室2名は1室1名
+  })
+})
+
+describe('予約の積み上がりは今日より後の時点を出さない（今の予約を結果と見せない）', () => {
+  it('月単位: 12/31 に3月を開くと、1/1 以降の時点は null。前年は最後まで出す', () => {
+    const rows = [r({ bookedDate: d('2026-11-10'), checkInDate: d('2027-03-10') })]
+    const lastYear = [r({ bookedDate: d('2025-11-10'), checkInDate: d('2026-03-10') }), r({ bookedDate: d('2026-02-20'), checkInDate: d('2026-03-12') })]
+    const { points } = aggregateStayMonthCurve(rows, lastYear, d('2027-03-01'), d('2027-04-01'), d('2026-12-31'))
+    expect(points.map((p) => p.cumulative)).toEqual([0, 0, 1, null, null, null, null])
+    expect(points.at(-1)).toMatchObject({ monthly: null, lastYearCumulative: 2, segments: { '1名': null } })
+  })
+
+  it('利用人数別: 月のすべての泊でその残日数に達するまで null', () => {
+    const result = aggregateGuestCounts({ rows: [r({ bookedDate: d('2026-08-01'), checkInDate: d('2027-01-10') })], lastYearRows: [], start: d('2027-01-01'), end: d('2027-02-01'), totalRooms: 10, today: d('2026-12-31') })
+    const curve = result.segments.find((s) => s.soldRooms > 0)!.curve
+    expect(curve.find((p) => p.lead === 45)?.rooms).toBe(1)
+    expect(curve.filter((p) => p.lead <= 30).every((p) => p.rooms === null)).toBe(true)
   })
 })
 
@@ -169,7 +186,7 @@ describe('aggregateSegmentCurves（チャネル・部屋タイプごとの月の
       row('公式', '2026-11-01', '2026-12-05', 1, '2026-11-30'),
     ]
     const { segments, reservations } = aggregateSegmentCurves(
-      { rows, lastYearRows: [], start: d('2026-12-01'), end: d('2027-01-01') },
+      { rows, lastYearRows: [], start: d('2026-12-01'), end: d('2027-01-01'), today: d('2027-02-01') },
       (r) => r.channel
     )
     expect(reservations).toBe(4)
@@ -189,7 +206,7 @@ describe('aggregateSegmentCurves（チャネル・部屋タイプごとの月の
       bookedDate: d('2026-11-01'), checkInDate: d('2026-12-10'), nights: 1, rooms: 1, guests: 2, revenue, cancelledDate: null, channel: '楽天',
     })
     const { segments } = aggregateSegmentCurves(
-      { rows: [row(10000), row(null)], lastYearRows: [], start: d('2026-12-01'), end: d('2027-01-01') },
+      { rows: [row(10000), row(null)], lastYearRows: [], start: d('2026-12-01'), end: d('2027-01-01'), today: d('2027-02-01') },
       (r) => r.channel
     )
     expect(segments[0]).toMatchObject({ roomNights: 2, revenue: 10000, revenueRoomNights: 1 })

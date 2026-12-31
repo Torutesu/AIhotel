@@ -63,7 +63,7 @@ describe('computeLandingProjection', () => {
     expect(result.predictedDays).toBe(1)
   })
 
-  it('予測稼働率も価格も無い日は積み上げない（0円で積むと着地ADRが下がるため）', () => {
+  it('予測稼働率の無い日は積まず、単価の無い日は室数だけ積んで売上を不明にする（0円で積まない）', () => {
     const result = computeLandingProjection(
       [{ soldRooms: 50, totalRevenue: 500_000 }],
       [
@@ -74,20 +74,22 @@ describe('computeLandingProjection', () => {
       3
     )
 
-    expect(result.projectedRevenue).toBe(500_000)
-    expect(result.projectedRooms).toBe(50)
+    expect(result.projectedRevenue).toBeNull()
+    expect(result.projectedRevPar).toBeNull()
+    expect(result.projectedRooms).toBe(50 + Math.round(totalRooms * 0.6))
     expect(result.projectedAdr).toBe(10_000)
-    expect(result.predictedDays).toBe(0)
+    expect(result.predictedDays).toBe(1)
   })
 
-  it('実績も予測も無ければ着地は0（ADR は算出不能なので null）', () => {
+  it('実績も予測も無ければ着地はすべて null（0円の着地と見せない）', () => {
     const result = computeLandingProjection([], [], totalRooms, 30)
 
-    expect(result.projectedRevenue).toBe(0)
-    expect(result.projectedRooms).toBe(0)
-    expect(result.projectedAdr).toBeNull()
-    expect(result.projectedOccupancy).toBe(0)
-    expect(result.projectedRevPar).toBe(0)
+    expect(result).toMatchObject({ projectedRevenue: null, projectedRooms: null, projectedAdr: null, projectedOccupancy: null, projectedRevPar: null })
+  })
+
+  it('料金ランク未登録で単価の無い月も、室数と稼働率の着地は出す', () => {
+    const days = Array.from({ length: 31 }, () => ({ predictedOccupancy: 0.6, predictedAdr: null, recommendedPrice: null }))
+    expect(computeLandingProjection([], days, 156, 31)).toMatchObject({ projectedRooms: 94 * 31, projectedOccupancy: 0.603, projectedRevenue: null, projectedRevPar: null, projectedAdr: null })
   })
 
   it('客室数が0でもゼロ除算しない', () => {

@@ -240,8 +240,14 @@ function roomsAsOfLead(parts: MonthPart[], lead: number): number {
   return total
 }
 
+/**
+ * その残日数の時点が、月のすべての泊で今日までに来ているか。
+ * 来ていない泊は「今の予約」しか分からず、数えると前年の結果より少なく（失速したように）見えるので、値を出さない
+ */
+const leadReached = (end: Date, lead: number, today: Date) => end.getTime() - DAY_MS - lead * DAY_MS <= today.getTime()
+
 /** 利用人数別（需要構成の表と同じ項目）と、区分ごとの月の予約の積み上がり */
-export function aggregateGuestCounts({ rows, lastYearRows, start, end, totalRooms, sellableRoomNights }: AggregateInput) {
+export function aggregateGuestCounts({ rows, lastYearRows, start, end, totalRooms, sellableRoomNights, today = todayJst() }: AggregateInput) {
   const days = Math.round((end.getTime() - start.getTime()) / DAY_MS)
   const capacity = sellableRoomNights ?? totalRooms * days
   const parts = monthParts(rows, start, end)
@@ -271,7 +277,7 @@ export function aggregateGuestCounts({ rows, lastYearRows, start, end, totalRoom
       yoy: yoyRevenueOrRooms(m, ly),
       curve: SEGMENT_CURVE_LEADS.map((lead) => ({
         lead,
-        rooms: roomsAsOfLead(segParts, lead),
+        rooms: leadReached(end, lead, today) ? roomsAsOfLead(segParts, lead) : null,
         lastYear: lyParts.length > 0 ? roomsAsOfLead(lySeg, lead) : null,
       })),
     }
@@ -302,7 +308,7 @@ export const UNKNOWN_SEGMENT = '（不明）'
 
 /** 区分ごとの販売室泊・売上と、月の予約の積み上がり（純関数）。keyOf が区分の値を返す */
 export function aggregateSegmentCurves<R extends ReservationRecord>(
-  { rows, lastYearRows, start, end }: { rows: R[]; lastYearRows: R[]; start: Date; end: Date },
+  { rows, lastYearRows, start, end, today }: { rows: R[]; lastYearRows: R[]; start: Date; end: Date; today: Date },
   keyOf: (r: R) => string
 ) {
   const parts = monthParts(rows, start, end)
@@ -321,7 +327,7 @@ export function aggregateSegmentCurves<R extends ReservationRecord>(
       revenueRoomNights: m.revenueRoomNights,
       curve: SEGMENT_CURVE_LEADS.map((lead) => ({
         lead,
-        rooms: roomsAsOfLead(mine, lead),
+        rooms: leadReached(end, lead, today) ? roomsAsOfLead(mine, lead) : null,
         lastYear: lyParts.length > 0 ? roomsAsOfLead(lyMine, lead) : null,
       })),
     }
@@ -351,7 +357,7 @@ export async function getSegmentCurvesService(hotelId: string, year: number, mon
     prisma.reservation.findMany({ where: { hotelId, ...sold, checkInDate: { gte: new Date(ly.start.getTime() - 60 * DAY_MS), lt: ly.end } }, select }),
   ])
   const keyOf = (r: (typeof rows)[number]) => (by === 'channel' ? r.channel?.trim() : r.roomTypeId) || UNKNOWN_SEGMENT
-  return { by, ...aggregateSegmentCurves({ rows, lastYearRows, start, end }, keyOf) }
+  return { by, ...aggregateSegmentCurves({ rows, lastYearRows, start, end, today: todayJst() }, keyOf) }
 }
 
 /** GET /analysis/booking-windows */
@@ -411,8 +417,8 @@ export function aggregateStayDateCurve(rows: CurveRecord[], lastYearRows: CurveR
   return { reservations: stay.length, lastYearReservations: lyStay.length, points }
 }
 
-/** 宿泊月の積み上がり（残月数 6〜0。0 は月末時点＝最終）。月単位のブッキングカーブ（純関数） */
-export function aggregateStayMonthCurve(rows: CurveRecord[], lastYearRows: CurveRecord[], start: Date, end: Date) {
+/** 宿泊月の積み上がり（残月数 6〜0。0 は月末時点＝最終）。今日より後の時点は null（今の予約を結果と見せない）。月単位のブッキングカーブ（純関数） */
+export function aggregateStayMonthCurve(rows: CurveRecord[], lastYearRows: CurveRecord[], start: Date, end: Date, today: Date) {
   const lyStart = new Date(Date.UTC(start.getUTCFullYear() - 1, start.getUTCMonth(), 1))
   const lyEnd = new Date(Date.UTC(end.getUTCFullYear() - 1, end.getUTCMonth(), 1))
   // 残月数 k の時点 = 宿泊月の1日の (k-1) か月前の1日。k=0 は月末（翌月1日）
@@ -436,12 +442,13 @@ export function aggregateStayMonthCurve(rows: CurveRecord[], lastYearRows: Curve
   const segCumulative = Object.fromEntries(
     GUEST_SEGMENTS.map((s) => [s, ks.map((k) => asOf(nights, snapshot(start, k), (r) => guestSegment(r) === s))]),
   ) as Record<(typeof GUEST_SEGMENTS)[number], number[]>
+  const reached = (k: number) => snapshot(start, k) <= today
   const points = ks.slice(1).map((k, i) => ({
     monthsBefore: k,
-    cumulative: cumulative[i + 1],
-    monthly: cumulative[i + 1] - cumulative[i],
+    cumulative: reached(k) ? cumulative[i + 1] : null,
+    monthly: reached(k) ? cumulative[i + 1] - cumulative[i] : null,
     lastYearCumulative: lyNights.length > 0 ? lyCumulative[i + 1] : null,
-    segments: Object.fromEntries(GUEST_SEGMENTS.map((s) => [s, segCumulative[s][i + 1]])) as Record<(typeof GUEST_SEGMENTS)[number], number>,
+    segments: Object.fromEntries(GUEST_SEGMENTS.map((s) => [s, reached(k) ? segCumulative[s][i + 1] : null])) as Record<(typeof GUEST_SEGMENTS)[number], number | null>,
   }))
   return { reservations: new Set(nights.map(({ r }) => r)).size, points }
 }
@@ -521,5 +528,5 @@ export async function getStayMonthCurveService(hotelId: string, year: number, mo
     prisma.reservation.findMany({ where: { hotelId, ...sold, checkInDate: { gte: new Date(ly.start.getTime() - 60 * DAY_MS), lt: ly.end } }, select: CURVE_SELECT }),
     prisma.monthlyBudget.findFirst({ where: { hotelId, year, month }, select: { budgetRooms: true } }),
   ])
-  return { year, month, totalRooms: hotel.totalRooms, budgetRooms: budget?.budgetRooms ?? null, segmentNames: [...GUEST_SEGMENTS], ...aggregateStayMonthCurve(rows, lastYearRows, start, end) }
+  return { year, month, totalRooms: hotel.totalRooms, budgetRooms: budget?.budgetRooms ?? null, segmentNames: [...GUEST_SEGMENTS], ...aggregateStayMonthCurve(rows, lastYearRows, start, end, todayJst()) }
 }

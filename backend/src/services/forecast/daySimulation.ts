@@ -33,13 +33,15 @@ export function simulateOccupancy(input: SimulateOccupancyInput): number {
 export interface SimulatedOutcome {
   occupancy: number
   rooms: number
-  revenue: number
-  revPar: number
+  /** 単価が分からなければ null（0円と見せない） */
+  revenue: number | null
+  revPar: number | null
 }
 
 /** 稼働の見込みから室数・売上・REV-Per を出す */
-export function outcomeAt(occupancy: number, adr: number, totalRooms: number): SimulatedOutcome {
+export function outcomeAt(occupancy: number, adr: number | null, totalRooms: number): SimulatedOutcome {
   const rooms = Math.round(occupancy * totalRooms)
+  if (adr == null) return { occupancy, rooms, revenue: null, revPar: null }
   const revenue = Math.round(rooms * adr)
   return { occupancy, rooms, revenue, revPar: totalRooms > 0 ? Math.round(revenue / totalRooms) : 0 }
 }

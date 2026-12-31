@@ -3,7 +3,7 @@ import { prisma } from '../lib/prisma.js'
 import { NotFoundError } from '../middlewares/errorHandler.js'
 import { addUtcDays, eachUtcDay, todayJst } from '../lib/date.js'
 import { loadMonthContext } from './dayContextService.js'
-import { loadSellableRooms } from './capacity.js'
+import { dayOccupancy, loadSellableRooms } from './capacity.js'
 import { lastYearSameWeekday } from './forecast/pace.js'
 import { loadStayDateSeries } from './reservationAnalysis.js'
 
@@ -77,7 +77,7 @@ export async function getBookingCurveService(hotelId: string, stayDate: Date) {
         : null,
     // 部屋タイプ明細の外部キー用に作った実績値の無い親行は、結果として扱わない
     actual: actual && (actual.soldRooms != null || actual.occupancy != null || actual.adr != null)
-      ? { soldRooms: actual.soldRooms, occupancy: actual.occupancy, adr: actual.adr }
+      ? { soldRooms: actual.soldRooms, occupancy: dayOccupancy(actual, availableRooms), adr: actual.adr }
       : null,
     ...(reservationSeries
       ? {

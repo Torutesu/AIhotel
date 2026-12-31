@@ -54,25 +54,23 @@ function rate(current: number | null, before: number | null): number | null {
 }
 
 /** 現在の実績とスナップショットを並べた比較行を作る（欠損値は「-」のまま扱う） */
-function buildRows(summary: DashboardKpi["summary"], snapshot: KpiSnapshot): ComparisonRow[] {
+function buildRows(kpi: DashboardKpi["summary"], snapshot: KpiSnapshot): ComparisonRow[] {
+  // 実績が1日も無い月は 0 ではなく「-」（実績ゼロと誤解させない — U-11）
+  const summary = kpi.actualDays > 0 ? kpi : { ...kpi, roomRevenue: null, soldRooms: null }
+  const roomsDiff = summary.soldRooms != null && snapshot.soldRooms != null ? summary.soldRooms - snapshot.soldRooms : null
   const rows: ComparisonRow[] = [
     {
       label: "室料売上",
       before: formatYen(snapshot.revenue),
       current: formatYen(summary.roomRevenue),
-      diffLabel: snapshot.revenue != null ? diffLabelYen(summary.roomRevenue, snapshot.revenue) : "-",
+      diffLabel: summary.roomRevenue != null && snapshot.revenue != null ? diffLabelYen(summary.roomRevenue, snapshot.revenue) : "-",
       diffRate: rate(summary.roomRevenue, snapshot.revenue),
     },
     {
       label: "販売室数",
       before: snapshot.soldRooms != null ? `${snapshot.soldRooms.toLocaleString()}室` : "-",
-      current: `${summary.soldRooms.toLocaleString()}室`,
-      diffLabel:
-        snapshot.soldRooms != null
-          ? `${summary.soldRooms - snapshot.soldRooms >= 0 ? "+" : ""}${(
-              summary.soldRooms - snapshot.soldRooms
-            ).toLocaleString()}室`
-          : "-",
+      current: summary.soldRooms != null ? `${summary.soldRooms.toLocaleString()}室` : "-",
+      diffLabel: roomsDiff != null ? `${roomsDiff >= 0 ? "+" : ""}${roomsDiff.toLocaleString()}室` : "-",
       diffRate: rate(summary.soldRooms, snapshot.soldRooms),
     },
     {
