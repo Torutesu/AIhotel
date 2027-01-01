@@ -57,37 +57,43 @@ export const putUser = asyncHandler(async (req: Request, res: Response) => {
  * メール送信が有効なら本人にメールで届け、レスポンスには一時パスワードを含めない。
  * 届けられなければこのレスポンスで1回だけ返す。いずれの場合も監査ログには残さない
  */
-export const resetUserPassword = asyncHandler(async (req: Request, res: Response) => {
-  const actor = req.user!
-  const { user, temporaryPassword } = await resetUserPasswordService(req.params.id, {
-    userId: actor.userId,
-    tenantId: actor.tenantId,
-    role: actor.role,
-    hotelId: actor.hotelId,
-  })
+function resetHandler(manual: boolean) {
+  return asyncHandler(async (req: Request, res: Response) => {
+    const actor = req.user!
+    const { user, temporaryPassword } = await resetUserPasswordService(req.params.id, {
+      userId: actor.userId,
+      tenantId: actor.tenantId,
+      role: actor.role,
+      hotelId: actor.hotelId,
+    }, manual ? req.body.hotelId : undefined)
 
-  const emailSent = await sendTemporaryPasswordMail({
-    kind: 'reset',
-    to: user.email,
-    name: user.name,
-    temporaryPassword,
-  })
+    const emailSent = !manual && await sendTemporaryPasswordMail({
+      kind: 'reset',
+      to: user.email,
+      name: user.name,
+      temporaryPassword,
+    })
 
-  await writeAuditLog({
-    tenantId: user.tenantId,
-    userId: actor.userId,
-    action: 'PASSWORD_RESET',
-    entity: 'User',
-    entityId: user.id,
-    newValue: { email: user.email, emailSent },
-    ipAddress: req.ip,
-    userAgent: req.headers['user-agent'],
-  })
+    await writeAuditLog({
+      tenantId: user.tenantId,
+      userId: actor.userId,
+      action: 'PASSWORD_RESET',
+      entity: 'User',
+      entityId: user.id,
+      newValue: { email: user.email, emailSent, delivery: manual ? 'manual' : 'email' },
+      ipAddress: req.ip,
+      userAgent: req.headers['user-agent'],
+    })
 
-  sendSuccess(
-    res,
-    { user, emailSent, temporaryPassword: emailSent ? null : temporaryPassword },
-    200,
-    emailSent ? '一時パスワードを本人にメールで送信しました' : '一時パスワードを発行しました'
-  )
-})
+    res.set('Cache-Control', 'no-store')
+    sendSuccess(
+      res,
+      { user, emailSent, temporaryPassword: emailSent ? null : temporaryPassword },
+      200,
+      emailSent ? '一時パスワードを本人にメールで送信しました' : '一時パスワードを発行しました'
+    )
+  })
+}
+
+export const resetUserPassword = resetHandler(false)
+export const resetUserPasswordManually = resetHandler(true)

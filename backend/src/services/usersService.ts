@@ -225,8 +225,12 @@ export function generateTemporaryPassword(): string {
  */
 export async function resetUserPasswordService(
   id: string,
-  actor: UserActor
+  actor: UserActor,
+  manualHotelId?: string
 ): Promise<{ user: SafeUser; temporaryPassword: string }> {
+  if (manualHotelId !== undefined && actor.role !== 'PLATFORM_ADMIN') {
+    throw new ApiError(403, '運営のみ手渡しで発行できます')
+  }
   const isPlatformAdmin = actor.role === 'PLATFORM_ADMIN'
   const target = await prisma.user.findFirst({
     where: { id, ...(!isPlatformAdmin && { tenantId: actor.tenantId ?? '__no_tenant__' }) },
@@ -244,6 +248,11 @@ export async function resetUserPasswordService(
     throw new ApiError(403, 'ADMIN ユーザーのパスワードを発行できるのは ADMIN のみです')
   }
 
+  if (manualHotelId !== undefined && (!target.isActive || target.hotelId !== manualHotelId ||
+      !target.tenantId || target.role === 'PLATFORM_ADMIN' ||
+      !await prisma.hotel.findFirst({ where: { id: manualHotelId, tenantId: target.tenantId, isActive: true } }))) {
+    throw new NotFoundError('対象施設の有効なユーザー')
+  }
   const temporaryPassword = generateTemporaryPassword()
   const password = await hashPassword(temporaryPassword)
   const user = await prisma.$transaction(async (tx) => {
@@ -261,7 +270,7 @@ export async function resetUserPasswordService(
         sessionVersion: { increment: 1 },
       },
       // 権限は読んだ時点のロールで判断した。昇格が先に済んでいたら発行し直さない
-      { role: target.role },
+      { role: target.role, hotelId: target.hotelId, tenantId: target.tenantId, isActive: target.isActive },
       '別の操作でユーザーのロールかパスワードが変わりました。画面を読み込み直してからやり直してください'
     )
     const updated = await tx.user.findUniqueOrThrow({ where: { id } })

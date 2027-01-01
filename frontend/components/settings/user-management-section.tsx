@@ -72,11 +72,12 @@ export function UserManagementSection() {
   const [inviting, setInviting] = useState(false)
   const [updatingId, setUpdatingId] = useState<string | null>(null)
   const [pendingDeactivate, setPendingDeactivate] = useState<User | null>(null)
+  const [manual, setManual] = useState(false)
   const [pendingReset, setPendingReset] = useState<User | null>(null)
   const [pendingMfaReset, setPendingMfaReset] = useState<User | null>(null)
   // メールで届けられなかった一時パスワード（#89）。kind は発行の理由（招待 / 再発行）
   const [issuedPassword, setIssuedPassword] = useState<{
-    kind: "invite" | "reset"
+    kind: "invite" | "reset" | "manual"
     user: Pick<User, "name" | "email">
     password: string
   } | null>(null)
@@ -153,11 +154,19 @@ export function UserManagementSection() {
   const resetPassword = async (target: User) => {
     setUpdatingId(target.id)
     try {
-      const { emailSent, temporaryPassword } = await api.resetUserPassword(target.id)
-      if (emailSent || !temporaryPassword) {
+      if (manual && (!isPlatformAdmin || !hotelId || target.hotelId !== hotelId)) {
+        toast.error("対象施設と権限を確認してください")
+        return
+      }
+      const { emailSent, temporaryPassword } = manual
+        ? await api.resetUserPasswordManually(target.id, hotelId!)
+        : await api.resetUserPassword(target.id)
+      if (emailSent) {
         toast.success(`${target.name} に一時パスワードをメールで送信しました`)
+      } else if (temporaryPassword) {
+        setIssuedPassword({ kind: manual ? "manual" : "reset", user: target, password: temporaryPassword })
       } else {
-        setIssuedPassword({ kind: "reset", user: target, password: temporaryPassword })
+        toast.error("発行結果を確認できません。監査ログをご確認ください")
       }
     } catch (err) {
       toast.error(err instanceof ApiClientError ? err.message : "一時パスワードの発行に失敗しました")
@@ -388,7 +397,7 @@ export function UserManagementSection() {
                             variant="ghost"
                             size="sm"
                             disabled={!editable || self || !target.isActive}
-                            onClick={() => setPendingReset(target)}
+                            onClick={() => { setManual(false); setPendingReset(target) }}
                             title={
                               self
                                 ? "自分のパスワードは「アカウントのセキュリティ」から変更してください"
@@ -447,11 +456,20 @@ export function UserManagementSection() {
         }}
         title="一時パスワードを発行しますか？"
         description={
-          pendingReset
-            ? `「${pendingReset.name}」の現在のパスワードは使えなくなり、ログイン中の端末もすべてログアウトされます。本人は次のログインで新しいパスワードを設定します。`
-            : undefined
+          pendingReset && (
+            <span className="block space-y-3">
+              <span className="block break-all font-medium text-foreground">{pendingReset.name}（{pendingReset.email}）</span>
+              <span className="block">現在のパスワードは無効になり、すべての端末からログアウトします。次回ログイン時にパスワードの変更が必要です。</span>
+              {isPlatformAdmin && hotelId && pendingReset.hotelId === hotelId && pendingReset.role !== "PLATFORM_ADMIN" && (
+                <label className="flex cursor-pointer items-start gap-2 rounded-md border p-3 text-foreground">
+                  <input type="checkbox" className="mt-0.5 size-4 shrink-0" checked={manual} onChange={e => setManual(e.target.checked)} />
+                  <span>メールを送らずに発行<span className="block text-xs text-muted-foreground">発行後に一度だけ表示します。本人に個別にお伝えください。</span></span>
+                </label>
+              )}
+            </span>
+          )
         }
-        confirmLabel="発行する"
+        confirmLabel={manual ? "画面に表示して発行" : "メールで送信"}
         onConfirm={() => {
           const target = pendingReset
           setPendingReset(null)
@@ -467,7 +485,7 @@ export function UserManagementSection() {
             <DialogDescription>
               {issuedPassword?.user.name}（{issuedPassword?.user.email}）に、次の一時パスワードを安全な方法で伝えてください。
               本人は初回ログイン時に新しいパスワードを設定します。この画面を閉じると再表示できません
-              （メール送信が設定されていない、または送信に失敗したため画面に表示しています）。
+              。{issuedPassword?.kind === "manual" ? "本人にはメールを送信していません。" : "メール未設定または送信失敗のため、画面に表示しています。"}
             </DialogDescription>
           </DialogHeader>
           {issuedPassword && <OneTimePasswordField password={issuedPassword.password} />}

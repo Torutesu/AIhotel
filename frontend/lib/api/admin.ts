@@ -449,6 +449,10 @@ export const adminEndpoints = {
     return rawRequest(`/api/v1/users/${id}/reset-password`, { method: "POST" })
   },
 
+  resetUserPasswordManually(id: string, hotelId: string): Promise<TemporaryPasswordResult> {
+    return rawRequest(`/api/v1/users/${id}/reset-password-manual`, { method: "POST", body: JSON.stringify({ hotelId }) })
+  },
+
   /** 利用者の多要素認証を外す（端末をなくしたとき — 21-3・23-2）。権限は一時パスワードの発行と同じ */
   async resetUserMfa(id: string): Promise<void> {
     await rawRequest(`/api/v1/users/${id}/reset-mfa`, { method: "POST" })

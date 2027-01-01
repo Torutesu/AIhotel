@@ -650,4 +650,28 @@ describeIntegration('アカウント運用（#89）', () => {
       expect((await request(app).get('/api/v1/audit-logs').query({ hotelId: HOTEL_A }).set(auth(tokens.otherAdmin))).status).toBe(403)
     })
   })
+  it('施設限定の手渡し再発行は運営のみ。メール送信なし、監査に値を残さない', async () => {
+    const email = PREFIX + '-manual@example.com'
+    const { id } = await prisma.user.create({ data: {
+      email, name: '手渡し', role: 'ADMIN', tenantId: TENANT_A, hotelId: HOTEL_A,
+      password: await bcrypt.hash(PASSWORD, 4),
+    } })
+    const before = mailbox.sent.length
+    const issue = (token: string, hotelId: string) =>
+      request(app).post(`/api/v1/users/${id}/reset-password-manual`).set(auth(token)).send({ hotelId })
+    expect((await issue(tokens.admin, HOTEL_A)).status).toBe(403)
+    expect((await issue(tokens.platform, HOTEL_B)).status).toBe(404)
+    const reply = await issue(tokens.platform, HOTEL_A)
+    expect(reply.status).toBe(200)
+    expect(reply.body.data.emailSent).toBe(false)
+    expect(mailbox.sent.length).toBe(before)
+    const temp = reply.body.data.temporaryPassword
+    expect(temp).toHaveLength(12)
+    const log = await prisma.auditLog.findFirstOrThrow({where:{entityId:id,action:'PASSWORD_RESET'}})
+    expect(log.newValue).toMatchObject({delivery:'manual',emailSent:false})
+    expect(JSON.stringify(log).includes(temp)).toBe(false)
+    expect((await login(email, PASSWORD)).status).toBe(401)
+    expect((await login(email, temp)).body.data.user.mustChangePassword).toBe(true)
+  })
+
 })
