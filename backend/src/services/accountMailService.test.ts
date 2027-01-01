@@ -50,6 +50,7 @@ describe('smtpTransportOptions', () => {
     })
     expect(smtpTransportOptions({ host: 'smtp.example.com', port: 465, secure: true })).toMatchObject({
       secure: true,
+      connectionTimeout: 4000, greetingTimeout: 3000, socketTimeout: 8000,
       requireTLS: false,
     })
   })
@@ -70,6 +71,6 @@ describe('SmtpMailer', () => {
       subject: 's',
       text: 't',
     })
-    expect(sendMail).toHaveBeenCalledWith({ from: 'AI <no-reply@example.com>', to: 'a@example.com', subject: 's', text: 't' })
+    expect(sendMail).toHaveBeenCalledWith({ signal: expect.any(AbortSignal), from: 'AI <no-reply@example.com>', to: 'a@example.com', subject: 's', text: 't' })
   })
 })

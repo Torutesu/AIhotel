@@ -47,8 +47,7 @@ export function buildTemporaryPasswordMail(
 
 /**
  * 一時パスワードをメールで本人に送る。送れたら true。
- * メール送信が無効、または送信に失敗したときは false を返し、呼び出し側は一時パスワードを
- * 画面で管理者に1回だけ見せる（従来どおりの代替手段）。失敗で操作全体を失敗にはしない。
+ * 失敗時は false。再発行元はパスワード変更を取り消す。
  */
 export async function sendTemporaryPasswordMail(
   mail: TemporaryPasswordMail,
@@ -60,11 +59,12 @@ export async function sendTemporaryPasswordMail(
   try {
     await m.send({ to: mail.to, subject, text })
     return true
-  } catch {
+  } catch (err) {
+    const code = (err as {code?: unknown} | null)?.code
     // 本文（一時パスワード）はログに出さない
     logger.warn(
-      { kind: mail.kind },
-      '一時パスワードのメール送信に失敗しました（画面での伝達に切り替えます）'
+      { kind: mail.kind, code: typeof code === 'string' && /^(ETIMEDOUT|EAUTH|ECONNECTION|EENVELOPE|EMESSAGE|ABORT_ERR|EDNS)$/.test(code) ? code : 'OTHER' },
+      '一時パスワードのメール送信に失敗しました'
     )
     return false
   }

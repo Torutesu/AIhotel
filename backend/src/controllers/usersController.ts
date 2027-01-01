@@ -4,7 +4,6 @@ import { sendSuccess } from '../utils/response.js'
 import { writeAuditLog } from '../services/auditService.js'
 import { listUsersService, resetUserPasswordService, updateUserService } from '../services/usersService.js'
 import type { UpdateUserInput } from '../lib/validators.js'
-import { sendTemporaryPasswordMail } from '../services/accountMailService.js'
 
 /**
  * ユーザー一覧（自テナントの ADMIN / MANAGER、および運営 — N-3 / #62）
@@ -54,8 +53,7 @@ export const putUser = asyncHandler(async (req: Request, res: Response) => {
 /**
  * 一時パスワードの発行（ADMIN / MANAGER・監査対象 — #89）
  * POST /api/v1/users/:id/reset-password
- * メール送信が有効なら本人にメールで届け、レスポンスには一時パスワードを含めない。
- * 届けられなければこのレスポンスで1回だけ返す。いずれの場合も監査ログには残さない
+ * 手渡し指定の場合だけ本人用の一時パスワードを1回返す。
  */
 function resetHandler(manual: boolean) {
   return asyncHandler(async (req: Request, res: Response) => {
@@ -65,25 +63,8 @@ function resetHandler(manual: boolean) {
       tenantId: actor.tenantId,
       role: actor.role,
       hotelId: actor.hotelId,
-    }, manual ? req.body.hotelId : undefined)
-
-    const emailSent = !manual && await sendTemporaryPasswordMail({
-      kind: 'reset',
-      to: user.email,
-      name: user.name,
-      temporaryPassword,
-    })
-
-    await writeAuditLog({
-      tenantId: user.tenantId,
-      userId: actor.userId,
-      action: 'PASSWORD_RESET',
-      entity: 'User',
-      entityId: user.id,
-      newValue: { email: user.email, emailSent, delivery: manual ? 'manual' : 'email' },
-      ipAddress: req.ip,
-      userAgent: req.headers['user-agent'],
-    })
+    }, manual ? req.body.hotelId : undefined, { ipAddress: req.ip, userAgent: req.headers['user-agent'] })
+    const emailSent = !manual
 
     res.set('Cache-Control', 'no-store')
     sendSuccess(

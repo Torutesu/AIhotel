@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest'
+import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest'
 import request from 'supertest'
 import type { Express } from 'express'
 import bcrypt from 'bcryptjs'
@@ -134,6 +134,29 @@ describeIntegration('アカウント運用（#89）', () => {
       expect((await request(app).post(`/api/v1/users/${ids.admin}/reset-password`).set(auth(tokens.admin))).status).toBe(400)
       expect((await request(app).post(`/api/v1/users/${ids.operator}/reset-password`).set(auth(tokens.otherAdmin))).status).toBe(404)
       expect((await request(app).post(`/api/v1/users/${ids.admin}/reset-password`).set(auth(tokens.operator))).status).toBe(403)
+    })
+
+    it('SMTP失敗時はパスワード・履歴・既存セッションを保持し、画面にも一時パスワードを返さない', async () => {
+      const id = ids.operator
+      const state = () => prisma.user.findUniqueOrThrow({
+        where: { id },
+        select: { password: true, passwordChangedAt: true, sessionVersion: true, mustChangePassword: true,
+          passwordHistories: true, refreshTokens: true, failedLoginCount: true, lockedUntil: true },
+      })
+      const before = await state()
+      const fail = vi.spyOn(mailbox, 'send').mockRejectedValueOnce(new Error('SMTP timeout'))
+      try {
+        const res = await request(app).post(`/api/v1/users/${id}/reset-password`).set(auth(tokens.manager))
+        expect(res.status).toBe(503)
+        expect(res.body.error).toContain('変更していません')
+        expect(res.body.data).toBeUndefined()
+        expect(fail).toHaveBeenCalledTimes(1)
+        expect(JSON.stringify(await state()) === JSON.stringify(before)).toBe(true)
+        expect(await prisma.auditLog.count({ where: { entityId: id, action: 'PASSWORD_RESET' } })).toBe(0)
+        expect((await login(EMAILS.operator)).status).toBe(200)
+      } finally {
+        fail.mockRestore()
+      }
     })
 
     it('発行した一時パスワードでログインすると、変更するまでパスワード変更以外の API が使えない', async () => {

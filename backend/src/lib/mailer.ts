@@ -47,6 +47,9 @@ export function smtpTransportOptions(input: {
   pass?: string
 }) {
   return {
+    connectionTimeout: 4000,
+    greetingTimeout: 3000,
+    socketTimeout: 8000,
     host: input.host,
     port: input.port,
     secure: input.secure,
@@ -66,7 +69,10 @@ export class SmtpMailer implements Mailer {
   ) {}
 
   async send(message: MailMessage): Promise<void> {
-    await this.transport.sendMail({ from: this.from, to: message.to, subject: message.subject, text: message.text })
+    // Nodemailer 10 cancels the underlying SMTP connection on abort.
+    const mail = { from: this.from, to: message.to, subject: message.subject, text: message.text,
+      signal: AbortSignal.timeout(9000) }
+    await this.transport.sendMail(mail)
   }
 }
 

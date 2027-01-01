@@ -1,3 +1,5 @@
+import { sendTemporaryPasswordMail } from './accountMailService.js'
+import { writeAuditLog } from './auditService.js'
 import type { UserRole } from '@prisma/client'
 import { prisma } from '../lib/prisma.js'
 import { ApiError, BadRequestError, ConflictError, NotFoundError } from '../middlewares/errorHandler.js'
@@ -218,16 +220,16 @@ export function generateTemporaryPassword(): string {
 /**
  * 管理者による一時パスワードの発行（#89）。
  *
- * メール送信の仕組みがまだ無いため（#21 待ち）、一時パスワードはこのレスポンスで1回だけ返し、
- * 管理者が本人に伝える。本人は次のログインでパスワードの変更を求められる。
+ * 手渡し以外はSMTP受付を確認してから更新を確定する。
  * 対象の選び方は updateUserService と同じ（テナント内のみ、MANAGER は ADMIN を対象にできない、
  * 運営ユーザーは運営だけ）。自分自身はパスワード変更画面を使うので対象外。
  */
 export async function resetUserPasswordService(
   id: string,
   actor: UserActor,
-  manualHotelId?: string
-): Promise<{ user: SafeUser; temporaryPassword: string }> {
+  manualHotelId?: string,
+  audit: { ipAddress?: string; userAgent?: string } = {}
+): Promise<{ user: SafeUser; temporaryPassword: string | null }> {
   if (manualHotelId !== undefined && actor.role !== 'PLATFORM_ADMIN') {
     throw new ApiError(403, '運営のみ手渡しで発行できます')
   }
@@ -270,13 +272,29 @@ export async function resetUserPasswordService(
         sessionVersion: { increment: 1 },
       },
       // 権限は読んだ時点のロールで判断した。昇格が先に済んでいたら発行し直さない
-      { role: target.role, hotelId: target.hotelId, tenantId: target.tenantId, isActive: target.isActive },
+      { email: target.email, role: target.role, hotelId: target.hotelId, tenantId: target.tenantId, isActive: target.isActive },
       '別の操作でユーザーのロールかパスワードが変わりました。画面を読み込み直してからやり直してください'
     )
     const updated = await tx.user.findUniqueOrThrow({ where: { id } })
     // 以前のパスワードで作られたセッションはすべて断つ
     await tx.refreshToken.deleteMany({ where: { userId: id } })
+    const manual = manualHotelId !== undefined
+    await writeAuditLog({
+      ...audit,
+      tenantId: updated.tenantId,
+      userId: actor.userId,
+      action: 'PASSWORD_RESET',
+      entity: 'User',
+      entityId: updated.id,
+      newValue: { email: updated.email, emailSent: !manual, delivery: manual ? 'manual' : 'email' },
+    }, tx)
+    // SMTP失敗なら履歴・セッション・成功監査もまとめてロールバック。再送はしない。
+    if (!manual && !await sendTemporaryPasswordMail({
+      kind: 'reset', to: updated.email, name: updated.name, temporaryPassword,
+    })) {
+      throw new ApiError(503, 'メールの送信を確認できませんでした。パスワードは変更していません。届いても今回のメールは使用しないでください。')
+    }
     return updated
-  })
-  return { user: stripPassword(user), temporaryPassword }
+  }, { timeout: 15000 })
+  return { user: stripPassword(user), temporaryPassword: manualHotelId === undefined ? null : temporaryPassword }
 }
