@@ -547,6 +547,53 @@ suite('毎日の予約取得: 履歴・最新値・計算・UIの施設分離 (T
     }
   })
 
+  it('v2.0は施設・経路・税・連番を検査し、再送と取消で二重計上しない', async () => {
+    const hotelId = 'dgap-v20-test'
+    const h = { tenantId: A, hotelId }
+    await db.hotel.create({ data: { id: hotelId, tenantId: A, name: hotelId, totalRooms: 20 } })
+    await db.roomType.create({ data: { ...h, code: 'TWN', name: 'ツイン', count: 20, capacity: 4 } })
+    const key = 'rsk_' + randomBytes(32).toString('base64url')
+    await db.integrationKey.create({ data: { ...h, name: 'v20', keyPrefix: key.slice(0, 12), keyHash: createHash('sha256').update(key).digest('hex') } })
+    const format = 'DGAP_V20'
+    const date = (offset: number) => iso(addUtcDays(today, offset))
+    const charge = { chargeSeq:1, unitPrice:11000, guests:2, roomGross:11000, roomTax:1000, mealGross:0, mealTax:0 }
+    const row = { operation:'NEW', recordedOn:date(-2), reservationCode:'V20', stayDate:date(10),
+      checkInDate:date(9), stayNightNo:2, roomTypeCode:'TWN', rooms:1, reservationRoute:'個人 - OTA - 国内',
+      charges:[charge,{...charge,chargeSeq:2,unitPrice:0,roomGross:0,roomTax:0,mealGross:2200,mealTax:200}] }
+    const send = (runId:string, data:object) => post(base,{hotelId,format,runId,capturedAt:runId==='cancel'?new Date().toISOString():date(-1)+'T01:00:00Z',
+      stayFrom:date(1),stayTo:date(40),chunkIndex:0,expectedChunks:1,rows:[data]},key)
+    const finish = (runId:string) => post(base+'/commit',{hotelId,format,runId,expectedRows:1,complete:true},key)
+    expect((await send('disabled',row)).status).toBe(409)
+    const mapping = {path:['個人','OTA','国内'],channelCode:'001/02/03',segmentKey:'FIT'}
+    config.DGAP_SETTINGS.push({...h,individualPricing:true,emails:[],reservationFormat:format,channelMode:'TAP_V14',
+      channelCodes:['001','001/02','001/02/03','001/02/04'],channelSegments:{'001':'INDIVIDUAL'},nightlyRoutes:{FIT:'INDIVIDUAL'},routeMap:[mapping]})
+    try {
+      for (const invalid of [{stayNightNo:1},{rooms:2},{reservationRoute:'個人-別-国内'},
+        {charges:[charge,charge]},{charges:[{...charge,roomTax:12000}]}]) {
+        expect((await send('bad',{...row,...invalid})).status).toBe(400)
+      }
+      expect((await send('first',row)).status).toBe(200)
+      mapping.channelCode = '001/02/04'
+      expect((await finish('first')).status).toBe(409)
+      mapping.channelCode = '001/02/03'
+      expect((await finish('first')).status).toBe(200)
+      expect((await finish('first')).status).toBe(200)
+      const records = await db.dgapMovement.findMany({where:h})
+      expect(records).toHaveLength(1)
+      expect(records[0]).toMatchObject({guests:2,rooms:1,segment:'INDIVIDUAL'})
+      expect(Number(records[0].roomRevenueNet)).toBe(10000)
+      expect(Number(records[0].mealRevenueNet)).toBe(2000)
+      expect((await send('cancel',{...row,operation:'CANCEL',recordedOn:date(-1)})).status).toBe(200)
+      expect((await finish('cancel')).status).toBe(200)
+      const sum = await db.dgapMovement.aggregate({where:h,_sum:{rooms:true,roomRevenueNet:true}})
+      expect(sum._sum.rooms).toBe(0)
+      expect(Number(sum._sum.roomRevenueNet)).toBe(0)
+      expect(await db.dgapCancellation.count({where:h})).toBe(1)
+    } finally {
+      config.DGAP_SETTINGS = config.DGAP_SETTINGS.filter(s=>s.hotelId!==hotelId)
+    }
+  })
+
   it('初期残高から翌日差分、取消、再送、復活まで個人・団体・未分類と経路を分けて保存する', async () => {
     const hotelId = 'dgap-opening-balance'
     const scope = { tenantId: A, hotelId }

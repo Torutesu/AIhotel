@@ -63,7 +63,7 @@ export async function getBookingComparison(
     prisma.reservationCapture.findFirst({ where: { hotelId, tenantId: hotel.tenantId, status: 'APPLIED' }, select: { id: true } }),
   ])
   if (anyCapture) {
-    const historicRows = beforeCapture?.format === 'DGAP_V12'
+    const historicRows = beforeCapture?.format === 'DGAP_V12' || beforeCapture?.format === 'DGAP_V20'
       ? (await prisma.dgapRevision.findMany({
           where: { tenantId: hotel.tenantId, hotelId, stayDate: { gte: start, lt: end }, capturedAt: { lte: beforeCapture.capturedAt } },
           orderBy: { capturedAt: 'desc' }, distinct: ['reservationCode','stayDate'], select: { projection: true },

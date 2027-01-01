@@ -28,7 +28,7 @@ export function checkCapturePolicy(tenantId: string, hotelId: string, format: st
   }
   const allowed = new Set(plan.channelCodes ?? [])
   for (const row of rows) {
-    if (plan.reservationFormat === 'DGAP_V12') {
+    if (plan.reservationFormat === 'DGAP_V12' || plan.reservationFormat === 'DGAP_V20') {
       const route = (row as DgapNight).reservationRoute
       if (route && !Object.hasOwn(plan.nightlyRoutes ?? {}, route)) {
         throw new ApiError(400, '未登録の個人団体区分は空文字で送信してください')

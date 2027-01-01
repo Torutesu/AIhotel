@@ -4,7 +4,8 @@ import { prisma } from '../lib/prisma.js'
 import { ApiError, ConflictError, NotFoundError } from '../middlewares/errorHandler.js'
 import { checkCapturePolicy } from './dgapPolicy.js'
 import { applyDgapNights } from './dgapNightly.js'
-import type { DgapNight, ImportReservationsInput, ReservationCaptureChunkInput, ReservationCaptureCommitInput } from '../lib/validators.js'
+import { normalizeV20, mappingVersion } from './dgapV20.js'
+import type { DgapV20, DgapNight, ImportReservationsInput, ReservationCaptureChunkInput, ReservationCaptureCommitInput } from '../lib/validators.js'
 import { lockBookingCurveImport, findReservationRowErrors, findUpsertRowErrors, importReservationsService } from './otbImportService.js'
 import { rejectRows } from './imports/importKit.js'
 import { overlapsStayRange } from './imports/reservationCurve.js'
@@ -64,12 +65,15 @@ export async function purgeStaleReservationCapturesService(now = new Date()): Pr
 
 export async function stageReservationCapture(input: ReservationCaptureChunkInput) {
   if (Date.parse(input.capturedAt) > Date.now() + 300_000) throw new ApiError(400, '取得日時が未来です')
-  const hash = createHash('sha256').update(JSON.stringify(input.rows)).digest('hex')
+
   return prisma.$transaction(async (tx) => {
     await lockHotel(tx, input.hotelId)
     const hotel = await tx.hotel.findUniqueOrThrow({ where: { id: input.hotelId }, select: { tenantId: true } })
     const format = input.format ?? 'FULL'
-    checkCapturePolicy(hotel.tenantId, input.hotelId, format, input.rows)
+    const normalized = input.format === 'DGAP_V20' ? normalizeV20(hotel.tenantId,input.hotelId,input.rows) : input.rows
+    checkCapturePolicy(hotel.tenantId, input.hotelId, format, normalized)
+    const digest = createHash('sha256').update(JSON.stringify(input.rows)).digest('hex')
+    const hash = input.format === 'DGAP_V20' ? mappingVersion(hotel.tenantId,input.hotelId) + ':' + digest : digest
     const key = { hotelId: input.hotelId, runId: input.runId }
     const capture = await tx.reservationCapture.upsert({
       where: { hotelId_runId: key },
@@ -96,16 +100,23 @@ export async function commitReservationCapture(input: ReservationCaptureCommitIn
     const capture = await tx.reservationCapture.findUnique({ where: { hotelId_runId: { hotelId: input.hotelId, runId: input.runId } }, include: { chunks: { orderBy: { index: 'asc' } } } })
     if (!capture) throw new NotFoundError('取得履歴')
     if (capture.format !== (input.format ?? 'FULL')) throw new ConflictError('取込形式が分割データと一致しません')
-    if (capture.status !== 'STAGING' && capture.format === 'DGAP_V12' && capture.chunks.reduce((n, c) => n + (c.rows as unknown[]).length, 0) !== input.expectedRows) throw new ConflictError('確定済みの行数と一致しません')
+    if (capture.status !== 'STAGING' && (capture.format === 'DGAP_V12' || capture.format === 'DGAP_V20') && capture.chunks.reduce((n, c) => n + (c.rows as unknown[]).length, 0) !== input.expectedRows) throw new ConflictError('確定済みの行数と一致しません')
     if (capture.status !== 'STAGING') return { runId: capture.runId, status: capture.status, duplicate: true, recomputeStatus: capture.recomputeStatus }
     if (capture.chunks.length !== capture.expectedChunks || capture.chunks.some((c, i) => c.index !== i)) throw new ConflictError('分割データがそろっていません。最新値は更新していません')
-    const payload = capture.chunks.flatMap(c => c.rows as unknown[])
+    let payload = capture.chunks.flatMap(c => c.rows as unknown[])
     if (payload.length !== input.expectedRows) throw new ConflictError('取得件数と受信件数が一致しません。最新値は更新していません')
     const scope = { hotelId: input.hotelId, tenantId: capture.tenantId }
+    if (capture.format === 'DGAP_V20') {
+      const version = mappingVersion(scope.tenantId, scope.hotelId)
+      if (capture.chunks.some(c => !c.hash.startsWith(version + ':'))) {
+        throw new ConflictError('分割受信後に経路対応表が変わりました。再取得してください')
+      }
+      payload = normalizeV20(scope.tenantId, scope.hotelId, payload as DgapV20[])
+    }
     checkCapturePolicy(scope.tenantId, scope.hotelId, capture.format, payload)
     const last = await tx.reservationCapture.findFirst({ where: { ...scope, status: 'APPLIED' }, orderBy: { capturedAt: 'desc' } })
-    if (last && last.format !== capture.format) throw new ConflictError('全件取込と日別差分の併用はできません')
-    if (capture.format === 'DGAP_V12') {
+    if (last && last.format !== capture.format && !(last.format === 'DGAP_V12' && capture.format === 'DGAP_V20')) throw new ConflictError('全件取込と日別差分の併用はできません')
+    if (capture.format === 'DGAP_V12' || capture.format === 'DGAP_V20') {
       if (last && last.capturedAt >= capture.capturedAt) throw new ConflictError('最新取得以前の差分です。取込順序を確認してください')
       await lockBookingCurveImport(tx, capture.hotelId)
       if (!last && await tx.reservation.findFirst({ where: scope, select: { id: true } })) throw new ConflictError('既存予約の移行照合が必要です')

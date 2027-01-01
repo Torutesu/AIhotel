@@ -1662,7 +1662,7 @@ export const bookingComparisonQuerySchema = monthQuerySchema.extend({ baseDate: 
 // A full PMS observation is staged in chunks, then committed atomically (Task-readiness).
 const nightlyCount = z.number().int().min(-100000).max(100000)
 const nightlyAmount = z.number().int().min(-9999999999).max(9999999999)
-const dgapNight = z.object({
+const nightFields = z.object({
   operation: z.enum(['NEW','CHANGE','CANCEL','REINSTATE']),
   reservationCode: z.string().trim().min(1).max(100),
   recordedOn: importDateSchema,
@@ -1679,13 +1679,33 @@ const dgapNight = z.object({
   channelCode: z.string().max(64).transform(code => code.split('/').map(part => part.trim()).join('/'))
     .pipe(channelCodeSchema).optional(),
   groupType: z.string().trim().min(1).max(50).optional(),
-}).strict().refine(r => r.bookedDate === undefined ||
+}).strict()
+export const dgapNight = nightFields.refine(r => r.bookedDate === undefined ||
   (r.operation === 'NEW' && r.bookedDate <= r.recordedOn && r.bookedDate <= r.stayDate),
 { path: ['bookedDate'], message: '元の予約日は新規行に限り、記録日・宿泊日以前の日付を指定してください' }).refine(r => {
   const sign = r.operation === 'CANCEL' ? -1 : 1
   return r.rooms * sign > 0 && [r.guests, r.roomRevenueNet, r.mealRevenueNet].every(v => v * sign >= 0)
 }, {message: '取消は負数、新規と変更は変更後の非負の残高で送信してください'})
 export type DgapNight = z.infer<typeof dgapNight>
+// One atomic night contains all charge lines. Cancellations use unsigned
+// original amounts at the boundary; apply the sign once on normalisation.
+const magnitude = z.number().int().min(0).max(9999999999)
+const dgapV20 = nightFields.pick({
+  operation:true, reservationCode:true, bookedDate:true, recordedOn:true, stayDate:true,
+  roomTypeCode:true, accountCode:true, groupType:true,
+}).extend({
+  stayNightNo: z.number().int().min(1).max(401),
+  checkInDate: importDateSchema,
+  reservationRoute: z.string().min(1).max(300).regex(/^[^@\r\n]+$/),
+  charges: z.array(z.object({
+    chargeSeq: z.number().int().positive(), unitPrice: magnitude,
+    guests: z.number().int().min(0).max(100000),
+    roomGross:magnitude, roomTax:magnitude, mealGross:magnitude, mealTax:magnitude,
+  }).strict().refine(c => c.roomGross >= c.roomTax && c.mealGross >= c.mealTax)).min(1).max(100),
+  rooms: z.literal(1),
+}).strict().refine(r => Date.parse(r.stayDate) - Date.parse(r.checkInDate) === (r.stayNightNo - 1)*86400000 &&
+  r.charges.every((c,i) => c.chargeSeq === i+1), {message:'泊数目または明細順が不正です'})
+export type DgapV20 = z.infer<typeof dgapV20>
 const captureBase = z.object({
   hotelId: entityIdSchema,
   runId: z.string().trim().min(1).max(100),
@@ -1697,12 +1717,13 @@ const captureBase = z.object({
 })
 export const reservationCaptureChunkSchema = z.discriminatedUnion('format', [
   captureBase.extend({ format: z.literal('FULL').optional(), rows: z.array(reservationImportRowSchema).max(10000) }).strict(),
+  captureBase.extend({ format: z.literal('DGAP_V20'), rows: z.array(dgapV20).max(10000) }).strict(),
   captureBase.extend({ format: z.literal('DGAP_V12'), rows: z.array(dgapNight).max(10000) }).strict(),
 ]).refine((d) => d.chunkIndex < d.expectedChunks, { path: ['chunkIndex'], message: '分割番号が範囲外です' })
   .refine((d) => d.stayFrom <= d.stayTo && (Date.parse(d.stayTo) - Date.parse(d.stayFrom)) / 86_400_000 <= 400, { path: ['stayTo'], message: '対象期間は400日以内にしてください' })
 export type ReservationCaptureChunkInput = z.infer<typeof reservationCaptureChunkSchema>
 export const reservationCaptureCommitSchema = z.object({
-  format: z.enum(['FULL','DGAP_V12']).optional(),
+  format: z.enum(['FULL','DGAP_V12','DGAP_V20']).optional(),
   hotelId: entityIdSchema,
   runId: z.string().trim().min(1).max(100),
   expectedRows: z.number().int().min(0).max(240000),

@@ -252,7 +252,11 @@ const envSchema = z.object({
     try {
       return z.array(z.object({
         tenantId: z.string().min(1), hotelId: z.string().min(1),
-        reservationFormat: z.enum(['FULL', 'DGAP_V12']).optional(),
+        reservationFormat: z.enum(['FULL', 'DGAP_V12', 'DGAP_V20']).optional(),
+        routeMap: z.array(z.object({
+          path: z.array(z.string().trim().min(1).max(100).regex(/^[^@\r\n-]+$/)).min(1).max(3),
+          channelCode: channelCodeSchema, segmentKey: z.string().trim().min(1).max(100)
+        }).strict()).min(1).optional(),
         channelMode: z.literal('TAP_V14').optional(),
         channelUsage: z.record(z.string(), z.enum(['COMP','HOUSE_USE'])).optional(),
         channelSegments: z.record(z.string(), z.enum(['INDIVIDUAL','GROUP'])).optional(),
