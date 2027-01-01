@@ -215,6 +215,8 @@ export function AuthProvider({ children, initialTrialAccess }: {
       setRestoreError("ログアウトを完了できませんでした。通信を確認し、もう一度ログアウトしてください")
       return
     }
+    // ログアウトを待つ間に始まった focus / pageshow 等の復元も破棄する。
+    generation.current++
     setSessionNotice(null)
     setLoading(false)
     setUser(null)

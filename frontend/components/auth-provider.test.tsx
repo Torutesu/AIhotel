@@ -263,6 +263,25 @@ describe("AuthProvider", () => {
     expect(input().value).toBe("")
   })
 
+  it("ログアウト処理中に始まった画面復帰の応答で利用者を戻さない", async () => {
+    mocks.accessToken.current = "valid-token"
+    let finish!: () => void
+    let resolve!: (value: unknown) => void
+    mockApi.me.mockResolvedValueOnce({ ...USER, hotel: HOTEL_A })
+    mockApi.hotels.mockResolvedValue([HOTEL_A])
+    mockApi.logout.mockReturnValue(new Promise<void>(r => { finish = r }))
+    renderAuth()
+    await waitFor(() => expect(screen.getByTestId("user")).toHaveTextContent(USER.email))
+    await act(async () => {})
+    mockApi.me.mockReturnValue(new Promise(r => { resolve = r }))
+    await act(async () => { screen.getByText("ログアウト").click() })
+    await act(async () => { window.dispatchEvent(new Event("focus")) })
+    await act(async () => { mocks.accessToken.current = null; finish() })
+    await act(async () => { resolve({ ...USER, hotel: HOTEL_A }) })
+    expect(screen.getByTestId("user")).toHaveTextContent("なし")
+    expect(screen.getByTestId("hotels")).toHaveTextContent("0")
+  })
+
   it("別タブのログアウト通知後に古い復元結果を適用しない", async () => {
     mocks.accessToken.current = "valid-token"
     let resolve!: (value: unknown) => void
