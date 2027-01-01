@@ -73,11 +73,25 @@ export function offsets(full) {
   return Array.from({length:full?90:7},(_,i)=>i+1)
 }
 // Keep the weekly window and bound extra traffic if a whole provider is unavailable.
-export function refreshDays(calendar,missing,onlyGaps=false) {
+// Three short passes between full scans. Keep the same six extra slots, but
+// rotate them so persistent gaps do not monopolize the front of the queue.
+export function expiringDirect(rows,now) {
+  return rows.filter(r=>{
+    const age=now-r.observedAt
+    return r.observedAt && age>=36*3600000 && age<=48*3600000 &&
+      (r.source ? keepDirect(r,now) :
+        r.dataSource==='official' && r.reliability!=='low' && r.price2P>0 && !r.soldOut)
+  }).map(r=>iso(r.stayDate??r.date))
+}
+export function refreshDays(calendar,missing,onlyGaps=false,expiring=[],pass=0) {
   const gaps=new Set(missing)
   const candidates=calendar.flatMap((day,i)=>gaps.has(day)?[i+1]:[])
   if(onlyGaps)return candidates
-  return [...offsets(false),...candidates.filter(n=>n>7).slice(0,6)]
+  const due=new Set(expiring)
+  const extra=[...candidates.filter(n=>n>7),...calendar.flatMap((day,i)=>
+    i>=7 && due.has(day) && !gaps.has(day)?[i+1]:[])]
+  const start=extra.length>6?(pass*6)%extra.length:0
+  return offsets(false).concat(extra.slice(start).concat(extra.slice(0,start)).slice(0,6))
 }
 export function jtbNoRoom(html,t,day) {
   const page=html.split('<script id="__NEXT_DATA__"')[0]
@@ -128,6 +142,8 @@ export function useCoverageSummary(args) {
     (!args.includes('--repair') || args.includes('--gaps-only'))
 }
 async function run() {
+  const planOnly=process.argv.includes('--plan-only')
+  assert(!planOnly || !process.argv.some(a=>['--apply-alert','--coverage-only','--review-only'].includes(a)))
   const {hotelId,tenantId,targets}=JSON.parse(readFileSync(process.argv[2],'utf8'))
   assert(hotelId && tenantId && targets.length && targets.length<=5 && new Set(targets.map(t=>t.id)).size===targets.length)
   targets.forEach(links)
@@ -293,18 +309,21 @@ async function run() {
       const calendar=offsets(true).map(n=>iso(addUtcDays(today,n)))
       const range={gte:addUtcDays(today,1),lte:addUtcDays(today,90)}
       const where={tenantId,competitorId:t.id}
-      let missing
+      let missing,due
       if(t.reference){
         const rows=await db.competitorRateObservation.findMany({where:{...where,stayDate:range,source:{endsWith:'-breakfast'}},
           orderBy:{observedAt:'desc'},distinct:['stayDate'],select:{stayDate:true,source:true,price2P:true,observedAt:true}})
         missing=coverage(calendar,rows,now).missing
+        due=expiringDirect(rows,now)
       }else{
         const rows=await db.competitorPriceData.findMany({where:{...where,date:range}})
         const known=new Set(rows.filter(p=>rateStatus(p,now)==='soldOut' ||
           (p.price2P>0 && rateStatus(p,now)==='ok')).map(p=>iso(p.date)))
         missing=calendar.filter(day=>!known.has(day))
+        due=expiringDirect(rows,now)
       }
-      days.splice(0,days.length,...refreshDays(calendar,missing,gapsOnly))
+      const pass=Math.max(0,Math.floor(((now.getUTCHours()+9)%24-9)/6))
+      days.splice(0,days.length,...refreshDays(calendar,missing,gapsOnly,due,pass))
       if(!days.length)return
     }else if(repair){
       const where={tenantId,competitorId:t.id,observedAt:{gte:new Date(now.getTime()-24*3600000)}}
@@ -314,6 +333,10 @@ async function run() {
       const remaining=days.filter(n=>!confirmed.includes(iso(addUtcDays(today,n))))
       if(!remaining.length)return
       days.splice(0,days.length,...remaining)
+    }
+    if(planOnly){
+      console.log(JSON.stringify({name:c.name,basis:t.reference?'breakfast':'room',days:days.filter(n=>!closed.has(iso(addUtcDays(today,n))))}))
+      return
     }
     const runs=new Map(), missing=[], problems=new Set()
     let saved=0,skipped=0
@@ -435,7 +458,7 @@ async function run() {
     assert(tasks.length)
     const results=await Promise.allSettled(tasks.map(collect))
     if(results.some(x=>x.status==='rejected'))throw new Error('incomplete')
-    if(summarize){
+    if(summarize&&!planOnly){
       for(const t of selected)await db.$transaction(tx=>reconcile(tx,t,true),{isolationLevel:'Serializable'})
     }
   }finally{await db.$disconnect()}

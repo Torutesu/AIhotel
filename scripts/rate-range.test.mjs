@@ -119,3 +119,29 @@ test('an OTA miss cannot invalidate a separately verified official room rate', a
   assert.deepEqual(invalidatableSources(['jtb','jalan','rakuten']),['jalan','jtb','jalan+jtb','rakuten'])
   assert.ok(invalidatableSources(['official','jtb']).includes('official'))
 })
+
+test('rotate far gaps and expiring offers within six extra slots; gaps-only stays exact',async()=>{
+  const {refreshDays}=await import('./rate-range.mjs')
+  const calendar=offsets(true).map(String)
+  const missing=calendar.slice(7,15)
+  const due=['1','8','16','17','90','91']
+  const runs=[0,1,2].map(pass=>refreshDays(calendar,missing,false,due,pass))
+  for(const r of runs){
+    assert.deepEqual(r.slice(0,7),offsets(false))
+    assert.equal(r.length,13)
+    assert.equal(new Set(r).size,13)
+  }
+  assert.deepEqual([...new Set(runs.flat())],[...offsets(true).slice(0,17),90])
+  assert.deepEqual(refreshDays(calendar,missing,true,due,1),missing.map(Number))
+})
+test('refresh only valid direct offers or explicit full notices in the last 12 hours',async()=>{
+  const {expiringDirect}=await import('./rate-range.mjs')
+  const now=new Date('2027-01-02T09:00:00Z')
+  const row={date:new Date('2027-01-29'),dataSource:'official',price2P:28000,observedAt:new Date(+now-36*3600000)}
+  const ref={stayDate:row.date,source:'official-full-breakfast',observedAt:new Date(+now-48*3600000)}
+  for(const r of [row,ref,{...ref,source:'official-breakfast',price2P:50000}])
+    assert.deepEqual(expiringDirect([r],now),['2027-01-29'])
+  for(const r of [{...ref,source:'official-closed-breakfast'},{...row,dataSource:'manual'},
+    {...row,reliability:'low'},{...row,observedAt:now},{...ref,observedAt:new Date(+ref.observedAt-1)}])
+    assert.deepEqual(expiringDirect([r],now),[])
+})
