@@ -322,6 +322,15 @@ describeIntegration('連携キーの受け口（#141）', () => {
       const competitor = await prisma.competitor.findFirstOrThrow({ where: { hotelId: HOTEL_A, name: '競合X' } })
       expect(await prisma.competitorPriceData.count({ where: { competitorId: competitor.id } })).toBe(1)
 
+      const reference = await request(app)
+        .post('/api/v1/integrations/imports/competitor-prices')
+        .set('Authorization', `Bearer ${key}`)
+        .send({ rows: [{ competitorName: '競合X', date: '2026-12-20', price2P: 9000, source: 'official-breakfast', observedAt: new Date().toISOString() }] })
+      expect(reference.status).toBe(200)
+      expect(reference.body.data).toMatchObject({ breakfastReferenceRows: 1, aggregated: 0, updated: 0 })
+      expect(await prisma.competitorRateObservation.count({ where: { tenantId: TENANT_A, competitorId: competitor.id, source: 'official-breakfast' } })).toBe(1)
+      expect(await prisma.competitorPriceData.findFirstOrThrow({ where: { competitorId: competitor.id } })).toMatchObject({ price2P: 18000 })
+
       const curve = await request(app)
         .post('/api/v1/integrations/imports/booking-curve')
         .set('Authorization', `Bearer ${key}`)

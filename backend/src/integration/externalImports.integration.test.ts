@@ -218,6 +218,35 @@ describeIntegration('競合価格と OTB の取り込み（#9 / #24）', () => {
     })
   })
 
+  it('朝食付きは参考欄だけに保存し、再送・混在・プレビューでも代表値を汚さない', async () => {
+    const path = '/api/v1/imports/competitor-prices'
+    const stay = addUtcDays(today, 35)
+    const row = { competitorName: '競合A', date: iso(stay), source: 'official-breakfast', price2P: 5000, observedAt: new Date().toISOString() }
+    const body = { hotelId: HOTEL, rows: [row] }
+    const where = { tenantId: TENANT, stayDate: stay }
+    for (const change of [{ observedAt: undefined }, { soldOut: true }, { price1P: 1 }, { price3P: 1 }, { price2P: null }]) {
+      const res = await post(path, 'manager', { ...body, rows: [row, { ...row, ...change, source: 'jalan-breakfast' }] })
+      expect(res.status).toBe(400)
+    }
+    const preview = await post(path, 'manager', { ...body, dryRun: true })
+    expect(preview.body.data).toMatchObject({ breakfastReferenceRows: 1, aggregated: 0, created: 0 })
+    expect(await prisma.competitorRateObservation.count({ where })).toBe(0)
+    const first = await post(path, 'manager', body)
+    expect(first.body.data).toMatchObject({ breakfastReferenceRows: 1, aggregated: 0, priceMoveAlerts: 0 })
+    expect(await prisma.competitorPriceData.count({ where: { tenantId: TENANT, date: stay } })).toBe(0)
+    const mixed = await post(path, 'manager', { ...body, rows: [row, { ...row, source: 'official', price2P: 30000 }] })
+    expect(mixed.body.data).toMatchObject({ breakfastReferenceRows: 1, aggregated: 1, created: 1 })
+    const before = await prisma.competitorPriceData.findFirstOrThrow({ where: { tenantId: TENANT, date: stay } })
+    expect((await post(path, 'manager', body)).body.data).toMatchObject({ updated: 0, priceMoveAlerts: 0 })
+    expect(await prisma.competitorRateObservation.count({ where })).toBe(2)
+    expect(await prisma.competitorPriceData.findUnique({ where: { id: before.id } })).toEqual(before)
+    const { getCompetitorAnalysisService } = await import('../services/analysisService.js')
+    const result = await getCompetitorAnalysisService(HOTEL, stay, stay)
+    const hotel = result.competitors.find(c => c.name === row.competitorName)
+    expect(hotel?.breakfastReference).toMatchObject([{ price: 5000, source: row.source, date: row.date }])
+    expect(hotel?.byOccupancy[2].minPrice).toBe(30000)
+  })
+
   describe('OTB（#24 E2）', () => {
     it('取込日からの残日数で保存し、同じ日の再取り込みは上書きする', async () => {
       const capturedDate = iso(today)
