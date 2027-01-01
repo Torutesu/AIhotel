@@ -150,7 +150,10 @@ const envSchema = z.object({
   // 'smtp' はどのクラウドでも使える SMTP で送る（#21 の推奨）
   // dgap-smtp は DGAP の通知のみ。招待・仮パスワード・他の運用メールは無効のまま。
   MAIL_DRIVER: z.enum(['none', 'memory', 'smtp', 'dgap-smtp']).default('none'),
-  // DGAP と同じ SMTP で招待・再発行も送る場合に限り明示する。他の通知の送信範囲は変えない。
+  // アカウント通知だけを分離。既存のDGAPと一般通知には適用しない。
+  ACCOUNT_MAIL_PROVIDER: z.enum(['default', 'resend']).default('default'),
+  ACCOUNT_RESEND_API_KEY: z.string().trim().min(1).optional(),
+  ACCOUNT_MAIL_FROM: z.string().email().optional(),
   ACCOUNT_MAIL_ENABLED: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
   // 差出人（例: "AIレベニュー管理 <no-reply@example.com>"）。フォールバック値は持たない
   MAIL_FROM: z.string().min(1).optional(),
@@ -316,6 +319,11 @@ const envSchema = z.object({
           path: ['S3_SECRET_ACCESS_KEY'],
           message: 'S3_ACCESS_KEY_ID と S3_SECRET_ACCESS_KEY は両方設定するか、両方とも未設定（タスクロールを使う）にしてください',
         })
+      }
+    }
+    if (env.ACCOUNT_MAIL_PROVIDER === 'resend' && env.ACCOUNT_MAIL_ENABLED) {
+      for (const key of ['ACCOUNT_MAIL_FROM', 'ACCOUNT_RESEND_API_KEY'] as const) {
+        if (!env[key]) ctx.addIssue({ code: z.ZodIssueCode.custom, path: [key], message: 'Resend での送信には設定が必要です' })
       }
     }
     if (env.MAIL_DRIVER === 'smtp' || env.MAIL_DRIVER === 'dgap-smtp') {

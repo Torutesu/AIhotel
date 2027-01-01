@@ -106,5 +106,41 @@ function createMailer(): Mailer {
 export const dgapMailer: Mailer = createMailer()
 export const mailer: Mailer = config.MAIL_DRIVER === 'dgap-smtp' ? new DisabledMailer() : dgapMailer
 
-export const accountMailer: Mailer =
-  config.MAIL_DRIVER === 'dgap-smtp' && config.ACCOUNT_MAIL_ENABLED ? dgapMailer : mailer
+// 送信先は固定。本文・認証情報・プロバイダーのエラー本文はログに残さない。
+class ResendAccountMailer implements Mailer {
+  readonly enabled = true
+
+  async send(message: MailMessage): Promise<void> {
+    const response = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      redirect: 'error',
+      signal: AbortSignal.timeout(9000),
+      headers: {
+        Authorization: `Bearer ${config.ACCOUNT_RESEND_API_KEY}`,
+        'Content-Type': 'application/json',
+        'User-Agent': 'Revest/1.0',
+      },
+      body: JSON.stringify({
+        from: config.ACCOUNT_MAIL_FROM,
+        to: [message.to],
+        subject: message.subject,
+        text: message.text,
+      }),
+    })
+    if (!response.ok) {
+      await response.body?.cancel()
+      throw Object.assign(new Error('Resend rejected email'), { code: 'RESEND_' + response.status })
+    }
+    const receipt = await response.json() as { id?: unknown } | null
+    if (typeof receipt?.id !== 'string' || !receipt.id.trim()) throw new Error('Missing Resend receipt')
+  }
+}
+
+function createAccountMailer(): Mailer {
+  if (config.ACCOUNT_MAIL_PROVIDER === 'resend') {
+    return config.ACCOUNT_MAIL_ENABLED ? new ResendAccountMailer() : new DisabledMailer()
+  }
+  return config.MAIL_DRIVER === 'dgap-smtp' && config.ACCOUNT_MAIL_ENABLED ? dgapMailer : mailer
+}
+
+export const accountMailer = createAccountMailer()

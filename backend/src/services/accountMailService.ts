@@ -63,7 +63,7 @@ export async function sendTemporaryPasswordMail(
     const code = (err as {code?: unknown} | null)?.code
     // 本文（一時パスワード）はログに出さない
     logger.warn(
-      { kind: mail.kind, code: typeof code === 'string' && /^(ETIMEDOUT|EAUTH|ECONNECTION|EENVELOPE|EMESSAGE|ABORT_ERR|EDNS)$/.test(code) ? code : 'OTHER' },
+      { kind: mail.kind, code: typeof code === 'string' && /^(ETIMEDOUT|EAUTH|ECONNECTION|EENVELOPE|EMESSAGE|ABORT_ERR|EDNS|RESEND_[45]\d{2})$/.test(code) ? code : 'OTHER' },
       '一時パスワードのメール送信に失敗しました'
     )
     return false
