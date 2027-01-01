@@ -698,6 +698,7 @@ export const MAX_COMPETITOR_IMPORT_ROWS = 5000
 /** 競合価格の取得元（#9）。otaUrlsSchema のキーに、手入力・CSV を足したもの */
 export const competitorPriceSourceSchema = z.enum([
   'rakuten', 'jalan', 'ikkyu', 'expedia', 'agoda', 'booking', 'tripcom', 'official', 'manual',
+  'official-breakfast', 'jtb-breakfast', 'rakuten-breakfast', 'jalan-breakfast',
 ])
 
 const importPriceSchema = z
@@ -726,7 +727,13 @@ export const importCompetitorPricesSchema = z.object({
         source: competitorPriceSourceSchema.optional(),
         // 取得日時（ISO 8601）。省略時は取り込んだ時刻
         observedAt: z.string().datetime({ offset: true, message: '取得日時は ISO 8601 形式で入力してください' }).optional(),
-      }).strict()
+      }).strict().superRefine((row, ctx) => {
+        if (!row.source?.endsWith('-breakfast')) return
+        if (!row.observedAt) ctx.addIssue({ code: 'custom', path: ['observedAt'], message: '朝食付き参考料金には取得日時が必要です' })
+        if (row.price2P == null || row.price1P != null || row.price3P != null || row.soldOut) {
+          ctx.addIssue({ code: 'custom', path: ['price2P'], message: '朝食付き参考料金は2名1室の税込合計のみ指定してください' })
+        }
+      })
     )
     .min(1, '取り込む行がありません')
     .max(MAX_COMPETITOR_IMPORT_ROWS, `1回に取り込めるのは${MAX_COMPETITOR_IMPORT_ROWS}行までです`),

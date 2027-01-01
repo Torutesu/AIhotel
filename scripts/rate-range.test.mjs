@@ -96,3 +96,52 @@ test('daily and missing-only runs reconcile the entire period, partial diagnosti
   for(const args of [[],['--full'],['--gaps-only']])assert.equal(useCoverageSummary(args),true)
   for(const flag of ['--repair','--rooms-only','--reference-only'])assert.equal(useCoverageSummary([flag]),false)
 })
+
+test('provider counters remain separate from fallback coverage and real errors',async()=>{
+  const {sourceResult}=await import('./rate-range.mjs')
+  const summary='素泊まり・シーウッド：10日中7日保存。未確認3日'
+  const r={attempts:3,count:0,issues:new Set(),deferred:0}
+  const result=sourceResult(r,summary)
+  assert.equal(result.status,'unconfirmed')
+  assert.match(result.errorMessage,/3日確認、0日保存。全サイト合計/)
+  assert.equal(sourceResult({...r,attempts:0,deferred:3},summary).status,'skipped')
+  assert.equal(sourceResult({...r,count:2},summary).status,'partial')
+  assert.equal(sourceResult({...r,count:3},summary).status,'succeeded')
+  assert.equal(sourceResult({...r,issues:new Set(['混雑'])},summary).status,'failed')
+  assert.equal(sourceResult({...r,count:1},summary,true).status,'failed')
+  const blocked=sourceResult({...r,blocked:true,count:1},summary)
+  assert.equal(blocked.status,'failed')
+  assert.match(blocked.errorMessage,/^BLOCKED: /)
+})
+
+test('an OTA miss cannot invalidate a separately verified official room rate', async()=>{
+  const {invalidatableSources}=await import('./rate-range.mjs')
+  assert.deepEqual(invalidatableSources(['jtb','jalan','rakuten']),['jalan','jtb','jalan+jtb','rakuten'])
+  assert.ok(invalidatableSources(['official','jtb']).includes('official'))
+})
+
+test('rotate far gaps and expiring offers within six extra slots; gaps-only stays exact',async()=>{
+  const {refreshDays}=await import('./rate-range.mjs')
+  const calendar=offsets(true).map(String)
+  const missing=calendar.slice(7,15)
+  const due=['1','8','16','17','90','91']
+  const runs=[0,1,2].map(pass=>refreshDays(calendar,missing,false,due,pass))
+  for(const r of runs){
+    assert.deepEqual(r.slice(0,7),offsets(false))
+    assert.equal(r.length,13)
+    assert.equal(new Set(r).size,13)
+  }
+  assert.deepEqual([...new Set(runs.flat())],[...offsets(true).slice(0,17),90])
+  assert.deepEqual(refreshDays(calendar,missing,true,due,1),missing.map(Number))
+})
+test('refresh only valid direct offers or explicit full notices in the last 12 hours',async()=>{
+  const {expiringDirect}=await import('./rate-range.mjs')
+  const now=new Date('2027-01-02T09:00:00Z')
+  const row={date:new Date('2027-01-29'),dataSource:'official',price2P:28000,observedAt:new Date(+now-36*3600000)}
+  const ref={stayDate:row.date,source:'official-full-breakfast',observedAt:new Date(+now-48*3600000)}
+  for(const r of [row,ref,{...ref,source:'official-breakfast',price2P:50000}])
+    assert.deepEqual(expiringDirect([r],now),['2027-01-29'])
+  for(const r of [{...ref,source:'official-closed-breakfast'},{...row,dataSource:'manual'},
+    {...row,reliability:'low'},{...row,observedAt:now},{...ref,observedAt:new Date(+ref.observedAt-1)}])
+    assert.deepEqual(expiringDirect([r],now),[])
+})

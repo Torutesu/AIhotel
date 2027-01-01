@@ -1,0 +1,7 @@
+[Unit]
+Description=Public rate exchange plan
+[Timer]
+OnCalendar=*-*-* 08:05:00 Asia/Tokyo
+Persistent=false
+[Install]
+WantedBy=timers.target

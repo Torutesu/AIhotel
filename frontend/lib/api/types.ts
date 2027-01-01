@@ -1088,6 +1088,7 @@ export interface CompetitorFetchSourceStatus {
   } | null
   lastSucceededAt: string | null
   consecutiveFailures: number
+  failuresMayBeHigher?: boolean
 }
 
 /** 予約動向（リードタイム別の予約とキャンセル — GET /analysis/booking-windows。予約明細から — D-13） */

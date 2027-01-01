@@ -101,6 +101,7 @@ export interface ImportCompetitorPricesResult {
   total: number
   /** 競合×宿泊日にまとめた後の件数 */
   aggregated: number
+  breakfastReferenceRows: number
   created: number
   updated: number
   startDate: string
@@ -131,7 +132,8 @@ export async function importCompetitorPricesService(
   rejectRows(findCompetitorPriceRowErrors(input.rows, competitorIdByName, now, duplicateCompetitorNames))
 
   const keys = [...new Map(
-    input.rows.map((r) => {
+    // 朝食付きは観測履歴にだけ保存する。既存の素泊まり料金も再集計しない。
+    input.rows.filter(r => !r.source?.endsWith('-breakfast')).map((r) => {
       const competitorId = competitorIdByName.get(r.competitorName)!
       return [`${competitorId}|${r.date}`, { competitorId, stayDate: toDate(r.date) }] as const
     })
@@ -142,6 +144,7 @@ export async function importCompetitorPricesService(
     dryRun: Boolean(input.dryRun),
     total: input.rows.length,
     aggregated: keys.length,
+    breakfastReferenceRows: input.rows.filter(r => r.source?.endsWith('-breakfast')).length,
     created: 0,
     updated: 0,
     startDate: dates[0],

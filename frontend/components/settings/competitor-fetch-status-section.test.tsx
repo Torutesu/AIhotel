@@ -63,3 +63,18 @@ it("成功ステータスでも一部失敗と空の観測を正常と表示し�
   expect(screen.getByText("有効な観測なし")).toBeTruthy()
   expect(screen.queryByText("正常")).toBeNull()
 })
+
+it("サイト別の保存件数と全体の内訳を分離し、アクセス制限は明示する", async () => {
+  mocks.competitorFetchStatus.mockResolvedValue(["unconfirmed", "skipped", "partial", "failed"].map((status, i) => ({
+    source: ["jalan", "official", "jtb", "rakuten"][i], automated: true, competitorsWithUrl: 1,
+    lastSucceededAt: null, consecutiveFailures: 0,
+    lastRun: { startedAt: recent, finishedAt: recent, status, observations: i === 2 ? 7 : 0,
+      errorMessage: i === 3 ? "BLOCKED: ホテル" : "全サイト合計（旧記録） ホテル：10日中7日取得。" },
+  })))
+  render(<CompetitorFetchStatusSection />)
+  await screen.findByText("料金未確認")
+  for (const label of ["確認見送り・休止", "一部取得", "アクセス制限", "このサイトで7件保存"]) {
+    expect(screen.getByText(label)).toBeTruthy()
+  }
+  expect(screen.queryByText("正常")).toBeNull()
+})
