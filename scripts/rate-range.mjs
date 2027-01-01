@@ -9,6 +9,18 @@ import { jtb, breakfast } from './other-rates.mjs'
 
 import {rakutenRoom,rakutenUrl,officialRoom} from './public-room.mjs'
 
+// Report the individual provider separately from the result after fallback.
+export function sourceResult(r,summary,fatal=false) {
+  const issues=[...r.issues]
+  const status=r.blocked||fatal||(issues.length&&!r.count)?'failed':
+    !r.attempts?'skipped':!r.count?'unconfirmed':
+    issues.length||r.count<r.attempts||r.deferred?'partial':'succeeded'
+  const detail='このサイトで'+r.attempts+'日確認、'+r.count+'日保存。'+
+    (r.deferred?'確認見送り'+r.deferred+'日。':'')+
+    (r.kept?'既存の公式料金を優先'+r.kept+'日。':'')+(issues.length?issues.join('、')+'。':'')+(fatal?'処理中断。':'')
+  return {status,errorMessage:(r.blocked?'BLOCKED: ':'')+detail+'全サイト合計（'+summary+'）'}
+}
+
 export function schedule(targets,referencesOnly=false) {
   const refs=targets.flatMap(t=>[
     ...(t.jtbBreakfast?[{...t,reference:'jtb'}]:[]),
@@ -48,6 +60,11 @@ export function coverage(dates,rows,now) {
     else report.missing.push(day)
   }
   return report
+}
+// An OTA-only refresh cannot disprove an independent official observation.
+// The normal 48-hour freshness limit still applies; never renew its timestamp.
+export function invalidatableSources(order) {
+  return ['jalan','jtb','jalan+jtb','rakuten',...(order.includes('official')?['official']:[])]
 }
 export function preferDirect(row,price,at) {
   return row?.source==='official-breakfast' && keepDirect(row,at) && row.price2P<price
@@ -303,11 +320,12 @@ async function run() {
     const finish=async(fatal=false)=>{
       const msg=c.name+'：'+days.length+'日中'+saved+'日取得。'+(skipped?'公式休館'+skipped+'日。':'')+(missing.length?'未取得 '+missing.slice(0,6).join('、')+'。':'')+[...problems].join('、')
       await db.$transaction(async tx=>{
-        for(const [key,r] of runs){
-          const covered=t.reference&&standardBreakfast(t)&&!missing.length&&!problems.size
-          const bad=fatal||(!covered&&r.count===0)||r.blocked
-          await tx.competitorFetchRun.update({where:{id:r.id},data:{finishedAt:new Date(),status:bad?'failed':'succeeded',
-            errorMessage:r.blocked?'BLOCKED: '+c.name:bad||missing.length?msg:null}})
+        for(const r of runs.values()){
+          const basis=t.reference?'朝食付き':'素泊まり'
+          const summary=basis+'・'+c.name+'：'+days.length+'日中'+saved+'日保存。'+
+            (skipped?'公式休館'+skipped+'日。':'')+
+            (missing.length?'未確認'+missing.length+'日 '+missing.join('、')+'。':'')
+          await tx.competitorFetchRun.update({where:{id:r.id},data:{finishedAt:new Date(),...sourceResult(r,summary,fatal)}})
         }
         if(summarize&&!fatal)return
         if(standardBreakfast(t)&&t.reference&&(!repair||gapsOnly)&&!fatal){
@@ -328,25 +346,30 @@ async function run() {
           if(paused.has(key)||!await live(db,t,key)) {problems.add(key+' 休止・設定確認');continue}
           if(!runs.has(key)){
             const r=await db.competitorFetchRun.create({data:{tenantId,hotelId,source:key}})
-            runs.set(key,{id:r.id,count:0})
+            runs.set(key,{id:r.id,count:0,attempts:0,deferred:0,issues:new Set()})
           }
           const r=runs.get(key)
           const price=await queues[key](async()=>{
-            if(paused.has(key))return null
+            if(paused.has(key)){r.deferred++;return null}
             if(until.get(key)>Date.now()){
-              if(!repair && !t.waitOnBusy && order.length>1 && key===order[0] && !paused.has(order[1]))return null
+              if(!repair && !t.waitOnBusy && order.length>1 && key===order[0] && !paused.has(order[1])){r.deferred++;return null}
               await sleep(until.get(key)-Date.now())
             }
             try{
-              if(await isCoolingDown(key)){paused.add(key);problems.add(key+' 休止中');return null}
+              if(await isCoolingDown(key)){paused.add(key);problems.add(key+' 休止中');r.deferred++;return null}
+              r.attempts++
               const price=await retrieve(t,key,date)
               if(t.reference)verified.add(key+'|'+iso(date))
               return price
             }
             catch(e){
               if(e instanceof SiteBlockedError||e instanceof RobotsDisallowedError){
-                paused.add(key);r.blocked=true;problems.add(key+' アクセス制限')
-              }else problems.add(key+' '+(e.message==='busy'?'混雑':e.message==='施設名不一致'?'施設名照合不可':'取得・条件照合不可'))
+                paused.add(key);r.blocked=true;r.issues.add('アクセス制限');problems.add(key+' アクセス制限')
+              }else{
+                const reason=e.message==='busy'?'混雑':e.message==='施設名不一致'?'施設名照合不可':'取得・条件照合不可'
+                r.issues.add(reason)
+                problems.add(key+' '+reason)
+              }
               return null
             }
           })
@@ -355,6 +378,7 @@ async function run() {
           const directPrice=directPrices.get(iso(date))
           // Keep the cheaper direct offer for its original lifetime. Never extend its observation time.
           if(preferDirect(directPrice,price,observedAt)){
+            r.kept=(r.kept??0)+1
             found=true
             break
           }
@@ -385,7 +409,7 @@ async function run() {
             if(order.every(key=>verified.has(key+'|'+iso(date))) && r && await live(db,t,refKey))await db.competitorRateObservation.create({data:{tenantId,competitorId:t.id,stayDate:date,
               source:refKey+'-breakfast',observedAt:new Date(),runId:r.id,price2P:null}})
           }else if(!gapsOnly)await db.competitorPriceData.updateMany({where:{tenantId,competitorId:t.id,date,competitor:scope,
-            price1P:null,price3P:null,observedAt:{lte:now},dataSource:{in:['jalan','jtb','jalan+jtb','rakuten','official']}},data:{reliability:'low'}})
+            price1P:null,price3P:null,observedAt:{lte:now},dataSource:{in:invalidatableSources(order)}},data:{reliability:'low'}})
           if(!summarize&&missing.length===1)await notify(db,t,c.name,'取得中：'+iso(date)+' の条件一致を確認できません。'+[...problems].join('、'))
         }
       }

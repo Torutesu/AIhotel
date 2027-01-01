@@ -5,8 +5,16 @@ import type { CompetitorPriceSourceKey, CompetitorRateSource } from './types.js'
 // 競合価格の取得状況（#9 段階C）。設定タブで「どのサイトを、いつまで取れているか」を見るためのもの。
 // 取得元ごとに、URL を登録した競合の数・最後の実行・最後に成功した日時・連続失敗の回数を返す。
 
-/** 直近の実行をさかのぼる件数（連続失敗の回数を数えるため） */
-const RECENT_RUNS = 20
+// 旧巡回は施設全体の結果を各取得元に複写した。例外やアクセス制限は失敗のまま残す。
+export function displayRun<T extends { source: string; status: string; observations: number; errorMessage: string | null }>(run: T) {
+  const msg = run.errorMessage
+  if (!msg || !['failed', 'succeeded'].includes(run.status) || !['jalan', 'rakuten', 'jtb', 'official'].includes(run.source)) return run
+  const match = /^.+：\d+日中\d+日取得。(?:公式休館\d+日。)?(?:未取得 \d{4}-\d{2}-\d{2}(?:、\d{4}-\d{2}-\d{2})*。)?((?:jalan|rakuten|jtb|official) (?:休止・設定確認|休止中))?$/.exec(msg)
+  if (!match) return run
+  const paused = match[1]?.startsWith(run.source + ' ')
+  const status = run.observations ? 'partial' : paused ? 'skipped' : 'unconfirmed'
+  return { ...run, status, errorMessage: '全サイト合計（旧記録） ' + msg }
+}
 
 export interface CompetitorFetchSourceStatus {
   source: string
@@ -24,19 +32,25 @@ export interface CompetitorFetchSourceStatus {
   lastSucceededAt: string | null
   /** 直近から数えて続いている失敗の回数 */
   consecutiveFailures: number
+  failuresMayBeHigher: boolean
 }
 
 export async function getCompetitorFetchStatusService(
   hotelId: string,
   sources: CompetitorRateSource[] = competitorRateSources
 ): Promise<CompetitorFetchSourceStatus[]> {
-  const [competitors, runs] = await Promise.all([
+  const [competitors, runs, successes] = await Promise.all([
     prisma.competitor.findMany({ where: { hotelId, isActive: true }, select: { otaUrls: true } }),
     prisma.competitorFetchRun.findMany({
       where: { hotelId },
-      orderBy: { startedAt: 'desc' },
+      orderBy: [{ startedAt: 'desc' }, { id: 'desc' }],
       take: 500,
       select: { source: true, startedAt: true, finishedAt: true, status: true, observations: true, errorMessage: true },
+    }),
+    prisma.competitorFetchRun.groupBy({
+      by: ['source'],
+      where: { hotelId, status: { in: ['succeeded', 'partial'] }, observations: { gt: 0 } },
+      _max: { finishedAt: true, startedAt: true },
     }),
   ])
 
@@ -47,15 +61,15 @@ export async function getCompetitorFetchStatusService(
     }
   }
   const automated = new Set<string>(sources.map((s) => s.key))
-  const keys = [...new Set<string>([...automated, ...urlCounts.keys(), ...runs.map((r) => r.source)])]
+  const keys = [...new Set<string>([...automated, ...urlCounts.keys(), ...successes.map((r) => r.source), ...runs.map((r) => r.source)])]
 
   return keys
     .map((source): CompetitorFetchSourceStatus => {
-      const own = runs.filter((r) => r.source === source).slice(0, RECENT_RUNS)
+      const own = runs.filter((r) => r.source === source).map(displayRun)
       const finished = own.filter((r) => r.status !== 'running')
       const firstNonFailure = finished.findIndex((r) => r.status !== 'failed')
       const last = own[0]
-      const lastSucceeded = own.find((r) => r.status === 'succeeded')
+      const lastSucceeded = successes.find((r) => r.source === source)?._max
       return {
         source,
         automated: automated.has(source as CompetitorPriceSourceKey),
@@ -69,7 +83,8 @@ export async function getCompetitorFetchStatusService(
               errorMessage: last.errorMessage,
             }
           : null,
-        lastSucceededAt: lastSucceeded?.startedAt.toISOString() ?? null,
+        lastSucceededAt: (lastSucceeded?.finishedAt ?? lastSucceeded?.startedAt)?.toISOString() ?? null,
+        failuresMayBeHigher: firstNonFailure === -1 && runs.length === 500,
         consecutiveFailures: firstNonFailure === -1 ? finished.length : firstNonFailure,
       }
     })

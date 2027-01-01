@@ -96,3 +96,26 @@ test('daily and missing-only runs reconcile the entire period, partial diagnosti
   for(const args of [[],['--full'],['--gaps-only']])assert.equal(useCoverageSummary(args),true)
   for(const flag of ['--repair','--rooms-only','--reference-only'])assert.equal(useCoverageSummary([flag]),false)
 })
+
+test('provider counters remain separate from fallback coverage and real errors',async()=>{
+  const {sourceResult}=await import('./rate-range.mjs')
+  const summary='素泊まり・シーウッド：10日中7日保存。未確認3日'
+  const r={attempts:3,count:0,issues:new Set(),deferred:0}
+  const result=sourceResult(r,summary)
+  assert.equal(result.status,'unconfirmed')
+  assert.match(result.errorMessage,/3日確認、0日保存。全サイト合計/)
+  assert.equal(sourceResult({...r,attempts:0,deferred:3},summary).status,'skipped')
+  assert.equal(sourceResult({...r,count:2},summary).status,'partial')
+  assert.equal(sourceResult({...r,count:3},summary).status,'succeeded')
+  assert.equal(sourceResult({...r,issues:new Set(['混雑'])},summary).status,'failed')
+  assert.equal(sourceResult({...r,count:1},summary,true).status,'failed')
+  const blocked=sourceResult({...r,blocked:true,count:1},summary)
+  assert.equal(blocked.status,'failed')
+  assert.match(blocked.errorMessage,/^BLOCKED: /)
+})
+
+test('an OTA miss cannot invalidate a separately verified official room rate', async()=>{
+  const {invalidatableSources}=await import('./rate-range.mjs')
+  assert.deepEqual(invalidatableSources(['jtb','jalan','rakuten']),['jalan','jtb','jalan+jtb','rakuten'])
+  assert.ok(invalidatableSources(['official','jtb']).includes('official'))
+})
