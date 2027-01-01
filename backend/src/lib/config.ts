@@ -150,6 +150,8 @@ const envSchema = z.object({
   // 'smtp' はどのクラウドでも使える SMTP で送る（#21 の推奨）
   // dgap-smtp は DGAP の通知のみ。招待・仮パスワード・他の運用メールは無効のまま。
   MAIL_DRIVER: z.enum(['none', 'memory', 'smtp', 'dgap-smtp']).default('none'),
+  // DGAP と同じ SMTP で招待・再発行も送る場合に限り明示する。他の通知の送信範囲は変えない。
+  ACCOUNT_MAIL_ENABLED: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
   // 差出人（例: "AIレベニュー管理 <no-reply@example.com>"）。フォールバック値は持たない
   MAIL_FROM: z.string().min(1).optional(),
   SMTP_HOST: z.string().min(1).optional(),

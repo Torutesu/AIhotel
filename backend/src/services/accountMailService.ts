@@ -1,6 +1,6 @@
 import { APP_NAME, APP_NAME_EN } from '../lib/brand.js'
 import { config } from '../lib/config.js'
-import { mailer, type Mailer } from '../lib/mailer.js'
+import { accountMailer, type Mailer } from '../lib/mailer.js'
 import { logger } from '../utils/logger.js'
 
 // アカウント運用のメール（#89）。招待（新規ユーザーの一時パスワード）と、管理者による一時パスワードの再発行。
@@ -54,16 +54,16 @@ export async function sendTemporaryPasswordMail(
   mail: TemporaryPasswordMail,
   deps: { mailer?: Mailer; loginUrl?: string } = {}
 ): Promise<boolean> {
-  const m = deps.mailer ?? mailer
+  const m = deps.mailer ?? accountMailer
   if (!m.enabled) return false
   const { subject, text } = buildTemporaryPasswordMail(mail, deps.loginUrl ?? config.appPublicUrl)
   try {
     await m.send({ to: mail.to, subject, text })
     return true
-  } catch (error) {
+  } catch {
     // 本文（一時パスワード）はログに出さない
     logger.warn(
-      { kind: mail.kind, to: mail.to, err: error instanceof Error ? error.message : String(error) },
+      { kind: mail.kind },
       '一時パスワードのメール送信に失敗しました（画面での伝達に切り替えます）'
     )
     return false

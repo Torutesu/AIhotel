@@ -99,3 +99,6 @@ function createMailer(): Mailer {
 
 export const dgapMailer: Mailer = createMailer()
 export const mailer: Mailer = config.MAIL_DRIVER === 'dgap-smtp' ? new DisabledMailer() : dgapMailer
+
+export const accountMailer: Mailer =
+  config.MAIL_DRIVER === 'dgap-smtp' && config.ACCOUNT_MAIL_ENABLED ? dgapMailer : mailer
