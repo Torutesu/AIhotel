@@ -1,0 +1,7 @@
+[Unit]
+Description=Exchange public competitor observations (%i)
+After=network-online.target
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /usr/local/lib/revest/rate-inbox/relay.sh %i
+TimeoutStartSec=210
